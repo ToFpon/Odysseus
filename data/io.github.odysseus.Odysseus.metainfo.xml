@@ -70,6 +70,13 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.1.1" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Pressing on a file and dragging always drags the file, never starts a rubberband selection, as in Nautilus (thanks to vorhey, the first outside contribution)</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1.0" date="2026-11-27">
       <description>
         <p>A full audit, about forty fixes. The most important:</p>
