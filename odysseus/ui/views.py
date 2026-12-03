@@ -332,7 +332,7 @@ class _CellMixin:
         drag.connect("drag-end", lambda *_: (DRAG_PATHS.clear(), pane.clear_drop_highlight(),
                                              self._set_rubberband(True)))
         widget.add_controller(drag)
-        click =Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+        click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.connect("pressed", lambda *_: self._set_rubberband(False))
         click.connect("released", lambda *_: self._set_rubberband(True))
         click.connect("stopped", lambda *_: self._set_rubberband(True))

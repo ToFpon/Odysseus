@@ -750,6 +750,12 @@ fenêtre de recherche dans le contenu.
   du clic droit lancer un lasso (GtkColumnListView) que GTK ne retirait plus. Clic droit maintenu puis
   relâché sur une entrée : « Broken accounting of active state » — bénin, bug de GTK 4.14 reproduit
   sans Odysseus.
+- Lasso et glisser (pull request ToFpon/Odysseus#2 de vorhey, première contribution extérieure, fusionnée) : un
+  appui gauche sur une cellule coupe la sélection par rectangle (`_CellMixin._set_rubberband(False)`, GestureClick
+  posé avec la DragSource dans `_attach_drag`), rétablie au relâchement, à « stopped », à la fin du glisser et à
+  chaque `Pane.open` — comme Nautilus 46 (`rubberband_set_state`). Bug (lasso lancé avant le glisser) PAS reproduit
+  sous Xvfb (vrais gestes xdotool, liste et grille, lents / rapides / en diagonale) ; vérifié : aucune régression du
+  lasso parti du vide, ui_mouse et ui_smoke sans erreur.
 - Jamais `GLib.idle_add(champ.grab_focus)` : grab_focus renvoie True, la source est rappelée sans fin,
   le texte est resélectionné en boucle (une seule lettre possible dans le champ) et le processeur
   tourne. `common.focus_later(widget)` ; un test interdit le motif. Toute fonction passée à
