@@ -70,6 +70,13 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.1.2" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Archives whose links point to a folder inside the archive itself (icon themes) extract completely; such an extraction was reported as failed. Links that point outside are still refused</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1.1" date="2026-12-03">
       <description>
         <ul>
