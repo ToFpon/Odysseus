@@ -6,6 +6,7 @@ spéciaux, setuid, antislash. Extraites par le vrai moteur (archive.extract → 
 mode de sous-dossier. Plus des archives légitimes avec liens, qui doivent s'extraire entièrement.
 """
 import gzip
+import lzma
 import io
 import os
 import shutil
@@ -199,6 +200,25 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
         self.assertEqual(j.state, "done", j.error)
         self.assertEqual(sorted(os.listdir(os.path.join(self.d, "pkg"))), ["a.txt", "b.txt"])
         self.assertEqual(getattr(j, "skipped_links", []), [("pkg/zone", "/usr/share/zoneinfo")])
+
+    def test_inner_relative_dir_links_restored(self):
+        """Vu chez Tof (thème d'icônes FairyWren) : « symbolic/apps -> ../apps » refusé par 7-Zip (« Dangerous
+        symbolic link path ») alors qu'il reste dans l'archive ; l'extraction était annoncée en échec. Recréé ;
+        un lien qui sort vraiment reste refusé et signalé."""
+        members = [{"name": "theme", "kind": "dir"}, {"name": "theme/apps", "kind": "dir"},
+                   {"name": "theme/apps/a.svg", "data": b"<svg/>"}, {"name": "theme/symbolic", "kind": "dir"},
+                   {"name": "theme/symbolic/apps", "kind": "sym", "target": "../apps"},
+                   {"name": "theme/symbolic/up", "kind": "sym", "target": "../../.."}]
+        for mode in ("smart", "never"):
+            with self.subTest(mode=mode):
+                j = self.run_extract(f"theme-{mode}.tar.xz", lzma.compress(tar_bytes(members)), mode)
+                self.assertEqual(j.state, "done", j.error)
+                sym = os.path.join(self.d, "theme", "symbolic")
+                self.assertEqual(os.readlink(os.path.join(sym, "apps")), "../apps")
+                self.assertTrue(os.path.isfile(os.path.join(sym, "apps", "a.svg")))
+                self.assertFalse(os.path.lexists(os.path.join(sym, "up")), "lien qui sort : jamais recréé")
+                self.assertEqual([t for _n, t in getattr(j, "skipped_links", [])], ["../../.."])
+                shutil.rmtree(os.path.join(self.d, "theme"))
 
     def test_real_error_still_fails(self):
         path = os.path.join(self.d, "casse.zip")

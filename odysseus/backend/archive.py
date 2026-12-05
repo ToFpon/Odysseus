@@ -794,7 +794,9 @@ def _unique_path(path: str) -> str:
     return os.path.join(folder, unique_name(folder, os.path.basename(path), os.path.isdir(path)))
 
 
-_DANGEROUS_LINK = re.compile(r"ERROR:\s*Dangerous link path was ignored : (.+?) : (.*)$")
+# « Dangerous link path » ou « Dangerous symbolic link path » (vu chez Tof : thème d'icônes FairyWren, liens de
+# dossiers « symbolic/apps -> ../apps » refusés par 7-Zip 23.01 alors qu'ils restent dans l'archive)
+_DANGEROUS_LINK = re.compile(r"ERROR:\s*Dangerous (?:symbolic )?link path was ignored : (.+?) : (.*)$")
 _SUB_ERRORS = re.compile(r"^Sub items Errors:\s*(\d+)")
 
 
@@ -839,6 +841,32 @@ def _restore_absolute_links(out_dir: str, names) -> None:
                 pass
 
 
+def _restore_inner_links(dest: str, links: list) -> list:
+    """Liens refusés par 7-Zip mais qui restent DANS l'extraction (« symbolic/apps -> ../apps », thèmes d'icônes) :
+    recréés une fois tout extrait (plus rien ne peut être écrit à travers). Renvoie ceux qui restent refusés
+    (cible absolue, cible qui sort du dossier, place déjà prise)."""
+    root = os.path.realpath(dest)
+    left = []
+    for name, target in links:
+        rel = os.path.normpath(name.replace("\\", "/").lstrip("/"))
+        link = os.path.join(dest, rel)
+        parent = os.path.dirname(link)
+        ok = (target and not target.startswith("/") and not rel.startswith("..") and os.path.isdir(parent)
+              and not os.path.lexists(link))
+        if ok:
+            real_parent = os.path.realpath(parent)
+            resolved = os.path.normpath(os.path.join(real_parent, target))
+            ok = (real_parent == root or real_parent.startswith(root + "/")) and resolved.startswith(root + "/")
+        if ok:
+            try:
+                os.symlink(target, link)
+                continue
+            except OSError:
+                pass
+        left.append((name, target))
+    return left
+
+
 def _extract_into(job: Job, archive: str, det, o: ExtractOptions, dest: str):
     before = set(os.listdir(dest)) if os.path.isdir(dest) else set()
     try:
@@ -847,8 +875,11 @@ def _extract_into(job: Job, archive: str, det, o: ExtractOptions, dest: str):
         links = skipped_links(e)
         if links is None:
             raise
-        # liens refusés par 7-Zip, tout le reste est là : on garde, et on le dit
-        job.skipped_links = getattr(job, "skipped_links", []) + links
+        # liens refusés par 7-Zip, tout le reste est là : ceux qui restent dans l'extraction sont recréés, les
+        # autres signalés
+        links = _restore_inner_links(dest, links)
+        if links:
+            job.skipped_links = getattr(job, "skipped_links", []) + links
     if det.kind != "stream":
         _restore_absolute_links(dest, set(os.listdir(dest)) - before)
 

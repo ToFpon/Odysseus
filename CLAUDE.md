@@ -185,7 +185,12 @@ portait seule le menu du fond (Coller, Nouveau dossier…) ; testé avec de vrai
 écriture à travers, liens durs, fichiers spéciaux, setuid) extraites par le vrai moteur dans chaque
 mode : rien ne doit changer hors du dossier d'extraction. C'est 7-Zip (23.01, celui d'Ubuntu 24.04)
 qui protège ; il renvoie une erreur quand il IGNORE un lien dangereux alors que tout le reste est
-extrait : `archive.skipped_links` reconnaît ce cas (on garde, on prévient). Il réécrit aussi les liens
+extrait : `archive.skipped_links` reconnaît ce cas (on garde, on prévient) — « Dangerous link path » OU « Dangerous symbolic
+link path » (vu chez Tof : thème d'icônes FairyWren, 18 liens de dossiers « symbolic/apps -> ../apps » refusés, et
+l'extraction annoncée EN ÉCHEC faute de reconnaître la 2e forme). Un lien refusé qui reste DANS l'extraction (cible
+relative, parent réel et cible résolue sous le dossier) est recréé après coup par `_restore_inner_links` (plus rien
+ne peut être écrit à travers) ; cible absolue ou qui sort : toujours refusé et signalé
+(`test_inner_relative_dir_links_restored`). Il réécrit aussi les liens
 absolus d'un tar vers l'intérieur du dossier de sortie (notre dossier temporaire caché) :
 `_restore_absolute_links` leur rend leur cible une fois l'extraction finie.
 Toute extraction passe par un dossier temporaire caché dans la destination, puis est rangée par
