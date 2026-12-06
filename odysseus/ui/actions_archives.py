@@ -182,6 +182,8 @@ class ArchiveActions:
         if batch is None:
             batch = _Batch(self, 1)
         o = archive.ExtractOptions(**{**o.__dict__})
+        if o.overwrite == "ask" and o.ask is None:
+            o.ask = self._ask_conflict           # la question des copies (Remplacer / Fusionner…)
         if not o.password:
             o.password = session_passwords.get(arch, "")
 

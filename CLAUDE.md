@@ -539,6 +539,8 @@ fenêtre de recherche dans le contenu.
   identique, puis qui commence par le texte, puis le plus court), Entrée dans le champ l'ouvre
   (`_on_search_activate`) ; ouvrir un autre dossier que celui de départ (`_search_origin`) ferme la
   recherche, sinon le filtre restait posé sur le nouveau dossier.
+- Bouton « Dossier parent » (↑, `win.up`, Alt+↑) après Précédent / Suivant, comme Nemo (demande d'un utilisateur) :
+  réglage `up_button` (actif par défaut, Préférences → Général → Apparence, suivi en direct). Testé : `navigation`.
 - Recherche : ↓ / ↑ dans le champ passe le focus à la liste sur le meilleur résultat (`MainWindow._on_search_key`),
   puis les flèches y naviguent.
 - Taper pour aller au fichier (réglage `type_ahead`, coupé par défaut : sinon taper lance la recherche
@@ -719,6 +721,14 @@ fenêtre de recherche dans le contenu.
   dossier de droite. Copies et extractions passent par la fenêtre principale (`host_window` :
   `drop_files`, `_extract_one` → conflits, progression, mots de passe). Réglage coupé : archive dans le
   panneau, comme avant.
+  Extraire depuis la fenêtre d'archive (demande de Tof) : TOUJOURS la question des copies (`overwrite="ask"`,
+  `ExtractOptions.ask` = `_ask_conflict(c, parent=fenêtre d'archive)`) — avant, le réglage « Renommer » donnait
+  « nom (2) » / « dossier (2) » sans rien demander. Moteur `archive._settle_asked` : dossier sur dossier = Fusionner
+  (chaque conflit dedans demandé à son tour), sinon Remplacer (`_swap_into`), Garder les deux, Ignorer, Annuler ;
+  « Appliquer à tous » par genre (dossiers / fichiers), noté sur le job. Branché dans `_merge_into`, `_extract_smart`
+  (élément seul, et dossier « nom de l'archive » déjà là → « Fusionner ? » ; sous-dossier « toujours » en « ask » y
+  passe aussi) et `_extract_selected`. « Demander » est aussi un choix de « Fichiers déjà présents » (dialogue
+  d'extraction, Préférences). Testé : `AskConflictExtractTest`, fin de `fenetre_archive` d'ui_smoke.
   Glisser hors d'une archive (fenêtre d'archive et panneau) : `ui/archive_drag.DragCache` — la sélection
   est extraite d'avance en fond (350 ms après la sélection, ≤ 4 Go) dans un cache `odysseus-drag-*` ; au
   début du glisser GTK veut les fichiers tout de suite (extraire à ce moment figeait la fenêtre). Pas prêt :

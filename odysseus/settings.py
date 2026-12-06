@@ -37,6 +37,7 @@ DEFAULTS: dict[str, Any] = {
     "preview_width": 340,
     "dual_panel": False,
     "archive_window": True,          # double-clic sur une archive : fenêtre à part (Archive Browser)
+    "up_button": True,              # bouton « Dossier parent » après Précédent / Suivant (comme Nemo)
     "sidebar_desktop": False,       # Bureau dans la barre latérale
     "sidebar_this_pc": False,       # « Ce PC » dans la barre latérale (dossiers et disques, comme Windows)
     "this_pc_folders": True,        # « Ce PC » : dossiers de l'utilisateur au-dessus des disques

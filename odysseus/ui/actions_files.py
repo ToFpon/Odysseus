@@ -552,19 +552,24 @@ class FileActions:
     # ------------------------------------------------------------------
     # Exécution des opérations
     # ------------------------------------------------------------------
-    def _ask_conflict(self, c: fileops.Conflict) -> tuple:
-        """Appelée depuis le fil de la tâche : affiche la question et attend la réponse."""
+    def _ask_conflict(self, c: fileops.Conflict, parent=None) -> tuple:
+        """Appelée depuis le fil de la tâche : affiche la question et attend la réponse. `parent` : la fenêtre
+        au-dessus de laquelle la poser (fenêtre d'archive), sinon celle-ci."""
         done = threading.Event()
         answer = {"v": ("cancel", False)}
 
         def show():
-            self._conflict_dialog(c, lambda choice, all_: (answer.__setitem__("v", (choice, all_)), done.set()))
+            reply = lambda choice, all_: (answer.__setitem__("v", (choice, all_)), done.set())
+            if parent is None:
+                self._conflict_dialog(c, reply)
+            else:
+                self._conflict_dialog(c, reply, parent)
             return False
         GLib.idle_add(show)
         done.wait()
         return answer["v"]
 
-    def _conflict_dialog(self, c: fileops.Conflict, reply):
+    def _conflict_dialog(self, c: fileops.Conflict, reply, parent=None):
         name = os.path.basename(c.dst)
         merge = c.src_is_dir and c.dst_is_dir
         heading = tr("Fusionner le dossier « {0} » ?").format(name) if merge else \
@@ -602,7 +607,7 @@ class FileActions:
                 pw.question_closed()
             reply(r, check.get_active())
         d.connect("response", answered)
-        d.present(self)
+        d.present(parent if parent is not None and parent.get_visible() else self)
 
     def _watch_progress(self, job: Job):
         job.file_operation = True

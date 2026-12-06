@@ -573,10 +573,14 @@ class ArchiveWindow(Adw.ApplicationWindow):
         files = [e.path for e in self.selected_entries()] if selection else []
         if selection and not files:
             return
+        host = self.host_window()
+        # Toujours la question des copies (demande de Tof) : Remplacer / Fusionner / Garder les deux / Ignorer,
+        # posée sur CETTE fenêtre ; avant, le réglage « Renommer » donnait « nom (2) » sans rien demander.
         o = archive.ExtractOptions(dest=self.folder.path, password=self.password,
                                    subfolder="never" if files else settings["extract_subfolder"],
-                                   overwrite=settings["extract_overwrite"], files=files)
-        self.host_window()._extract_one(self.archive_file, o)
+                                   overwrite="ask", files=files,
+                                   ask=lambda c: host._ask_conflict(c, parent=self))
+        host._extract_one(self.archive_file, o)
 
 
 def open_archive_window(app, path: str, host=None) -> ArchiveWindow:

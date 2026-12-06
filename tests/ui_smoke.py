@@ -326,6 +326,10 @@ def navigation(win):
     win.activate_action("win.up", None)
     yield pump(0.4)
     check(p.location == D, "dossier parent")
+    check(win.up_btn.get_visible() and win.up_btn.get_action_name() == "win.up", "bouton « Dossier parent »")
+    settings["up_button"] = False
+    check(not win.up_btn.get_visible(), "bouton « Dossier parent » masqué par le réglage, en direct")
+    settings["up_button"] = True
     win.activate_action("win.back", None)
     yield pump(0.4)
     check(p.location == os.path.join(D, "dossier A"), "précédent")
@@ -643,7 +647,7 @@ def partage_gele(win):
 @step
 def conflits(win):
     answers = iter([("skip", False), ("rename", False), ("replace", True)])
-    win._conflict_dialog = lambda c, reply: reply(*next(answers))
+    win._conflict_dialog = lambda c, reply, *_: reply(*next(answers))
     src = os.path.join(D, "fichier 2.txt")
     dst = os.path.join(D, "dossier B")
     with open(os.path.join(dst, "fichier 2.txt"), "w") as f:
@@ -886,6 +890,21 @@ def fenetre_archive(win):
     yield pump(0.3)
     got = [os.path.relpath(os.path.join(r, f), dest2) for r, _d, fs in os.walk(dest2) for f in fs]
     check(any(g.endswith(os.path.join("sous", "profond.md")) for g in got), f"tout extraire à droite ({got})")
+    # déjà là : la question des copies, posée sur la fenêtre d'archive (avant : « dossier A (2) » sans rien demander)
+    asked = []
+
+    def answer(c, reply, parent=None):
+        asked.append((os.path.basename(c.dst), c.src_is_dir and c.dst_is_dir, parent))
+        reply("merge" if c.src_is_dir and c.dst_is_dir else "replace", True)
+    old_dialog = win._conflict_dialog
+    win._conflict_dialog = answer
+    before = sorted(os.listdir(dest2))
+    aw.extract(selection=False)
+    yield wait_jobs()
+    yield pump(0.3)
+    win._conflict_dialog = old_dialog
+    check(asked and asked[0][1] and asked[0][2] is aw, f"tout extraire de nouveau : « Fusionner ? » sur la fenêtre d'archive ({asked})")
+    check(sorted(os.listdir(dest2)) == before, f"fusionné, pas de « (2) » ({os.listdir(dest2)})")
     root = aw.drag.root
     aw.close()
     yield Wait(3, until=lambda: aw not in app.get_windows())

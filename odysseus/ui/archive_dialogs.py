@@ -321,8 +321,9 @@ class CreateDialog:
 
 SUBFOLDER_LABELS = [tr("Intelligent (si plusieurs éléments)"), tr("Toujours"), tr("Jamais")]
 SUBFOLDER_VALUES = ["smart", "always", "never"]
-OVERWRITE_LABELS = [tr("Renommer les nouveaux fichiers"), tr("Remplacer"), tr("Ignorer"), tr("Renommer les fichiers existants")]
-OVERWRITE_VALUES = ["rename", "overwrite", "skip", "rename_existing"]
+OVERWRITE_LABELS = [tr("Renommer les nouveaux fichiers"), tr("Remplacer"), tr("Ignorer"), tr("Renommer les fichiers existants"),
+                    tr("Demander")]
+OVERWRITE_VALUES = ["rename", "overwrite", "skip", "rename_existing", "ask"]
 
 
 class ExtractDialog:

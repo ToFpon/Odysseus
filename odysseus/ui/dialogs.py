@@ -197,6 +197,8 @@ class PreferencesDialog(Adw.PreferencesWindow):
             toast(self, tr("Redémarrez Odysseus pour changer de langue"))
         lang.connect("notify::selected", set_lang)
         g.add(lang)
+        g.add(_switch(tr("Bouton « Dossier parent »"), "up_button",
+                      tr("Une flèche vers le haut après Précédent et Suivant, comme dans Nemo (Alt+↑)")))
         page.add(g)
 
         g = Adw.PreferencesGroup(title=tr("Affichage des dossiers"))

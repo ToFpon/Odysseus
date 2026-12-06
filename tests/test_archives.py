@@ -698,3 +698,79 @@ class Audit3ArchiveTest(unittest.TestCase):
         inner = os.path.join(tempfile.gettempdir(), "odysseus-view-xyz", "inner.zip")
         self.assertTrue(archive.opened_from_archive(inner))
         self.assertFalse(archive.modifiable(inner))
+
+
+class AskConflictExtractTest(unittest.TestCase):
+    """Fenêtre d'archive (demande de Tof) : un élément déjà présent → la question des copies (Remplacer /
+    Fusionner / Garder les deux / Ignorer), plus de « nom (2) » d'office."""
+
+    def setUp(self):
+        import zipfile
+        self.d = tempfile.mkdtemp()
+        self.arc = os.path.join(self.d, "lot.zip")
+        with zipfile.ZipFile(self.arc, "w") as z:
+            z.writestr("projet/a.txt", "nouveau a")
+            z.writestr("projet/b.txt", "nouveau b")
+            z.writestr("note.txt", "nouvelle note")
+        self.dest = os.path.join(self.d, "dest")
+        os.makedirs(os.path.join(self.dest, "projet"))
+        for rel, text in (("projet/a.txt", "ancien a"), ("projet/garde.txt", "à moi"), ("note.txt", "ancienne")):
+            with open(os.path.join(self.dest, rel), "w") as f:
+                f.write(text)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def read(self, rel):
+        with open(os.path.join(self.dest, rel)) as f:
+            return f.read()
+
+    def run_ask(self, answers, files=(), subfolder="never"):
+        asked = []
+
+        def ask(c):
+            asked.append((os.path.relpath(c.dst, self.dest), c.src_is_dir and c.dst_is_dir))
+            return answers[os.path.basename(c.dst)]
+        o = archive.ExtractOptions(dest=self.dest, subfolder=subfolder, overwrite="ask", ask=ask, files=list(files))
+        j = Job("x", lambda j: archive.extract(j, self.arc, o)).run_sync()
+        return j, asked
+
+    def test_merge_and_replace(self):
+        j, asked = self.run_ask({"projet": ("merge", False), "a.txt": ("replace", False), "note.txt": ("replace", False)})
+        self.assertEqual(j.state, "done", j.error)
+        self.assertIn(("projet", True), asked, "dossier : Fusionner ? demandé")
+        self.assertIn(("projet/a.txt", False), asked)
+        self.assertEqual(self.read("projet/a.txt"), "nouveau a")
+        self.assertEqual(self.read("projet/b.txt"), "nouveau b")
+        self.assertEqual(self.read("projet/garde.txt"), "à moi", "fusion : rien de l'existant perdu")
+        self.assertEqual(self.read("note.txt"), "nouvelle note")
+        self.assertEqual(sorted(os.listdir(self.dest)), ["note.txt", "projet"], "ni « (2) » ni dossier caché")
+
+    def test_keep_both_and_skip(self):
+        j, _ = self.run_ask({"projet": ("rename", False), "note.txt": ("skip", False)})
+        self.assertEqual(j.state, "done", j.error)
+        self.assertEqual(sorted(os.listdir(self.dest)), ["note.txt", "projet", "projet (2)"])
+        self.assertEqual(self.read("note.txt"), "ancienne")
+        self.assertEqual(self.read("projet/a.txt"), "ancien a")
+
+    def test_apply_to_all_and_cancel(self):
+        j, asked = self.run_ask({"projet": ("merge", True), "a.txt": ("cancel", False), "note.txt": ("skip", False)})
+        self.assertEqual(j.state, "cancelled")
+        self.assertEqual(self.read("projet/a.txt"), "ancien a")
+        self.assertFalse([n for n in os.listdir(self.dest) if n.startswith(".")], "dossier temporaire retiré")
+
+    def test_selection_and_smart_folder(self):
+        j, asked = self.run_ask({"a.txt": ("replace", False)}, files=["projet/a.txt"])
+        self.assertEqual(j.state, "done", j.error)
+        self.assertEqual(asked, [], "a.txt pas encore là : rien à demander")
+        self.assertEqual(self.read("a.txt"), "nouveau a")
+        # « Tout extraire » en dossier intelligent : deux éléments à la racine → dossier « lot » ; déjà là → Fusionner ?
+        os.makedirs(os.path.join(self.dest, "lot"))
+        with open(os.path.join(self.dest, "lot", "note.txt"), "w") as f:
+            f.write("vieille")
+        j, asked = self.run_ask({"lot": ("merge", False), "note.txt": ("replace", False)}, subfolder="smart")
+        self.assertEqual(j.state, "done", j.error)
+        self.assertEqual(asked[0], ("lot", True))
+        self.assertEqual(self.read("lot/note.txt"), "nouvelle note")
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "lot", "projet", "b.txt")))
+        self.assertNotIn("lot (2)", os.listdir(self.dest))

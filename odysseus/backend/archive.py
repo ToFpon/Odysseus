@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from . import formats
 from ..i18n import tr
@@ -717,12 +717,15 @@ def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) ->
 class ExtractOptions:
     dest: str = ""
     password: str = ""
-    overwrite: str = "rename"        # overwrite, skip, rename, rename_existing
+    overwrite: str = "rename"        # overwrite, skip, rename, rename_existing, ask
     subfolder: str = "smart"         # never, always, smart
     keep_paths: bool = True
     files: list = field(default_factory=list)   # chemins internes à extraire
     open_after: bool = False
     delete_after: bool = False
+    # « ask » : la question des copies (Remplacer / Fusionner / Garder les deux / Ignorer), posée par
+    # l'interface. Reçoit un fileops.Conflict, rend (choix, pour tous) — appelée depuis le fil de la tâche.
+    ask: Optional[Callable] = field(default=None, repr=False, compare=False)
 
 OVERWRITE_FLAGS = {"overwrite": "-aoa", "skip": "-aos", "rename": "-aou", "rename_existing": "-aot"}
 
@@ -924,7 +927,7 @@ def _remove(path: str):
             pass
 
 
-def _extract_smart(job: Job, archive: str, det, o: ExtractOptions) -> str:
+def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool = False) -> str:
     """« Dossier intelligent » en une seule passe, sans lister d'abord (pour un tar.bz2, lister
     oblige à tout décompresser une première fois : long, sans progression, sans annulation).
     Extraction dans un dossier temporaire caché à côté, puis rangement : un seul élément à la racine
@@ -937,8 +940,13 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions) -> str:
         _extract_into(job, archive, det, o, tmp)
         job.check_cancel()
         entries = os.listdir(tmp)
-        if len(entries) == 1:
+        if len(entries) == 1 and not folder:
             src, final = os.path.join(tmp, entries[0]), os.path.join(parent, entries[0])
+            if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
+                placed = _settle_asked(job, o, src, final)
+                if placed is None:
+                    return parent
+                return placed if os.path.isdir(placed) else parent
             if os.path.lexists(final):
                 if _protected(final):
                     final = _unique_path(final)      # l'archive elle-même : jamais remplacée
@@ -953,8 +961,12 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions) -> str:
                     final = _unique_path(final)
             final = _place(src, final)
             return final if os.path.isdir(final) else parent
-        final = _unique_path(os.path.join(parent, det.base_name or "archive"))
         normal_mode(tmp, is_dir=True)     # mkdtemp crée en 0700
+        final = os.path.join(parent, det.base_name or "archive")
+        if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
+            # dossier déjà là : Fusionner ? (ce qui reste dans tmp — ignoré — est retiré par le finally)
+            return _settle_asked(job, o, tmp, final) or parent
+        final = _unique_path(final)
         final = _place(tmp, final)
         tmp = ""
         return final
@@ -978,6 +990,9 @@ def _extract_selected(job: Job, archive: str, det, o: ExtractOptions) -> str:
             if not os.path.lexists(src):
                 continue
             final = os.path.join(dest, os.path.basename(inner.rstrip("/")))
+            if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
+                _settle_asked(job, o, src, final)
+                continue
             if os.path.lexists(final):
                 if _protected(final):
                     final = _unique_path(final)      # l'archive elle-même : jamais remplacée
@@ -1032,6 +1047,8 @@ def _extract(job: Job, archive: str, o: ExtractOptions) -> str:
     det = formats.detect(archive)
     if o.subfolder == "smart" and not o.files:
         dest = _extract_smart(job, archive, det, o)
+    elif o.subfolder == "always" and not o.files and o.overwrite == "ask":
+        dest = _extract_smart(job, archive, det, o, folder=True)      # « Fusionner le dossier X ? »
     elif o.files and o.keep_paths and det.kind != "stream":
         dest = _extract_selected(job, archive, det, o)
     else:
@@ -1045,7 +1062,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions) -> str:
         try:
             _extract_into(job, archive, det, o, tmp)
             job.check_cancel()
-            if _merge_into(tmp, dest, o.overwrite):
+            if _merge_into(tmp, dest, o.overwrite, job, o):
                 job.extract_skipped = True
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -1069,10 +1086,44 @@ def _extract(job: Job, archive: str, o: ExtractOptions) -> str:
     return dest
 
 
-def _merge_into(src_dir: str, dest_dir: str, overwrite: str) -> bool:
+def _settle_asked(job: Job, o: ExtractOptions, src: str, final: str) -> Optional[str]:
+    """Conflit en mode « ask » : la question des copies (fenêtre d'archive, demande de Tof ; avant, « nom (2) »
+    d'office). Dossier sur dossier : Fusionner (chaque conflit à l'intérieur est demandé à son tour) ; sinon
+    Remplacer. Garder les deux = « nom (2) », Ignorer = laissé tel quel, Annuler = arrêt (ce qui est déjà rangé
+    reste). « Appliquer à tous » vaut pour les conflits du même genre (dossiers / fichiers), comme les copies.
+    Rend le chemin posé, None si ignoré."""
+    from .engine import Cancelled
+    from .fileops import Conflict, _swap_into
+    src_dir = os.path.isdir(src) and not os.path.islink(src)
+    dst_dir = os.path.isdir(final) and not os.path.islink(final)
+    kind = "dir" if (src_dir and dst_dir) else "file"
+    sticky = job.__dict__.setdefault("extract_sticky", {})
+    choice = sticky.get(kind)
+    if choice is None:
+        choice, for_all = o.ask(Conflict(src, final, src_dir, dst_dir)) if o.ask else ("rename", False)
+        if choice == "cancel":
+            raise Cancelled()
+        if for_all:
+            sticky[kind] = choice
+    if choice == "skip":
+        job.extract_skipped = True
+        return None
+    if choice == "merge" and kind == "dir":
+        if _merge_into(src, final, "ask", job, o):
+            job.extract_skipped = True
+        return final
+    if choice in ("replace", "merge"):
+        _swap_into(src, final)                    # dossier compris : échange atomique, l'ancien retiré après
+        return final
+    return _place(src, _unique_path(final))
+
+
+def _merge_into(src_dir: str, dest_dir: str, overwrite: str, job: Optional[Job] = None,
+                o: Optional[ExtractOptions] = None) -> bool:
     """Range le contenu extrait (src_dir) dans dest_dir. Un dossier n'est fusionné que s'il est un
     vrai dossier des deux côtés : un lien symbolique à destination n'est jamais suivi, il est traité
-    comme un fichier. True si des éléments ont été ignorés (déjà présents, choix « Ignorer »)."""
+    comme un fichier. True si des éléments ont été ignorés (déjà présents, choix « Ignorer »).
+    « ask » : chaque conflit est demandé (`_settle_asked`), dossiers compris."""
     skipped = False
     for name in os.listdir(src_dir):
         src, dst = os.path.join(src_dir, name), os.path.join(dest_dir, name)
@@ -1083,8 +1134,13 @@ def _merge_into(src_dir: str, dest_dir: str, overwrite: str) -> bool:
                 continue
             except FileExistsError:
                 pass                     # arrivé à l'instant (autre extraction) : traité comme existant
+        if overwrite == "ask" and job is not None and o is not None and not _protected(dst):
+            job.check_cancel()
+            if _settle_asked(job, o, src, dst) is None:
+                skipped = True
+            continue
         if src_dir_real and os.path.isdir(dst) and not os.path.islink(dst):
-            skipped |= _merge_into(src, dst, overwrite)
+            skipped |= _merge_into(src, dst, overwrite, job, o)
             continue
         if _protected(dst):
             _place(src, _unique_path(dst))        # l'archive elle-même : jamais remplacée

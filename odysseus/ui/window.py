@@ -129,6 +129,10 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         for icon, action, tip in (("go-previous-symbolic", "win.back", tr("Précédent (Alt+←)")),
                                   ("go-next-symbolic", "win.forward", tr("Suivant (Alt+→)"))):
             bar.append(Gtk.Button(icon_name=icon, action_name=action, tooltip_text=tip))
+        # Dossier parent, comme Nemo (demande d'un utilisateur) ; en option, Nautilus ne l'a pas
+        self.up_btn = Gtk.Button(icon_name="go-up-symbolic", action_name="win.up",
+                                 tooltip_text=tr("Dossier parent (Alt+↑)"), visible=settings["up_button"])
+        bar.append(self.up_btn)
         self.pathbar = PathBar(menu_factory=menus.folder_menu)
         self.pathbar.connect("navigate", self._on_path_navigate)
         self.pathbar.connect("navigate-tab", lambda _b, loc: self.new_tab(loc))
@@ -476,6 +480,8 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
                 p.type_ahead_cancel()
         elif key == "sidebar_trash_count":
             self.sidebar._show_trash_count(getattr(self.sidebar, "_trash_n", 0) or 0)
+        elif key == "up_button":
+            self.up_btn.set_visible(settings["up_button"])
         elif key in ("sidebar_desktop", "sidebar_this_pc"):
             self.sidebar.fill_places()
             self.fit_sidebar()
