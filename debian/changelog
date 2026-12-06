@@ -1,3 +1,15 @@
+odysseus (2.2.0~noble1) noble; urgency=medium
+
+  * Bouton « Dossier parent » (flèche vers le haut) après Précédent et
+    Suivant, comme dans Nemo ; il se masque dans les Préférences.
+  * Fenêtre d'archive : extraire vers un dossier où un élément du même
+    nom existe pose la question des copies (Fusionner, Remplacer, Garder
+    les deux, Ignorer) au lieu de créer « nom (2) ».
+  * Nouveau choix « Demander » pour les fichiers déjà présents lors
+    d'une extraction.
+
+ -- Tof <nourpon@gmail.com>  Sun, 06 Dec 2026 09:42:21 +0000
+
 odysseus (2.1.2~noble1) noble; urgency=medium
 
   * Une archive avec des liens vers ses propres dossiers (thèmes d'icônes)

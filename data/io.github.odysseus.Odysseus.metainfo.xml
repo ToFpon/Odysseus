@@ -70,6 +70,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.0" date="2026-12-06">
+      <description>
+        <ul>
+          <li>"Parent folder" button (up arrow) after Back and Forward, as in Nemo; it can be hidden in the Preferences</li>
+          <li>Archive window: extracting into a folder where an item of the same name exists asks the usual question (Merge, Replace, Keep both, Skip) instead of creating "name (2)"</li>
+          <li>New "Ask" choice for existing files when extracting</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1.2" date="2026-12-05">
       <description>
         <ul>
