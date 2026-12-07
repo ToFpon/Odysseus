@@ -987,10 +987,27 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             return
         if value and not features.enabled("dual_panel"):
             value = False
-        ws.set_dual(value)
+        pair = self._two_folders(ws.active) if value and not ws.dual else None
+        if pair:
+            # idée de Tof : deux dossiers sélectionnés → le premier à gauche, le second à droite
+            ws.active.open(pair[0])
+            ws.set_dual(True, pair[1])
+        else:
+            ws.set_dual(value)
         settings["dual_panel"] = value
         self._sync_dual()
         self._on_location(ws.active)
+
+    @staticmethod
+    def _two_folders(pane) -> Optional[list]:
+        """Exactement deux dossiers sélectionnés (avec un chemin : disque, partage) → leurs chemins, dans
+        l'ordre de la vue. Trois et plus, ou un fichier dans le lot : rien (double panneau ordinaire)."""
+        if pane is None or pane.mode not in ("fs", "remote", "search", "starred"):
+            return None
+        recs = pane.selected_recs()
+        if len(recs) != 2 or not all(r.is_dir and r.path for r in recs):
+            return None
+        return [r.path for r in recs]
 
     def _switch_pane(self):
         ws = self.workspace

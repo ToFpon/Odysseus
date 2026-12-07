@@ -89,6 +89,14 @@ class Workspace(Gtk.Box):
             src = self.active
             second = self._make_pane(location or (src.location if src.mode in ("fs", "trash", "remote")
                                                   else src.current_dir() or src.location), src.view_mode)
+            # Séparateur placé AVANT d'ajouter le panneau : sinon une première image montrait le panneau seul
+            # en pleine largeur, coupé en deux l'image suivante (saccade vue par Tof).
+            w = self.paned.get_width()
+            if w > 0:
+                self._ratio = 0.5
+                self._placing = True
+                self.paned.set_position(int(w * self._ratio))
+                self._placing = False
             self.paned.set_end_child(second)
             for p in self.panes:
                 self._add_pathbar(p)
@@ -108,9 +116,14 @@ class Workspace(Gtk.Box):
                 if p is not keep:
                     p.retire()
                     self.panes.remove(p)
-            self.paned.set_start_child(None)
-            self.paned.set_end_child(None)
-            self.paned.set_start_child(keep)
+            if self.paned.get_start_child() is keep:
+                # panneau de gauche gardé : seul l'autre s'en va. Le sortir et le remettre (comme avant)
+                # le reconstruisait entièrement : 100 à 220 ms figées et une image où il faisait 0 px.
+                self.paned.set_end_child(None)
+            else:
+                self.paned.set_start_child(None)
+                self.paned.set_end_child(None)
+                self.paned.set_start_child(keep)
             if focus is not None:
                 if focus.is_ancestor(self.paned) or focus.get_root() is not root:
                     GLib.idle_add(keep.focus_view)

@@ -826,6 +826,49 @@ def double_panneau(win):
 
 
 @step
+def double_panneau_deux_dossiers(win):
+    """Idée de Tof : deux dossiers sélectionnés + double panneau → le 1er à gauche, le 2e à droite ;
+    trois, ou un fichier dans le lot : double panneau ordinaire. Le panneau de gauche gardé n'est plus sorti
+    puis remis dans la fenêtre en revenant au panneau simple (saccade)."""
+    ws = win.workspace
+    p = ws.active
+    p.open(D)
+    yield pump(0.5)
+    p.model.select_names(["dossier A", "dossier B"])
+    win.activate_action("win.dual", None)
+    yield pump(0.8)
+    left, right = ws.paned.get_start_child(), ws.paned.get_end_child()
+    check(ws.dual and left.location == os.path.join(D, "dossier A") and right.location == os.path.join(D, "dossier B"),
+          f"deux dossiers : A à gauche, B à droite ({left.location} | {right and right.location})")
+    ws.set_active(left)
+    win.activate_action("win.dual", None)
+    yield pump(0.4)
+    check(not ws.dual and ws.paned.get_start_child() is left and ws.paned.get_end_child() is None,
+          "retour en panneau simple : le panneau de gauche reste en place")
+    win.activate_action("win.back", None)
+    yield pump(0.5)
+    p = ws.active
+    p.model.select_names(["dossier A", "fichier 1.txt"])
+    win.activate_action("win.dual", None)
+    yield pump(0.6)
+    check(ws.dual and ws.active.location == D and ws.other().location == D,
+          "un dossier et un fichier : double panneau ordinaire")
+    win.activate_action("win.dual", None)
+    yield pump(0.4)
+    os.makedirs(os.path.join(D, "dossier C"), exist_ok=True)
+    yield pump(0.6)
+    ws.active.model.select_names(["dossier A", "dossier B", "dossier C"])
+    win.activate_action("win.dual", None)
+    yield pump(0.6)
+    check(ws.dual and ws.active.location == D and ws.other().location == D,
+          "trois dossiers : double panneau ordinaire")
+    win.activate_action("win.dual", None)
+    yield pump(0.4)
+    os.rmdir(os.path.join(D, "dossier C"))
+    yield pump(0.4)
+
+
+@step
 def archives(win):
     p = win.pane
     p.open(os.path.join(D, "paquet.zip"))

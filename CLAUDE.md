@@ -566,6 +566,13 @@ fenêtre de recherche dans le contenu.
 - D-Bus : `conn.register_object(path, info, method_cb, None, None)` (pas de `register_object_with_closures`).
 - Double panneau : la position du séparateur se calcule avec `paned.get_width()`, et le ratio n'est
   mis à jour que pendant un glisser de l'utilisateur.
+  Passage en double / simple (retour de Tof, « un peu saccadé ») : séparateur placé AVANT d'ajouter le 2e panneau
+  (sinon une image du panneau seul en pleine largeur, coupé en deux l'image suivante) ; en revenant au simple, le
+  panneau de GAUCHE gardé reste dans le Gtk.Paned (`set_end_child(None)`) — le sortir et le remettre le
+  reconstruisait : 100 à 220 ms figées et une image où il faisait 0 px (mesuré image par image) ; seul le panneau
+  de droite gardé est encore déplacé. Deux dossiers sélectionnés + double panneau (idée de Tof) : le 1er à gauche,
+  le 2e à droite (`MainWindow._two_folders`, ordre de la vue) ; trois ou un fichier dans le lot : double panneau
+  ordinaire. Testé : `double_panneau_deux_dossiers` d'ui_smoke.
 - Ouvrir un fichier : `common.launch_default` (Gio.AppInfo par défaut du type, lancée directement,
   comme Nautilus). Pas `Gtk.FileLauncher` en premier : il passe par le portail, qui affiche
   « Ouvrir avec… » sous GNOME même quand une application par défaut existe (repli seulement).
