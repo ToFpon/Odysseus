@@ -1,3 +1,11 @@
+odysseus (2.2.2~noble1) noble; urgency=medium
+
+  * Passage en double panneau et retour au panneau simple plus fluides.
+  * Avec exactement deux dossiers sélectionnés, le double panneau ouvre
+    le premier à gauche et le second à droite.
+
+ -- Tof <nourpon@gmail.com>  Mon, 07 Dec 2026 16:14:15 +0000
+
 odysseus (2.2.1~noble1) noble; urgency=medium
 
   * Précédent et Suivant ramènent là où l'on était, comme Nautilus : le

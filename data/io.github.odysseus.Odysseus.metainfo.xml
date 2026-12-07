@@ -70,6 +70,14 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.2" date="2026-12-07">
+      <description>
+        <ul>
+          <li>Smoother switch to and from the dual panel</li>
+          <li>With exactly two folders selected, the dual panel opens the first on the left and the second on the right</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.2.1" date="2026-12-07">
       <description>
         <ul>
