@@ -1,3 +1,11 @@
+odysseus (2.2.1~noble1) noble; urgency=medium
+
+  * Précédent et Suivant ramènent là où l'on était, comme Nautilus : le
+    dossier d'où l'on vient est sélectionné et la vue reprend son
+    défilement, au lieu de repartir du début.
+
+ -- Tof <nourpon@gmail.com>  Mon, 07 Dec 2026 11:41:55 +0000
+
 odysseus (2.2.0~noble1) noble; urgency=medium
 
   * Bouton « Dossier parent » (flèche vers le haut) après Précédent et

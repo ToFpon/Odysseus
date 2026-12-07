@@ -70,6 +70,13 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.1" date="2026-12-07">
+      <description>
+        <ul>
+          <li>Back and Forward return to where you were, as in Nautilus: the folder you came from is selected and the view keeps its scroll position</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.2.0" date="2026-12-06">
       <description>
         <ul>
