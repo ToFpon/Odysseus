@@ -539,6 +539,12 @@ fenêtre de recherche dans le contenu.
   identique, puis qui commence par le texte, puis le plus court), Entrée dans le champ l'ouvre
   (`_on_search_activate`) ; ouvrir un autre dossier que celui de départ (`_search_origin`) ferme la
   recherche, sinon le filtre restait posé sur le nouveau dossier.
+- « Précédent » / « Suivant » comme Nautilus (demande de Tof : la vue repartait du début) : la vue laissée est notée par
+  emplacement (`Pane._remember_view` : sélection + défilement, dans `_push` et avant chaque Précédent / Suivant,
+  200 emplacements) et rendue par `_go` ; en remontant (/a/b/c → /a), le dossier d'où l'on vient est sélectionné
+  (`_came_from`) ; défilement remis APRÈS le scroll_to de la sélection, puis 120 ms plus tard (`_restore_scroll`,
+  hauteur connue seulement après la mise en page). `_scroll_after` remis à zéro par chaque `open`. Pas en vue en
+  colonnes. Testé : `retour_a_sa_place` d'ui_smoke (liste et grille, 300 dossiers).
 - Bouton « Dossier parent » (↑, `win.up`, Alt+↑) après Précédent / Suivant, comme Nemo (demande d'un utilisateur) :
   réglage `up_button` (actif par défaut, Préférences → Général → Apparence, suivi en direct). Testé : `navigation`.
 - Recherche : ↓ / ↑ dans le champ passe le focus à la liste sur le meilleur résultat (`MainWindow._on_search_key`),

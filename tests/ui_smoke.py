@@ -350,6 +350,47 @@ def navigation(win):
 
 
 @step
+def retour_a_sa_place(win):
+    """« Précédent » (bouton, souris) : comme Nautilus, le dossier d'où l'on vient est sélectionné et la vue reprend
+    son défilement (demande de Tof : on repartait du début de la liste)."""
+    p = win.pane
+    big = os.path.join(D, "beaucoup")
+    for i in range(300):
+        os.makedirs(os.path.join(big, f"d{i:03d}"), exist_ok=True)
+    os.makedirs(os.path.join(big, "d250", "fond"), exist_ok=True)
+    for mode in ("list", "grid"):
+        win.activate_action("win.view-mode", GLib.Variant.new_string(mode))
+        p.open(big)
+        yield pump(0.8)
+        p.select_names(["d250"])
+        yield pump(0.5)
+        adj = p.active_view.get_vadjustment()
+        left = adj.get_value()
+        check(left > 100, f"{mode} : défilé jusqu'à d250 ({left:.0f})")
+        p.open(os.path.join(big, "d250", "fond"))
+        yield pump(0.6)
+        win.activate_action("win.back", None)
+        yield pump(1.0)
+        adj = p.active_view.get_vadjustment()
+        sel = [r.name for r in p.selected_recs()]
+        check(p.location == big and sel == ["d250"], f"{mode} : retour, dossier visité sélectionné ({sel})")
+        check(abs(adj.get_value() - left) < 2, f"{mode} : défilement repris ({adj.get_value():.0f} / {left:.0f})")
+        win.activate_action("win.forward", None)
+        yield pump(0.6)
+        check(p.location == os.path.join(big, "d250", "fond"), f"{mode} : « Suivant » inchangé")
+        win.activate_action("win.back", None)
+        yield pump(0.4)
+        win.activate_action("win.back", None)
+        yield pump(0.8)
+        sel = [r.name for r in p.selected_recs()]
+        check(p.location == D and sel == ["beaucoup"], f"{mode} : deux « Précédent » : « beaucoup » sélectionné ({sel})")
+    win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
+    p.open(D)
+    yield pump(0.4)
+    shutil.rmtree(big)
+
+
+@step
 def creation_renommage(win):
     from odysseus.backend import fileops
     p = win.pane

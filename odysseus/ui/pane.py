@@ -99,6 +99,9 @@ class Pane(Gtk.Box):
             self.view_mode = "list"
         self.back_stack: list[tuple] = []
         self.forward_stack: list[tuple] = []
+        # vue laissée par emplacement (sélection, défilement) : rendue par Précédent / Suivant, comme Nautilus
+        self._left_views: dict = {}
+        self._scroll_after: Optional[float] = None
         # archive ouverte
         self.archive_path = ""
         self.inner = ""
@@ -434,14 +437,47 @@ class Pane(Gtk.Box):
             return ("search", self.search_root, self.search_query)
         return ("loc", self.location)
 
+    def _remember_view(self):
+        """Sélection et défilement de l'emplacement qu'on quitte (rendus par Précédent / Suivant)."""
+        if self.mode in ("other",) or (self.view_mode == "columns" and self.mode == "fs"):
+            return
+        v = self.active_view
+        adj = v.get_vadjustment() if isinstance(v, Gtk.ScrolledWindow) else None
+        names = [r.name for r in self.selected_recs()[:50]]
+        key = self._current_entry()
+        self._left_views.pop(key, None)
+        self._left_views[key] = (names, adj.get_value() if adj is not None else None)
+        while len(self._left_views) > 200:
+            self._left_views.pop(next(iter(self._left_views)))
+
+    def _came_from(self, before: tuple, target: tuple) -> Optional[str]:
+        """Dossier d'où l'on remonte : « Précédent » de /a/b/c vers /a → « b » sélectionné (comme Nautilus)."""
+        if before[0] != "loc" or target[0] != "loc" or is_uri(before[1]) or is_uri(target[1]):
+            return None
+        top = target[1].rstrip("/") or "/"
+        inside = before[1].rstrip("/")
+        prefix = top if top == "/" else top + "/"
+        if not inside.startswith(prefix) or inside == top:
+            return None
+        return inside[len(prefix):].split("/", 1)[0] or None
+
     def _push(self):
+        self._remember_view()
         cur = self._current_entry()
         if not self.back_stack or self.back_stack[-1] != cur:
             self.back_stack.append(cur)
             del self.back_stack[:-100]
         self.forward_stack.clear()
 
-    def _go(self, e: tuple):
+    def _go(self, e: tuple, before: Optional[tuple] = None):
+        names, scroll = self._left_views.get(e, ([], None))
+        child = self._came_from(before, e) if before else None
+        if child:
+            names = [child] + [n for n in names if n != child]
+        if e[0] == "loc":
+            self.open(e[1], push=False, select=names or None)
+            self._scroll_after = scroll
+            return
         if e[0] == "archive":
             if self.mode == "archive" and self.archive_path == e[1] and self.listing:
                 self.open_inner(e[2], push=False)
@@ -458,13 +494,17 @@ class Pane(Gtk.Box):
 
     def go_back(self):
         if self.back_stack:
-            self.forward_stack.append(self._current_entry())
-            self._go(self.back_stack.pop())
+            self._remember_view()
+            before = self._current_entry()
+            self.forward_stack.append(before)
+            self._go(self.back_stack.pop(), before)
 
     def go_forward(self):
         if self.forward_stack:
-            self.back_stack.append(self._current_entry())
-            self._go(self.forward_stack.pop())
+            self._remember_view()
+            before = self._current_entry()
+            self.back_stack.append(before)
+            self._go(self.forward_stack.pop(), before)
 
     def parent_location(self) -> Optional[str]:
         if self.mode == "archive":
@@ -516,6 +556,7 @@ class Pane(Gtk.Box):
     def open(self, location: str, push: bool = True, select: Optional[list] = None) -> bool:
         """Ouvre un emplacement : dossier, URI GIO, archive, ou fichier (son dossier, fichier sélectionné)."""
         loc = os.path.expanduser(location.strip())
+        self._scroll_after = None           # posé par _go APRÈS l'ouverture (Précédent / Suivant seulement)
         for v in (self.list_view, self.grid_view):
             v._set_rubberband(True)
         if loc.startswith("file://"):
@@ -1073,6 +1114,12 @@ class Pane(Gtk.Box):
         if self._select_after:
             names, self._select_after = self._select_after, None
             self.select_names(names)
+            if self._scroll_after is not None:
+                self._restore_scroll(self._scroll_after)
+                self._scroll_after = None
+        elif self._scroll_after is not None:
+            self._restore_scroll(self._scroll_after)
+            self._scroll_after = None
         elif getattr(self, "_to_top", False) and state == "ready":
             self._scroll_top()
         if state == "ready":
@@ -1467,6 +1514,21 @@ class Pane(Gtk.Box):
         if adj is not None:
             adj.set_value(0)
             GLib.idle_add(lambda: (adj.set_value(0), False)[1])     # après la mise en page des lignes
+
+    def _restore_scroll(self, value: float):
+        """Défilement laissé à cet emplacement, remis APRÈS le scroll_to de la sélection (idle suivant) et
+        une seconde fois une fois les lignes mises en page (la hauteur totale n'est connue qu'alors)."""
+        v = self.active_view
+        adj = v.get_vadjustment() if isinstance(v, Gtk.ScrolledWindow) else None
+        if adj is None:
+            return
+
+        def put():
+            if v.get_root() is not None:
+                adj.set_value(min(value, max(0.0, adj.get_upper() - adj.get_page_size())))
+            return False
+        GLib.idle_add(put)
+        GLib.timeout_add(120, put)
 
     def scroll_to(self, pos: int):
         v = self.active_view
