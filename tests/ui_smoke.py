@@ -2652,6 +2652,63 @@ def executer_comme_programme(win):
     yield Wait(5, until=lambda: not p.model.loading)
 
 
+
+@step
+def analyser_avec_moly(win):
+    """Idée de l'utilisateur allemand (comme clamtk-gnome) : « Analyser avec Moly » dans le clic droit, seulement si
+    Moly est installé ; les éléments choisis passés à `moly`."""
+    import odysseus.ui.actions_files as af
+    from odysseus import features
+    from odysseus.ui import menus
+    base = os.path.join(D, "a-analyser")
+    os.makedirs(os.path.join(base, "dossier"))
+    with open(os.path.join(base, "facture.pdf"), "w") as f:
+        f.write("x")
+    p = win.pane
+    p.open(base)
+    yield Wait(5, until=lambda: not p.model.loading)
+    p.model.select_names(["facture.pdf", "dossier"])
+    yield pump(0.2)
+
+    def labels():
+        out = []
+        def walk(model):
+            for i in range(model.get_n_items()):
+                lbl = model.get_item_attribute_value(i, "label", None)
+                if lbl is not None:
+                    out.append(lbl.unpack())
+                for link in ("section", "submenu"):
+                    sub = model.get_item_link(i, link)
+                    if sub is not None:
+                        walk(sub)
+        walk(menus.context_menu(win, p, True))
+        return out
+    old_path = os.environ.get("PATH", "")
+    check(not shutil.which("moly") and tr("Analyser avec Moly") not in labels()
+          and features.blocked("moly_scan"), "Moly absent : pas d'entrée, fonctionnalité grisée")
+    bindir = os.path.join(D, "faux-moly")
+    os.makedirs(bindir)
+    with open(os.path.join(bindir, "moly"), "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(os.path.join(bindir, "moly"), 0o755)
+    os.environ["PATH"] = bindir + os.pathsep + old_path
+    launched = []
+    real_popen = af.subprocess.Popen
+    try:
+        check(tr("Analyser avec Moly") in labels() and not features.blocked("moly_scan"),
+              "Moly installé : « Analyser avec Moly » dans le clic droit")
+        af.subprocess.Popen = lambda argv, **kw: launched.append((argv, kw))
+        win.activate_action("win.moly-scan", None)
+        check(launched and launched[0][0][0].endswith("/moly")
+              and sorted(launched[0][0][1:]) == sorted([os.path.join(base, "dossier"), os.path.join(base, "facture.pdf")]),
+              f"éléments choisis passés à Moly ({launched})")
+        features.set_enabled("moly_scan", False)
+        check(tr("Analyser avec Moly") not in labels(), "fonctionnalité coupée : plus d'entrée")
+    finally:
+        features.set_enabled("moly_scan", True)
+        af.subprocess.Popen = real_popen
+        os.environ["PATH"] = old_path
+
 @step
 def menu_barre_laterale(win):
     """Menu contextuel de la barre latérale : les entrées n'étaient pas grisées par erreur (actions

@@ -812,6 +812,10 @@ fenêtre de recherche dans le contenu.
 - Application par défaut au double-clic : « doit accepter les URI » seulement si le fichier n'a pas de
   chemin local (`f.get_path() is None`, comme Nautilus) — un smb:// a son chemin FUSE ; avec
   `not is_native()`, TextMaker (%F) était écarté sur le NAS au profit de LibreOffice (%U).
+- « Analyser avec Moly » (fonctionnalité `moly_scan`, idée de l'utilisateur allemand, comme clamtk-gnome de Nautilus) :
+  entrée du clic droit sur des fichiers / dossiers à chemin local, seulement si le programme `moly` est là (grisée
+  sinon) ; `ActionsFiles.moly_scan` lance `moly CHEMIN…` (Moly : instance unique, l'analyse s'ouvre dans sa
+  fenêtre). Testé : `analyser_avec_moly` d'ui_smoke (faux moly dans le PATH).
 - Sommes de contrôle (fonctionnalité `checksums`) : `tools.expected_digest` lit l'empreinte collée
   (seule, avec le nom, format BSD, en groupes) ; `compare_digest` calcule en une lecture tous les
   algorithmes de cette longueur (64 : SHA-256, SHA3-256, BLAKE2s…). `verify_hash_file` renvoie des

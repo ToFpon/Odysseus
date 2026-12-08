@@ -155,6 +155,10 @@ FEATURES = [
             tr("Ouvrir un dossier dans une fenêtre administrateur, ou un fichier avec les droits root "
                "(emplacement admin:// de GVfs, mot de passe demandé par polkit)"),
             "dialog-password-symbolic", "system", packages="gvfs-backends", uri_scheme="admin"),
+    Feature("moly_scan", tr("Analyser avec Moly"),
+            tr("Rechercher les virus dans les fichiers et dossiers choisis avec Moly (ClamAV), comme l'extension "
+               "clamtk-gnome de Nautilus (menu du clic droit)"),
+            "security-medium-symbolic", "system", tools=(("moly",),), packages="moly"),
     Feature("deb_installer", tr("Installateur de paquets .deb"),
             tr("Installer un paquet .deb avec contrôle des dépendances et suivi en direct"),
             "system-software-install-symbolic", "system",
@@ -186,7 +190,8 @@ PACKAGE_OF = {"7zz": "7zip", "7z": "7zip", "7za": "7zip", "gs": "ghostscript", "
               "lz4": "lz4", "dpkg-deb": "dpkg", "pkexec": "pkexec", "py:pypdf": "python3-pypdf",
               "py:cairo": "python3-cairo python3-gi-cairo", "py:mutagen": "python3-mutagen", "gir:Poppler": "gir1.2-poppler-0.18",
               "gir:Tracker": "gir1.2-tracker-3.0", "gir:Tsparql": "gir1.2-tracker-3.0",
-              "gir:GExiv2": "gir1.2-gexiv2-0.10"}
+              "gir:GExiv2": "gir1.2-gexiv2-0.10",
+              "moly": "moly"}
 
 
 # greffons de bibliothèques (pas de programme à chercher dans le PATH) : fichier installé par le paquet

@@ -269,6 +269,9 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
             for path, name in phones:
                 sub.append(name, "win.send-to-device(" + GLib.Variant.new_string(path).print_(True) + ")")
             t.append_submenu(tr("Envoyer vers un appareil mobile"), sub)
+    if paths and len(paths) == len(sel) and features.available("moly_scan"):
+        # comme clamtk-gnome : analyse antivirus des éléments choisis, dans Moly (idée de l'utilisateur allemand)
+        t.append(tr("Analyser avec Moly"), "win.moly-scan")
     if features.enabled("folder_colors") and paths:
         t.append_submenu(tr("Couleur et emblème") if dirs and len(dirs) == len(sel) else tr("Emblème"),
                          _colors_menu(paths, bool(dirs) and len(dirs) == len(sel)))

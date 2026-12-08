@@ -175,7 +175,7 @@ class FileActions:
             "copy-path": self.copy_path, "copy-location": self.copy_location, "bookmark": self.bookmark_toggle,
             "properties": self.properties, "properties-folder": self.properties_folder,
             "terminal": self.terminal_here, "terminal-selected": self.terminal_selected,
-            "run-program": self.run_program, "email": self.email,
+            "run-program": self.run_program, "email": self.email, "moly-scan": self.moly_scan,
             "edit-text": self.edit_text, "undo": self.undo, "redo": self.redo,
             "open-admin": self.open_admin, "open-admin-folder": self.open_admin_folder,
             "folder-restore": self.folder_restore, "browse-archive": self.browse_archive,
@@ -1585,6 +1585,20 @@ class FileActions:
                              start_new_session=True)
         except OSError as e:
             alert(self, tr("Impossible de lancer le terminal"), str(e))
+
+    def moly_scan(self):
+        """« Analyser avec Moly » : les éléments choisis passés à Moly (`moly CHEMIN…` : analyse dans sa fenêtre ;
+        Moly déjà ouvert la reçoit, instance unique)."""
+        if not features.available("moly_scan"):
+            return
+        paths = [r.path for r in self._sel() if r.path]
+        if not paths:
+            return
+        try:
+            subprocess.Popen([shutil.which("moly") or "moly", *paths], start_new_session=True,
+                             stdin=subprocess.DEVNULL)
+        except OSError as e:
+            alert(self, tr("Impossible de lancer Moly"), str(e))
 
     def terminal_here(self):
         if not features.enabled("terminal"):
