@@ -70,6 +70,13 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.3.0" date="2026-12-08">
+      <description>
+        <ul>
+          <li>Right-click menu: “Scan with Moly” on files and folders, when Moly is installed</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.2.2" date="2026-12-07">
       <description>
         <ul>

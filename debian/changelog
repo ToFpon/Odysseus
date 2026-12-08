@@ -1,3 +1,10 @@
+odysseus (2.3.0~noble1) noble; urgency=medium
+
+  * Clic droit : « Analyser avec Moly » sur des fichiers et dossiers, si Moly
+    est installé (comme clamtk-gnome dans Nautilus).
+
+ -- Tof <nourpon@gmail.com>  Tue, 08 Dec 2026 16:45:10 +0000
+
 odysseus (2.2.2~noble1) noble; urgency=medium
 
   * Passage en double panneau et retour au panneau simple plus fluides.
