@@ -176,6 +176,8 @@ class FileActions:
             "properties": self.properties, "properties-folder": self.properties_folder,
             "terminal": self.terminal_here, "terminal-selected": self.terminal_selected,
             "run-program": self.run_program, "email": self.email, "moly-scan": self.moly_scan,
+            "ithaca-enqueue": lambda: self.enqueue_in("ithaca", "ithaca_queue", "Ithaca"),
+            "nausicaa-enqueue": lambda: self.enqueue_in("nausicaa", "nausicaa_queue", "Nausicaa"),
             "edit-text": self.edit_text, "undo": self.undo, "redo": self.redo,
             "open-admin": self.open_admin, "open-admin-folder": self.open_admin_folder,
             "folder-restore": self.folder_restore, "browse-archive": self.browse_archive,
@@ -1599,6 +1601,21 @@ class FileActions:
                              stdin=subprocess.DEVNULL)
         except OSError as e:
             alert(self, tr("Impossible de lancer Moly"), str(e))
+
+    def enqueue_in(self, program: str, feature: str, name: str):
+        """« Ajouter à la file d'Ithaca / de Nausicaa » : `PROGRAMME --enqueue CHEMIN…` — au bout de la file sans
+        couper ce qui joue, lecture du premier ajouté si rien ne joue (instance unique : le lecteur déjà ouvert les
+        reçoit). Ordre de la vue, comme une liste de lecture faite ici."""
+        if not features.available(feature):
+            return
+        paths = [r.path for r in self._sel() if r.path]
+        if not paths:
+            return
+        try:
+            subprocess.Popen([shutil.which(program) or program, "--enqueue", *paths], start_new_session=True,
+                             stdin=subprocess.DEVNULL)
+        except OSError as e:
+            alert(self, tr("Impossible de lancer {0}").format(name), str(e))
 
     def terminal_here(self):
         if not features.enabled("terminal"):

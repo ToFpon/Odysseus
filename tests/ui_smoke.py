@@ -2709,6 +2709,78 @@ def analyser_avec_moly(win):
         af.subprocess.Popen = real_popen
         os.environ["PATH"] = old_path
 
+
+@step
+def ajouter_a_la_file(win):
+    """Demande de Tof : « Ajouter à la file d'Ithaca » sur de la musique, « Ajouter à la file de Nausicaa » sur des
+    vidéos (dossiers : les deux), seulement si le lecteur est installé ; `PROGRAMME --enqueue CHEMIN…`."""
+    import odysseus.ui.actions_files as af
+    from odysseus import features
+    from odysseus.ui import menus
+    base = os.path.join(D, "a-ecouter")
+    os.makedirs(os.path.join(base, "album"))
+    for n in ("chanson.mp3", "autre.flac", "film.mkv"):
+        with open(os.path.join(base, n), "w") as f:
+            f.write("x")
+    p = win.pane
+    p.open(base)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+    def labels(names):
+        p.model.select_names(names)
+        out = []
+        def walk(model):
+            for i in range(model.get_n_items()):
+                lbl = model.get_item_attribute_value(i, "label", None)
+                if lbl is not None:
+                    out.append(lbl.unpack())
+                for link in ("section", "submenu"):
+                    sub = model.get_item_link(i, link)
+                    if sub is not None:
+                        walk(sub)
+        walk(menus.context_menu(win, p, True))
+        return out
+    ith, nau = tr("Ajouter à la file d'Ithaca"), tr("Ajouter à la file de Nausicaa")
+    old_path = os.environ.get("PATH", "")
+    check(not shutil.which("ithaca") and ith not in labels(["chanson.mp3"]) and features.blocked("ithaca_queue"),
+          "Ithaca absent : pas d'entrée, fonctionnalité grisée")
+    bindir = os.path.join(D, "faux-lecteurs")
+    os.makedirs(bindir)
+    for prog in ("ithaca", "nausicaa"):
+        with open(os.path.join(bindir, prog), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(bindir, prog), 0o755)
+    os.environ["PATH"] = bindir + os.pathsep + old_path
+    launched = []
+    real_popen = af.subprocess.Popen
+    try:
+        got = labels(["chanson.mp3", "autre.flac"])
+        check(ith in got and nau not in got, f"musique : Ithaca seulement ({[g for g in got if 'file' in g]})")
+        got = labels(["film.mkv"])
+        check(nau in got and ith not in got, "vidéo : Nausicaa seulement")
+        got = labels(["album"])
+        check(ith in got and nau in got, "dossier : les deux")
+        got = labels(["chanson.mp3", "film.mkv"])
+        check(ith not in got and nau not in got, "musique et vidéo mélangées : aucun des deux")
+        af.subprocess.Popen = lambda argv, **kw: launched.append((argv, kw))
+        p.model.select_names(["chanson.mp3", "autre.flac"])
+        yield pump(0.1)
+        win.activate_action("win.ithaca-enqueue", None)
+        check(launched and launched[-1][0][0].endswith("/ithaca") and launched[-1][0][1] == "--enqueue"
+              and sorted(launched[-1][0][2:]) == sorted([os.path.join(base, "chanson.mp3"), os.path.join(base, "autre.flac")]),
+              f"morceaux passés à Ithaca avec --enqueue ({launched[-1:]})")
+        p.model.select_names(["film.mkv"])
+        yield pump(0.1)
+        win.activate_action("win.nausicaa-enqueue", None)
+        check(launched[-1][0][0].endswith("/nausicaa") and launched[-1][0][1:] == ["--enqueue", os.path.join(base, "film.mkv")],
+              f"vidéo passée à Nausicaa avec --enqueue ({launched[-1:]})")
+        features.set_enabled("ithaca_queue", False)
+        check(ith not in labels(["chanson.mp3"]), "fonctionnalité coupée : plus d'entrée")
+    finally:
+        features.set_enabled("ithaca_queue", True)
+        af.subprocess.Popen = real_popen
+        os.environ["PATH"] = old_path
+
 @step
 def menu_barre_laterale(win):
     """Menu contextuel de la barre latérale : les entrées n'étaient pas grisées par erreur (actions

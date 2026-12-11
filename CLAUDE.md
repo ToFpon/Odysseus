@@ -812,6 +812,12 @@ fenêtre de recherche dans le contenu.
 - Application par défaut au double-clic : « doit accepter les URI » seulement si le fichier n'a pas de
   chemin local (`f.get_path() is None`, comme Nautilus) — un smb:// a son chemin FUSE ; avec
   `not is_native()`, TextMaker (%F) était écarté sur le NAS au profit de LibreOffice (%U).
+- « Ajouter à la file d'Ithaca » / « … de Nausicaa » (fonctionnalités `ithaca_queue` / `nausicaa_queue`, demande de Tof,
+  comme « Analyser avec Moly ») : clic droit sur de la musique (`playlist.is_audio`) / des vidéos (`media.is_video`), des
+  dossiers (les deux), d'après les NOMS (aucun accès disque dans le menu), seulement si le programme est là (grisée
+  sinon) ; `ActionsFiles.enqueue_in` lance `ithaca|nausicaa --enqueue CHEMIN…` : au bout de la file SANS couper ce qui
+  joue, lecture du premier ajouté si rien ne joue, aucune liste de lecture écrite (options ajoutées dans Ithaca et
+  corrigées dans Nausicaa en même temps). Testé : `ajouter_a_la_file` d'ui_smoke (faux lecteurs dans le PATH).
 - « Analyser avec Moly » (fonctionnalité `moly_scan`, idée de l'utilisateur allemand, comme clamtk-gnome de Nautilus) :
   entrée du clic droit sur des fichiers / dossiers à chemin local, seulement si le programme `moly` est là (grisée
   sinon) ; `ActionsFiles.moly_scan` lance `moly CHEMIN…` (Moly : instance unique, l'analyse s'ouvre dans sa

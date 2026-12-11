@@ -229,6 +229,13 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
             pl.append(tr("Ajouter à « {0} »").format(shown(os.path.basename(last))), "win.playlist-add")
         pl.append(tr("Ajouter à une autre liste de lecture…"), "win.playlist-add-other")
         t.append_submenu(tr("Liste de lecture"), pl)
+    # au bout de la file d'Ithaca / de Nausicaa, sans couper ce qui joue (demande de Tof, comme « Analyser avec
+    # Moly ») ; d'après les noms seulement : aucun accès disque dans le menu
+    if sel and all(r.path for r in sel):
+        if all(r.is_dir or playlist.is_audio(r.name) for r in sel) and features.available("ithaca_queue"):
+            t.append(tr("Ajouter à la file d'Ithaca"), "win.ithaca-enqueue")
+        if all(r.is_dir or media.is_video(r.name) for r in sel) and features.available("nausicaa_queue"):
+            t.append(tr("Ajouter à la file de Nausicaa"), "win.nausicaa-enqueue")
     if files and len(files) == len(sel) and all(r.path for r in files) and features.available("tag_editor"):
         from ..backend import tags
         if all(tags.supported(r.name) for r in files):        # d'après le nom : aucun accès disque ici

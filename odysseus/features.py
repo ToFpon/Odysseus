@@ -118,6 +118,14 @@ FEATURES = [
             tr("Créer une liste de lecture (.m3u) à partir de morceaux ou de dossiers, puis y ajouter d'autres "
                "morceaux pris dans d'autres dossiers (un medley)"),
             "audio-x-generic-symbolic", "media"),
+    Feature("ithaca_queue", tr("Ajouter à la file d'Ithaca"),
+            tr("Envoyer les morceaux ou dossiers choisis au bout de la file du lecteur de musique Ithaca, sans "
+               "couper la musique en cours et sans créer de liste de lecture (menu du clic droit)"),
+            "audio-x-generic-symbolic", "media", tools=(("ithaca",),), packages="ithaca"),
+    Feature("nausicaa_queue", tr("Ajouter à la file de Nausicaa"),
+            tr("Envoyer les vidéos ou dossiers choisis au bout de la file du lecteur vidéo Nausicaa, sans "
+               "couper la vidéo en cours (menu du clic droit)"),
+            "video-x-generic-symbolic", "media", tools=(("nausicaa",),), packages="nausicaa"),
     Feature("tag_editor", tr("Étiquettes audio"),
             tr("Modifier titre, artiste, album, année, numéros de piste et pochette des fichiers audio (MP3, "
                "FLAC, Ogg, Opus, M4A…), plusieurs à la fois"),
@@ -191,7 +199,7 @@ PACKAGE_OF = {"7zz": "7zip", "7z": "7zip", "7za": "7zip", "gs": "ghostscript", "
               "py:cairo": "python3-cairo python3-gi-cairo", "py:mutagen": "python3-mutagen", "gir:Poppler": "gir1.2-poppler-0.18",
               "gir:Tracker": "gir1.2-tracker-3.0", "gir:Tsparql": "gir1.2-tracker-3.0",
               "gir:GExiv2": "gir1.2-gexiv2-0.10",
-              "moly": "moly"}
+              "moly": "moly", "ithaca": "ithaca", "nausicaa": "nausicaa"}
 
 
 # greffons de bibliothèques (pas de programme à chercher dans le PATH) : fichier installé par le paquet
