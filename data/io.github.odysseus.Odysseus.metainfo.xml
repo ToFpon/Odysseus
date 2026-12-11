@@ -70,6 +70,13 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.4.0" date="2026-12-11">
+      <description>
+        <ul>
+          <li>Context menu: “Add to Ithaca's playlist” for music and “Add to Nausicaa's playlist” for videos, without interrupting what is playing and without creating a playlist file (when the player is installed)</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.3.0" date="2026-12-08">
       <description>
         <ul>

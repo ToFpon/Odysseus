@@ -1,3 +1,11 @@
+odysseus (2.4.0~noble1) noble; urgency=medium
+
+  * Clic droit : « Ajouter à la file d'Ithaca » sur de la musique et
+    « Ajouter à la file de Nausicaa » sur des vidéos, sans couper ce qui
+    joue et sans créer de liste de lecture (si le lecteur est installé).
+
+ -- Tof <nourpon@gmail.com>  Fri, 11 Dec 2026 10:40:51 +0000
+
 odysseus (2.3.0~noble1) noble; urgency=medium
 
   * Clic droit : « Analyser avec Moly » sur des fichiers et dossiers, si Moly
