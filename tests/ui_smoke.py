@@ -2133,6 +2133,64 @@ def etiquettes_audio(win):
     yield pump(0.5)
 
 
+@step
+def etiquettes_video(win):
+    """Vidéos (demande de Tof) : « Modifier les étiquettes… » sur un MKV — seuls titre / année / genre /
+    commentaire, pas d'affiche ; titre d'après le nom ; écrit sur place (mkvpropedit) ; Ctrl+Z remet l'ancien
+    titre (valeurs, pas une copie), Rétablir le refait."""
+    import shutil
+    import subprocess
+    from odysseus.backend import tags
+    from odysseus.ui import menus, tag_dialog
+    if not shutil.which("ffmpeg") or not tags.mkvtoolnix():
+        print("(étiquettes vidéo : ffmpeg ou mkvtoolnix absent, étape sautée)")
+        return
+    base = os.path.join(D, "films")
+    os.makedirs(base)
+    p = os.path.join(base, "Le.Grand.Bleu.1988.1080p.BluRay.x264.mkv")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-metadata", "title=www.torrent9.to", p], check=True)
+    win.pane.open(base)
+    yield Wait(5, until=lambda: len(win.pane.model.items) == 1)
+    win.pane.select_names([os.path.basename(p)])
+    yield pump(0.3)
+    check(_menu_has(menus.context_menu(win, win.pane, True), "win.edit-tags"),
+          "clic droit sur un MKV : « Modifier les étiquettes… »")
+    tag_dialog._last = None
+    win.activate_action("win.edit-tags", None)
+    yield Wait(3, until=lambda: tag_dialog._last is not None)
+    d = tag_dialog._last
+    if d is None:
+        check(False, "fenêtre des étiquettes vidéo ouverte")
+        return
+    yield Wait(5, until=lambda: bool(d.values))
+    check(set(d.entries) == {"title", "date", "genre", "comment"},
+          f"vidéo : titre, année, genre, commentaire seulement ({sorted(d.entries)})")
+    check(not d.cover_stack.get_visible(), "MKV : pas d'affiche proposée")
+    check(d.entries["title"].get_text() == "www.torrent9.to", "titre actuel affiché")
+    d._fill_from_names()
+    check(d.entries["title"].get_text() == "Le Grand Bleu (1988)",
+          f"titre d'après le nom ({d.entries['title'].get_text()!r})")
+    d.entries["date"].set_text("1988")
+    d._save()
+    yield wait_jobs()
+    yield pump(0.3)
+    v = tags.read(p)
+    check(v.get("title") == ["Le Grand Bleu (1988)"] and v.get("date") == ["1988"], f"écrit dans le MKV ({v})")
+    check(win.undo_stack and win.undo_stack[-1][0] == "tags", "entrée d'annulation")
+    win.undo()
+    yield wait_jobs()
+    yield pump(0.3)
+    v = tags.read(p)
+    check(v.get("title") == ["www.torrent9.to"] and "date" not in v, f"Ctrl+Z : ancien titre ({v})")
+    win.redo()
+    yield wait_jobs()
+    yield pump(0.3)
+    check(tags.read(p).get("title") == ["Le Grand Bleu (1988)"], "Rétablir : de nouveau modifié")
+    win.pane.open(D)
+    yield pump(0.5)
+
+
 def _menu_has(model, action) -> bool:
     for i in range(model.get_n_items()):
         if model.get_item_attribute_value(i, "action", None) is not None and \

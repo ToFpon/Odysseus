@@ -1191,7 +1191,7 @@ class FileActions:
                 if e and e[0] in ("tags", "photo-meta"):
                     for item in e[1]:
                         for kept in item[1:3]:
-                            if kept:
+                            if isinstance(kept, str) and kept:          # pas les valeurs d'un MKV
                                 out.add(os.path.dirname(kept))
             return out
         gone = dirs(dropped) - dirs(self.undo_stack) - dirs(self.redo_stack)
@@ -1262,13 +1262,21 @@ class FileActions:
                 job.check_cancel()
                 src = after if redo else before
                 try:
-                    if not src or not os.path.exists(src):
+                    values = isinstance(src, tuple) and src and src[0] == "values"     # MKV modifié sur place
+                    if not values and (not src or not os.path.exists(src)):
                         raise OSError(2, tr("Version gardée introuvable"))
                     # état noté juste après notre écriture (pas celui de la sauvegarde « après » : c'est un
                     # lien dur vers le fichier, une modification sur place par un autre programme la suivrait)
                     if keep.Backups.stamp(p)[:2] != tuple(stamp)[:2]:
                         raise OSError(0, tr("Modifié depuis : laissé tel quel"))
-                    keep.restore(src, p)
+                    if values:
+                        from ..backend import tags
+                        try:
+                            tags.put_values(p, src[1])
+                        except (ValueError, RuntimeError) as e:
+                            raise OSError(0, str(e)) from None
+                    else:
+                        keep.restore(src, p)
                     done.append((p, before, after, keep.Backups.stamp(p)))
                     res.count += 1
                 except OSError as e:

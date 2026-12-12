@@ -1,6 +1,10 @@
-"""Étiquettes des fichiers audio (titre, artiste, album… et pochette), lues et écrites avec mutagen.
+"""Étiquettes des fichiers audio (titre, artiste, album… et pochette), lues et écrites avec mutagen, et des
+vidéos (titre, année, genre, commentaire ; affiche des MP4) — demande de Tof.
 
-Formats : MP3, WAV et AIFF (ID3), FLAC, Ogg Vorbis, Opus (commentaires Vorbis), M4A / M4B (MP4).
+Formats : MP3, WAV et AIFF (ID3), FLAC, Ogg Vorbis, Opus (commentaires Vorbis), M4A / M4B (MP4) ; vidéos
+MP4 / M4V / MOV (mutagen, comme les M4A) et MKV / WebM : `mkvpropedit` (mkvtoolnix) modifie l'EN-TÊTE sur place,
+instantané même pour 20 Go, sans place en plus ; sans mkvtoolnix, ffmpeg recopie le film (sans réencoder) sous un
+nom caché puis l'échange — plus lent, il faut la place d'une copie, mais personne n'est bloqué.
 Un fichier n'est jamais modifié sur place : copie cachée dans le même dossier, étiquettes écrites sur
 la copie, mise sur disque, puis échange d'un coup (os.replace). Un plantage ou une coupure en plein
 travail laisse l'ancien fichier intact, jamais un morceau à moitié réécrit.
@@ -19,12 +23,30 @@ from typing import Optional
 
 FIELDS = ("title", "artist", "album", "albumartist", "date", "genre", "tracknumber", "tracktotal",
           "discnumber", "disctotal", "comment")
-SUPPORTED = (".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".m4b", ".wav", ".aif", ".aiff")
+AUDIO = (".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".m4b", ".wav", ".aif", ".aiff")
+VIDEO_MP4 = (".mp4", ".m4v", ".mov")
+VIDEO_MKV = (".mkv", ".webm")
+SUPPORTED = AUDIO + VIDEO_MP4 + VIDEO_MKV
+VIDEO_FIELDS = ("title", "date", "genre", "comment")
 KEEP = object()                     # pochette : ne pas y toucher
 
 
 def supported(name: str) -> bool:
     return name.lower().endswith(SUPPORTED)
+
+
+def is_video(name: str) -> bool:
+    return name.lower().endswith(VIDEO_MP4 + VIDEO_MKV)
+
+
+def is_mkv(name: str) -> bool:
+    return name.lower().endswith(VIDEO_MKV)
+
+
+def mkvtoolnix() -> bool:
+    """mkvpropedit (écriture sur place) et mkvextract (étiquettes existantes) présents."""
+    import shutil
+    return bool(shutil.which("mkvpropedit") and shutil.which("mkvextract"))
 
 
 def available() -> bool:
@@ -258,6 +280,8 @@ def _write_mp4(f, changes: dict, cover):
 
 def read(path: str) -> dict:
     """{champ: [valeurs]} + « cover » : (octets, type MIME) s'il y a une pochette. Lève en cas d'échec."""
+    if is_mkv(path):
+        return _read_mkv(path)
     f = _open(path)
     kind = _kind(f)
     return _read_mp4(f) if kind == "mp4" else _read_vorbis(f) if kind == "vorbis" else _read_id3(f)
@@ -271,6 +295,11 @@ def write(path: str, changes: dict, cover=KEEP) -> str:
     v2.3 est écrit en v2.3, lue par les autoradios et Windows."""
     from . import keep
     changes = {k: [str(v) for v in vals if str(v).strip()] for k, vals in changes.items() if k in FIELDS}
+    if is_mkv(path):
+        changes = {k: v for k, v in changes.items() if k in VIDEO_FIELDS}
+        if not changes:
+            return path
+        return _write_mkv(path, changes)
     if not changes and cover is KEEP:
         return path
 
@@ -288,6 +317,163 @@ def write(path: str, changes: dict, cover=KEEP) -> str:
         else:
             f.save()
     return keep.rewrite(path, edit)
+
+
+# ----------------------------------------------------------------------
+# MKV / WebM
+
+_MKV_TAGS = {"date": ("DATE_RELEASED", "DATE"), "genre": ("GENRE",), "comment": ("COMMENT", "DESCRIPTION")}
+_UTF8 = {"LC_ALL": "C.UTF-8"}      # mkvtoolnix dans une locale C : noms accentués coupés (JSON tronqué)
+
+
+def _run(args: list, timeout: float = 120):
+    import subprocess
+    env = dict(os.environ, **_UTF8)
+    return subprocess.run(args, capture_output=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+
+
+def _read_mkv(path: str) -> dict:
+    """Titre (titre du segment, celui que montrent les lecteurs) et étiquettes globales, par ffprobe (présent
+    avec Odysseus ; lit aussi ce que mkvpropedit et ffmpeg écrivent)."""
+    from . import media
+    info = media.probe(path)
+    if not info:
+        raise ValueError("ffprobe")
+    raw = {str(k).upper(): str(v) for k, v in ((info.get("format") or {}).get("tags") or {}).items()}
+    out: dict = {}
+    if raw.get("TITLE", "").strip():
+        out["title"] = [raw["TITLE"].strip()]
+    for field, names in _MKV_TAGS.items():
+        for n in names:
+            if raw.get(n, "").strip():
+                out[field] = [raw[n].strip()]
+                break
+    return out
+
+
+def _global_tag(root):
+    """Étiquette globale (Targets sans TrackUID / EditionUID / ChapterUID / AttachmentUID), créée au besoin."""
+    import xml.etree.ElementTree as ET
+    for tag in root.findall("Tag"):
+        targets = tag.find("Targets")
+        if targets is None or not any(c.tag.endswith("UID") for c in targets):
+            return tag
+    tag = ET.SubElement(root, "Tag")
+    targets = ET.SubElement(tag, "Targets")
+    ET.SubElement(targets, "TargetTypeValue").text = "50"
+    return tag
+
+
+def _mkv_tags_xml(path: str, changes: dict) -> Optional[bytes]:
+    """Toutes les étiquettes du fichier (mkvextract), la globale modifiée ; None : plus aucune étiquette."""
+    import xml.etree.ElementTree as ET
+    r = _run(["mkvextract", path, "tags", "-"])
+    if r.returncode not in (0, 1):
+        raise OSError(0, (r.stdout or r.stderr).decode("utf-8", "replace").strip()[-300:] or "mkvextract")
+    data = r.stdout.lstrip(b"\xef\xbb\xbf").strip()
+    root = ET.fromstring(data) if data.startswith(b"<") else ET.Element("Tags")
+    tag = _global_tag(root)
+    for field, names in _MKV_TAGS.items():
+        if field not in changes:
+            continue
+        for simple in list(tag.findall("Simple")):
+            if (simple.findtext("Name") or "").upper() in names:
+                tag.remove(simple)
+        if changes[field]:
+            simple = ET.SubElement(tag, "Simple")
+            ET.SubElement(simple, "Name").text = names[0]
+            ET.SubElement(simple, "String").text = changes[field][0]
+    for t in list(root.findall("Tag")):
+        if t.find("Simple") is None:
+            root.remove(t)
+    if not len(root):
+        return None
+    return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
+
+
+def _write_mkv(path: str, changes: dict) -> str:
+    from . import keep
+    target = keep.real(path)
+    if not mkvtoolnix():
+        return _ffmpeg_rewrite(target, changes)
+    args = ["mkvpropedit", target]
+    if "title" in changes:
+        args += (["--edit", "info", "--set", f"title={changes['title'][0]}"] if changes["title"]
+                 else ["--edit", "info", "--delete", "title"])
+    tmp = None
+    try:
+        if any(k in changes for k in _MKV_TAGS):
+            xml = _mkv_tags_xml(target, changes)
+            if xml is None:
+                args += ["--tags", "all:"]
+            else:
+                import tempfile
+                fd, tmp = tempfile.mkstemp(prefix="odysseus-tags-", suffix=".xml")
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(xml)
+                args += ["--tags", f"all:{tmp}"]
+        r = _run(args)
+        if r.returncode not in (0, 1):                   # 1 : avertissements, écrit quand même
+            raise OSError(0, (r.stdout or r.stderr).decode("utf-8", "replace").strip()[-300:] or "mkvpropedit")
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return target
+
+
+def _ffmpeg_rewrite(target: str, changes: dict) -> str:
+    """Sans mkvtoolnix : copie du film sans réencoder (toutes les pistes, chapitres, pièces jointes) avec les
+    nouvelles étiquettes, sous un nom caché, mise sur disque, puis échange d'un coup (l'original reste intact
+    en cas d'échec)."""
+    from . import fileops, keep
+    st = os.stat(target)
+    folder = os.path.dirname(target)
+    tmp = fileops._tmp_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", target, "-map", "0", "-c", "copy",
+            "-map_metadata", "0"]
+    names = {"title": ("title",), **{k: v for k, v in _MKV_TAGS.items()}}
+    for field, vals in changes.items():
+        for i, key in enumerate(names.get(field, ())):
+            args += ["-metadata", f"{key}={vals[0] if vals and i == 0 else ''}"]
+    args.append(tmp)
+    try:
+        r = _run(args, timeout=3600)
+        if r.returncode != 0:
+            raise OSError(0, r.stderr.decode("utf-8", "replace").strip()[-300:] or "ffmpeg")
+        os.chmod(tmp, st.st_mode & 0o7777)
+        try:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        keep._fsync(tmp)
+        os.replace(tmp, target)
+        fileops._fsync_dir(folder)
+        return target
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def in_place(path: str) -> bool:
+    """Écriture SUR PLACE (mkvpropedit) : la sauvegarde par lien dur suivrait le fichier modifié — Ctrl+Z
+    garde alors les anciennes VALEURS (`values_of` / `put_values`), pas une copie."""
+    return is_mkv(path) and mkvtoolnix()
+
+
+def values_of(path: str) -> dict:
+    """Valeurs gérées d'une vidéo (pour annuler / rétablir une écriture sur place)."""
+    v = read(path)
+    return {k: list(v.get(k, [])) for k in VIDEO_FIELDS}
+
+
+def put_values(path: str, values: dict):
+    write(path, {k: list(values.get(k, [])) for k in VIDEO_FIELDS})
 
 
 MULTI = ("artist", "albumartist", "genre")
@@ -324,10 +510,39 @@ def _spaced_is_track(num: str) -> bool:
     return num.startswith("0") or (len(num) == 2 and int(num) <= 39)
 
 
+# Titre d'une VIDÉO d'après son nom (repris de la bibliothèque de Nausicaa, library.clean_title) :
+# « Mon.Film.2019.1080p.BluRay.x264-GRP.mkv » → « Mon Film (2019) »
+_VJUNK = re.compile(r"(?i)[\s._\-\[(]+(?:\d{3,4}p|4k|uhd|hdr\d*|x26[45]|h\.?26[45]|hevc|avc|bluray|blu-ray|bdrip|"
+                    r"brrip|web-?dl|web-?rip|webrip|hdtv|dvdrip|hdrip|xvid|divx|aac\d?|ac3|dts|truefrench|french|"
+                    r"vostfr|vff|vfq|multi|subfrench|proper|repack|remux|10bit|imax)\b.*$")
+_VYEAR = re.compile(r"[\s._\-\[(]+\(?((?:19|20)\d\d)\)?(?=[\s._\-\])]|$)")
+
+
+def _tidy(name: str) -> str:
+    name = name.strip(" ._-–([")
+    if " " not in name and ("." in name or "_" in name):
+        name = name.replace(".", " ").replace("_", " ")
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def video_title(name: str) -> str:
+    stem = os.path.splitext(os.path.basename(name))[0]
+    cut = _VJUNK.sub("", stem)
+    years = [m for m in _VYEAR.finditer(cut) if m.start() > 0]
+    year = ""
+    if years:                                    # la dernière : « Blade Runner 2049 (2017) »
+        year = years[-1].group(1)
+        cut = cut[:years[-1].start()]
+    title = _tidy(cut) or stem
+    return f"{title} ({year})" if year else title
+
+
 def from_filename(name: str) -> dict:
     """Titre et numéros d'après le nom du fichier : « 03 - Monospace.mp3 », « 03. Monospace », « 03 Monospace »,
     « Bénabar - 03 - Monospace », « 01 - Bénabar - Monospace », « 1-01 Monospace » (disque 1, piste 1, comme
     iTunes), « CD1-07 Le dîner ». Sans numéro : le titre seul (ce qui suit le dernier « - »)."""
+    if is_video(name):                           # une vidéo : le titre seul, nettoyé (ni piste ni « - »)
+        return {"title": [video_title(name)]}
     stem = os.path.splitext(os.path.basename(name))[0].replace("_", " ").strip()
     out: dict = {}
     m = _DISC_TRACK.match(stem)

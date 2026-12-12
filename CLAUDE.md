@@ -666,6 +666,24 @@ fenêtre de recherche dans le contenu.
   ffprobe), `etiquettes_audio` d'ui_smoke (menu, valeurs différentes, numérotation, Ctrl+Z, Rétablir).
   « Titres et pistes d'après les noms de fichiers » (`tags.from_filename` : « 03 - X », « 03. X », « 03 X »,
   « Artiste - 03 - X », « CD1-07 X » ; une année « 2004 - X » n'est pas une piste ; testé `TagsFromNameTest`).
+  VIDÉOS (demande de Tof, même dialogue, fonctionnalité renommée « Étiquettes audio et vidéo ») : titre, année,
+  genre, commentaire (`tags.VIDEO_FIELDS`) ; champs de musique et numérotation cachés (`TagDialog.video`).
+  MP4 / M4V / MOV : mutagen comme les M4A (copie échangée, Ctrl+Z par l'original gardé), affiche = `covr`.
+  MKV / WebM : `mkvpropedit` (mkvtoolnix, Recommends, proposé par install.sh) modifie l'EN-TÊTE sur place,
+  instantané même pour 20 Go — titre du segment (`--edit info --set title=`), étiquettes globales DATE_RELEASED /
+  GENRE / COMMENT réécrites dans le XML COMPLET tiré par `mkvextract` (`--tags all:` : celles des pistes gardées ;
+  `--tags global:` aurait effacé les autres globales). mkvtoolnix lancé en LC_ALL=C.UTF-8 (en locale C, `mkvmerge
+  -J` coupait les noms accentués : JSON illisible). Pas d'affiche pour les MKV (cachée). Sur place → la sauvegarde
+  par lien dur suivrait la modification : Ctrl+Z remet les anciennes VALEURS (`tags.in_place`, `values_of` /
+  `put_values` ; entrée « tags » avec ("values", {…}) au lieu d'un chemin, `_keep_steps` / `_release_backups`).
+  Sans mkvtoolnix : ffmpeg recopie le film sans réencoder (`-map 0 -c copy -map_metadata 0`, pistes, chapitres,
+  pièces jointes) sous un nom caché, puis échange (`_ffmpeg_rewrite`) — lent et il faut la place d'une copie, mais
+  personne n'est bloqué. Lecture par ffprobe (étiquettes du FORMAT). Titre d'après le nom pour une vidéo :
+  `tags.video_title` (repris de `library.clean_title` de Nausicaa : « Mon.Film.2019.1080p.x264.mkv » → « Mon Film
+  (2019) »), jamais de numéro de piste. AVI et autres : non proposé (réécriture entière, étiquettes mal portées).
+  Renommage multiple, balise « [Titre] » (`batchrename._probe_tags`) : titre du FICHIER seulement (avant : à
+  défaut, celui d'une PISTE — « Français AC3 5.1 » dans un MKV) et titres de rippeurs écartés (`worthy_title`,
+  règles de `media.tag_title` de Nausicaa). Testé : `VideoTagsTest`, `etiquettes_video` d'ui_smoke.
 - Métadonnées des photos (fonctionnalité `photo_metadata`, gir GExiv2 0.10 → gir1.2-gexiv2-0.10 en Recommends,
   la bibliothèque de Nautilus et Shotwell) : clic droit → « Métadonnées des photos… » (`ui/photo_meta_dialog.py`,
   `backend/photometa.py`) — ce que la photo révèle (position, lieu, appareil, n° de série, date, auteur), retirer

@@ -130,6 +130,14 @@ class ToolActions:
                 if from_names:
                     changes.update(tags.from_filename(p))      # titre (et piste si le nom en a une)
                 try:
+                    if tags.in_place(p):
+                        # MKV modifié SUR PLACE (mkvpropedit) : un lien dur suivrait la modification → Ctrl+Z
+                        # remet les anciennes VALEURS
+                        before = ("values", tags.values_of(p))
+                        tags.write(p, changes, cover)
+                        res.kept.append((p, before, ("values", tags.values_of(p)), keep.Backups.stamp(p)))
+                        res.count += 1
+                        continue
                     # Ctrl+Z remet l'ORIGINAL tel quel (pochettes secondaires, étiquettes inconnues comprises)
                     before = backups.keep(p)
                     tags.write(p, changes, cover)

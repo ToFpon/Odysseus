@@ -1,4 +1,6 @@
-"""« Modifier les étiquettes… » des fichiers audio (fonctionnalité `tag_editor`, moteur backend/tags.py).
+"""« Modifier les étiquettes… » des fichiers audio et vidéo (fonctionnalité `tag_editor`, moteur backend/tags.py).
+Vidéos (demande de Tof) : titre, année, genre, commentaire, affiche des MP4 (pas des MKV), titres d'après les noms
+(« Mon.Film.2019.1080p.mkv » → « Mon Film (2019) ») ; les champs de musique et la numérotation sont cachés.
 
 Un ou plusieurs fichiers : un champ identique partout s'affiche, un champ qui diffère montre « Valeurs
 différentes » et reste tel quel tant qu'on n'y tape rien. Seuls les champs modifiés sont écrits (un album
@@ -46,6 +48,8 @@ class TagDialog:
         self.auto_number = False
         self.from_names = False
         n = len(self.paths)
+        self.video = any(tags.is_video(p) for p in self.paths)
+        self.no_cover_possible = any(tags.is_mkv(p) for p in self.paths)    # MKV : pas d'affiche ici
         self.dialog, page, self.action = dialog_shell(tr("Modifier les étiquettes"), tr("Enregistrer"), 560, 760)
         self.action.set_sensitive(False)
         self.action.connect("clicked", lambda *_: self._save())
@@ -55,7 +59,8 @@ class TagDialog:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER)
         self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, width_request=COVER_SIZE,
                                    height_request=COVER_SIZE, can_shrink=True, css_classes=["card"])
-        self.no_cover = Gtk.Image(icon_name="audio-x-generic-symbolic", pixel_size=64, width_request=COVER_SIZE,
+        self.no_cover = Gtk.Image(icon_name="video-x-generic-symbolic" if self.video else "audio-x-generic-symbolic",
+                                  pixel_size=64, width_request=COVER_SIZE,
                                   height_request=COVER_SIZE, css_classes=["card", "dim-label"])
         self.cover_stack = Gtk.Stack()
         self.cover_stack.add_named(self.no_cover, "none")
@@ -66,11 +71,16 @@ class TagDialog:
         btns = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, css_classes=["linked"])
         self.choose_btn = Gtk.Button(label=tr("Choisir une image…"))
         self.choose_btn.connect("clicked", lambda *_: self._choose_cover())
-        self.remove_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text=tr("Retirer la pochette"))
+        self.remove_btn = Gtk.Button(icon_name="user-trash-symbolic",
+                                     tooltip_text=tr("Retirer l'affiche") if self.video else tr("Retirer la pochette"))
         self.remove_btn.connect("clicked", lambda *_: self._set_cover(None))
         btns.append(self.choose_btn)
         btns.append(self.remove_btn)
         box.append(btns)
+        if self.no_cover_possible:
+            self.cover_stack.set_visible(False)
+            btns.set_visible(False)
+            self.cover_note.set_visible(False)
         title = os.path.basename(self.paths[0]) if n == 1 else ntr("{0} fichier", "{0} fichiers", n).format(n)
         box.append(Gtk.Label(label=shown(title), css_classes=["title-3"], wrap=True,
                              justify=Gtk.Justification.CENTER, max_width_chars=40))
@@ -83,8 +93,18 @@ class TagDialog:
         # --- champs
         group = Adw.PreferencesGroup(title=tr("Étiquettes"))
         for key, label in field_labels():
-            group.add(self._row(key, label))
+            if not self.video or key in tags.VIDEO_FIELDS:
+                group.add(self._row(key, label))
         page.add(group)
+        if self.video:
+            names = Adw.ActionRow(title=tr("Titres d'après les noms de fichiers"),
+                                  subtitle=tr("« Mon.Film.2019.1080p.mkv » → « Mon Film (2019) »"))
+            btn = Gtk.Button(label=tr("Remplir"), valign=Gtk.Align.CENTER)
+            btn.connect("clicked", lambda *_: self._fill_from_names())
+            names.add_suffix(btn)
+            group.add(names)
+            self._finish(page)
+            return
         nums = Adw.PreferencesGroup(title=tr("Numérotation"))
         nums.add(self._pair_row(tr("Piste"), "tracknumber", "tracktotal"))
         nums.add(self._pair_row(tr("Disque"), "discnumber", "disctotal"))
@@ -102,6 +122,9 @@ class TagDialog:
             auto.add_suffix(btn)
             nums.add(auto)
         page.add(nums)
+        self._finish(page)
+
+    def _finish(self, page):
         self.status = Adw.PreferencesGroup()
         self.spinner = Gtk.Spinner(spinning=True)
         self.status.add(self.spinner)
@@ -202,10 +225,11 @@ class TagDialog:
     def _sync(self):
         dirty = bool(self.changes()) or self.cover is not tags.KEEP or self.auto_number or self.from_names
         # numéros : chiffres seulement (« A1 » devenait 0 dans un M4A)
-        bad = [k for k in self.NUMBERS if self.entries[k].get_text().strip()
+        bad = [k for k in self.NUMBERS if k in self.entries and self.entries[k].get_text().strip()
                and not self.entries[k].get_text().strip().isdigit()]
         for k in self.NUMBERS:
-            (self.entries[k].add_css_class if k in bad else self.entries[k].remove_css_class)("error")
+            if k in self.entries:
+                (self.entries[k].add_css_class if k in bad else self.entries[k].remove_css_class)("error")
         self.action.set_sensitive(dirty and bool(self.values) and not bad)
 
     def _number(self):
@@ -226,14 +250,16 @@ class TagDialog:
         t.set_text("")
         t.set_title(tr("{0} (d'après les noms de fichiers)").format(t._label))
         t.set_sensitive(False)
-        e = self.entries["tracknumber"]
-        e.set_text("")
-        e.set_placeholder_text(tr("noms"))
-        e.set_sensitive(False)
+        e = self.entries.get("tracknumber")          # pas de numéro pour une vidéo
+        if e is not None:
+            e.set_text("")
+            e.set_placeholder_text(tr("noms"))
+            e.set_sensitive(False)
         if len(self.paths) == 1:              # un seul fichier : on montre tout de suite le résultat
             found = tags.from_filename(self.paths[0])
             t.set_text((found.get("title") or [""])[0])
-            e.set_text((found.get("tracknumber") or [""])[0])
+            if e is not None:
+                e.set_text((found.get("tracknumber") or [""])[0])
         self._sync()
 
     # --- pochette
@@ -268,7 +294,8 @@ class TagDialog:
         threading.Thread(target=work, daemon=True).start()
 
     def _choose_cover(self):
-        dlg = Gtk.FileDialog(title=tr("Choisir une pochette"), accept_label=tr("_Sélectionner"))
+        dlg = Gtk.FileDialog(title=tr("Choisir une affiche") if self.video else tr("Choisir une pochette"),
+                             accept_label=tr("_Sélectionner"))
         flt = Gtk.FileFilter(name=tr("Images"))
         flt.add_mime_type("image/*")
         filters = Gio.ListStore.new(Gtk.FileFilter)

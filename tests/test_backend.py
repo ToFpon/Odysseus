@@ -1677,6 +1677,98 @@ class TagsFromNameTest(unittest.TestCase):
         self.assertEqual(f("Monospace.mp3"), {"title": ["Monospace"]})
 
 
+class VideoTagsTest(unittest.TestCase):
+    """Étiquettes des vidéos (demande de Tof) : MP4 / MOV par mutagen (copie échangée), MKV par mkvpropedit (sur
+    place, étiquettes des pistes gardées) ou, sans mkvtoolnix, par ffmpeg (copie sans réencoder) ; titre d'après
+    le nom ; renommage par « [Titre] » = titre du FICHIER, pas d'une piste, titres de rippeurs écartés."""
+
+    def setUp(self):
+        import shutil
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg absent")
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _make(self, name, title="www.torrent9.to"):
+        import subprocess
+        path = os.path.join(self.d, name)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1",
+                        "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-c:a", "aac", "-metadata", f"title={title}", "-metadata:s:a:0", "title=Français AC3 5.1",
+                        path], check=True)
+        return path
+
+    def test_mp4_and_mov(self):
+        from odysseus.backend import tags
+        if not tags.available():
+            self.skipTest("mutagen absent")
+        for name in ("film.mp4", "clip.mov"):
+            with self.subTest(name=name):
+                p = self._make(name)
+                self.assertTrue(tags.supported(name) and tags.is_video(name) and not tags.in_place(p))
+                tags.write(p, {"title": ["Le Dîner de cons"], "date": ["1998"], "genre": ["Comédie"]})
+                v = tags.read(p)
+                self.assertEqual((v["title"], v["date"], v["genre"]), (["Le Dîner de cons"], ["1998"], ["Comédie"]))
+
+    def test_mkv_mkvpropedit(self):
+        import shutil
+        import subprocess
+        from odysseus.backend import tags
+        if not tags.mkvtoolnix():
+            self.skipTest("mkvtoolnix absent")
+        p = self._make("film.mkv")
+        ino = os.stat(p).st_ino
+        self.assertTrue(tags.in_place(p))
+        before = tags.values_of(p)
+        tags.write(p, {"title": ["Le Dîner, de cons"], "date": ["1998"], "genre": ["Comédie"]})
+        self.assertEqual(os.stat(p).st_ino, ino)                     # sur place : le même fichier
+        v = tags.read(p)
+        self.assertEqual((v["title"], v["date"], v["genre"]), (["Le Dîner, de cons"], ["1998"], ["Comédie"]))
+        xml = subprocess.run(["mkvextract", p, "tags", "-"], capture_output=True,
+                             env=dict(os.environ, LC_ALL="C.UTF-8")).stdout
+        self.assertGreaterEqual(xml.count(b"TrackUID"), 2)          # étiquettes des pistes gardées
+        tags.write(p, {"genre": []})
+        self.assertNotIn("genre", tags.read(p))
+        tags.put_values(p, before)                                  # Ctrl+Z : les anciennes valeurs
+        self.assertEqual(tags.values_of(p), before)
+        self.assertTrue(shutil.which("ffprobe"))
+
+    def test_mkv_without_mkvtoolnix(self):
+        from odysseus.backend import tags
+        p = self._make("sans.mkv")
+        real = tags.mkvtoolnix
+        tags.mkvtoolnix = lambda: False
+        try:
+            self.assertFalse(tags.in_place(p))
+            ino = os.stat(p).st_ino
+            tags.write(p, {"title": ["Par ffmpeg"], "comment": ["note"]})
+            self.assertNotEqual(os.stat(p).st_ino, ino)             # copie échangée : l'original intact jusque-là
+            v = tags.read(p)
+            self.assertEqual((v["title"], v["comment"]), (["Par ffmpeg"], ["note"]))
+            from odysseus.backend import media
+            kinds = sorted(st.get("codec_type") for st in media.probe(p).get("streams", []))
+            self.assertEqual(kinds, ["audio", "video"])              # aucune piste perdue
+            self.assertEqual([f for f in os.listdir(self.d) if f.startswith(".")], [])
+        finally:
+            tags.mkvtoolnix = real
+
+    def test_title_from_name(self):
+        from odysseus.backend.tags import from_filename as f
+        self.assertEqual(f("Mon.Film.2019.1080p.BluRay.x264-GRP.mkv"), {"title": ["Mon Film (2019)"]})
+        self.assertEqual(f("Blade Runner 2049 (2017) MULTI 2160p.mkv"), {"title": ["Blade Runner 2049 (2017)"]})
+        self.assertEqual(f("03 - Le Grand Bleu.mp4"), {"title": ["03 - Le Grand Bleu"]})   # pas une piste
+
+    def test_rename_uses_file_title_only(self):
+        from odysseus.backend import batchrename
+        junk = self._make("a.mkv", title="www.torrent9.to")
+        self.assertNotIn("title", batchrename.read_metadata(junk))     # ni le site, ni « Français AC3 5.1 »
+        good = self._make("b.mkv", title="Le Grand Bleu")
+        self.assertEqual(batchrename.read_metadata(good).get("title"), "Le Grand Bleu")
+
+
 class PhotoMetaAuditTest(unittest.TestCase):
     """Audit 2.0 : fuites de position et pertes relevées par les agents, chacune reproduite ici."""
 

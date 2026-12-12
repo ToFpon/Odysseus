@@ -8,6 +8,7 @@ Ici, sans GTK : calcul des nouveaux noms, conflits, métadonnées (EXIF, ffprobe
 from __future__ import annotations
 
 import os
+import re
 import struct
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -392,12 +393,41 @@ def read_exif(path: str) -> dict:
     return {}
 
 
+_JUNK = ("http:", "https:", "www.", "encoded by", "encodé par", "ripped by", "rip by", "uploaded by",
+         "downloaded from", "visit ", "torrent")
+_DOMAINS = (".com", ".net", ".org", ".to", ".tv", ".io", ".info", ".ru", ".cc", ".me", ".xyz", ".fr")
+
+
+def worthy_title(title: str, path: str) -> str:
+    """Titre enregistré digne de servir de nom (repris de Nausicaa, media.tag_title) ; sinon "". Les rippeurs y
+    mettent leur site, une signature, le nom du fichier lui-même."""
+    title = " ".join(str(title).split())
+    if len(title) < 2 or len(title) > 200:
+        return ""
+    low = title.casefold()
+    name = os.path.basename(path).casefold()
+    if low in (name, os.path.splitext(name)[0]) or low.endswith(tuple(media.MEDIA_EXTS)):
+        return ""
+    if any(j in low for j in _JUNK):
+        return ""
+    if any(w.endswith(_DOMAINS) for w in re.sub(r"[\[\]()]", " ", low).split()):
+        return ""
+    return title
+
+
 def _probe_tags(path: str) -> dict:
     info = media.probe(path)
     tags: dict = {}
+    fmt_tags = {k.lower(): v for k, v in ((info.get("format") or {}).get("tags") or {}).items()}
     for src in [info.get("format", {})] + list(info.get("streams", [])):
         for k, v in (src.get("tags") or {}).items():
             tags.setdefault(k.lower(), v)
+    # titre : celui du FICHIER seulement — le titre d'une piste (« Français AC3 5.1 » dans un MKV) n'est pas
+    # celui du film (vu en préparant les étiquettes vidéo, demande de Tof)
+    tags.pop("title", None)
+    title = worthy_title(fmt_tags.get("title", ""), path)
+    if title:
+        tags["title"] = title
     out: dict = {}
     for key, names in (("artist", ("artist", "album_artist")), ("title", ("title",)), ("album", ("album",)),
                        ("track", ("track",)), ("season", ("season_number",)),

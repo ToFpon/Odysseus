@@ -126,9 +126,10 @@ FEATURES = [
             tr("Envoyer les vidéos ou dossiers choisis au bout de la file du lecteur vidéo Nausicaa, sans "
                "couper la vidéo en cours (menu du clic droit)"),
             "video-x-generic-symbolic", "media", tools=(("nausicaa",),), packages="nausicaa"),
-    Feature("tag_editor", tr("Étiquettes audio"),
+    Feature("tag_editor", tr("Étiquettes audio et vidéo"),
             tr("Modifier titre, artiste, album, année, numéros de piste et pochette des fichiers audio (MP3, "
-               "FLAC, Ogg, Opus, M4A…), plusieurs à la fois"),
+               "FLAC, Ogg, Opus, M4A…), titre, année, genre et affiche des vidéos (MP4, MKV), plusieurs à la "
+               "fois"),
             "audio-x-generic-symbolic", "media", python=("mutagen",)),
     Feature("quick_look", tr("Aperçu rapide (Espace)"),
             tr("La barre d'espace ouvre l'aperçu de GNOME (Sushi) comme dans Nautilus ; les flèches passent "
