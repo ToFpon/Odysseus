@@ -686,7 +686,7 @@ fenêtre de recherche dans le contenu.
   règles de `media.tag_title` de Nausicaa). Testé : `VideoTagsTest`, `etiquettes_video` d'ui_smoke.
   F2 sur UN fichier (demande de Tof : la balise [Titre] n'était que dans le renommage multiple) : la boîte
   « Renommer » (`ask_name(title_of=)`) lit le titre de la vidéo / du morceau dans un fil (`batchrename.read_metadata`,
-  mêmes filtres) et propose « Utiliser le titre : « X » » sous le champ (bouton plat, extension gardée, « / »
+  mêmes filtres) et propose « Utiliser le titre : « X » » sous le champ (vrai bouton avec icône — plat, Tof ne le voyait qu'au survol —, extension gardée, « / »
   → « - ») ; rien si pas de titre digne ou si c'est déjà le nom. Testé : fin de `etiquettes_video`.
 - Métadonnées des photos (fonctionnalité `photo_metadata`, gir GExiv2 0.10 → gir1.2-gexiv2-0.10 en Recommends,
   la bibliothèque de Nautilus et Shotwell) : clic droit → « Métadonnées des photos… » (`ui/photo_meta_dialog.py`,

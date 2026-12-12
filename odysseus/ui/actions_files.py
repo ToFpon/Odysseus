@@ -745,7 +745,9 @@ class FileActions:
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         col.append(box)
         col.append(msg)
-        use_title = Gtk.Button(css_classes=["flat"], halign=Gtk.Align.START, margin_top=6, visible=False)
+        # vrai bouton (fond du thème, icône) : plat, on ne le voyait qu'au survol (retour de Tof)
+        use_title = Gtk.Button(halign=Gtk.Align.START, margin_top=8, visible=False)
+        use_title.set_child(Adw.ButtonContent(icon_name="insert-text-symbolic"))
         col.append(use_title)
         d = AlertDialog.new(heading, None)
         d.add_response("cancel", tr("Annuler"))
@@ -824,7 +826,7 @@ class FileActions:
             ext = fileops.split_ext(initial)[1]
             if not name or state["done"] or name + ext == initial:
                 return False
-            button.set_label(tr("Utiliser le titre : « {0} »").format(name))
+            button.get_child().set_label(tr("Utiliser le titre : « {0} »").format(name))
             button.set_tooltip_text(name + ext)
             button.connect("clicked", lambda *_: (row.set_text(name + ext), row.grab_focus(),
                                                   row.set_position(-1)))
