@@ -733,9 +733,11 @@ class FileActions:
     # ------------------------------------------------------------------
     def ask_name(self, heading: str, initial: str, action: str, callback, folder: str = "",
                  select_stem: bool = True, current: str = "", taken: Optional[set] = None,
-                 parent: Optional[Gtk.Window] = None):
+                 parent: Optional[Gtk.Window] = None, title_of: str = ""):
         """Saisie d'un nom avec vérification immédiate (vide, « / », déjà existant). parent : fenêtre
-        sur laquelle poser la question (la fenêtre d'archive), sinon celle-ci."""
+        sur laquelle poser la question (la fenêtre d'archive), sinon celle-ci. title_of : chemin d'une vidéo / d'un
+        morceau — son titre enregistré, lu dans un fil, est proposé (« Utiliser le titre : « X » », demande de Tof :
+        F2 sur UN fichier n'avait pas la balise [Titre] du renommage multiple)."""
         row = Adw.EntryRow(title=tr("Nom"), text=shown(initial))
         box = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         box.append(row)
@@ -743,6 +745,8 @@ class FileActions:
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         col.append(box)
         col.append(msg)
+        use_title = Gtk.Button(css_classes=["flat"], halign=Gtk.Align.START, margin_top=6, visible=False)
+        col.append(use_title)
         d = AlertDialog.new(heading, None)
         d.add_response("cancel", tr("Annuler"))
         d.add_response("ok", action)
@@ -799,6 +803,34 @@ class FileActions:
                 row.select_region(0, len(stem))
             return False
         GLib.idle_add(focus)
+        if title_of:
+            self._offer_title(title_of, initial, row, use_title, state)
+
+    def _offer_title(self, path: str, initial: str, row, button, state):
+        """Titre enregistré d'une vidéo / d'un morceau (ffprobe, dans un fil ; titres de rippeurs écartés) proposé
+        sous le champ du nom : un clic le met, extension gardée. Lu dans un fil (ffprobe borné à 10 s : un NAS
+        lent ne fige rien)."""
+        from ..backend import media
+        if not media.is_media(os.path.basename(path)):
+            return
+        self._title_offer = (row, button)                # pour les tests
+
+        def work():
+            title = batchrename.read_metadata(path).get("title") or ""
+            GLib.idle_add(show, title)
+
+        def show(title):
+            name = " ".join(str(title).replace("/", "-").split())
+            ext = fileops.split_ext(initial)[1]
+            if not name or state["done"] or name + ext == initial:
+                return False
+            button.set_label(tr("Utiliser le titre : « {0} »").format(name))
+            button.set_tooltip_text(name + ext)
+            button.connect("clicked", lambda *_: (row.set_text(name + ext), row.grab_focus(),
+                                                  row.set_position(-1)))
+            button.set_visible(True)
+            return False
+        threading.Thread(target=work, daemon=True).start()
 
     def rename(self):
         p = self.pane
@@ -844,7 +876,7 @@ class FileActions:
             p.model.connect_once_ready(lambda: p.select_names([new])) if p.model.loading else \
                 GLib.timeout_add(300, lambda: (p.select_names([new]), False)[1])
         self.ask_name(tr("Renommer"), rec.name, tr("Renommer"), apply, folder, select_stem=not rec.is_dir,
-                      current=rec.name)
+                      current=rec.name, title_of="" if rec.is_dir else rec.path)
 
     def batch_rename(self, sel):
         """Plusieurs éléments : le dialogue « Renommer » de Nautilus (modèle, rechercher / remplacer)."""

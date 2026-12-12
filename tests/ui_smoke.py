@@ -2187,6 +2187,21 @@ def etiquettes_video(win):
     yield wait_jobs()
     yield pump(0.3)
     check(tags.read(p).get("title") == ["Le Grand Bleu (1988)"], "Rétablir : de nouveau modifié")
+    # F2 sur CE fichier seul : son titre proposé sous le champ du nom (demande de Tof)
+    win._title_offer = None
+    win.pane.select_names([os.path.basename(p)])
+    yield pump(0.2)
+    win.activate_action("win.rename", None)
+    yield Wait(8, until=lambda: win._title_offer is not None and win._title_offer[1].get_visible())
+    offer = win._title_offer
+    check(offer is not None and offer[1].get_visible(), "F2 sur une vidéo : « Utiliser le titre : … » proposé")
+    if offer is not None and offer[1].get_visible():
+        offer[1].emit("clicked")
+        yield pump(0.1)
+        check(offer[0].get_text() == "Le Grand Bleu (1988).mkv", f"nom pris du titre ({offer[0].get_text()!r})")
+        offer[0].emit("entry-activated")
+        yield Wait(5, until=lambda: os.path.exists(os.path.join(base, "Le Grand Bleu (1988).mkv")))
+        check(os.path.exists(os.path.join(base, "Le Grand Bleu (1988).mkv")), "renommé d'après son titre")
     win.pane.open(D)
     yield pump(0.5)
 
