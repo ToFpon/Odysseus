@@ -70,6 +70,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.0" date="2026-12-12">
+      <description>
+        <ul>
+          <li>Video tags: title, year, genre and comment of MP4 and MKV files (instant for MKV with mkvtoolnix), poster for MP4</li>
+          <li>“Titles from file names” for videos: “My.Film.2019.1080p.mkv” becomes “My Film (2019)”</li>
+          <li>Rename (F2) a single video or song with its embedded title in one click</li>
+          <li>Batch rename: the [Title] tag uses the file's title only, never a track name or a ripper's signature</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.4.0" date="2026-12-11">
       <description>
         <ul>

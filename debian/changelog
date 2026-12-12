@@ -1,3 +1,14 @@
+odysseus (2.5.0~noble1) noble; urgency=medium
+
+  * Étiquettes des vidéos : titre, année, genre et commentaire des MP4 et
+    des MKV (instantané pour les MKV avec mkvtoolnix), affiche des MP4.
+  * « Titres d'après les noms de fichiers » pour les vidéos.
+  * Renommer (F2) une vidéo ou un morceau d'après son titre, en un clic.
+  * Renommage multiple : la balise [Titre] ne prend plus le nom d'une
+    piste ni la signature d'un rippeur.
+
+ -- Tof <nourpon@gmail.com>  Sat, 12 Dec 2026 17:09:08 +0000
+
 odysseus (2.4.0~noble1) noble; urgency=medium
 
   * Clic droit : « Ajouter à la file d'Ithaca » sur de la musique et
