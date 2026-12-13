@@ -17,7 +17,7 @@ from ..settings import settings
 
 _ctype_icons: dict = {}
 _special: Optional[dict] = None
-_textures: "OrderedDict[str, Gdk.Texture]" = OrderedDict()
+_textures: "OrderedDict[tuple, Gdk.Texture]" = OrderedDict()
 TEXTURE_CACHE = 600
 
 SPECIAL_ICONS = [
@@ -204,15 +204,15 @@ def _is_remote(path: str) -> bool:
     return r
 
 
-def texture(path: str) -> Optional[Gdk.Texture]:
-    t = _textures.get(path)
+def texture(key: tuple) -> Optional[Gdk.Texture]:
+    t = _textures.get(key)
     if t is not None:
-        _textures.move_to_end(path)
+        _textures.move_to_end(key)
     return t
 
 
-def _remember(path: str, tex: Gdk.Texture):
-    _textures[path] = tex
+def _remember(key: tuple, tex: Gdk.Texture):
+    _textures[key] = tex
     while len(_textures) > TEXTURE_CACHE:
         _textures.popitem(last=False)
 
@@ -229,13 +229,18 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
         return None
     cls = thumbnails.size_class(pixels)
     png = rec.get("thumb")
-    tex = texture(png) if png else None
+    # Le PNG du cache garde le même nom quand la photo est remplacée.
+    version = (rec.path, rec.mtime, rec.size, rec.content_type)
+    tex = texture((png, version)) if png else None
     if tex is not None and _CLASSES.index(rec.get("thumb_cls") or "normal") >= _CLASSES.index(cls):
         return tex
     if rec.get("thumb_pending") == cls:
         return tex
-    path, mtime, ctype = rec.path, rec.mtime, rec.content_type
-    key = ("thumb", path, cls)
+    path, mtime, _, ctype = version
+    key = ("thumb", path, cls, version)
+
+    def current():
+        return version == (rec.path, rec.mtime, rec.size, rec.ctype)
 
     def work():
         found = thumbnails.lookup(path, mtime, pixels, smaller=False)
@@ -252,6 +257,8 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
             return None
 
     def done(result):
+        if not current():
+            return
         if rec.get("thumb_pending") == cls:
             rec.set("thumb_pending", None)
         if not result:
@@ -259,7 +266,7 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
                 rec.set("thumb_fail", True)
             return
         png_path, new_tex = result
-        _remember(png_path, new_tex)
+        _remember((png_path, version), new_tex)
         rec.set("thumb", png_path)
         # classe RÉELLE du fichier trouvé : une plus petite sera redemandée au prochain affichage
         # seulement si elle a pu être faite depuis (sinon : thumb_pending évite la boucle)
@@ -270,7 +277,7 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
         model.notify_rec(rec)
 
     def dropped():
-        if rec.get("thumb_pending") == cls:
+        if current() and rec.get("thumb_pending") == cls:
             rec.set("thumb_pending", None)
     rec.set("thumb_pending", cls)
     pool_for(rec.path, thumb_pool).submit(key, work, done, dropped)
