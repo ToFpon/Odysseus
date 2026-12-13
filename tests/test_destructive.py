@@ -3,6 +3,8 @@
 Remplacer, fusionner, annuler en cours de route, déplacer entre deux systèmes de fichiers,
 liens symboliques (ne jamais toucher la cible), renommer sur un nom pris, corbeille et annulation.
 """
+import ctypes
+import errno
 import hashlib
 import os
 import shutil
@@ -681,6 +683,35 @@ class PowerLossOrderTest(unittest.TestCase):
                 import shutil
                 shutil.rmtree(dest, ignore_errors=True)
         self.assertEqual(self.events, ["flush", "suppression source"])
+
+    def test_failed_syncfs_keeps_whole_batch(self):
+        """Une erreur différée peut ne remonter qu’une fois, même si on rappelle syncfs."""
+        if not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(self.d).st_dev:
+            self.skipTest("pas de second système de fichiers")
+        sources = [os.path.join(self.d, f"photo-{i}") for i in range(64)]
+        for src in sources:
+            write(src, "original")
+        before = tree(self.d)
+
+        def syncfs(fd):
+            if len(self.events) == 1:
+                ctypes.set_errno(errno.EIO)
+                return -1
+            return 0
+
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as dest, mock.patch.object(
+                fileops, "_syncfs", syncfs), mock.patch.object(os, "sync"):
+            job = Job("test", lambda j: fileops.transfer(j, sources, dest, ask("cancel"), move=True)).run_sync()
+            self.assertEqual(len(os.listdir(dest)), len(sources))
+            self.assertEqual(len(os.listdir(self.d)), len(sources), "originaux supprimés malgré EIO")
+            self.assertEqual(tree(self.d), before)
+            self.assertEqual(job.state, "failed")
+            self.assertEqual(self.events, ["flush"])
+            self.assertFalse(job.partial.new_moves)
+
+    def test_missing_flush_directory_is_an_error(self):
+        with mock.patch.object(os, "sync"), self.assertRaises(FileNotFoundError):
+            fileops.flush_to_disk(os.path.join(self.d, "absent", "photo.jpg"))
 
     def test_many_items_moved_with_few_flushes(self):
         other = "/dev/shm" if os.path.isdir("/dev/shm") and \

@@ -149,6 +149,10 @@ supprimé qu'après `fileops.flush_to_disk` (syncfs du disque de destination) �
 autre disque (par lots de 64 éléments : un syncfs par élément coûtait cher sur une clé), « supprimer
 après » de la compression, de l'extraction et du découpage en volumes. `PowerLossOrderTest` vérifie
 l'ordre : mise sur disque, puis suppression.
+Si l’ouverture du dossier ou syncfs échoue, conserver les originaux. Seule l’absence de syncfs
+justifie le repli sur sync(), qui ne rapporte pas les erreurs. Dans `_transfer.settle`, détacher le lot
+avant la synchronisation : une erreur différée peut ne remonter qu’une fois et le finally rejouait
+le lot de 64, supprimant les sources au second passage (`PowerLossOrderTest`).
 
 Copie vers une clé / un disque externe / le réseau (`fsinfo.is_removable_or_slow` : /media, /run/media,
 FAT / exFAT / NTFS, réseau) : `_Copier.stream` — chaque bloc de 8 Mo part vers le support (sync_file_range WRITE)
