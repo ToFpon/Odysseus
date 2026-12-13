@@ -155,17 +155,21 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     Le contenu existant est gardé tel quel (commentaires, flux réseau compris)."""
     from .fileops import _fsync_dir, _tmp_name
     folder = os.path.dirname(playlist)
-    with open(playlist, encoding="utf-8", errors="surrogateescape") as fh:
+    with open(playlist, encoding="utf-8", errors="surrogateescape", newline="") as fh:
         old = fh.read()
-    present = {r for r in (_resolve(line, folder) for line in old.splitlines()) if r}
+        eol = fh.newlines if isinstance(fh.newlines, str) else "\n"
+    # Le BOM appartient au fichier, pas au premier chemin.
+    body = old.removeprefix("\ufeff")
+    present = {r for r in (_resolve(line, folder) for line in body.splitlines()) if r}
     new = [t for t in tracks if os.path.realpath(t) not in present]
     if not new:
         return 0, len(tracks)
-    extended = old.lstrip("﻿").startswith("#EXTM3U")
-    lines = _lines(job, new, folder) if extended else [_entry(t, folder) for t in new]
-    text = old + ("" if not old or old.endswith("\n") else "\n") + "\n".join(lines) + "\n"
-    if not old.strip():
-        text = "#EXTM3U\n" + "\n".join(_lines(job, new, folder)) + "\n"
+    if not body.strip():
+        old = old.rstrip() + "#EXTM3U" + eol
+        lines = _lines(job, new, folder)
+    else:
+        lines = _lines(job, new, folder) if body.startswith("#EXTM3U") else [_entry(t, folder) for t in new]
+    text = old + ("" if old.endswith(("\r", "\n")) else eol) + eol.join(lines) + eol
     tmp = _tmp_name(folder, "liste")
     try:
         _write(tmp, text)
