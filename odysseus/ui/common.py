@@ -14,7 +14,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk  # noqa: E402
 
 from ..i18n import ntr, tr  # noqa: E402
 from ..backend import scanner  # noqa: E402
@@ -687,8 +687,63 @@ def popup_menu(parent: Gtk.Widget, model, x: float, y: float) -> Gtk.PopoverMenu
     r = Gdk.Rectangle()
     r.x, r.y, r.width, r.height = int(x), int(y), 1, 1
     pop.set_pointing_to(r)
+    pop._odysseus_fit = 0
+    pop.set_opacity(0)              # montré une fois sa place trouvée (pas de saut visible)
     pop.popup()
+    GLib.timeout_add(30, _fit_menu, pop, parent)
     return pop
+
+
+def _menu_scroller(pop):
+    stack = [pop]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, Gtk.ScrolledWindow):
+            return w
+        c = w.get_first_child()
+        while c is not None:
+            stack.append(c)
+            c = c.get_next_sibling()
+    return None
+
+
+def _fit_menu(pop, parent):
+    """Menu raccourci avec barre de défilement alors qu'il tiendrait sur l'écran : GTK 4.14 retourne le
+    menu (au-dessus / en dessous du clic) puis le RACCOURCIT, sans jamais le faire glisser — clic au
+    milieu d'une fenêtre haute, menu long (archive : ~25 entrées), il manquait le bas. Le point d'ancrage
+    est décalé du manque (vers le haut si le menu s'ouvre vers le bas, sinon vers le bas), resté dans la
+    fenêtre (Wayland refuse une ancre hors de la fenêtre), et le menu replacé ; deux essais au plus."""
+    if not pop.get_visible() or pop.get_parent() is not parent:
+        pop.set_opacity(1)
+        return False
+    sw = _menu_scroller(pop)
+    adj = sw.get_vadjustment() if sw is not None else None
+    missing = adj.get_upper() - adj.get_page_size() if adj is not None else 0
+    if missing <= 0.5 or pop._odysseus_fit >= 2:
+        pop.set_opacity(1)
+        return False
+    pop._odysseus_fit += 1
+    surface = pop.get_surface()
+    below = True
+    try:
+        below = surface.get_surface_anchor() in (Gdk.Gravity.NORTH_WEST, Gdk.Gravity.NORTH,
+                                                 Gdk.Gravity.NORTH_EAST)
+    except (AttributeError, TypeError):
+        pass
+    ok, r = pop.get_pointing_to()
+    root = parent.get_root()
+    top, bottom = -1e9, 1e9
+    if root is not None:
+        res = parent.compute_point(root, Graphene.Point())
+        pt = res[1] if isinstance(res, tuple) else res
+        if pt is not None:
+            top, bottom = -pt.y + 1, root.get_height() - pt.y - 2
+    y = r.y - missing if below else r.y + missing
+    r.y = int(max(top, min(bottom, y)))
+    pop.set_pointing_to(r)
+    pop.present()
+    GLib.timeout_add(30, _fit_menu, pop, parent)
+    return False
 
 
 def _drop_popover(parent: Gtk.Widget):

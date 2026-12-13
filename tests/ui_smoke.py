@@ -4009,6 +4009,32 @@ def fonctionnalites(win):
     features.set_enabled("column_view", True)
 
 
+@step
+def menu_long_entier(win):
+    """Menu long (archive : ~25 entrées) ouvert au milieu de l'écran, où il ne tient ni au-dessus ni en
+    dessous du clic : GTK 4.14 le raccourcissait (barre de défilement, vu chez Tof) au lieu de le faire
+    glisser. `common._fit_menu` décale l'ancre : menu entier."""
+    from odysseus.ui.common import _menu_scroller, popup_menu
+    mon = Gdk.Display.get_default().get_monitors().get_item(0).get_geometry()
+    if mon.height < 900:
+        print("· menu long : écran trop petit, étape sautée (xvfb-run -s \"-screen 0 1920x1080x24\")")
+        return
+    m = Gio.Menu()
+    for i in range(max(8, int(mon.height * 0.7 / 32))):
+        m.append(f"Entrée {i}", "win.select-all")
+    p = win.pane
+    pt = p.compute_point(win, Graphene.Point())[1]
+    y = max(1.0, min(p.get_height() - 2.0, mon.height / 2 - pt.y))
+    pop = popup_menu(p, m, 40.0, y)
+    yield pump(0.6)
+    adj = _menu_scroller(pop).get_vadjustment()
+    check(adj.get_page_size() >= adj.get_upper() - 0.5,
+          f"menu long au milieu de l'écran : entier ({adj.get_page_size():.0f} / {adj.get_upper():.0f})")
+    check(pop.get_opacity() == 1, "menu long : montré une fois placé")
+    pop.popdown()
+    yield pump(0.2)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")

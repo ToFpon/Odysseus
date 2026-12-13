@@ -800,6 +800,14 @@ fenêtre de recherche dans le contenu.
   du clic droit lancer un lasso (GtkColumnListView) que GTK ne retirait plus. Clic droit maintenu puis
   relâché sur une entrée : « Broken accounting of active state » — bénin, bug de GTK 4.14 reproduit
   sans Odysseus.
+  Menu long (archive : ~25 entrées) ouvert au milieu d'une fenêtre haute (vu chez Tof : barre de défilement,
+  bas du menu caché) : GTK 4.14 retourne le menu au-dessus / en dessous du clic puis le RACCOURCIT, jamais
+  il ne le fait glisser pour qu'il tienne sur l'écran (reproduit sous Xvfb + openbox, 1920 × 1080 : menu de
+  800 px coupé à 364 px). `common._fit_menu` : menu montré à l'opacité 0, manque mesuré sur son
+  Gtk.ScrolledWindow, ancre décalée d'autant (vers le haut si le menu s'ouvre vers le bas — `get_surface_anchor`
+  —, sinon vers le bas), gardée dans la fenêtre (Wayland refuse une ancre hors de la fenêtre), `present()`,
+  deux essais au plus, puis opacité 1. Vaut pour tous les `popup_menu`. Testé : `menu_long_entier` d'ui_smoke, avec
+  `xvfb-run -a -s "-screen 0 1920x1080x24"` (sur l'écran de 640 × 480 par défaut, GTK ne tronque pas : étape sautée).
 - Lasso et glisser (pull request ToFpon/Odysseus#2 de vorhey, première contribution extérieure, fusionnée) : un
   appui gauche sur une cellule coupe la sélection par rectangle (`_CellMixin._set_rubberband(False)`, GestureClick
   posé avec la DragSource dans `_attach_drag`), rétablie au relâchement, à « stopped », à la fin du glisser et à
