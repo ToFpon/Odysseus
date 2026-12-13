@@ -127,6 +127,9 @@ changer. Règles : un déplacement ne supprime à la source que ce qui a été c
 Dossier remplacé : `renameat2(RENAME_EXCHANGE)` (ctypes, `_exchange`), le nom visé existe à tout
 instant ; repli en deux renommages là où ce n'est pas géré (FAT, FUSE : testé sur ntfs-3g).
 Annulation testée en annulant après N octets copiés (pas de délai fixe : la copie va trop vite).
+Dans `_Copier._replace`, vérifier aussi l’annulation après `copy_tree`, avant de toucher à la destination.
+Elle peut arriver pendant le dernier `copystat` du dossier. Oublier alors les entrées temporaires de
+l’historique avant nettoyage (`DestructiveTest.test_cancel_after_staging_keeps_existing_folder`).
 Même élément vu à travers un lien symbolique (`Docs-lien → Documents`) : comparé par `_real_location`
 (parent résolu + nom), jamais par `abspath` — sinon déplacer « sur lui-même » vidait le dossier.
 Remplacement abandonné (erreur dans la copie temporaire) : `_Copier._forget` retire ses fichiers de

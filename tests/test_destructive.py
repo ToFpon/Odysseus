@@ -139,6 +139,28 @@ class DestructiveTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.src, "sub", "c.txt")))
         self.assertIn(j.state, ("done", "failed"))
 
+    def test_cancel_after_staging_keeps_existing_folder(self):
+        """Annuler pendant la dernière copie des métadonnées, juste avant le remplacement."""
+        src = os.path.join(self.src, "sub")
+        write(os.path.join(self.dst, "sub", "ancien.txt"), "à conserver")
+        before = tree(self.dst)
+        original = tree(self.src)
+        real = shutil.copystat
+        job = Job("test", lambda j: fileops.transfer(j, [src], self.dst, ask("replace")))
+
+        def cancel_at_end(source, target, **kwargs):
+            real(source, target, **kwargs)
+            if source == src:
+                job.cancel()
+
+        with mock.patch.object(shutil, "copystat", cancel_at_end), mock.patch.object(
+                fileops, "_retire", return_value=False):
+            job.run_sync()
+        self.assertEqual(job.state, "cancelled")
+        self.assertEqual(tree(self.dst), before)
+        self.assertEqual(tree(self.src), original)
+        self.assertFalse(job.partial.new_items)
+
     def test_replace_dir_name_never_missing(self):
         """Dossier remplacé par un dossier : échange atomique, le nom visé existe à tout instant."""
         write(os.path.join(self.dst, "sub", "vieux.txt"), "vieux")
