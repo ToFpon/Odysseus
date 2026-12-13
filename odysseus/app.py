@@ -255,11 +255,11 @@ class OdysseusApp(Adw.Application):
         d = PreferencesDialog()
         if page:
             d.set_visible_page_name(page)
-        d.set_transient_for(self._window())
+        d.set_transient_for(self._window(visible_only=True))
         d.present()
 
     def _about(self):
-        about = Adw.AboutWindow(transient_for=self._window(), modal=True,
+        about = Adw.AboutWindow(transient_for=self._window(visible_only=True), modal=True,
             application_name=APP_NAME, application_icon=APP_ID, version=VERSION,
             developer_name="Tof",
             comments=tr("Gestionnaire de fichiers pour GNOME, inspiré de Nautilus.\n"

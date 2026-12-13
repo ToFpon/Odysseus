@@ -815,6 +815,9 @@ class FileActions:
         from ..backend import media
         if not media.is_media(os.path.basename(path)):
             return
+        if fsinfo.is_gvfs_device(path):
+            # téléphone / appareil photo : une seule demande à la fois, ffprobe y passerait devant le renommage
+            return
         self._title_offer = (row, button)                # pour les tests
 
         def work():
@@ -1307,7 +1310,9 @@ class FileActions:
                         from ..backend import tags
                         try:
                             tags.put_values(p, src[1])
-                        except (ValueError, RuntimeError) as e:
+                        except (ValueError, RuntimeError, SyntaxError) as e:
+                            # SyntaxError : xml ParseError — un fichier en erreur ne doit pas faire perdre
+                            # l'annulation des suivants
                             raise OSError(0, str(e)) from None
                     else:
                         keep.restore(src, p)

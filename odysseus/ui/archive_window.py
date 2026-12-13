@@ -171,6 +171,10 @@ class FolderPanel(Gtk.Box):
         if self._monitor is not None:
             self._monitor.cancel()
             self._monitor = None
+        if self._refresh_id:
+            GLib.source_remove(self._refresh_id)
+            self._refresh_id = 0
+        self._gen += 1                 # relecture déjà lancée : ignorée à son retour
 
     def _queue_refresh(self):
         if not self._refresh_id:
@@ -305,6 +309,7 @@ class ArchiveWindow(Adw.ApplicationWindow):
         self._load()
 
     def _on_close(self, *_):
+        self._closed = True
         self.drag.forget()
         self.folder.stop()
         return False
@@ -384,6 +389,10 @@ class ArchiveWindow(Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _loaded(self, listing, err):
+        if getattr(self, "_closed", False):
+            # grosse archive fermée pendant sa lecture : pas de modèle branché ni de mot de passe
+            # demandé pour une fenêtre disparue
+            return False
         if isinstance(err, PasswordRequired):
             def answer(pw):
                 if pw is None:

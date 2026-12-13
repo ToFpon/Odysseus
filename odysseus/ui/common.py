@@ -303,8 +303,17 @@ def ask_password(parent: Gtk.Widget, archive: str, callback: Callable[[Optional[
     d.set_default_response("ok")
     d.set_close_response("cancel")
     d.set_extra_child(box)
-    row.connect("entry-activated", lambda *_: (d.close(), callback(row.get_text())))
-    d.connect("response", lambda _d, r: callback(row.get_text() if r == "ok" else None))
+    # Entrée = « Déverrouiller ». Avant : close() émettait aussitôt la réponse de fermeture
+    # (« cancel ») puis le mot de passe suivait — rappel appelé deux fois, et la fenêtre d'archive,
+    # qui se ferme sur None, disparaissait au moment même où l'on déverrouillait.
+    done = {"v": False}
+
+    def answer(value):
+        if not done["v"]:
+            done["v"] = True
+            callback(value)
+    row.connect("entry-activated", lambda *_: d.response("ok"))
+    d.connect("response", lambda _d, r: answer(row.get_text() if r == "ok" else None))
     d.present(parent)
     focus_later(row)
 
@@ -667,12 +676,35 @@ def clear_box(box: Gtk.Widget):
         box.remove(c)
 
 
+def rebuilt_menu(button, factory, extra=None):
+    """Menu d'un Gtk.MenuButton refait à chaque ouverture (libellés à jour) SANS changer de popover :
+    `button.set_menu_model` crée un nouveau Gtk.PopoverMenu et détruit l'ancien ; fermé souris dessus
+    puis rouvert au clavier (F10, Espace), GTK 4.14 interrogeait la surface détruite
+    (« gdk_surface_get_device_position: assertion 'GDK_IS_SURFACE' failed », la famille du plantage
+    gdk_surface_request_motion(NULL)). Un seul popover, son modèle seul remplacé, menu fermé."""
+    pop = Gtk.PopoverMenu.new_from_model(Gio.Menu())     # vrai modèle à la première ouverture
+    button.set_popover(pop)
+
+    def refresh(_b):
+        if not pop.get_visible():
+            pop.set_menu_model(factory())
+            if extra is not None:
+                extra(pop)
+    button.set_create_popup_func(refresh)
+    return pop
+
+
 def popup_menu(parent: Gtk.Widget, model, x: float, y: float) -> Gtk.PopoverMenu:
     """Menu contextuel. Un seul menu par widget, gardé et réutilisé (comme Nautilus), jamais détruit à
     la fermeture : fermé par Échap, la souris encore dessus, GTK 4.14 gardait une entrée du menu
     détruit comme widget sous le pointeur, et la mise en page suivante de la fenêtre plantait
     (gtk_window_native_layout → gdk_surface_request_motion sur une surface nulle)."""
     pop = getattr(parent, "_odysseus_popover", None)
+    if pop is not None and pop.get_parent() is parent and pop.get_visible():
+        # déjà affiché : ne jamais le replacer ni changer son modèle (essai de décembre 2026 : grande
+        # zone vide sous le compositeur de Zorin). Aujourd'hui un menu ouvert prend le clavier et un
+        # second clic droit le ferme : ce garde-fou vaut pour un appel programmé futur.
+        return pop
     if pop is None or pop.get_parent() is not parent:
         pop = Gtk.PopoverMenu.new_from_model(model)
         pop.set_parent(parent)

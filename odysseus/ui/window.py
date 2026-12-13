@@ -15,7 +15,7 @@ from . import menus, startup, sushi
 from .actions_archives import ArchiveActions
 from .actions_files import FileActions
 from .actions_tools import ToolActions
-from .common import bidir, popup_menu, shown, toast
+from .common import bidir, popup_menu, rebuilt_menu, shown, toast
 from .jobs import OperationsButton, ProgressWindow, manager
 from .pane import TRASH_URI, Pane
 from .pathbar import PathBar
@@ -102,7 +102,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         self.main_menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic",
                                             tooltip_text=tr("Menu principal (F10)"), primary=True)
         # reconstruit à chaque ouverture : libellés « Annuler … / Rétablir … » à jour
-        self.main_menu_btn.set_create_popup_func(lambda b: self._fill_main_menu())
+        rebuilt_menu(self.main_menu_btn, lambda: menus.main_menu(self), self._zoom_child)
         hb.pack_end(self.main_menu_btn)
         tv.add_top_bar(hb)
         self.sidebar = Sidebar()
@@ -513,7 +513,13 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             for p in self.all_panes():
                 if p.mode == "starred":
                     p.open(os.path.expanduser("~"), push=False)
-        self.view_btn.set_menu_model(menus.view_menu())
+        pop = self.view_btn.get_popover()
+        if isinstance(pop, Gtk.PopoverMenu):
+            # même popover, modèle remplacé (set_menu_model recréait le popover : voir rebuilt_menu)
+            if not pop.get_visible():
+                pop.set_menu_model(menus.view_menu())
+        else:
+            self.view_btn.set_menu_model(menus.view_menu())
         self._update_sensitivity()
 
     def _update_sensitivity(self):
@@ -713,6 +719,20 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             self._mgr_id = 0
         self.sidebar.stop()
         self.ops_btn.stop()
+        # plus de références vers la fenêtre fermée (dernier emplacement écrit 3 s après, aperçu Sushi)
+        from . import startup
+        startup.forget_window(self)
+        try:
+            from .sushi import previewer
+            if previewer is not None and previewer.owner is self:
+                previewer.owner = None
+        except ImportError:
+            pass
+        if self.progress_window is not None:
+            # jamais détruite avec sa fenêtre sinon : elle restait à l'écran, rattachée à une fenêtre
+            # disparue, et suivait les opérations de toutes les fenêtres
+            self.progress_window.retire()
+            self.progress_window = None
         gs = Gtk.Settings.get_default()
         for i in getattr(self, "_gtk_settings_ids", []):
             gs.disconnect(i)
@@ -772,7 +792,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             "win.view-mode::grid": ["<Ctrl>2", "<Ctrl>KP_2"],
             "win.view-mode::columns": ["<Ctrl>3", "<Ctrl>KP_3"], "win.toggle-columns": ["F9"],
             "win.dual": ["F3"], "win.preview": ["F4"], "win.switch-pane": ["<Ctrl>Tab"],
-            "win.menu": ["F10"], "win.shortcuts": ["<Ctrl>question", "<Ctrl>F1"],
+            "win.menu": ["<Shift>F10", "Menu"], "win.shortcuts": ["<Ctrl>question", "<Ctrl>F1"],
         }
         accels.update(self.file_accels())
         accels.update(self.archive_accels())
@@ -1067,15 +1087,14 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
                 pane.go_forward()
         return False
 
-    def _fill_main_menu(self):
-        self.main_menu_btn.set_menu_model(menus.main_menu(self))
-        # « Taille d'icône  −  + », comme dans Nautilus
+    def _zoom_child(self, pop):
+        # « Taille d'icône  −  + », comme dans Nautilus (remis après chaque nouveau modèle)
         box = Gtk.Box(spacing=6, margin_start=34, margin_end=6)
         box.append(Gtk.Label(label=tr("Taille d'icône"), xalign=0, hexpand=True))
         for icon, action, tip in (("list-remove-symbolic", "win.zoom-out", tr("Réduire (Ctrl+−)")),
                                   ("list-add-symbolic", "win.zoom-in", tr("Agrandir (Ctrl++)"))):
             box.append(Gtk.Button(icon_name=icon, action_name=action, tooltip_text=tip, css_classes=["flat"]))
-        self.main_menu_btn.get_popover().add_child(box, "zoom")
+        pop.add_child(box, "zoom")
 
     def _sync_start_controls(self):
         self.start_controls.set_visible(not self.split.get_show_sidebar() or self.split.get_collapsed())

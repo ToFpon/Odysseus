@@ -15,7 +15,7 @@ from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
 from ..backend import fsinfo, scanner
 from ..i18n import tr
-from .common import SpringLoad, drop_locations, drop_mode
+from .common import SpringLoad, drop_locations, drop_mode, rebuilt_menu
 from .common import shown as _shown
 
 
@@ -62,7 +62,7 @@ class PathBar(Gtk.Box):
             self.menu_btn = Gtk.MenuButton(icon_name="view-more-symbolic", css_classes=["flat", "path-menu"],
                                            tooltip_text=tr("Menu du dossier"), valign=Gtk.Align.CENTER)
             self.menu_btn.set_has_frame(False)     # plat, même dans le cadre « linked » du fil d'Ariane
-            self.menu_btn.set_create_popup_func(lambda b: b.set_menu_model(menu_factory()))
+            rebuilt_menu(self.menu_btn, menu_factory)
             crumbs_frame.append(self.menu_btn)
         click = Gtk.GestureClick()
         click.connect("released", self._on_frame_click)

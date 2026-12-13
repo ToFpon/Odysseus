@@ -11,6 +11,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 from ..backend import debpkg
 from ..i18n import tr
 from .common import DialogWindow
+from .icons import first_icon
 
 
 class DebInstallerDialog(DialogWindow):
@@ -22,9 +23,8 @@ class DebInstallerDialog(DialogWindow):
         self.copy = None             # copie sûre du paquet pour apt (debpkg.safe_copy)
         self.info = None
         self.closed = False
-        self.connect("close-request", lambda *_: (setattr(self, "closed", True), debpkg.discard_copy(self.copy)
-                                                  if self.proc is None or self.proc.poll() is not None else None,
-                                                  False)[2])
+        self.installing = False
+        self.connect("close-request", self._on_close)
         tv = Adw.ToolbarView()
         hb = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
         self.cancel = Gtk.Button(label=tr("Annuler"))
@@ -37,7 +37,9 @@ class DebInstallerDialog(DialogWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=16, margin_end=16,
                       margin_top=12, margin_bottom=12)
         head = Gtk.Box(spacing=12)
-        head.append(Gtk.Image(icon_name="application-x-deb", pixel_size=48))
+        # application-x-deb n'existe pas dans Adwaita 46 (image manquante sous Ubuntu, Debian)
+        head.append(Gtk.Image(icon_name=first_icon("application-x-deb", "application-vnd.debian.binary-package",
+                                                   "package-x-generic"), pixel_size=48))
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         self.name = Gtk.Label(label=os.path.basename(path), xalign=0, css_classes=["title-3"], ellipsize=3)
         self.version = Gtk.Label(xalign=0, css_classes=["dim-label"])
@@ -118,7 +120,19 @@ class DebInstallerDialog(DialogWindow):
         GLib.idle_add(lambda: (adj.set_value(adj.get_upper()), False)[1])
         return False
 
+    def _on_close(self, *_):
+        # pendant l'installation, Échap fermait la fenêtre quand même (le bouton était grisé, pas
+        # Échap) : apt (root) continuait sans fenêtre ni résultat, et une fermeture juste avant le
+        # Popen retirait la copie sûre qu'apt allait lire
+        if self.installing:
+            return True
+        self.closed = True
+        if self.proc is None or self.proc.poll() is not None:
+            debpkg.discard_copy(self.copy)
+        return False
+
     def _install(self):
+        self.installing = True
         self.install.set_sensitive(False)
         # une fois l'administrateur authentifié, apt (root) ne peut plus être arrêté d'ici : pas de bouton
         # « Annuler » qui fermerait la fenêtre en laissant croire que l'installation est interrompue
@@ -143,6 +157,7 @@ class DebInstallerDialog(DialogWindow):
 
     def _finished(self, rc):
         self.done = True
+        self.installing = False
         self.cancel.set_sensitive(True)
         self.cancel.set_label(tr("Fermer"))
         debpkg.discard_copy(self.copy)

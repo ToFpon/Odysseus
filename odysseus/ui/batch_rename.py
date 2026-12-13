@@ -116,7 +116,7 @@ class BatchRenameDialog(Adw.Window):
         self._delete_id = self.name_entry.get_delegate().connect("delete-text", self._on_delete_text)
         line.append(self.name_entry)
         self.add_menu = Gio.Menu()
-        add_button = Gtk.MenuButton(menu_model=self.add_menu,
+        self.add_button = add_button = Gtk.MenuButton(menu_model=self.add_menu,
                                     child=Adw.ButtonContent(icon_name="list-add-symbolic", label=tr("Ajouter")))
         line.append(add_button)
         fmt.append(line)
@@ -192,6 +192,25 @@ class BatchRenameDialog(Adw.Window):
         self.name_entry.grab_focus()
         self.name_entry.set_position(-1)
 
+    def _fill_menus_when_closed(self):
+        """Métadonnées arrivées (ffprobe : quelques secondes pour un album) : un menu OUVERT n'est
+        jamais reconstruit sous la souris (entrées détruites, popover redimensionné pendant
+        l'affichage — la famille du défaut vu sous le compositeur de Zorin) ; il le sera à sa
+        fermeture."""
+        open_pops = [b.get_popover() for b in (self.add_button, self.order_button)
+                     if b.get_popover() is not None and b.get_popover().get_visible()]
+        if not open_pops:
+            self._fill_menus()
+            return
+        pop = open_pops[0]
+        holder = {}
+
+        def closed(_p):
+            pop.disconnect(holder["id"])
+            if not self._closed:
+                GLib.idle_add(lambda: (self._fill_menus_when_closed(), False)[1])
+        holder["id"] = pop.connect("closed", closed)
+
     def _fill_menus(self):
         self.add_menu.remove_all()
         numbers = Gio.Menu()
@@ -228,7 +247,7 @@ class BatchRenameDialog(Adw.Window):
         def ready():
             if not self._closed:
                 self._meta_ready = True
-                self._fill_menus()
+                self._fill_menus_when_closed()
                 self._update()
             return False
         GLib.idle_add(ready)

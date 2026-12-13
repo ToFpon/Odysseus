@@ -913,6 +913,15 @@ class Pane(Gtk.Box):
         state = {"done": False, "count": 0}
 
         def work():
+            try:
+                walk()
+            finally:
+                # une exception (nom étrange, disque retiré…) laissait « done » faux : le pompage
+                # tournait toutes les 120 ms à vie et la roue ne s'arrêtait jamais
+                with lock:
+                    state["done"] = True
+
+        def walk():
             for dirpath, dirnames, filenames in os.walk(root):
                 if cancel.is_set():
                     return
@@ -931,10 +940,7 @@ class Pane(Gtk.Box):
                             batch.append(r)
                             state["count"] += 1
                             if state["count"] >= SEARCH_LIMIT:
-                                state["done"] = True
                                 return
-            with lock:
-                state["done"] = True
 
         def pump():
             if cancel.is_set():
@@ -1523,8 +1529,11 @@ class Pane(Gtk.Box):
         if adj is None:
             return
 
+        where = self.location
+
         def put():
-            if v.get_root() is not None:
+            # Alt+← tenu enfoncé : le second essai (120 ms) arrivait sur le dossier SUIVANT
+            if v.get_root() is not None and self.location == where:
                 adj.set_value(min(value, max(0.0, adj.get_upper() - adj.get_page_size())))
             return False
         GLib.idle_add(put)
@@ -1532,8 +1541,19 @@ class Pane(Gtk.Box):
 
     def scroll_to(self, pos: int):
         v = self.active_view
-        if hasattr(v, "scroll_to"):
-            GLib.idle_add(lambda: (v.get_root() is not None and v.scroll_to(pos), False)[1])
+        if not hasattr(v, "scroll_to"):
+            return
+        # position résolue AU MOMENT de l'idle : un lot de recherche ou une ligne insérée entre-temps
+        # faisait défiler vers un autre élément
+        items = self.model.items
+        rec = items[pos] if 0 <= pos < len(items) else None
+
+        def go():
+            if v.get_root() is not None:
+                i = self.model.index_of(rec) if rec is not None else -1
+                v.scroll_to(i if i >= 0 else pos)
+            return False
+        GLib.idle_add(go)
 
     def select_all(self):
         if self.view_mode != "columns":

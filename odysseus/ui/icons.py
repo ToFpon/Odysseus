@@ -217,24 +217,33 @@ def _remember(path: str, tex: Gdk.Texture):
         _textures.popitem(last=False)
 
 
+_CLASSES = ("normal", "large", "x-large")
+
+
 def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
-    """Renvoie la miniature si elle est prête, sinon la demande en arrière-plan."""
+    """Renvoie la miniature si elle est prête, sinon la demande en arrière-plan. `pixels` = taille en
+    pixels RÉELS (taille logique × échelle de l'écran) : en HiDPI, la miniature de 128 était étirée.
+    Miniature déjà là mais d'une classe plus petite (grille agrandie) : montrée en attendant la bonne,
+    demandée une seule fois (`thumb_pending`) — chaque bind la redemandait."""
     if rec.get("thumb_fail"):
         return None
+    cls = thumbnails.size_class(pixels)
     png = rec.get("thumb")
-    if png:
-        tex = texture(png)
-        if tex is not None:
-            return tex
+    tex = texture(png) if png else None
+    if tex is not None and _CLASSES.index(rec.get("thumb_cls") or "normal") >= _CLASSES.index(cls):
+        return tex
+    if rec.get("thumb_pending") == cls:
+        return tex
     path, mtime, ctype = rec.path, rec.mtime, rec.content_type
-    key = ("thumb", path, thumbnails.size_class(pixels))
+    key = ("thumb", path, cls)
 
     def work():
-        found = thumbnails.lookup(path, mtime, pixels)
-        if not found:
-            if thumbnails.failed(path, mtime):
-                return None
+        found = thumbnails.lookup(path, mtime, pixels, smaller=False)
+        if not found and not thumbnails.failed(path, mtime):
             found = thumbnails.generate(path, ctype, mtime, pixels)
+        if not found:
+            # pas de la bonne taille : une plus petite vaut mieux que l'icône du type
+            found = thumbnails.lookup(path, mtime, pixels)
         if not found:
             return None
         try:
@@ -243,12 +252,26 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
             return None
 
     def done(result):
+        if rec.get("thumb_pending") == cls:
+            rec.set("thumb_pending", None)
         if not result:
-            rec.set("thumb_fail", True)
+            if tex is None:
+                rec.set("thumb_fail", True)
             return
-        png_path, tex = result
-        _remember(png_path, tex)
+        png_path, new_tex = result
+        _remember(png_path, new_tex)
         rec.set("thumb", png_path)
+        # classe RÉELLE du fichier trouvé : une plus petite sera redemandée au prochain affichage
+        # seulement si elle a pu être faite depuis (sinon : thumb_pending évite la boucle)
+        got = os.path.basename(os.path.dirname(png_path))
+        rec.set("thumb_cls", got if got in _CLASSES else cls)
+        if got != cls:
+            rec.set("thumb_pending", cls)
         model.notify_rec(rec)
-    pool_for(rec.path, thumb_pool).submit(key, work, done)
-    return None
+
+    def dropped():
+        if rec.get("thumb_pending") == cls:
+            rec.set("thumb_pending", None)
+    rec.set("thumb_pending", cls)
+    pool_for(rec.path, thumb_pool).submit(key, work, done, dropped)
+    return tex

@@ -385,6 +385,43 @@ fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, 
   (`visible_only`) ; fenêtre vidée par un onglet glissé : pas d'écriture de dual_panel / taille ; FileManager1 :
   URI relatives ignorées, parent d'une URI par GIO, `lexists` borné sur le réseau.
 
+Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vues, nouveautés ; corrigé, étape
+`audit_decembre` d'ui_smoke, tests vidéo de `VideoTagsTest`) :
+- Vues : GTK 4.14 refait le bind de TOUTES les cases visibles à chaque insertion / retrait au-dessus d'elles
+  (~200 binds, 60-80 ms). Un items_changed par fichier figeait la fenêtre : 250 fichiers supprimés en tête 21 s,
+  200 copiés 12,7 s → `DirModel._apply_many` (plus de 2 changements : self.all modifié en Python, retrié, UNE plage
+  par `_publish_diff`, sélection gardée par `rec_ident`) : 0,5 s / 0,3 s. Tri par taille / durée : chaque valeur
+  arrivée déplaçait sa ligne, en cascade (1500 dossiers : 62 s de blocages cumulés, un de 21 s) → `value_arrived`
+  ne fait que `notify_rec` et un retri regroupé 250 ms plus tard (`_resort_arrived`) : 1,4 s. Miniatures : taille
+  demandée en pixels RÉELS (× échelle, HiDPI), classe retenue (`thumb_cls`) et redemandée si la grille grandit
+  (`thumbnails.lookup(smaller=False)` d'abord), une seule demande en cours (`thumb_pending`). Colonnes : Ctrl+H
+  sur une colonne > 2000 éléments perdait la sélection (`MillerColumn._on_reset`), clic droit par `index_of`
+  (un Entry par ligne sinon). `Pane.scroll_to` résolu au moment de l'idle. Colonnes facultatives masquées
+  seulement en DOUBLE panneau (`ListView._in_dual`) : en ×2, une colonne cochée restait invisible.
+- Menus : `Gtk.MenuButton.set_menu_model` recrée le popover à chaque fois ; fermé souris dessus puis rouvert au
+  clavier → « gdk_surface_get_device_position: assertion GDK_IS_SURFACE » (famille du plantage connu) →
+  `common.rebuilt_menu` (UN popover, modèle remplacé à l'ouverture, menu fermé) : menu principal, « ⋮ » de la barre
+  de chemin, bouton des vues. Renommage multiple : menus « Ajouter » / ordre JAMAIS reconstruits ouverts (ils
+  l'étaient à l'arrivée des métadonnées, redimensionnés sous la souris) → à la fermeture
+  (`_fill_menus_when_closed`). `popup_menu` ne touche jamais un menu affiché. Menu contextuel au clavier :
+  Maj+F10 / touche Menu (F10 = menu principal). Appui long tactile : élément choisi, coordonnées du panneau.
+- Fenêtres : `ask_password` appelait son rappel deux fois (None puis le mot de passe : la fenêtre d'archive se
+  fermait en déverrouillant) ; fenêtre de progression détruite au `_teardown` (restait orpheline), ses opérations
+  seulement (`_mine`), largeur par `get_default_size` (perdait 10 px par question sous un vrai gestionnaire de
+  fenêtres) ; installateur .deb : Échap refusé pendant apt ; recherche : « done » en finally (pompage éternel
+  sinon) ; Préférences / À propos jamais sur l'hôte caché ; références à une fenêtre fermée oubliées (dernier
+  emplacement, aperçu Sushi) ; fenêtre d'archive fermée : rappels ignorés ; signets relus une fois par rafale.
+- Étiquettes vidéo : MKV lu par mkvmerge -J (titre du segment) + XML de mkvextract, globale de NIVEAU 50 seulement
+  (une « TITLE=Ma Série » de niveau 70 passait pour le titre chez ffprobe) ; annulation = valeurs EXACTES par nom
+  d'étiquette (`_mkv_raw`, avant : Ctrl+Z effaçait DESCRIPTION et DATE) ; seul le nom principal est écrit
+  (COMMENT ne retire plus DESCRIPTION) ; références numériques invalides retirées avant expat (« &#1; » rendait
+  le fichier inmodifiable), caractères de contrôle retirés à l'écriture ; liens durs refusés (`_check_links`) ;
+  mkvpropedit et le repli ffmpeg sans délai (tué au milieu = fichier abîmé / une heure perdue). MOV : titre
+  QuickTime (udta) que mutagen ne voit pas → lu par ffprobe, écrit par ffmpeg (`is_mov`), sans affiche. F2 : pas
+  de ffprobe sur un téléphone.
+- LAISSÉS (mineurs) : coins arrondis des miniatures (Gtk.Image : sans effet visible en paysage), hauteur de
+  l'aperçu figée à l'ouverture, `force_redraw` sur minuteur, `refresh_rows` sur tous les Entry créés.
+
 Téléphone / appareil photo (MTP, PTP, iPhone ; `fsinfo.is_gvfs_device`) : l'appareil ne traite qu'UNE demande à
 la fois. Retour d'un utilisateur (Pixel 7, Odysseus 2.0.4) : en entrant dans DCIM, fenêtre figée, « Forcer à
 quitter ou attendre » ; pas reproduit chez Tof (Pixel 8a, peu de photos). Cause trouvée : la surveillance

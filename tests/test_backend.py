@@ -1678,7 +1678,7 @@ class TagsFromNameTest(unittest.TestCase):
 
 
 class VideoTagsTest(unittest.TestCase):
-    """Étiquettes des vidéos (demande de Tof) : MP4 / MOV par mutagen (copie échangée), MKV par mkvpropedit (sur
+    """Étiquettes des vidéos (demande de Tof) : MP4 par mutagen, MOV par ffmpeg (copie échangée), MKV par mkvpropedit (sur
     place, étiquettes des pistes gardées) ou, sans mkvtoolnix, par ffmpeg (copie sans réencoder) ; titre d'après
     le nom ; renommage par « [Titre] » = titre du FICHIER, pas d'une piste, titres de rippeurs écartés."""
 
@@ -1735,6 +1735,66 @@ class VideoTagsTest(unittest.TestCase):
         tags.put_values(p, before)                                  # Ctrl+Z : les anciennes valeurs
         self.assertEqual(tags.values_of(p), before)
         self.assertTrue(shutil.which("ffprobe"))
+
+    def _mkv_rich(self):
+        """MKV comme en vrai : titre de segment, synopsis (DESCRIPTION), date complète, et une étiquette de
+        COLLECTION (niveau 70) « TITLE=Ma Série » que ffprobe confondait avec le titre de l'épisode."""
+        import subprocess
+        src = self._make("src.mkv", title="Le vrai épisode")
+        xml = os.path.join(self.d, "g.xml")
+        with open(xml, "w", encoding="utf-8") as fh:
+            fh.write('<?xml version="1.0" encoding="UTF-8"?><Tags>'
+                     '<Tag><Targets><TargetTypeValue>70</TargetTypeValue></Targets>'
+                     '<Simple><Name>TITLE</Name><String>Ma Série</String></Simple></Tag>'
+                     '<Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>'
+                     '<Simple><Name>DESCRIPTION</Name><String>Synopsis long</String></Simple>'
+                     '<Simple><Name>COMMENT</Name><String>note</String></Simple>'
+                     '<Simple><Name>DATE</Name><String>2005-03-01</String></Simple>'
+                     '<Simple><Name>DATE_RELEASED</Name><String>2005</String></Simple></Tag></Tags>')
+        p = os.path.join(self.d, "rich.mkv")
+        subprocess.run(["mkvmerge", "-q", "-o", p, "--global-tags", xml, "--title", "Le vrai épisode", src],
+                       check=True, env=dict(os.environ, LC_ALL="C.UTF-8"))
+        return p
+
+    def test_mkv_undo_keeps_untouched_tags(self):
+        """Audit de décembre 2026 : Ctrl+Z après une modification du TITRE seul effaçait le synopsis et la date
+        complète (les 4 champs réécrits, DESCRIPTION / DATE retirés pour poser COMMENT / DATE_RELEASED)."""
+        from odysseus.backend import tags
+        if not tags.mkvtoolnix():
+            self.skipTest("mkvtoolnix absent")
+        p = self._mkv_rich()
+        self.assertEqual(tags.read(p)["title"], ["Le vrai épisode"])          # pas « Ma Série » (niveau 70)
+        before = tags.values_of(p)
+        tags.write(p, {"title": ["Nouveau"]})
+        self.assertEqual(tags.read(p)["title"], ["Nouveau"])                  # la modification se voit
+        tags.write(p, {"comment": ["autre"]})
+        self.assertEqual(tags.values_of(p)["tags"]["DESCRIPTION"], "Synopsis long")   # le synopsis reste
+        tags.put_values(p, before)                                            # Ctrl+Z
+        after = tags.values_of(p)
+        self.assertEqual(after, before)
+        self.assertEqual(after["tags"]["DATE"], "2005-03-01")
+        self.assertEqual(after["title"], "Le vrai épisode")
+
+    def test_mkv_control_characters_and_hard_links(self):
+        from odysseus.backend import keep, tags
+        if not tags.mkvtoolnix():
+            self.skipTest("mkvtoolnix absent")
+        p = self._make("ctl.mkv", title="t")
+        tags.write(p, {"comment": ["a\x0bb\x01c"]})       # écrit sans les caractères de contrôle…
+        tags.write(p, {"genre": ["Drame"]})               # … et le fichier reste modifiable ensuite
+        self.assertEqual(tags.read(p)["comment"], ["abc"])
+        os.link(p, os.path.join(self.d, "sauvegarde.mkv"))   # rsnapshot / Back In Time
+        with self.assertRaises(keep.MultipleLinks):
+            tags.write(p, {"title": ["x"]})
+
+    def test_mov_title_seen_by_ffprobe(self):
+        """MOV : le titre QuickTime (udta) n'était ni lu ni remplacé par mutagen — modification invisible."""
+        from odysseus.backend import media, tags
+        p = self._make("iphone.mov", title="Film")
+        self.assertEqual(tags.read(p)["title"], ["Film"])
+        tags.write(p, {"title": ["Nouveau titre"]})
+        self.assertEqual((media.probe(p)["format"].get("tags") or {}).get("title"), "Nouveau titre")
+        self.assertEqual(tags.read(p)["title"], ["Nouveau titre"])
 
     def test_mkv_without_mkvtoolnix(self):
         from odysseus.backend import tags

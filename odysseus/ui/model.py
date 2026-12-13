@@ -97,6 +97,8 @@ class DirModel(GObject.Object, Gio.ListModel):
         self._monitor_after_load = False
         self._pending: dict = {}
         self._pending_id = 0
+        self._resort_id = 0             # valeurs arrivées (taille, durée) : retri regroupé
+        self._resort_key = ""
         self._quiet_scan = False        # relecture silencieuse en cours (_rescan_quiet)
         self._quiet_seq = 0             # relectures GIO : la plus récente gagne
         self._index: Optional[dict] = None
@@ -144,6 +146,9 @@ class DirModel(GObject.Object, Gio.ListModel):
     # -- chargement --------------------------------------------------------
     def cancel(self):
         self._gen += 1
+        if self._resort_id:
+            GLib.source_remove(self._resort_id)
+            self._resort_id = 0
         self._quiet_scan = False
         self._cancel.set()
         self._cancel = threading.Event()
@@ -301,7 +306,7 @@ class DirModel(GObject.Object, Gio.ListModel):
                     o.ctype, o.is_link = n.ctype, n.is_link
                     o.size, o.mtime, o.mode, o.uid, o.gid = n.size, n.mtime, n.mode, n.uid, n.gid
                     if o.extra:
-                        for k in ("thumb", "thumb_fail", "duration", "count", "meta",
+                        for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fail", "duration", "count", "meta",
                                   "count_pending", "duration_pending"):
                             o.extra.pop(k, None)
                     touched.append(o)
@@ -310,6 +315,15 @@ class DirModel(GObject.Object, Gio.ListModel):
             else:
                 merged.append(n)
         self.all = scanner.sort_recs(merged, self.sort_key, self.sort_reverse, self.folders_first)
+        self._publish_diff(sel)
+        for r in touched:
+            self.notify_rec(r)
+
+    def _publish_diff(self, sel: list):
+        """Recalcule les lignes visibles depuis self.all et ne signale à GTK qu'UNE plage (préfixe et
+        suffixe communs gardés). GTK 4.14 refait le bind de toutes les cases visibles à chaque
+        insertion / retrait au-dessus d'elles (~200 binds, 60 à 80 ms) : un signal par élément figeait
+        la fenêtre (250 fichiers supprimés en tête : 21 s)."""
         old_items = self.items
         items = [r for r in self.all if self._visible(r)]
         a = 0
@@ -324,9 +338,8 @@ class DirModel(GObject.Object, Gio.ListModel):
         if removed or added:
             self.items_changed(a, removed, added)
             if sel:
-                self.select_recs(sel)
-        for r in touched:
-            self.notify_rec(r)
+                wanted = {rec_ident(r) for r in sel}
+                self.select_recs([r for r in items if rec_ident(r) in wanted])
 
     def set_static(self, location: str, recs: list[Rec]):
         """Contenu fourni de l'extérieur : archive, résultats de recherche."""
@@ -611,6 +624,8 @@ class DirModel(GObject.Object, Gio.ListModel):
         return False
 
     def _apply_changes(self, news: dict):
+        if len(news) > 2:
+            return self._apply_many(news)
         by_name = {r.name: r for r in self.all}
         for p, new in news.items():
             name = os.path.basename(p)
@@ -624,6 +639,47 @@ class DirModel(GObject.Object, Gio.ListModel):
                 self._insert_rec(new)
                 by_name[name] = new
         return False
+
+    def _apply_many(self, news: dict):
+        """Plusieurs changements d'un coup : self.all modifié en Python, retrié, UNE plage signalée."""
+        sel = self.selected_recs()
+        by_name = {r.name: r for r in self.all}
+        kf = scanner._key_func(self.sort_key)
+        drop, add, touched = set(), [], []
+        for p, new in news.items():
+            name = os.path.basename(p)
+            old = by_name.get(name)
+            if old is not None and new is not None:
+                if old.is_dir != new.is_dir or kf(old) != kf(new):
+                    drop.add(id(old))
+                    add.append(new)
+                    by_name[name] = new
+                else:
+                    self._copy_stat(old, new)
+                    touched.append(old)
+            elif old is not None:
+                drop.add(id(old))
+                del by_name[name]
+            elif new is not None:
+                add.append(new)
+                by_name[name] = new
+        if drop or add:
+            recs = [r for r in self.all if id(r) not in drop] + add
+            self.all = scanner.sort_recs(recs, self.sort_key, self.sort_reverse, self.folders_first)
+            self._publish_diff(sel)
+        for r in touched:
+            self.notify_rec(r)
+        return False
+
+    @staticmethod
+    def _copy_stat(old: Rec, new: Rec):
+        old.ctype, old.is_link = new.ctype, new.is_link
+        old.size, old.mtime, old.mode, old.uid, old.gid = new.size, new.mtime, new.mode, new.uid, new.gid
+        old.stat_ok = True
+        if old.extra:
+            for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fail", "duration", "count", "meta",
+                      "count_pending", "duration_pending"):
+                old.extra.pop(k, None)
 
     def connect_once_ready(self, cb):
         holder = {}
@@ -659,14 +715,24 @@ class DirModel(GObject.Object, Gio.ListModel):
         """Valeur calculée après coup (nombre d'éléments d'un dossier, durée) : si la liste est triée
         dessus, la ligne prend sa place — sinon la liste n'était plus triée et les insertions suivantes
         (dichotomie) tombaient au mauvais endroit."""
-        if self.sort_key != sort_key or self.static or r not in self.all:
-            self.notify_rec(r)
+        self.notify_rec(r)
+        if self.sort_key != sort_key or self.static:
             return
-        sel = r in self.selected_recs()
-        self._remove_rec(r)
-        self._insert_rec(r)
-        if sel:
-            self.select_recs(self.selected_recs() + [r])
+        # Regroupées : un déplacement par valeur arrivée (retrait + insertion, ~200 binds chacun)
+        # figeait la fenêtre — 1500 dossiers triés par taille, 17 s d'affilée — et chaque ligne
+        # déplacée faisait entrer dans la vue une ligne pas encore comptée, en cascade.
+        self._resort_key = sort_key
+        if not self._resort_id:
+            self._resort_id = GLib.timeout_add(250, self._resort_arrived)
+
+    def _resort_arrived(self):
+        self._resort_id = 0
+        if self.sort_key != self._resort_key or self.static:
+            return False
+        sel = self.selected_recs()
+        self.all = scanner.sort_recs(self.all, self.sort_key, self.sort_reverse, self.folders_first)
+        self._publish_diff(sel)
+        return False
 
     def _remove_rec(self, r: Rec):
         try:
@@ -692,12 +758,7 @@ class DirModel(GObject.Object, Gio.ListModel):
             if sel:
                 self.select_recs(self.selected_recs() + [new])
             return
-        old.ctype, old.is_link = new.ctype, new.is_link
-        old.size, old.mtime, old.mode, old.uid, old.gid = new.size, new.mtime, new.mode, new.uid, new.gid
-        old.stat_ok = True
-        if old.extra:
-            for k in ("thumb", "thumb_fail", "duration", "count", "meta", "count_pending", "duration_pending"):
-                old.extra.pop(k, None)
+        self._copy_stat(old, new)
         self.notify_rec(old)
 
 

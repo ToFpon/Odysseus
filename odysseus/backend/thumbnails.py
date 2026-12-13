@@ -52,12 +52,13 @@ def size_class(pixels: int) -> str:
     return "x-large"
 
 
-def lookup(path: str, mtime: float, pixels: int) -> Optional[str]:
-    """Miniature déjà en cache et à jour (la plus petite taille suffisante, sinon plus grande)."""
+def lookup(path: str, mtime: float, pixels: int, smaller: bool = True) -> Optional[str]:
+    """Miniature déjà en cache et à jour (la plus petite taille suffisante, sinon plus grande) ;
+    `smaller=False` : jamais d'une taille plus petite que voulue (elle serait étirée, floue)."""
     h = _md5(path) + ".png"
     wanted = size_class(pixels)
     order = list(SIZES)
-    for cls in order[order.index(wanted):] + order[:order.index(wanted)][::-1]:
+    for cls in order[order.index(wanted):] + (order[:order.index(wanted)][::-1] if smaller else []):
         p = os.path.join(CACHE, cls, h)
         if os.path.exists(p) and _fresh(p, mtime):
             return p

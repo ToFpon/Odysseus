@@ -89,7 +89,10 @@ class FittedPage(Gtk.ScrolledWindow):
         display = Gdk.Display.get_default()
         monitors = display.get_monitors() if display is not None else None
         if monitors is not None and monitors.get_n_items():
-            return int(monitors.get_item(0).get_geometry().height * 0.85) - 60
+            # le plus petit écran : la fenêtre ne sait pas encore où elle s'ouvrira, et le premier écran
+            # (pris avant) pouvait être le plus grand — la fenêtre débordait du petit
+            height = min(monitors.get_item(i).get_geometry().height for i in range(monitors.get_n_items()))
+            return int(height * 0.85) - 60
         return 700
 
     def add(self, group: Gtk.Widget):

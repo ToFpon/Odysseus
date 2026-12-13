@@ -206,7 +206,8 @@ class _CellMixin:
     def _fill_icon(self, image: Gtk.Image, emblems: Gtk.Box, rec: Rec, size: int, allow_thumb: bool,
                    emblem_size: int = 0):
         image.set_pixel_size(size)
-        tex = icons.request_thumbnail(rec, size, self.pane.model) if (allow_thumb and icons.thumbnails_wanted(rec)) else None
+        tex = (icons.request_thumbnail(rec, size * max(1, image.get_scale_factor()), self.pane.model)
+               if (allow_thumb and icons.thumbnails_wanted(rec)) else None)
         if tex is not None:
             image.set_from_paintable(tex)
             image.add_css_class("thumbnail")
@@ -265,6 +266,22 @@ class _CellMixin:
         rec = getattr(widget, "_rec", None)
         i = self.pane.model.index_of(rec) if rec is not None else -1
         return i if i >= 0 else Gtk.INVALID_LIST_POSITION
+
+    def _on_long_press(self, gesture, x, y):
+        """Appui long tactile = clic droit : l'élément sous le doigt est choisi (comme au clic droit),
+        coordonnées ramenées au panneau (celles de la vue décalaient le menu de la barre de chemin)."""
+        view = gesture.get_widget()
+        w = view.pick(x, y, Gtk.PickFlags.DEFAULT)
+        while w is not None and w is not view and getattr(w, "_rec", None) is None:
+            w = w.get_parent()
+        on_item = w is not None and w is not view
+        if on_item:
+            pos = self._cell_pos(w)
+            sel = self.pane.selection
+            if pos != Gtk.INVALID_LIST_POSITION and not sel.is_selected(pos):
+                sel.select_item(pos, True)
+        ok, pt = view.compute_point(self.pane, Graphene.Point().init(x, y))
+        self.pane.emit("context-menu", pt.x if ok else x, pt.y if ok else y, on_item)
 
     def _attach_menu_gesture(self, widget, list_item=None):
         g = Gtk.GestureClick(button=3)
@@ -441,10 +458,20 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         Gtk.ScrolledWindow.do_size_allocate(self, width, height, baseline)
         # Panneau étroit (double panneau) : les colonnes facultatives s'effacent pour laisser
         # la place au nom, comme Nautilus.
-        level = 0 if width >= 900 else (1 if width >= 520 else (2 if width >= 400 else 3))
+        # Seulement en double panneau : en simple, une fenêtre étroite (écran HiDPI ×2 : 960 px logiques)
+        # masquait sans rien dire une colonne que l'on venait de cocher dans « Colonnes visibles ».
+        level = 0 if width >= 900 or not self._in_dual() else (1 if width >= 520 else (2 if width >= 400 else 3))
         if level != self._narrow:
             self._narrow = level
             GLib.idle_add(self._idle_columns)
+
+    def _in_dual(self) -> bool:
+        w = self.get_parent()
+        while w is not None:
+            if hasattr(w, "dual") and hasattr(w, "paned"):
+                return bool(w.dual)
+            w = w.get_parent()
+        return False
 
     def _idle_columns(self):
         # panneau fermé entre-temps (sortie du double panneau, onglet fermé) : ses colonnes sont
@@ -522,7 +549,7 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         view.add_controller(bg)
         self._attach_empty_click(view)
         lp = Gtk.GestureLongPress(touch_only=True)
-        lp.connect("pressed", lambda g, x, y: pane.emit("context-menu", x, y, True))
+        lp.connect("pressed", self._on_long_press)
         view.add_controller(lp)
         self.view = view
         self.set_child(view)

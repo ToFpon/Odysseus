@@ -60,7 +60,19 @@ class MillerColumn(Gtk.Box):
         sw = Gtk.ScrolledWindow(child=self.list, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.append(sw)
         self.model.connect("state", self._on_state)
+        self.model.connect("reset", self._on_reset)
         self.model.load(path)
+
+    def _on_reset(self, _m):
+        """Liste republiée (Ctrl+H) : au-delà de 2000 éléments elle est vidée puis remplie, et le
+        Gtk.SingleSelection perd l'élément choisi alors que la colonne suivante reste affichée —
+        clic droit / sélection sur une colonne « vide ». On resélectionne celui qu'elle montre."""
+        if self.selected_rec() is not None:
+            return
+        cols = self.view.columns
+        i = cols.index(self) if self in cols else -1
+        if 0 <= i < len(cols) - 1:
+            self.select_name(os.path.basename(cols[i + 1].path.rstrip("/")), quiet=True)
 
     def _on_state(self, _m, state):
         if state == "ready" and self._pending_select:
@@ -98,10 +110,11 @@ class MillerColumn(Gtk.Box):
             box = gesture.get_widget()
             rec = getattr(box, "_rec", None)
             model = self.selection.get_model()
-            for pos in range(model.get_n_items()):
-                if getattr(model.get_item(pos), "rec", None) is rec:
-                    self.selection.set_selected(pos)
-                    break
+            # index_of : parcourir get_item créait un Entry par ligne jusqu'à la cible
+            # (100 000 objets au bas d'une grosse colonne)
+            pos = model.index_of(rec) if rec is not None and hasattr(model, "index_of") else -1
+            if pos >= 0:
+                self.selection.set_selected(pos)
             self.view.set_focused(self)
             ok, pt = box.compute_point(self.view.pane, Graphene.Point().init(x, y))
             self.view.pane.emit("context-menu", pt.x if ok else x, pt.y if ok else y, True)

@@ -272,8 +272,8 @@ class AnnotateWindow(Adw.Window):
         s = self.scale
         self.ox = (w - self.img_w * s) / 2
         self.oy = (h - self.img_h * s) / 2
-        ctx.set_source_rgb(0.13, 0.13, 0.13)
-        ctx.paint()
+        # pas de fond imposé autour de l'image (gris sombre même en thème clair / transparent) : celui
+        # de la fenêtre, comme dans Argos
         ctx.translate(self.ox, self.oy)
         ctx.scale(s, s)
         ctx.set_source_surface(self.base, 0, 0)

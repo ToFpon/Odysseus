@@ -1852,6 +1852,7 @@ def dialogues_fenetres(win):
     job = manager.submit("essai", lambda j: gate.wait(20))
     job.file_operation = True
     job.progress_shown = True
+    pw._mine.add(id(job))           # opération de CETTE fenêtre (watch, sans le délai d'apparition)
     yield pump(0.2)
     before = list(Gtk.Window.list_toplevels())
     type(win)._conflict_dialog(win, c, lambda r, a: replies.append(r))
@@ -4007,6 +4008,78 @@ def fonctionnalites(win):
     yield pump(0.3)
     check(win.pane.view_mode != "columns", "vue en colonnes désactivable")
     features.set_enabled("column_view", True)
+
+
+@step
+def audit_decembre(win):
+    """Audit de décembre 2026 (agents) : chaque correctif vérifié dans la vraie interface."""
+    import time as _time
+    from odysseus.ui import common
+    # 1. rafale dans le dossier affiché : UNE plage signalée à GTK (250 retraits en tête : 21 s figées avant)
+    rafale = os.path.join(TMP, "rafale")
+    os.makedirs(rafale, exist_ok=True)
+    for i in range(600):
+        open(os.path.join(rafale, f"f{i:04d}.txt"), "w").close()
+    p = win.pane
+    p.open(rafale)
+    yield Wait(5, until=lambda: not p.model.loading and len(p.model.items) == 600)
+    yield pump(0.5)
+    signals = []
+    hid = p.model.connect("items-changed", lambda *a: signals.append(a[1:]))
+    t0 = _time.time()
+    for i in range(250):
+        os.remove(os.path.join(rafale, f"f{i:04d}.txt"))
+    yield Wait(10, until=lambda: len(p.model.items) == 350)
+    p.model.disconnect(hid)
+    check(len(p.model.items) == 350 and _time.time() - t0 < 5,
+          f"250 fichiers supprimés dehors : appliqués en {_time.time() - t0:.1f} s")
+    check(len(signals) <= 6, f"rafale : {len(signals)} signal(aux) à GTK, pas un par fichier")
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+    # 2. menu principal : MÊME popover d'une ouverture à l'autre (set_menu_model le recréait)
+    btn = win.main_menu_btn
+    pop = btn.get_popover()
+    for _ in range(2):
+        btn.popup()
+        yield pump(0.3)
+        btn.popdown()
+        yield pump(0.2)
+    check(btn.get_popover() is pop, "menu principal : le même popover, jamais recréé")
+    check(pop.get_child() is not None, "menu principal : rempli à l'ouverture")
+    # 3. mot de passe validé par Entrée : un seul rappel (avant : None puis le mot de passe)
+    calls = []
+    common.ask_password(win, "/tmp/a.7z", calls.append)
+    yield pump(0.4)
+    dlg = [w for w in Gtk.Window.list_toplevels() if isinstance(w, Adw.MessageDialog) and w.get_visible()]
+    row = None
+    if dlg:
+        stack = [dlg[-1]]
+        while stack and row is None:
+            w = stack.pop()
+            if isinstance(w, Adw.PasswordEntryRow):
+                row = w
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+    if row is not None:
+        row.set_text("secret")
+        row.emit("entry-activated")
+        yield pump(0.4)
+    check(calls == ["secret"], f"Entrée dans « Archive protégée » : un seul rappel ({calls})")
+    # 4. fenêtre de progression détruite avec sa fenêtre principale
+    app = win.get_application()
+    w2 = app._new_window(D)
+    yield pump(0.5)
+    from odysseus.ui.jobs import ProgressWindow
+    w2.progress_window = ProgressWindow(w2)
+    pw = w2.progress_window
+    pw.present()
+    yield pump(0.3)
+    w2.close()
+    yield pump(0.5)
+    check(pw._dead and not pw.get_visible() and pw not in Gtk.Window.list_toplevels(),
+          "fenêtre fermée : sa fenêtre de progression part avec elle")
 
 
 def on_window(_a, w):

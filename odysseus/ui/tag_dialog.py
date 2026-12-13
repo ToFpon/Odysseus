@@ -49,7 +49,8 @@ class TagDialog:
         self.from_names = False
         n = len(self.paths)
         self.video = any(tags.is_video(p) for p in self.paths)
-        self.no_cover_possible = any(tags.is_mkv(p) for p in self.paths)    # MKV : pas d'affiche ici
+        # MKV, MOV : pas d'affiche ici
+        self.no_cover_possible = any(tags.is_mkv(p) or tags.is_mov(p) for p in self.paths)
         self.dialog, page, self.action = dialog_shell(tr("Modifier les étiquettes"), tr("Enregistrer"), 560, 760)
         self.action.set_sensitive(False)
         self.action.connect("clicked", lambda *_: self._save())
@@ -179,8 +180,9 @@ class TagDialog:
         self.values = values
         self.status.remove(self.spinner)
         if errors:
-            self.status.set_description(tr("Illisible : {0}").format(
-                ", ".join(shown(os.path.basename(p)) for p, _e in errors[:3])))
+            # description d'Adw.StatusPage = balisage Pango : « Tom & Jerry.mkv » s'affichait vide
+            self.status.set_description(GLib.markup_escape_text(tr("Illisible : {0}").format(
+                ", ".join(shown(os.path.basename(p)) for p, _e in errors[:3]))))
         for key, entry in self.entries.items():
             common = tags.merged(values, key)
             self.initial[key] = common or ""

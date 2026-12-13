@@ -221,7 +221,6 @@ class OperationsButton(Gtk.MenuButton):
     def __init__(self):
         super().__init__(tooltip_text=tr("Opérations sur les fichiers"), visible=False,
                          css_classes=["flat", "operations-button"])
-        self.pie = Gtk.ProgressBar(css_classes=["operations-pie"], valign=Gtk.Align.CENTER, width_request=22)
         box = Gtk.Box(spacing=6)
         self.spinner = Gtk.Spinner()
         box.append(self.spinner)
@@ -317,9 +316,25 @@ class ProgressWindow(Adw.Window):
         self.rows: dict[int, JobRow] = {}
         self._questions = 0          # questions (conflit…) ouvertes : la fenêtre s'efface devant elles
         self._reshow = 0
+        self._mine: set = set()      # opérations de SA fenêtre (watch) : pas celles des autres fenêtres
         # débranchée avec sa fenêtre (sinon reconstruite à chaque opération pour une fenêtre disparue)
-        hid = manager.connect("changed", lambda *_: self.refresh())
-        self.connect("destroy", lambda *_: manager.disconnect(hid))
+        self._hid = manager.connect("changed", lambda *_: self.refresh())
+        self._dead = False
+        self.connect("destroy", lambda *_: self.retire())
+
+    def retire(self):
+        """Fenêtre principale fermée : plus d'écoute ni de remontée, puis détruite. Explicite : « destroy »
+        n'arrive pas tant que Python garde une référence (la fermeture d'une question en garde une)."""
+        if self._dead:
+            return
+        self._dead = True
+        if self._hid:
+            manager.disconnect(self._hid)
+            self._hid = 0
+        if self._reshow:
+            GLib.source_remove(self._reshow)
+            self._reshow = 0
+        self.destroy()
 
     def question_opened(self):
         """Une question « Remplacer ? » s'ouvre : sinon cette fenêtre passerait devant elle."""
@@ -332,14 +347,15 @@ class ProgressWindow(Adw.Window):
         elle laissait le gestionnaire de fenêtres bloqué sur une image de la question à moitié repliée par-
         dessus la liste (vu chez Tof, surtout après « Fusionner », thème transparent sous X11)."""
         self._questions = max(self._questions - 1, 0)
+        if self._dead:
+            return
         if self._reshow:
             GLib.source_remove(self._reshow)
         self._reshow = GLib.timeout_add(RESHOW_AFTER_QUESTION_MS, self._reshow_after_question)
 
     def _reshow_after_question(self):
         self._reshow = 0
-        if not self._questions and any(getattr(j, "file_operation", False) and
-                                       getattr(j, "progress_shown", False) for j in manager.running):
+        if not self._questions and any(getattr(j, "progress_shown", False) for j in self._running()):
             self.refresh()
             self.present()
         return False
@@ -347,10 +363,21 @@ class ProgressWindow(Adw.Window):
     def _fit(self):
         """Hauteur ajustée au nombre d'opérations (jusqu'à 520 px, puis défilement). GTK garde la
         taille d'une fenêtre masquée puis rouverte : sans ça, elle restait haute pour une seule."""
-        self.set_default_size(self.get_width() or 460, -1)
+        # get_default_size, pas get_width : sous un vrai gestionnaire de fenêtres set_default_size compte
+        # le cadre CSD et get_width non — 10 px de moins à chaque question « Remplacer ? »
+        self.set_default_size(self.get_default_size()[0] or 460, -1)
+
+    def _running(self) -> list:
+        return [j for j in manager.running if getattr(j, "file_operation", False) and id(j) in self._mine]
 
     def refresh(self):
-        running = [j for j in manager.running if getattr(j, "file_operation", False)]
+        if self._dead:
+            return
+        running = self._running()
+        if not running:
+            self._mine.clear()
+            # une question restée ouverte pour une opération annulée ne doit pas la cacher pour toujours
+            self._questions = 0
         ids = {id(j) for j in running}
         count = len(self.rows)
         for jid in list(self.rows):
@@ -369,8 +396,10 @@ class ProgressWindow(Adw.Window):
             self._fit()
 
     def watch(self, job: Job, delay: float):
+        self._mine.add(id(job))
+
         def show():
-            if job.state in ("pending", "running"):
+            if job.state in ("pending", "running") and not self._dead:
                 job.progress_shown = True
                 if not self._questions:
                     self.refresh()

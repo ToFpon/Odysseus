@@ -339,11 +339,17 @@ class Sidebar(Gtk.Box):
         try:
             f = Gio.File.new_for_path(bookmarks.BOOKMARKS_FILE)
             self._bm_monitor = f.monitor_file(Gio.FileMonitorFlags.NONE, None)
-            self._bm_monitor.connect("changed", lambda *_: GLib.timeout_add(100, self._fill_bookmarks))
+            self._bm_monitor.connect("changed", lambda *_: self._bookmarks_soon())
         except GLib.Error:
             self._bm_monitor = None
 
+    def _bookmarks_soon(self):
+        # une écriture du fichier donne 3 ou 4 événements : une seule relecture
+        if not getattr(self, "_bm_pending", 0) and not getattr(self, "_stopped", False):
+            self._bm_pending = GLib.timeout_add(100, self._fill_bookmarks)
+
     def _fill_bookmarks(self):
+        self._bm_pending = 0
         if getattr(self, "_stopped", False):
             return False
         while (c := self.bm_list.get_first_child()) is not None:
@@ -386,6 +392,9 @@ class Sidebar(Gtk.Box):
         if getattr(self, "_trash_pending", 0):
             GLib.source_remove(self._trash_pending)
             self._trash_pending = 0
+        if getattr(self, "_bm_pending", 0):
+            GLib.source_remove(self._bm_pending)
+            self._bm_pending = 0
         if getattr(self, "_bm_monitor", None) is not None:
             self._bm_monitor.cancel()
             self._bm_monitor = None

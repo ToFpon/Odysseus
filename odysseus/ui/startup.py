@@ -114,3 +114,9 @@ def remember_soon(window, delay: int = 3) -> None:
             remember(w)
         return False
     _pending["id"] = GLib.timeout_add_seconds(delay, fire)
+
+
+def forget_window(window) -> None:
+    """Fenêtre fermée avant l'écriture : elle n'est plus « le dernier emplacement »."""
+    if _pending["window"] is window:
+        _pending["window"] = None
