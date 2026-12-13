@@ -618,7 +618,8 @@ class FileActions:
                 self.progress_window = ProgressWindow(self)
             self.progress_window.watch(job, float(settings["progress_window_delay"]))
 
-    def _run(self, title: str, func, refresh_dir: Optional[str] = None, on_done=None, undo=None):
+    def _run(self, title: str, func, refresh_dir: Optional[str] = None, on_done=None, undo=None,
+             on_failure=None):
         def done(job):
             self._refresh_devices()      # même annulée ou en erreur : une partie a peut-être changé
             if job.state == "cancelled" and undo is not None and isinstance(job.partial, fileops.Result):
@@ -656,6 +657,8 @@ class FileActions:
                 if on_done:
                     on_done(job)
             else:
+                if on_failure:
+                    on_failure(job)
                 finished_toast(self, job, "")
         job = manager.submit(title, func, done)
         self._watch_progress(job)
@@ -1235,11 +1238,15 @@ class FileActions:
         for d in gone:
             shutil.rmtree(d, ignore_errors=True)
 
+    def _can_redo(self):
+        # Une restauration en cours réserve sa place, sans chemin à remettre à la corbeille.
+        return bool(self.redo_stack) and self.redo_stack[-1] != ("trash", [])
+
     def _update_undo_actions(self):
         for name, stack in (("undo", self.undo_stack), ("redo", self.redo_stack)):
             a = self.lookup_action(name)
             if a is not None:
-                a.set_enabled(bool(stack))
+                a.set_enabled(self._can_redo() if name == "redo" else bool(stack))
 
     @staticmethod
     def undo_label(entry, redo: bool = False) -> str:
@@ -1336,7 +1343,7 @@ class FileActions:
 
     def redo(self):
         """Refait la dernière opération annulée."""
-        if not self.redo_stack:
+        if not self._can_redo():
             return
         entry = self.redo_stack.pop()
         self._update_undo_actions()
@@ -1418,9 +1425,10 @@ class FileActions:
             toast(self, tr("Rien à annuler"))
             return
         entry = self.undo_stack.pop()
-        self.redo_stack.append(entry)
-        self._update_undo_actions()
         kind = entry[0]
+        pending = ("trash", []) if kind == "trash" else entry
+        self.redo_stack.append(pending)
+        self._update_undo_actions()
         if kind in ("tags", "photo-meta"):
             self.redo_stack.pop()                   # remis par _keep_steps
             self._update_undo_actions()
@@ -1487,15 +1495,12 @@ class FileActions:
                 # Rétablir doit renvoyer à la corbeille ce qui vient d'en sortir, là où c'est arrivé :
                 # « a (2).txt » si un nouveau « a.txt » a été créé entre-temps (et pas ce dernier)
                 back = list(j.result.created) if isinstance(j.result, fileops.Result) else []
-                for i, e in enumerate(self.redo_stack):
-                    if e is entry:
-                        if back:
-                            self.redo_stack[i] = ("trash", back)
-                        else:
-                            del self.redo_stack[i]
-                        break
-                self._update_undo_actions()
-            self._run(tr("Restauration depuis la corbeille"), work_trash, on_done=restored)
+                if back:
+                    self._set_redo(pending, ("trash", back))
+                else:
+                    self._drop_redo(pending)
+            self._run(tr("Restauration depuis la corbeille"), work_trash, on_done=restored,
+                      on_failure=lambda j: self._drop_redo(pending))
         elif kind in ("copy", "create"):
             paths = [p for p in entry[1] if os.path.lexists(p)]
             replaced = entry[2] if len(entry) > 2 else {}
