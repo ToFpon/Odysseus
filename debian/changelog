@@ -1,3 +1,13 @@
+odysseus (2.5.3~noble1) noble; urgency=medium
+
+  * Déplacement vers un autre disque : les originaux restent si le
+    disque signale une erreur d'écriture (clé fatiguée, câble).
+  * Remplacer un dossier puis annuler au tout dernier moment :
+    l'ancien dossier est toujours gardé.
+  * Merci à Codex pour ces deux corrections.
+
+ -- Tof <nourpon@gmail.com>  Sun, 13 Dec 2026 18:42:46 +0000
+
 odysseus (2.5.2~noble1) noble; urgency=medium
 
   * Téléphones et partages réseau : le dernier fichier copié s'affiche

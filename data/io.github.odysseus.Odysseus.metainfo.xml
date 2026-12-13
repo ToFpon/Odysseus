@@ -70,6 +70,14 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.3" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Moving files to another disk: originals are kept if the disk reports a write error</li>
+          <li>Cancelling a folder replacement at the very last moment now always keeps the existing folder</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.2" date="2026-12-13">
       <description>
         <ul>
