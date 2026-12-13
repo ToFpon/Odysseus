@@ -256,9 +256,7 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
         try:
             if key(src) == key(dst):
                 # seule la casse change sur un système qui l'ignore : en deux temps
-                tmp = fileops._tmp_name(os.path.dirname(src), "renommage")
-                fileops._rename_new(src, tmp)
-                fileops._rename_new(tmp, dst)
+                fileops._rename_case_only(src, dst)
             else:
                 fileops._rename_new(src, dst)
         except OSError as e:

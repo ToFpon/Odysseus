@@ -6083,3 +6083,6 @@ msgstr "Removed from bookmarks"
 #: odysseus/ui/window.py:1074
 msgid "Taille d'icône"
 msgstr "Icon Size"
+
+msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
+msgstr "Could not restore the original name. Check the temporary path “{0}”."

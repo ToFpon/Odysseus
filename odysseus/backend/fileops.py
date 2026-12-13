@@ -1233,6 +1233,21 @@ def make_file(folder: str, name: str, template: str = "") -> str:
     return path
 
 
+def _rename_case_only(src: str, dst: str):
+    """Passer par un nom libre et rendre le nom initial si la deuxième étape échoue."""
+    tmp = _tmp_name(os.path.dirname(src), "casse")
+    _rename_new(src, tmp)
+    try:
+        _rename_new(tmp, dst)
+    except OSError as error:
+        try:
+            _rename_new(tmp, src)
+        except OSError as rollback:
+            msg = tr("Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} ».").format(tmp)
+            raise OSError(f"{error.strerror or error}\n{msg}") from rollback
+        raise
+
+
 def rename(path: str, new_name: str) -> str:
     err = valid_name(new_name)
     if err:
@@ -1249,9 +1264,7 @@ def rename(path: str, new_name: str) -> str:
         raise ToolError(tr("« {0} » existe déjà").format(new_name))
     if new_name.casefold() == old.casefold():
         # seule la casse change : en deux temps (sur FAT, NTFS… c'est le même nom pour le système)
-        tmp = _tmp_name(folder, "casse")
-        os.rename(path, tmp)
-        os.rename(tmp, target)
+        _rename_case_only(path, target)
         return target
     if os.path.lexists(target) and os.path.realpath(target) != os.path.realpath(path):
         raise ToolError(tr("« {0} » existe déjà").format(new_name))
