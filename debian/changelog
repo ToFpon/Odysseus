@@ -1,3 +1,17 @@
+odysseus (2.5.4~noble1) noble; urgency=medium
+
+  * Listes de lecture faites sous Windows : BOM et fins de ligne gardés
+    quand on y ajoute des morceaux.
+  * Double panneau : la recherche reste attachée au panneau de départ.
+  * Photo remplacée sous le même nom : plus d'ancienne miniature.
+  * Changement de casse d'un nom : plus de fichier laissé sous un nom
+    caché ni de fichier écrasé.
+  * Annuler une mise à la corbeille : le bon fichier revient, et
+    Rétablir attend qu'il soit vraiment revenu.
+  * Merci à Codex pour ces six corrections.
+
+ -- Tof <nourpon@gmail.com>  Sun, 13 Dec 2026 22:00:38 +0000
+
 odysseus (2.5.3~noble1) noble; urgency=medium
 
   * Déplacement vers un autre disque : les originaux restent si le

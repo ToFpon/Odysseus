@@ -70,6 +70,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.4" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Playlists made on Windows keep their byte order mark and line endings when tracks are added</li>
+          <li>Dual panel: the search stays with the panel it was started in</li>
+          <li>A photo replaced under the same name no longer keeps its old thumbnail</li>
+          <li>Changing only the case of a name never leaves a hidden file or overwrites another one</li>
+          <li>Undoing a move to the trash restores the right file, and Redo waits until it is back</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.3" date="2026-12-13">
       <description>
         <ul>
