@@ -98,6 +98,24 @@ class PlaylistTest(unittest.TestCase):
         self.assertEqual(lines[:3], [a1, "file://" + a2.replace(" ", "%20"), "http://radio.example/stream"])
         self.assertEqual(lines[3:], ["Album B/01 - Café.mp3"])      # pas de #EXTINF dans une liste simple
 
+    def test_append_first_track_after_bom(self):
+        m = os.path.join(self.music, "simple.m3u")
+        track = "Album B/01 - Café.mp3"
+        old = ("\ufeff" + track).encode()
+        touch(m, old)
+        self.assertEqual(run(lambda j: playlist.append(j, m, [os.path.join(self.music, track)])), (0, 1))
+        with open(m, "rb") as fh:
+            self.assertEqual(fh.read(), old)
+
+    def test_append_preserves_windows_playlist(self):
+        m = os.path.join(self.music, "radio.m3u")
+        old = "\ufeff#EXTM3U\r\nhttp://radio.example/stream\r\n".encode()
+        touch(m, old)
+        track = os.path.join(self.music, "Album B/01 - Café.mp3")
+        self.assertEqual(run(lambda j: playlist.append(j, m, [track])), (1, 0))
+        with open(m, "rb") as fh:
+            self.assertEqual(fh.read(), old + "#EXTINF:-1,01 - Café\r\nAlbum B/01 - Café.mp3\r\n".encode())
+
     def test_nothing_to_add(self):
         j = Job("test", lambda j: playlist.create(j, playlist.collect([os.path.join(self.music, "Album B",
                                                                                    "notes.txt")], j),
