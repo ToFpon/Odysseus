@@ -1,0 +1,78 @@
+"""Miniatures en vol pendant le remplacement d'une image au même chemin."""
+
+import os
+import sys
+import unittest
+from collections import OrderedDict
+from unittest.mock import Mock, patch
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from odysseus.backend.scanner import Rec  # noqa: E402
+from odysseus.ui import icons  # noqa: E402
+from odysseus.ui.model import DirModel  # noqa: E402
+
+
+def photo(date):
+    rec = Rec("photo.png", "/album/photo.png", False)
+    rec.ctype = "image/png"
+    rec.mtime = date
+    return rec
+
+
+class ThumbnailTest(unittest.TestCase):
+    def setUp(self):
+        # Piloter la livraison sans dépendre de la vitesse de lecture ou du fil GTK.
+        self.pool = Mock()
+        self.model = Mock()
+        self.png = "/cache/normal/photo.png"
+        for p in (patch.object(icons, "pool_for", return_value=self.pool),
+                  patch.object(icons, "_textures", OrderedDict())):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def request(self, rec):
+        icons.request_thumbnail(rec, 96, self.model)
+        return self.pool.submit.call_args.args
+
+    def test_pool_separates_revisions(self):
+        key = self.request(photo(10))[0]
+        self.assertEqual(key, self.request(photo(10))[0])  # deux panneaux, même version
+        self.assertNotEqual(key, self.request(photo(11))[0])
+
+    def test_old_drop_leaves_new_request_alone(self):
+        rec = photo(10)
+        dropped = self.request(rec)[3]
+        DirModel._copy_stat(rec, photo(11))
+        self.request(rec)
+        dropped()
+        self.assertTrue(rec.get("thumb_pending"))
+
+    def test_old_failure_does_not_block_retry(self):
+        rec = photo(10)
+        done = self.request(rec)[2]
+        DirModel._copy_stat(rec, photo(11))
+        done(None)
+        self.assertFalse(rec.get("thumb_fail"))
+
+    def test_late_result_after_refresh(self):
+        rec = photo(10)
+        old_done = self.request(rec)[2]
+        DirModel._copy_stat(rec, photo(11))
+        new_done = self.request(rec)[2]
+        latest = object()
+        new_done((self.png, latest))
+        old_done((self.png, object()))
+        self.assertIs(icons.request_thumbnail(rec, 96, self.model), latest)
+        self.model.notify_rec.assert_called_once_with(rec)
+
+    def test_late_result_from_another_pane(self):
+        old_done = self.request(photo(10))[2]
+        rec = photo(11)
+        latest = object()
+        self.request(rec)[2]((self.png, latest))
+        old_done((self.png, object()))
+        self.assertIs(icons.request_thumbnail(rec, 96, self.model), latest)
