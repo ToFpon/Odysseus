@@ -306,6 +306,9 @@ suppression définitive là où il n'y en a pas : FUSE, tmpfs…) et Ctrl+Z le r
 trash:/// relevées en une lecture en fin d'opération par `trashed_uris`) ; avant, l'ancien était supprimé et
 Ctrl+Z laissait la destination vide. Mise à la corbeille : URI notées (`Result.trash_uris`), l'annulation remet
 CET élément (`restore_trashed_uris`), pas le plus récent homonyme ; disparu → « n'est plus dans la corbeille ».
+GVfs peut réattribuer une URI après suppression définitive : vérifier aussi `trash::orig-path` au moment
+de restaurer (test `test_undo_trash_uri_reused_in_another_folder`). Même URI et même chemin d'origine
+restent indiscernables avec ces deux seules informations.
 Opération annulée en cours : `job.partial` (transfer / trash, dans un finally) → entrée posée quand même (avant,
 Ctrl+Z défaisait l'opération d'AVANT). Bouton « Annuler » d'une notification = SON entrée (`_undo_entry`), refusé
 si ce n'est plus la dernière. Rétablir une copie : entrée = où elle est revenue (« a (2).txt »), jamais le fichier
