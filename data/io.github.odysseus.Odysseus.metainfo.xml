@@ -70,6 +70,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.1" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Much smoother lists: files copied or deleted by another program, and sorting by size, no longer freeze the window</li>
+          <li>Sharper thumbnails on HiDPI screens and when the grid gets bigger</li>
+          <li>Main menu, folder menu and batch rename menus no longer rebuilt while shown</li>
+          <li>Context menu from the keyboard: Shift+F10 or the Menu key</li>
+          <li>MKV tags: undo restores every tag exactly; MOV titles now visible to players</li>
+          <li>Password prompt, progress window and package installer fixes</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.0" date="2026-12-12">
       <description>
         <ul>

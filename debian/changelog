@@ -1,3 +1,18 @@
+odysseus (2.5.1~noble1) noble; urgency=medium
+
+  * Listes bien plus fluides : fichiers copiés ou supprimés par un autre
+    programme et tri par taille ne figent plus la fenêtre.
+  * Miniatures nettes sur les écrans HiDPI et en grille agrandie.
+  * Menu principal, menu du dossier et menus du renommage multiple
+    jamais reconstruits pendant qu'ils sont ouverts.
+  * Menu contextuel au clavier : Maj+F10 ou la touche Menu.
+  * Étiquettes MKV : Ctrl+Z remet chaque étiquette telle quelle ; titres
+    des MOV visibles par les lecteurs.
+  * Corrections : mot de passe d'archive, fenêtre de progression,
+    installateur de paquets.
+
+ -- Tof <nourpon@gmail.com>  Sun, 13 Dec 2026 17:34:23 +0000
+
 odysseus (2.5.0~noble1) noble; urgency=medium
 
   * Étiquettes des vidéos : titre, année, genre et commentaire des MP4 et
