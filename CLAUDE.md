@@ -592,6 +592,10 @@ fenêtre de recherche dans le contenu.
   identique, puis qui commence par le texte, puis le plus court), Entrée dans le champ l'ouvre
   (`_on_search_activate`) ; ouvrir un autre dossier que celui de départ (`_search_origin`) ferme la
   recherche, sinon le filtre restait posé sur le nouveau dossier.
+  Le champ commun appartient au panneau où il a été ouvert (`_search_pane`). Changer de panneau ou
+  d'onglet, même vers le même dossier, ferme le champ, retire le filtre de départ et annule le délai
+  de 350 ms sans déplacer le focus. Une recherche récursive déjà lancée garde ses résultats.
+  Testé dans `recherche_double_panneau` d'ui_smoke.
 - « Précédent » / « Suivant » comme Nautilus (demande de Tof : la vue repartait du début) : la vue laissée est notée par
   emplacement (`Pane._remember_view` : sélection + défilement, dans `_push` et avant chaque Précédent / Suivant,
   200 emplacements) et rendue par `_go` ; en remontant (/a/b/c → /a), le dossier d'où l'on vient est sélectionné
