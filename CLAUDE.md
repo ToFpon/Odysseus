@@ -419,6 +419,13 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   mkvpropedit et le repli ffmpeg sans délai (tué au milieu = fichier abîmé / une heure perdue). MOV : titre
   QuickTime (udta) que mutagen ne voit pas → lu par ffprobe, écrit par ffmpeg (`is_mov`), sans affiche. F2 : pas
   de ffprobe sur un téléphone.
+- Relecture de Codex (décembre 2026, analyse statique, chaque point vérifié puis corrigé ; étape `relecture_codex`
+  d'ui_smoke, qui échoue sur l'ancien code) : `refresh_quiet` pendant une lecture déjà en cours était PERDU (dernière
+  copie vers un téléphone / NAS invisible jusqu'à F5) → `_quiet_again`, UNE relecture de plus à la fin (demandes
+  regroupées, oubliée au changement de dossier / si illisible) ; « .hidden » modifié par un autre programme : seul
+  lui-même suivait → relecture discrète (`_flush_changes`) et `_merge` reprend `hidden` ; `_merge` ne reprenait
+  propriétaire / groupe / lien que si taille, date, droits ou type changeaient → comparés aussi, miniatures jetées
+  seulement si le CONTENU change ; « .hidden » lu UNE fois par lot de changements (`rec_for_path(path, hidden)`).
 - LAISSÉS (mineurs) : coins arrondis des miniatures (Gtk.Image : sans effet visible en paysage), hauteur de
   l'aperçu figée à l'ouverture, `force_redraw` sur minuteur, `refresh_rows` sur tous les Entry créés.
 

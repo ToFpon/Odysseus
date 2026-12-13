@@ -4082,6 +4082,57 @@ def audit_decembre(win):
           "fenêtre fermée : sa fenêtre de progression part avec elle")
 
 
+@step
+def relecture_codex(win):
+    """Relecture de Codex (décembre 2026) : demande de relecture pendant une autre, « .hidden » modifié par un
+    autre programme, propriétaire changé seul."""
+    import copy
+    d = os.path.join(TMP, "codex")
+    os.makedirs(d, exist_ok=True)
+    for n in ("photo.jpg", "document.pdf", "musique.mp3"):
+        open(os.path.join(d, n), "w").close()
+    p = win.pane
+    p.open(d)
+    yield Wait(5, until=lambda: not p.model.loading and len(p.model.all) == 3)
+    yield pump(0.3)
+    m = p.model
+    if m._monitor is not None:                  # aveugle, comme un téléphone ou un NAS
+        m._monitor.cancel()
+        m._monitor = None
+    # ODY-01 : relecture demandée pendant qu'une autre tourne (et a déjà passé le fichier) → refaite à la fin
+    gen = m._gen
+    m._quiet_scan = True
+    stale = list(m.all)
+    open(os.path.join(d, "arrive.txt"), "w").close()
+    m.refresh_quiet()
+    m._rescanned(gen, stale)
+    yield Wait(5, until=lambda: any(r.name == "arrive.txt" for r in m.all))
+    check(any(r.name == "arrive.txt" for r in m.all),
+          "relecture demandée pendant une autre : faite à sa fin (fichier visible sans F5)")
+    # ODY-02 : .hidden écrit par un autre programme → la photo disparaît, puis revient
+    m.show_hidden = False
+    with open(os.path.join(d, ".hidden"), "w") as fh:
+        fh.write("photo.jpg\n")
+    m._pending[os.path.join(d, ".hidden")] = True
+    m._flush_changes()
+    yield Wait(5, until=lambda: not any(r.name == "photo.jpg" for r in m.items))
+    check(not any(r.name == "photo.jpg" for r in m.items), "« .hidden » modifié : la photo se masque")
+    os.remove(os.path.join(d, ".hidden"))
+    m._pending[os.path.join(d, ".hidden")] = True
+    m._flush_changes()
+    yield Wait(5, until=lambda: any(r.name == "photo.jpg" for r in m.items))
+    check(any(r.name == "photo.jpg" for r in m.items), "« .hidden » retiré : la photo revient")
+    # ODY-04 : propriétaire changé SEUL (taille, date, droits, type identiques)
+    news = [copy.copy(r) for r in m.all]
+    target = next(r for r in news if r.name == "document.pdf")
+    target.uid = 4242
+    m._merge(news)
+    kept = next(r for r in m.all if r.name == "document.pdf")
+    check(kept.uid == 4242, "propriétaire changé seul : repris par la relecture")
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")

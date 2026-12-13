@@ -99,6 +99,7 @@ class DirModel(GObject.Object, Gio.ListModel):
         self._pending_id = 0
         self._resort_id = 0             # valeurs arrivées (taille, durée) : retri regroupé
         self._resort_key = ""
+        self._quiet_again = False       # relecture demandée pendant une autre : faite à sa fin
         self._quiet_scan = False        # relecture silencieuse en cours (_rescan_quiet)
         self._quiet_seq = 0             # relectures GIO : la plus récente gagne
         self._index: Optional[dict] = None
@@ -150,6 +151,7 @@ class DirModel(GObject.Object, Gio.ListModel):
             GLib.source_remove(self._resort_id)
             self._resort_id = 0
         self._quiet_scan = False
+        self._quiet_again = False       # autre dossier : la demande ne le concerne pas
         self._cancel.set()
         self._cancel = threading.Event()
         self._stop_monitor()
@@ -235,6 +237,7 @@ class DirModel(GObject.Object, Gio.ListModel):
         self.emit("state", "ready")
         if self._monitor_after_load and self._monitor is None:
             self._start_monitor(self.location)
+        self._quiet_followup()
         return False
 
     def _stats_done(self, gen):
@@ -248,7 +251,19 @@ class DirModel(GObject.Object, Gio.ListModel):
     def refresh_quiet(self):
         """Relecture discrète (sans chargement visible, défilement et sélection gardés) : dossiers que personne ne
         surveille pour nous — partage réseau, smb://… — après nos propres opérations."""
-        if self.location and not self.static and not self.loading and not self._quiet_scan:
+        if not self.location or self.static:
+            return
+        if self.loading or self._quiet_scan:
+            # une lecture tourne déjà : elle a peut-être déjà passé l'endroit changé — UNE relecture de plus à
+            # sa fin (demandes regroupées), sinon la dernière copie vers un téléphone / NAS restait invisible
+            # jusqu'à F5 (relevé par Codex, décembre 2026)
+            self._quiet_again = True
+            return
+        self._rescan_quiet()
+
+    def _quiet_followup(self):
+        if self._quiet_again and not self.loading and not self._quiet_scan and self.location and not self.static:
+            self._quiet_again = False
             self._rescan_quiet()
 
     def _rescan_quiet(self):
@@ -286,11 +301,13 @@ class DirModel(GObject.Object, Gio.ListModel):
             return False
         self._quiet_scan = False
         if recs is None:
+            self._quiet_again = False        # dossier illisible : pas de relecture en boucle
             return False
         if self.error:
             self.load(self.location)        # « Accès impossible » affiché et le partage répond de nouveau
             return False
         self._merge(recs)
+        self._quiet_followup()
         return False
 
     def _merge(self, recs: list):
@@ -302,10 +319,15 @@ class DirModel(GObject.Object, Gio.ListModel):
         for n in recs:
             o = old_by.get(rec_ident(n))
             if o is not None and o.is_dir == n.is_dir:
-                if (o.size, o.mtime, o.mode, o.ctype) != (n.size, n.mtime, n.mode, n.ctype):
-                    o.ctype, o.is_link = n.ctype, n.is_link
+                content = (o.size, o.mtime, o.ctype) != (n.size, n.mtime, n.ctype)
+                # propriétaire, groupe, droits, lien, « .hidden » : changés seuls, ils étaient ignorés (colonnes,
+                # emblèmes, tri par propriétaire, visibilité périmés — relevé par Codex) ; les miniatures et
+                # valeurs calculées ne sont jetées que si le CONTENU change
+                meta = (o.mode, o.uid, o.gid, o.is_link, o.hidden) != (n.mode, n.uid, n.gid, n.is_link, n.hidden)
+                if content or meta:
+                    o.ctype, o.is_link, o.hidden = n.ctype, n.is_link, n.hidden
                     o.size, o.mtime, o.mode, o.uid, o.gid = n.size, n.mtime, n.mode, n.uid, n.gid
-                    if o.extra:
+                    if content and o.extra:
                         for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fail", "duration", "count", "meta",
                                   "count_pending", "duration_pending"):
                             o.extra.pop(k, None)
@@ -606,6 +628,11 @@ class DirModel(GObject.Object, Gio.ListModel):
             self._rescan_quiet()
             return False
         paths = [p for p in paths if os.path.dirname(p) == self.location]
+        if any(os.path.basename(p) == ".hidden" for p in paths):
+            # « .hidden » de Nautilus créé / modifié / retiré : la visibilité d'AUTRES fichiers change — relecture
+            # discrète (relit .hidden, `_merge` reprend l'attribut) ; avant, seul « .hidden » lui-même suivait
+            self.refresh_quiet()
+            return False
         if fsinfo.is_network(self.location):
             # partage réseau : un stat (et la lecture de .hidden) par élément changé, sur le fil principal,
             # figeait la fenêtre le temps des allers-retours — ou pour de bon si le serveur tombe
@@ -615,12 +642,14 @@ class DirModel(GObject.Object, Gio.ListModel):
                 # un lot à la fois, appliqués dans l'ordre (idle_add garde l'ordre) : un « créé » lu
                 # après le « supprimé » qui le suit laisserait un fantôme
                 with _NET_CHANGES:
-                    news = {p: scanner.rec_for_path(p) for p in paths}
+                    hidden = scanner.read_hidden_file(location)
+                    news = {p: scanner.rec_for_path(p, hidden) for p in paths}
                     GLib.idle_add(lambda: (gen == self._gen and self.location == location
                                            and self._apply_changes(news), False)[1])
             threading.Thread(target=work, daemon=True).start()
             return False
-        self._apply_changes({p: scanner.rec_for_path(p) for p in paths})
+        hidden = scanner.read_hidden_file(self.location)
+        self._apply_changes({p: scanner.rec_for_path(p, hidden) for p in paths})
         return False
 
     def _apply_changes(self, news: dict):
@@ -673,7 +702,7 @@ class DirModel(GObject.Object, Gio.ListModel):
 
     @staticmethod
     def _copy_stat(old: Rec, new: Rec):
-        old.ctype, old.is_link = new.ctype, new.is_link
+        old.ctype, old.is_link, old.hidden = new.ctype, new.is_link, new.hidden
         old.size, old.mtime, old.mode, old.uid, old.gid = new.size, new.mtime, new.mode, new.uid, new.gid
         old.stat_ok = True
         if old.extra:

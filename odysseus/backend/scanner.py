@@ -436,8 +436,9 @@ def scan_gvfs(path: str, uri: str, cancel: threading.Event) -> list[Rec]:
     return out
 
 
-def rec_for_path(path: str) -> Optional[Rec]:
-    """Un seul élément (événement de surveillance du dossier)."""
+def rec_for_path(path: str, hidden: Optional[set] = None) -> Optional[Rec]:
+    """Un seul élément (événement de surveillance du dossier). `hidden` : noms du « .hidden » du dossier déjà
+    lus (un lot de changements le lit UNE fois, pas une par fichier — relevé par Codex) ; None : lu ici."""
     name = os.path.basename(path)
     try:
         ls = os.lstat(path)
@@ -450,7 +451,7 @@ def rec_for_path(path: str) -> Optional[Rec]:
         s = ls
     r = Rec(name, path, st.S_ISDIR(s.st_mode), is_link)
     r.key = sort_name(name)
-    if name in read_hidden_file(os.path.dirname(path)):
+    if name in (read_hidden_file(os.path.dirname(path)) if hidden is None else hidden):
         r.hidden = True
     apply_stat(r, s)
     return r
