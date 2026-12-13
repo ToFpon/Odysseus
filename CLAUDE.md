@@ -401,7 +401,11 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   arrivée déplaçait sa ligne, en cascade (1500 dossiers : 62 s de blocages cumulés, un de 21 s) → `value_arrived`
   ne fait que `notify_rec` et un retri regroupé 250 ms plus tard (`_resort_arrived`) : 1,4 s. Miniatures : taille
   demandée en pixels RÉELS (× échelle, HiDPI), classe retenue (`thumb_cls`) et redemandée si la grille grandit
-  (`thumbnails.lookup(smaller=False)` d'abord), une seule demande en cours (`thumb_pending`). Colonnes : Ctrl+H
+  (`thumbnails.lookup(smaller=False)` d'abord), une seule demande en cours (`thumb_pending`).
+  Miniatures en vol : au remplacement d'une image, le modèle peut réutiliser le même Rec et le PNG
+  freedesktop garde son nom. Distinguer chemin, date, taille et type dans la file et le cache mémoire,
+  ignorer les retours périmés (échec et retrait compris). Voir `tests/test_thumbnails.py`.
+  Colonnes : Ctrl+H
   sur une colonne > 2000 éléments perdait la sélection (`MillerColumn._on_reset`), clic droit par `index_of`
   (un Entry par ligne sinon). `Pane.scroll_to` résolu au moment de l'idle. Colonnes facultatives masquées
   seulement en DOUBLE panneau (`ListView._in_dual`) : en ×2, une colonne cochée restait invisible.
