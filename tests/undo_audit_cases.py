@@ -149,6 +149,28 @@ class UndoAuditTest(unittest.TestCase):
         a.undo()                                    # avant : remettait celui de B (le plus récent)
         self.assertEqual(read(f"{self.d}/rapport.txt"), "A")
 
+    def test_undo_trash_uri_reused_in_another_folder(self):
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        a, b = Win(), Win()
+        first = f"{self.d}/A/bilan.txt"
+        other = f"{self.d}/B/bilan.txt"
+        write(first, "A")
+        a._trash_paths([first])
+        uri = a.undo_stack[-1][2][first]
+        gi.repository.Gio.File.new_for_uri(uri).delete(None)
+        # Relire pour que GVfs constate la disparition avant de réutiliser le nom.
+        self.assertNotIn(uri, [f.get_uri() for _, f in fileops.trash_items(None)])
+        write(other, "B")
+        b._trash_paths([other])
+        if b.undo_stack[-1][2][other] != uri:
+            self.skipTest("GVfs a attribué une autre URI")
+        a.undo()
+        self.assertFalse(os.path.lexists(other), "Ctrl+Z de A a sorti le fichier de B")
+        self.assertFalse(os.path.lexists(first))
+        b.undo()
+        self.assertEqual(read(other), "B")
+
     def test_undo_after_item_left_trash_says_so(self):
         if not gvfs():
             self.skipTest("corbeille GVfs (dbus-run-session)")
