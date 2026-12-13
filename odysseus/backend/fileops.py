@@ -1150,7 +1150,8 @@ def empty_trash(job: Job) -> int:
     return n
 
 
-def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False) -> Result:
+def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False, *,
+                       expected: Optional[dict[str, str]] = None) -> Result:
     """Remet des éléments de la corbeille à leur emplacement d'origine."""
     res = Result("restore")
     for uri in uris:
@@ -1159,6 +1160,10 @@ def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False) -> R
         try:
             info = f.query_info("trash::orig-path", Gio.FileQueryInfoFlags.NONE, None)
             orig = trash_orig_path(info)
+            # Après suppression définitive, GVfs peut réattribuer trash:///nom à un homonyme.
+            if expected is not None and orig != expected[uri]:
+                res.errors.append((expected[uri], tr("n'est plus dans la corbeille")))
+                continue
             if not orig:
                 raise GLib.Error(tr("Emplacement d'origine inconnu"))
             target = orig
@@ -1182,7 +1187,8 @@ def restore_trashed_uris(job: Job, uris: dict, partial_ok: bool = False) -> Resu
     there, gone = [], []
     for orig, u in uris.items():
         (there if Gio.File.new_for_uri(u).query_exists(None) else gone).append(orig)
-    res = restore_from_trash(job, [uris[o] for o in there], partial_ok=True) if there else Result("restore")
+    expected = {uris[o]: o for o in there}
+    res = restore_from_trash(job, list(expected), partial_ok=True, expected=expected)
     for orig in gone:
         res.errors.append((orig, tr("n'est plus dans la corbeille")))
     if not partial_ok:
