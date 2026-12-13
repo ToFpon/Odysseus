@@ -496,7 +496,11 @@ class _Copier:
         self.sync = True
         try:
             self.copy_tree(src, tmp)
+            # Une annulation a pu arriver pendant les dernières métadonnées du dossier.
+            # Dernier point d'arrêt avant de retirer ou d'échanger l'ancien élément.
+            self.job.check_cancel()
         except BaseException:
+            self._forget(src, roots_before)
             if os.path.lexists(tmp):
                 _remove(tmp)
             raise
