@@ -70,6 +70,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.2" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Phones and network shares: the last copied file always shows up, no F5 needed</li>
+          <li>Files listed in a folder's .hidden file are hidden or shown as soon as it changes</li>
+          <li>Owner, group and link changes made elsewhere now appear without reloading</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.1" date="2026-12-13">
       <description>
         <ul>
