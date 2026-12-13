@@ -319,6 +319,44 @@ def filtre(win):
 
 
 @step
+def recherche_double_panneau(win):
+    """Le champ est commun aux deux panneaux, même quand ils affichent le même dossier."""
+    left = win.pane
+    win.workspace.set_dual(True)
+    right = win.workspace.other(left)
+    yield Wait(5, until=lambda: not right.model.loading)
+    left.focus_view()
+    yield pump(0.2)
+    win.search_btn.set_active(True)
+    win.search_entry.set_text("fichier 1")
+    yield Wait(3, until=lambda: bool(left.model.filter_text))
+    check(bool(left.model.filter_text), "filtre actif à gauche")
+    right.focus_view()
+    yield pump(0.3)
+    check(win.pane is right, "panneau droit actif")
+    win.search_btn.set_active(False)
+    yield pump(0.3)
+    check(not left.model.filter_text and not right.model.filter_text,
+          "fermer la recherche après changement de panneau ne laisse aucun filtre invisible")
+    # Le délai de recherche récursive ne doit pas transporter la requête de droite à gauche.
+    win.recursive_btn.set_active(True)
+    win.search_btn.set_active(True)
+    win.search_entry.set_text("md prof")
+    yield Wait(3, until=lambda: bool(getattr(win, "_search_id", 0)))
+    check(bool(getattr(win, "_search_id", 0)), "recherche différée à droite")
+    left.focus_view()
+    yield pump(0.7)
+    check(win.pane is left and left.mode == "fs" and not win.search_bar.get_search_mode(),
+          "aucune recherche différée dans le panneau de gauche")
+    win.search_btn.set_active(False)
+    win.recursive_btn.set_active(False)
+    left.focus_view()
+    yield pump(0.2)
+    win.workspace.set_dual(False)
+    yield pump(0.3)
+
+
+@step
 def navigation(win):
     p = win.pane
     p.open(os.path.join(D, "dossier A"))
