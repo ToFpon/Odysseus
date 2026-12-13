@@ -800,16 +800,11 @@ fenêtre de recherche dans le contenu.
   du clic droit lancer un lasso (GtkColumnListView) que GTK ne retirait plus. Clic droit maintenu puis
   relâché sur une entrée : « Broken accounting of active state » — bénin, bug de GTK 4.14 reproduit
   sans Odysseus.
-  Menu long (archive : ~25 entrées) ouvert au milieu d'une fenêtre haute (vu chez Tof : barre de défilement,
-  bas du menu caché) : GTK 4.14 retourne le menu au-dessus / en dessous du clic puis le RACCOURCIT, jamais
-  il ne le fait glisser pour qu'il tienne sur l'écran (reproduit sous Xvfb + openbox, 1920 × 1080 : menu de
-  800 px coupé à 364 px). `common._fit_menu` : menu montré à l'opacité 0 ; raccourci, il touche un bord de la
-  zone utile (position et hauteur du GdkPopup) → ce bord + la hauteur de la zone (workarea X11, sinon l'écran)
-  donnent l'autre ; ancre la plus proche du clic, DANS la fenêtre (Wayland refuse une ancre hors de la fenêtre),
-  où il tient en dessous, sinon au-dessus (GTK le retourne lui-même), `present()`, trois essais au plus, puis
-  opacité 1. Première version (ancre seulement décalée du manque) : fenêtre près du BAS de l'écran (vu chez Tof),
-  l'ancre butait sur le haut de la fenêtre, menu toujours coupé — il fallait l'ouvrir vers le haut. Vaut pour tous les `popup_menu`. Testé : `menu_long_entier` d'ui_smoke, avec
-  `xvfb-run -a -s "-screen 0 1920x1080x24"` (sur l'écran de 640 × 480 par défaut, GTK ne tronque pas : étape sautée).
+  Menu long (archive : ~25 entrées) ouvert au milieu d'une fenêtre haute : GTK 4.14 le RACCOURCIT (barre de
+  défilement) au lieu de le faire glisser pour qu'il tienne sur l'écran. ESSAYÉ ET RETIRÉ (décembre 2026, choix
+  de Tof : « je préfère scroller ») : menu montré à l'opacité 0, ancre recalculée puis `present()` du menu déjà
+  ouvert — parfait sous Xvfb + openbox, mais chez Tof (compositeur de Zorin, thème transparent) le menu replacé
+  gardait une GRANDE zone vide, seules quelques entrées dessinées. Ne pas replacer un popover déjà affiché.
 - Lasso et glisser (pull request ToFpon/Odysseus#2 de vorhey, première contribution extérieure, fusionnée) : un
   appui gauche sur une cellule coupe la sélection par rectangle (`_CellMixin._set_rubberband(False)`, GestureClick
   posé avec la DragSource dans `_attach_drag`), rétablie au relâchement, à « stopped », à la fin du glisser et à

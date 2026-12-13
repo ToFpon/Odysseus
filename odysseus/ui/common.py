@@ -14,7 +14,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from ..i18n import ntr, tr  # noqa: E402
 from ..backend import scanner  # noqa: E402
@@ -687,104 +687,8 @@ def popup_menu(parent: Gtk.Widget, model, x: float, y: float) -> Gtk.PopoverMenu
     r = Gdk.Rectangle()
     r.x, r.y, r.width, r.height = int(x), int(y), 1, 1
     pop.set_pointing_to(r)
-    pop._odysseus_fit = 0
-    pop._odysseus_click = int(y)
-    pop.set_opacity(0)              # montré une fois sa place trouvée (pas de saut visible)
     pop.popup()
-    GLib.timeout_add(30, _fit_menu, pop, parent)
     return pop
-
-
-def _menu_scroller(pop):
-    stack = [pop]
-    while stack:
-        w = stack.pop()
-        if isinstance(w, Gtk.ScrolledWindow):
-            return w
-        c = w.get_first_child()
-        while c is not None:
-            stack.append(c)
-            c = c.get_next_sibling()
-    return None
-
-
-def _work_height(surface) -> int:
-    """Hauteur de la zone utile de l'écran de la fenêtre (sans les barres du bureau sous X11)."""
-    display = surface.get_display()
-    mon = display.get_monitor_at_surface(surface)
-    if mon is None:
-        return 0
-    try:
-        gi.require_version("GdkX11", "4.0")
-        from gi.repository import GdkX11
-        if isinstance(mon, GdkX11.X11Monitor):
-            return mon.get_workarea().height
-    except (ImportError, ValueError):
-        pass
-    return mon.get_geometry().height
-
-
-def _fit_menu(pop, parent):
-    """Menu raccourci avec barre de défilement alors qu'il tiendrait sur l'écran : GTK 4.14 retourne le
-    menu (au-dessus / en dessous du clic) puis le RACCOURCIT, sans jamais le faire glisser — clic au
-    milieu d'une fenêtre haute, menu long (archive : ~25 entrées), il manquait le bas. Le menu raccourci
-    touche un bord de la zone utile de l'écran : ce bord + la hauteur de la zone donnent l'autre. On cherche
-    alors l'ancre la plus proche du clic, DANS la fenêtre (Wayland refuse une ancre hors de la fenêtre), où
-    le menu entier tient en dessous, sinon au-dessus (GTK le retourne de lui-même) — fenêtre basse sur
-    l'écran : l'ancre ne pouvait pas monter assez, il faut ouvrir vers le haut. Trois essais au plus."""
-    if not pop.get_visible() or pop.get_parent() is not parent:
-        pop.set_opacity(1)
-        return False
-    sw = _menu_scroller(pop)
-    adj = sw.get_vadjustment() if sw is not None else None
-    missing = adj.get_upper() - adj.get_page_size() if adj is not None else 0
-    root = parent.get_root()
-    popup = pop.get_surface()
-    if missing <= 0.5 or pop._odysseus_fit >= 3 or root is None or popup is None:
-        pop.set_opacity(1)
-        return False
-    pop._odysseus_fit += 1
-    ok, r = pop.get_pointing_to()
-    res = parent.compute_point(root, Graphene.Point())
-    pt = res[1] if isinstance(res, tuple) else res
-    tr = root.get_surface_transform() if hasattr(root, "get_surface_transform") else None
-    off = (pt.y if pt is not None else 0) + (tr.y if tr is not None else 0)   # pane → surface
-    win_top, win_bottom = (tr.y if tr else 0) + 1, (tr.y if tr else 0) + root.get_height() - 2
-    try:
-        below = popup.get_surface_anchor() in (Gdk.Gravity.NORTH_WEST, Gdk.Gravity.NORTH,
-                                               Gdk.Gravity.NORTH_EAST)
-        py, ph = popup.get_position_y(), popup.get_height()
-    except (AttributeError, TypeError):
-        pop.set_opacity(1)
-        return False
-    work = _work_height(root.get_surface()) or 0
-    anchor = r.y + off
-    if below:
-        gap = py - (anchor + 1)
-        bottom = py + ph
-        top = bottom - work if work else bottom - ph - missing - 1e6
-    else:
-        gap = anchor - (py + ph)
-        top = py
-        bottom = top + work if work else top + ph + missing + 1e6
-    need = ph + missing
-    click = pop._odysseus_click + off
-    down = min(click, bottom - need - gap - 1)      # ancre pour s'ouvrir vers le bas
-    up = max(click, top + need + gap)               # ancre pour s'ouvrir vers le haut
-    choices = [y for y in (down, up) if win_top <= y <= win_bottom]
-    if choices:
-        target = min(choices, key=lambda y: abs(y - click))
-    else:                                           # ne tient nulle part : le côté le plus grand
-        target = win_top if (bottom - win_top) >= (win_bottom - top) else win_bottom
-    target = int(max(win_top, min(win_bottom, target)))
-    if target == anchor:
-        pop.set_opacity(1)
-        return False
-    r.y = target - int(off)
-    pop.set_pointing_to(r)
-    pop.present()
-    GLib.timeout_add(30, _fit_menu, pop, parent)
-    return False
 
 
 def _drop_popover(parent: Gtk.Widget):
