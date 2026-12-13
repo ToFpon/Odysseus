@@ -358,8 +358,6 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         ws = self.workspace
         if ws is None:
             return
-        self.search_entry.set_text("")
-        self._search_origin = None
         self._on_location(ws.active)
         self._sync_dual()
 
@@ -378,6 +376,9 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             self.update_pane_pathbar(pane)
         if pane is not self.pane:
             return
+        # Le champ est partagé, le filtre et la recherche différée appartiennent à un panneau.
+        if self.search_bar.get_search_mode() and getattr(self, "_search_pane", None) is not pane:
+            self.search_bar.set_search_mode(False)
         origin = getattr(self, "_search_origin", None)
         if origin is not None and pane.mode != "search" and pane.location != origin \
                 and self.search_bar.get_search_mode():
@@ -602,6 +603,8 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         self._run_search(force=True)
 
     def _on_search_changed(self, entry):
+        if not self.search_bar.get_search_mode():
+            return
         if self.recursive_btn.get_active():
             if getattr(self, "_search_id", 0):
                 GLib.source_remove(self._search_id)
@@ -610,6 +613,8 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             self._run_search()
 
     def _run_search(self, force: bool = False):
+        if force and getattr(self, "_search_id", 0):
+            GLib.source_remove(self._search_id)
         self._search_id = 0
         p = self.pane
         if p is not None:
@@ -642,7 +647,6 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         """Entrée dans le champ de recherche : ouvre le résultat sélectionné (le meilleur, d'office),
         comme Nautilus. Recherche dans les sous-dossiers pas encore lancée : on la lance d'abord."""
         if getattr(self, "_search_id", 0):
-            GLib.source_remove(self._search_id)
             self._run_search(force=True)
             return
         p = self.pane
@@ -652,15 +656,24 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             self._run_search(force=True)
 
     def _on_search_mode(self, bar, *_):
-        if not bar.get_search_mode():
-            self._search_origin = None
-            p = self.pane
-            self.search_entry.set_text("")
-            if p is not None:
-                if p.mode == "search":
-                    p.open(p.search_root, push=False)
-                p.set_filter("")
-                p.focus_view()
+        if bar.get_search_mode():
+            self._search_pane = self.pane
+            return
+        if getattr(self, "_search_id", 0):
+            GLib.source_remove(self._search_id)
+            self._search_id = 0
+        self._search_origin = None
+        p = getattr(self, "_search_pane", None)
+        self._search_pane = None
+        self.search_entry.set_text("")
+        if p is None or getattr(p, "_retired", False):
+            return
+        # En changeant de côté, garder les résultats récursifs sans reprendre le focus.
+        if p is self.pane and p.mode == "search":
+            p.open(p.search_root, push=False)
+        p.set_filter("")
+        if p is self.pane:
+            p.focus_view()
 
     def _on_close(self, *_):
         ws = self.workspace
