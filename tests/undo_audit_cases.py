@@ -161,6 +161,43 @@ class UndoAuditTest(unittest.TestCase):
         self.assertTrue(any("n'est plus dans la corbeille" in str(e) or "no longer in the trash" in str(e)
                             for e in LOG), LOG)
 
+    def test_redo_after_failed_trash_undo_spares_new_file(self):
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        w = Win()
+        path = f"{self.d}/brouillon.txt"
+        write(path, "ancien")
+        w._trash_paths([path])
+        uri = w.undo_stack[-1][2][path]
+        gi.repository.Gio.File.new_for_uri(uri).delete(None)
+        w.undo()
+        write(path, "nouveau")
+        w.redo()
+        self.assertEqual(read(path), "nouveau")
+        self.assertFalse(w.redo_stack)
+
+    def test_redo_while_trash_undo_pending(self):
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        w = Win()
+        path = f"{self.d}/plan.txt"
+        write(path, "ancien")
+        w._trash_paths([path])
+        write(path, "nouveau")
+        # Retenir seulement la restauration, comme sur un support lent.
+        pending = []
+        submit = self.mgr.submit
+        self.mgr.submit = lambda *args: pending.append(args)
+        w.undo()
+        self.mgr.submit = submit
+        w.redo()
+        self.assertEqual(read(path), "nouveau")
+        submit(*pending[0])
+        self.assertEqual(read(f"{self.d}/plan (2).txt"), "ancien")
+        w.redo()
+        self.assertEqual(read(path), "nouveau")
+        self.assertFalse(os.path.lexists(f"{self.d}/plan (2).txt"))
+
     def test_redo_copy_then_undo_spares_user_file(self):
         if not gvfs():
             self.skipTest("corbeille GVfs (dbus-run-session)")
