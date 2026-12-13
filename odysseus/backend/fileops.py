@@ -636,14 +636,17 @@ def flush_to_disk(path: str):
         except (OSError, AttributeError):
             _syncfs = False
     folder = path if os.path.isdir(path) else (os.path.dirname(path) or ".")
+    # sync() ne rapporte aucune erreur : ne jamais lui faire masquer un échec du support.
+    fd = os.open(folder, os.O_RDONLY)
     try:
-        fd = os.open(folder, os.O_RDONLY)
-    except OSError:
-        os.sync()
-        return
-    try:
-        if not _syncfs or _syncfs(fd) != 0:
+        if not _syncfs:
             os.sync()
+        elif _syncfs(fd) != 0:
+            err = ctypes.get_errno()
+            if err == errno.ENOSYS:
+                os.sync()
+            else:
+                raise OSError(err, os.strerror(err), path)
     finally:
         os.close(fd)
 
@@ -984,15 +987,18 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         def settle():
             if not pending:
                 return
-            flush_to_disk(pending[-1][1])
-            for s_, final_ in pending:
+            # Une erreur différée peut ne remonter qu'une fois. Ne pas rejouer ce lot
+            # dans le finally si la synchronisation échoue.
+            batch = pending.copy()
+            pending.clear()
+            flush_to_disk(batch[-1][1])
+            for s_, final_ in batch:
                 try:
                     _prune_moved(s_, copier.copied)
                     if not os.path.lexists(s_):
                         res.moved.append((s_, final_))
                 except OSError as e:
                     copier.errors.append((s_, e.strerror or str(e)))
-            pending.clear()
         try:
             for src, dst, merge in to_copy:
                 job.check_cancel()
