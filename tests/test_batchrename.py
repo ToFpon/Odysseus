@@ -131,6 +131,58 @@ class DiskTest(unittest.TestCase):
         self.assertEqual(done, [(p["b"], os.path.join(self.d, "libre"))])
         self.assertFalse([n for n in os.listdir(self.d) if n.startswith(".odysseus")])
 
+    def test_case_only_failure_restores_name_and_continues(self):
+        photo, other = self.make("photo.jpg", "autre")
+        rename = br.fileops._rename_new
+
+        def fail_final(src, dst):
+            if os.path.basename(dst) == "Photo.jpg":
+                raise OSError("écriture impossible")
+            rename(src, dst)
+
+        with mock.patch.object(br.fsinfo, "is_windows_like", return_value=True), \
+                mock.patch.object(br.fileops, "_rename_new", side_effect=fail_final):
+            done, errors = br.apply([(photo.path, "Photo.jpg"), (other.path, "suite")])
+        self.assertEqual([p for p, _ in errors], [photo.path])
+        self.assertEqual(done, [(other.path, os.path.join(self.d, "suite"))])
+        self.assertEqual(sorted(os.listdir(self.d)), ["photo.jpg", "suite"])
+        self.assertEqual(self.content("photo.jpg"), "photo.jpg")
+
+    def test_single_case_only_target_appears(self):
+        photo, = self.make("photo.jpg")
+        tmp_name = br.fileops._tmp_name
+
+        def concurrent(folder, tag):
+            tmp = tmp_name(folder, tag)
+            self.make("Photo.jpg")  # après le contrôle initial
+            return tmp
+
+        with mock.patch.object(br.fileops, "_tmp_name", side_effect=concurrent):
+            with self.assertRaises(FileExistsError):
+                br.fileops.rename(photo.path, "Photo.jpg")
+        self.assertEqual(self.content("Photo.jpg"), "Photo.jpg")
+        self.assertEqual(self.content("photo.jpg"), "photo.jpg")
+
+    def test_case_only_rollback_name_taken(self):
+        photo, = self.make("photo.jpg")
+        rename = br.fileops._rename_new
+
+        def concurrent(src, dst):
+            if os.path.basename(dst) == "Photo.jpg":
+                with open(photo.path, "x") as f:
+                    f.write("nouveau")
+                raise OSError("écriture impossible")
+            rename(src, dst)
+
+        with mock.patch.object(br.fsinfo, "is_windows_like", return_value=True), \
+                mock.patch.object(br.fileops, "_rename_new", side_effect=concurrent):
+            done, errors = br.apply([(photo.path, "Photo.jpg")])
+        self.assertFalse(done)
+        self.assertEqual(self.content("photo.jpg"), "nouveau")
+        tmp, = [n for n in os.listdir(self.d) if n != "photo.jpg"]
+        self.assertEqual(self.content(tmp), "photo.jpg")
+        self.assertIn(os.path.join(self.d, tmp), errors[0][1])
+
     def test_case_only_change(self):
         items = self.make("photo.jpg")
         with mock.patch.object(br.fsinfo, "is_windows_like", return_value=True):

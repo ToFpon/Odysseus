@@ -6142,3 +6142,6 @@ msgstr "Aus Lesezeichen entfernt"
 #: odysseus/ui/window.py:1074
 msgid "Taille d'icône"
 msgstr "Symbolgröße"
+
+msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
+msgstr "Der ursprüngliche Name konnte nicht wiederhergestellt werden. Bitte prüfen Sie den temporären Pfad „{0}“."

@@ -672,7 +672,10 @@ fenêtre de recherche dans le contenu.
   en reste. Métadonnées lues dans un fil (EXIF maison pour JPEG / TIFF / RAW, ffprobe pour l'audio /
   la vidéo) ; une balise n'est proposée que si TOUS les éléments l'ont. `batchrename.apply` : chaînes
   dans le bon ordre, permutations par un nom caché, `_rename_new` (jamais d'écrasement), un élément en
-  erreur garde son nom. Une seule entrée d'annulation (« batch-rename »).
+  erreur garde son nom. Pour un simple changement de casse, F2 et le lot passent par
+  `fileops._rename_case_only` : si la seconde étape échoue, rendre le nom initial avec `_rename_new`.
+  Si ce nom est repris, indiquer le chemin temporaire dans l'erreur (voir `test_batchrename`).
+  Une seule entrée d'annulation (« batch-rename »).
 - Aperçu rapide (fonctionnalité `quick_look`) = Sushi piloté comme par Nautilus 46 (`ui/sushi.py`,
   D-Bus org.gnome.NautilusPreviewer2 : ShowFile(uri, « x11:<xid> », fermer si visible), propriété
   Visible, signal SelectionEvent(GtkDirectionType) → `Pane.move_selection`). Espace pris en capture par
