@@ -312,6 +312,9 @@ si ce n'est plus la dernière. Rétablir une copie : entrée = où elle est reve
 de l'utilisateur ; annuler sans corbeille : question « supprimer ? » (`_offer_delete`). Dépôt sur la barre latérale /
 barre de chemin : Ctrl / Maj respectés (`common.drop_mode`). Renommer en changeant la casse sur FAT / exFAT
 (`_case_only`). « Nouveau document » en recherche / smb:// comme « Nouveau dossier ».
+Annuler une mise à la corbeille : réserver dans la pile Rétablir une entrée vide et désactivée
+pendant la restauration. La retirer en cas d'échec ou d'annulation, la remplir uniquement avec les chemins
+réellement restaurés. Sinon Ctrl+Maj+Z pouvait jeter un nouveau fichier créé au même emplacement.
 Modèle : sélection gardée par identité (`model.rec_ident` : chemin / URI / chemin dans l'archive), jamais par le
 nom — dans une recherche, la Corbeille, les Favoris, tous les homonymes étaient sélectionnés (Suppr les jetait
 tous). Changements reçus pendant la lecture du dossier : gardés pour après (`_flush_changes` attend `loading`).
