@@ -366,6 +366,10 @@ de sha256sum (`_unescape_gnu`), nom finissant par une espace. Listes de lecture 
 PDF : `pdf._finish` vérifie l’annulation avant `os.replace` ou `place_new`. Un arrêt pendant
 `PdfWriter.write` pouvait laisser un document amputé d’une page malgré « Annulé ». Garder ce contrôle
 après l’écriture, en plus de ceux entre les pages. Voir `PdfCancelTest` (original, lien et copie).
+PDF : seule une sortie demandée sous le même chemin que l’entrée est une modification sur place
+(y compris via un lien). Un autre nom pris par un lien vers l’original doit passer par `place_new`,
+sinon éclater un PDF peut remplacer l’original par sa première page. Conserver le chemin réellement
+obtenu pour la liste de l’éclatement et les messages de création (`tests/test_pdf.py`).
 
 Audit « Mister Audit » (novembre 2026, 5 agents : réseau, recherche / renommage, propriétés / sécurité, archives,
 fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, `test_perm_audit`, `nas_releve`) :

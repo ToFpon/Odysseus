@@ -167,11 +167,11 @@ def _check_output(path: str, pages: int = 0):
         raise ToolError(tr("Le PDF produit est vide ou incomplet"))
 
 
-def _tmp_near(dst: str, suffix: str = ".pdf") -> str:
-    if os.path.islink(dst):
+def _tmp_near(dst: str, src: str = "") -> str:
+    if src == dst and os.path.islink(dst):
         # sur place à travers un lien : le vrai fichier est remplacé, pas le lien (voir _finish)
         dst = os.path.realpath(dst)
-    fd, tmp = tempfile.mkstemp(suffix=suffix, prefix=".odysseus-", dir=os.path.dirname(os.path.abspath(dst)))
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=os.path.dirname(os.path.abspath(dst)))
     os.close(fd)
     return tmp
 
@@ -180,8 +180,11 @@ def _finish(job: Job, tmp: str, dst: str, src: str = "") -> str:
     """Pose le résultat. Sur place (sortie = entrée) : remplacement voulu. Sinon nouvelle sortie,
     jamais par-dessus un fichier apparu entre-temps (autre opération lancée en même temps) :
     « nom (2) ». Renvoie le chemin final."""
-    normal_mode(tmp, like=dst)        # mkstemp crée en 0600 ; « pivoter » sur place gardait 0600
-    if src and os.path.realpath(dst) == os.path.realpath(src):
+    # Seul le même chemin demandé en entrée et en sortie autorise le remplacement.
+    # Un autre nom peut avoir été pris entre-temps par un lien vers la source.
+    in_place = src == dst
+    normal_mode(tmp, like=dst if in_place else None)
+    if in_place:
         # le VRAI fichier : remplacer le chemin d'un lien symbolique en faisait un fichier ordinaire, et
         # le PDF visé restait tel quel (audit de novembre 2026)
         target = os.path.realpath(dst)
@@ -241,7 +244,7 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
         raise ToolError(tr("« {0} » n'est pas un PDF valide").format(os.path.basename(src)))
     before = os.path.getsize(src)
     n = page_count(src)
-    tmp = _tmp_near(dst)
+    tmp = _tmp_near(dst, src)
     argv = [exe, "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.5", f"-dPDFSETTINGS={level}",
             "-dNOPAUSE", "-dBATCH", "-dDetectDuplicateImages=true", "-dCompressFonts=true",
             _gs_output(tmp)]
@@ -254,7 +257,7 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
         after = os.path.getsize(tmp)
         if keep_if_bigger and after >= before:
             os.remove(tmp)
-            if os.path.abspath(dst) != os.path.abspath(src):
+            if dst != src:
                 shutil.copy2(src, tmp)
                 dst = _finish(job, tmp, dst, src)
             return CompressResult(src, dst, before, before, kept_original=True)
@@ -479,9 +482,9 @@ def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
     except ValueError as e:
         raise ToolError(str(e))
     job.progress(0.05, tr("Dessin du filigrane…"))
-    wm = _tmp_near(dst)
-    tmp = _tmp_near(dst)
-    flat = _tmp_near(dst) if o.flatten else None
+    wm = _tmp_near(dst, src)
+    tmp = _tmp_near(dst, src)
+    flat = _tmp_near(dst, src) if o.flatten else None
     try:
         build_watermark_pdf(wm, sizes, selected, o)
         job.check_cancel()
@@ -541,7 +544,7 @@ def delete_pages(job: Job, src: str, ranges: str, dst: str) -> str:
 
 
 def _select(job: Job, src: str, idx: list[int], dst: str) -> str:
-    tmp = _tmp_near(dst)
+    tmp = _tmp_near(dst, src)
     try:
         if qpdf():
             _run(job, [qpdf(), "--empty", "--pages", src, to_qpdf_ranges(idx), "--", tmp])
@@ -568,7 +571,7 @@ def rotate_pages(job: Job, src: str, ranges: str, angle: int, dst: str) -> str:
     idx = parse_ranges(ranges, n)
     if not idx:
         raise ToolError(tr("Aucune page sélectionnée"))
-    tmp = _tmp_near(dst)
+    tmp = _tmp_near(dst, src)
     try:
         if qpdf():
             _run(job, [qpdf(), src, f"--rotate={'+' if angle >= 0 else ''}{angle}:{to_qpdf_ranges(sorted(set(idx)))}",
@@ -607,8 +610,7 @@ def split_pages(job: Job, src: str, out_dir: str, every: int = 1) -> list[str]:
         from .fileops import unique_name
         dst = os.path.join(out_dir, unique_name(out_dir, name))     # jamais par-dessus un fichier existant
         job.progress(start / max(n, 1), name)
-        _select(job, src, list(range(start, end)), dst)
-        out.append(dst)
+        out.append(_select(job, src, list(range(start, end)), dst))
     return out
 
 

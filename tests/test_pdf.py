@@ -102,6 +102,39 @@ class PdfTest(unittest.TestCase):
         again = run(lambda j: pdf.split_pages(j, self.a, self.d, 1))
         self.assertEqual([os.path.basename(f) for f in again], ["a-1 (3).pdf", "a-2 (2).pdf", "a-3 (2).pdf"])
 
+    def test_split_link_to_source_appears_after_name_choice(self):
+        src = Path(self.a)
+        original = src.read_bytes()
+        link = src.with_name("a-1.pdf")
+
+        def occupy(job):
+            if job.status == link.name and not link.is_symlink():
+                link.symlink_to(src.name)
+
+        job = Job("test", lambda j: pdf.split_pages(j, self.a, self.d))
+        job.subscribe(occupy)
+        job.run_sync()
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(src.read_bytes(), original)
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(Path(job.result[0]), src.with_name("a-1 (2).pdf"))
+        self.assertEqual([pdf.page_count(path) for path in job.result], [1, 1, 1])
+
+    def test_split_returns_actual_path_after_collision(self):
+        other = Path(self.d, "a-1.pdf")
+
+        def occupy(job):
+            if job.status == other.name and not other.exists():
+                other.write_bytes(b"autre document")
+
+        job = Job("test", lambda j: pdf.split_pages(j, self.a, self.d))
+        job.subscribe(occupy)
+        job.run_sync()
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(other.read_bytes(), b"autre document")
+        self.assertEqual(Path(job.result[0]), other.with_name("a-1 (2).pdf"))
+        self.assertEqual(pdf.page_count(job.result[0]), 1)
+
     def test_output_permissions(self):
         """Fichiers produits avec les droits d'un fichier ordinaire (mkstemp crée en 0600), et un
         original modifié sur place garde les siens."""
