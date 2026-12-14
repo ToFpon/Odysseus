@@ -81,6 +81,29 @@ class TerminalDetectionTest(unittest.TestCase):
                 mock.patch.object(af.Gio.Settings, "new", side_effect=FakeSettings):
             self.assertEqual(af.find_terminal(), "ptyxis")
 
+    def test_gsettings_preserves_quoted_arguments(self):
+        folder = os.path.join(self.d, "Mon projet")
+        spaced = os.path.join(self.d, "Mes outils")
+        os.mkdir(spaced)
+        custom = _make_exec(spaced, "gnome-terminal")
+        _make_exec(self.d, "gnome-terminal")
+        _make_exec(self.d, "xterm")
+        env = {"XDG_CURRENT_DESKTOP": "zorin:GNOME", "DESKTOP_SESSION": "zorin",
+               "PATH": self.d, "TERMINAL": "xterm"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(af.Gio.SettingsSchemaSource, "get_default"), \
+                mock.patch.object(af.Gio.Settings, "new") as new:
+            for cmd, expected in [('gnome-terminal --profile "Travail perso"',
+                                   ["gnome-terminal", "--profile", "Travail perso"]),
+                                  (f'"{custom}"', [custom])]:
+                with self.subTest(cmd=cmd):
+                    new.return_value.get_string.return_value = cmd
+                    term = af.find_terminal()
+                    self.assertEqual(af.terminal_open_argv(term, folder),
+                                     expected + [f"--working-directory={folder}"])
+                    self.assertEqual(af.terminal_command(term, ["./mon script"]),
+                                     expected + ["--", "./mon script"])
+
     def test_kdeglobals_terminal_application(self):
         bin_dir = os.path.join(self.d, "bin")
         cfg_dir = os.path.join(self.d, "cfg")

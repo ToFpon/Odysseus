@@ -1054,3 +1054,6 @@ fenêtre de recherche dans le contenu.
   wrapper). Ubuntu remplace le défaut GSettings `gnome-terminal` par `x-terminal-emulator` (générique, ignoré) :
   un terminal choisi par `update-alternatives` reste respecté. VALIDÉ chez Tof (Zorin 18, terminal d'origine) :
   ouvert dans le bon dossier, terminal déjà ouvert compris ; « Exécuter comme un programme » (script, Ren'Py).
+  GSettings : `get_string("exec")` donne déjà la valeur brute. Laisser les guillemets à `_split_cmd`,
+  sinon un profil final comme `--profile "Travail perso"` est coupé en deux et un chemin d’exécutable
+  entre guillemets contenant une espace peut faire choisir un autre terminal (`tests/test_terminal.py`).
