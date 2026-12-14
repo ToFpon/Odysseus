@@ -107,6 +107,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
     if not tool():
         raise ToolError(tr("ImageMagick n'est pas installé"))
     res = fileops.Result("image")
+    job.partial = res
     total = len(sources)
     for i, src in enumerate(sources):
         job.check_cancel()
@@ -119,6 +120,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
         tmp = fileops._tmp_name(folder, "image")
         ok = False
         safe = None
+        pending_copy = None
         try:
             im_src, im_out = src, tmp
             if "%" in src or "%" in tmp:
@@ -162,9 +164,11 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 res.created.append(final)
                 if o.replace:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
+                    pending_copy = final
                     fileops._fsync_dir(folder)
                     fileops.flush_to_disk(folder)
                     job.check_cancel()
+                    pending_copy = None
                     Gio.File.new_for_path(src).trash(None)
                     res.trashed.append(src)
                 else:
@@ -177,6 +181,9 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 except OSError:
                     pass
             if job.cancelled:
+                # Tant que la mise à la corbeille n’a pas commencé, Ctrl+Z peut retirer la copie.
+                if pending_copy is not None:
+                    res.new_items.append(pending_copy)
                 if on_file:
                     on_file(i, False)
                 job.check_cancel()
