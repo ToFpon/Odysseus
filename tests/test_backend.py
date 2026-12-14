@@ -647,10 +647,42 @@ class MiscTest(unittest.TestCase):
             raise_for_7z("System ERROR:\nE_FAIL\n", 2)
         self.assertEqual(str(cm.exception), "E_FAIL")
 
+    def test_bookmarks_read_error_preserves_file(self):
+        """Un fichier illisible ne vaut pas une liste vide, même en cours de lecture."""
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        def interrupted():
+            yield "file:///tmp/a A\n"
+            raise OSError("lecture interrompue")
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bookmarks")
+            original = b"file:///tmp/a A\nfile:///tmp/b B\n"
+
+            def read_error(name, *args, **kwargs):
+                if name == path:
+                    return nullcontext(interrupted())
+                return open(name, *args, **kwargs)
+
+            for operation, args in ((bookmarks.toggle, ("/tmp/c",)),
+                                    (bookmarks.rename, ("/tmp/a", "Autre")),
+                                    (bookmarks.move, ("/tmp/a", 1))):
+                with self.subTest(operation=operation.__name__):
+                    with open(path, "wb") as fh:
+                        fh.write(original)
+                    with patch.object(bookmarks, "open", create=True, side_effect=read_error):
+                        self.assertEqual(len(bookmarks.load(path)), 1)
+                        with self.assertRaises(OSError):
+                            operation(*args, path=path)
+                    with open(path, "rb") as fh:
+                        self.assertEqual(fh.read(), original)
+
     def test_bookmarks(self):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "bookmarks")
             self.assertTrue(bookmarks.toggle("/tmp/a b", f))
+            self.assertFalse(bookmarks.toggle("/tmp/a b", f, add_only=True))
             self.assertTrue(bookmarks.contains("/tmp/a b", f))
             bookmarks.rename("/tmp/a b", "Mon dossier", f)
             self.assertEqual(bookmarks.load(f)[0].title, "Mon dossier")

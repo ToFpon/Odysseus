@@ -15,7 +15,7 @@ from . import menus, startup, sushi
 from .actions_archives import ArchiveActions
 from .actions_files import FileActions
 from .actions_tools import ToolActions
-from .common import bidir, popup_menu, rebuilt_menu, shown, toast
+from .common import alert, bidir, popup_menu, rebuilt_menu, shown, toast
 from .jobs import OperationsButton, ProgressWindow, manager
 from .pane import TRASH_URI, Pane
 from .pathbar import PathBar
@@ -700,7 +700,6 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         # question si c'est la dernière fenêtre PRINCIPALE visible (une fenêtre d'archive ou des Propriétés ne
         # comptent pas : avant, Ctrl+Q fermait tout sans rien demander — audit 2026) ; Ctrl+Q a déjà demandé
         if running and not others and not getattr(app, "_quitting", False):
-            from .common import alert
 
             def resp(r):
                 if r == "quit":
@@ -1218,7 +1217,11 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         if p is None:
             return
         target = p.bookmark_target()
-        added = bookmarks.toggle(target)
+        try:
+            added = bookmarks.toggle(target)
+        except OSError as e:
+            alert(self, tr("Enregistrement impossible"), str(e))
+            return
         toast(self, tr("Ajouté aux signets") if added else tr("Retiré des signets"))
 
     def is_dual(self) -> bool:
