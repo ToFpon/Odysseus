@@ -114,7 +114,8 @@ def _desktop_terminal() -> Optional[str]:
             schema = schema_src.lookup(schema_id, True)
             if schema is None or not schema.has_key("exec"):
                 continue
-            val = (Gio.Settings.new(schema_id).get_string("exec") or "").strip().strip("'\"")
+            # get_string fournit la valeur brute. Les guillemets appartiennent à la commande.
+            val = (Gio.Settings.new(schema_id).get_string("exec") or "").strip()
             parts = _split_cmd(val)
             if not parts or os.path.basename(parts[0]) in _GENERIC_TERMINALS:
                 continue
