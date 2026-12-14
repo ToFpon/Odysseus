@@ -1050,3 +1050,7 @@ fenêtre de recherche dans le contenu.
   (`--working-directory=…`, `--directory=…`, `--workdir`, `start --cwd`), y compris derrière un lien
   direct d'alternative Debian (`realpath`), mais jamais pour `*.wrapper` (`gnome-terminal.wrapper`
   traduit `-e` de type xterm et ignore `--` / `--working-directory=`). Testé : `tests/test_terminal.py`.
+  Pull request ToFpon/Odysseus#13 de Boccolarg (deuxième contribution extérieure, fusionnée après correction du
+  wrapper). Ubuntu remplace le défaut GSettings `gnome-terminal` par `x-terminal-emulator` (générique, ignoré) :
+  un terminal choisi par `update-alternatives` reste respecté. VALIDÉ chez Tof (Zorin 18, terminal d'origine) :
+  ouvert dans le bon dossier, terminal déjà ouvert compris ; « Exécuter comme un programme » (script, Ren'Py).
