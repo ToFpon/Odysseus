@@ -167,29 +167,42 @@ def _check_output(path: str, pages: int = 0):
         raise ToolError(tr("Le PDF produit est vide ou incomplet"))
 
 
-def _tmp_near(dst: str, src: str = "") -> str:
-    if src == dst and os.path.islink(dst):
-        # sur place à travers un lien : le vrai fichier est remplacé, pas le lien (voir _finish)
-        dst = os.path.realpath(dst)
-    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=os.path.dirname(os.path.abspath(dst)))
+@dataclass(frozen=True)
+class _Original:
+    target: str
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+def _original(src: str, dst: str) -> Optional[_Original]:
+    """Seul le même chemin demandé en entrée et en sortie autorise le remplacement."""
+    if src != dst:
+        return None
+    target = os.path.realpath(src, strict=True)
+    st = os.stat(target)
+    return _Original(target, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _tmp_near(dst: str, original: Optional[_Original] = None) -> str:
+    # Sur place à travers un lien, travailler sur le disque de la cible initiale.
+    path = original.target if original else dst
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=os.path.dirname(os.path.abspath(path)))
     os.close(fd)
     return tmp
 
 
-def _finish(job: Job, tmp: str, dst: str, src: str = "") -> str:
-    """Pose le résultat. Sur place (sortie = entrée) : remplacement voulu. Sinon nouvelle sortie,
-    jamais par-dessus un fichier apparu entre-temps (autre opération lancée en même temps) :
-    « nom (2) ». Renvoie le chemin final."""
-    # Seul le même chemin demandé en entrée et en sortie autorise le remplacement.
-    # Un autre nom peut avoir été pris entre-temps par un lien vers la source.
-    in_place = src == dst
-    normal_mode(tmp, like=dst if in_place else None)
-    if in_place:
-        # le VRAI fichier : remplacer le chemin d'un lien symbolique en faisait un fichier ordinaire, et
-        # le PDF visé restait tel quel (audit de novembre 2026)
-        target = os.path.realpath(dst)
+def _finish(job: Job, tmp: str, dst: str, original: Optional[_Original] = None) -> str:
+    """Remplace uniquement l’original attendu. Pour une nouvelle sortie, renvoie le nom libre obtenu."""
+    normal_mode(tmp, like=original.target if original else None)
+    if original:
+        # Un autre logiciel a pu enregistrer le PDF, ou le lien changer de cible.
+        if _original(dst, dst) != original:
+            raise ToolError(f"{os.path.basename(dst)} : " + tr("Modifié depuis : laissé tel quel"))
         job.check_cancel()
-        os.replace(tmp, target)
+        os.replace(tmp, original.target)
         return dst
     from .fileops import place_new
     job.check_cancel()
@@ -240,11 +253,12 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
     exe = gs()
     if not exe:
         raise ToolError(tr("Ghostscript est introuvable (sudo apt install ghostscript)"))
+    original = _original(src, dst)
     if not is_pdf(src):
         raise ToolError(tr("« {0} » n'est pas un PDF valide").format(os.path.basename(src)))
     before = os.path.getsize(src)
     n = page_count(src)
-    tmp = _tmp_near(dst, src)
+    tmp = _tmp_near(dst, original)
     argv = [exe, "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.5", f"-dPDFSETTINGS={level}",
             "-dNOPAUSE", "-dBATCH", "-dDetectDuplicateImages=true", "-dCompressFonts=true",
             _gs_output(tmp)]
@@ -259,9 +273,9 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
             os.remove(tmp)
             if dst != src:
                 shutil.copy2(src, tmp)
-                dst = _finish(job, tmp, dst, src)
+                dst = _finish(job, tmp, dst, original)
             return CompressResult(src, dst, before, before, kept_original=True)
-        dst = _finish(job, tmp, dst, src)
+        dst = _finish(job, tmp, dst, original)
         return CompressResult(src, dst, before, after)
     except BaseException:
         if os.path.exists(tmp):
@@ -475,6 +489,7 @@ def build_watermark_pdf(path: str, sizes: list[tuple[float, float]], selected: s
 def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
     if not o.text.strip() and not o.image:
         raise ToolError(tr("Indiquez un texte ou une image"))
+    original = _original(src, dst)
     sizes = page_sizes(src)
     n = len(sizes)
     try:
@@ -482,9 +497,9 @@ def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
     except ValueError as e:
         raise ToolError(str(e))
     job.progress(0.05, tr("Dessin du filigrane…"))
-    wm = _tmp_near(dst, src)
-    tmp = _tmp_near(dst, src)
-    flat = _tmp_near(dst, src) if o.flatten else None
+    wm = _tmp_near(dst, original)
+    tmp = _tmp_near(dst, original)
+    flat = _tmp_near(dst, original) if o.flatten else None
     try:
         build_watermark_pdf(wm, sizes, selected, o)
         job.check_cancel()
@@ -511,10 +526,10 @@ def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
             _run(job, [exe, "-sDEVICE=pdfimage24", f"-r{int(o.dpi)}", "-sCompression=JPEG", "-dJPEGQ=90",
                        "-dNOPAUSE", "-dBATCH", _gs_output(flat), tmp], tr("Aplatissement"), n, (0.5, 0.5))
             _check_output(flat, n)
-            dst = _finish(job, flat, dst, src)
+            dst = _finish(job, flat, dst, original)
             os.remove(tmp)
         else:
-            dst = _finish(job, tmp, dst, src)
+            dst = _finish(job, tmp, dst, original)
         return dst
     finally:
         for f in (wm, tmp, flat):
@@ -527,24 +542,26 @@ def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
 # ---------------------------------------------------------------------------
 
 def extract_pages(job: Job, src: str, ranges: str, dst: str) -> str:
+    original = _original(src, dst)
     n = page_count(src)
     idx = parse_ranges(ranges, n)
     if not idx:
         raise ToolError(tr("Aucune page sélectionnée"))
-    return _select(job, src, idx, dst)
+    return _select(job, src, idx, dst, original)
 
 
 def delete_pages(job: Job, src: str, ranges: str, dst: str) -> str:
+    original = _original(src, dst)
     n = page_count(src)
     drop = set(parse_ranges(ranges, n))
     keep = [i for i in range(n) if i not in drop]
     if not keep:
         raise ToolError(tr("Impossible de supprimer toutes les pages"))
-    return _select(job, src, keep, dst)
+    return _select(job, src, keep, dst, original)
 
 
-def _select(job: Job, src: str, idx: list[int], dst: str) -> str:
-    tmp = _tmp_near(dst, src)
+def _select(job: Job, src: str, idx: list[int], dst: str, original: Optional[_Original] = None) -> str:
+    tmp = _tmp_near(dst, original)
     try:
         if qpdf():
             _run(job, [qpdf(), "--empty", "--pages", src, to_qpdf_ranges(idx), "--", tmp])
@@ -559,7 +576,7 @@ def _select(job: Job, src: str, idx: list[int], dst: str) -> str:
                 w.write(fh)
         else:
             raise ToolError(tr("Installez qpdf (sudo apt install qpdf)"))
-        return _finish(job, tmp, dst, src)
+        return _finish(job, tmp, dst, original)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -567,11 +584,12 @@ def _select(job: Job, src: str, idx: list[int], dst: str) -> str:
 
 
 def rotate_pages(job: Job, src: str, ranges: str, angle: int, dst: str) -> str:
+    original = _original(src, dst)
     n = page_count(src)
     idx = parse_ranges(ranges, n)
     if not idx:
         raise ToolError(tr("Aucune page sélectionnée"))
-    tmp = _tmp_near(dst, src)
+    tmp = _tmp_near(dst, original)
     try:
         if qpdf():
             _run(job, [qpdf(), src, f"--rotate={'+' if angle >= 0 else ''}{angle}:{to_qpdf_ranges(sorted(set(idx)))}",
@@ -590,7 +608,7 @@ def rotate_pages(job: Job, src: str, ranges: str, angle: int, dst: str) -> str:
                 w.write(fh)
         else:
             raise ToolError(tr("Installez qpdf (sudo apt install qpdf)"))
-        return _finish(job, tmp, dst, src)
+        return _finish(job, tmp, dst, original)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)

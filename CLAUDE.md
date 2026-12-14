@@ -370,6 +370,10 @@ PDF : seule une sortie demandée sous le même chemin que l’entrée est une mo
 (y compris via un lien). Un autre nom pris par un lien vers l’original doit passer par `place_new`,
 sinon éclater un PDF peut remplacer l’original par sa première page. Conserver le chemin réellement
 obtenu pour la liste de l’éclatement et les messages de création (`tests/test_pdf.py`).
+PDF sur place : prendre l’empreinte de l’original avant lecture (cible réelle, périphérique, inode,
+taille, mtime et ctime en ns). La revérifier dans `_finish` avant de remplacer la cible initiale,
+sinon une sauvegarde concurrente ou la nouvelle cible d’un lien peut être écrasée. Ce contrôle
+ne rend pas la vérification et le renommage atomiques. Test dans `tests/test_tools_audit.py`.
 
 Audit « Mister Audit » (novembre 2026, 5 agents : réseau, recherche / renommage, propriétés / sécurité, archives,
 fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, `test_perm_audit`, `nas_releve`) :
