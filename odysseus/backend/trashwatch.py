@@ -23,7 +23,7 @@ SKIP_TYPES = {"proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2
               "binfmt_misc", "squashfs", "overlay", "nsfs", "ramfs", "rpc_pipefs", "nfs", "nfs4", "cifs", "smb3",
               "smbfs", "9p", "fuse.sshfs", "fuse.gvfsd-fuse", "fuse.portal", "fuse.rclone", "davfs"}
 MIN_INTERVAL = 60.0          # jamais plus d'une relance par minute
-_last_restart = 0.0
+_last_restart = float("-inf")   # jamais relancé : monotonic() vaut moins de 60 dans la 1re minute après le démarrage
 
 
 def _count(folder: str) -> int:

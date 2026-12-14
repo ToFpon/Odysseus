@@ -591,7 +591,7 @@ class TrashWatchTest(unittest.TestCase):
 
     def test_restart_throttled(self):
         from odysseus.backend import trashwatch
-        trashwatch._last_restart = 0.0
+        trashwatch._last_restart = float("-inf")
         real = trashwatch.subprocess.run
         calls = []
         trashwatch.subprocess.run = lambda *a, **k: calls.append(a)
@@ -602,6 +602,20 @@ class TrashWatchTest(unittest.TestCase):
             trashwatch.subprocess.run = real
         self.assertEqual(len(calls), 1)
 
+    def test_restart_allowed_just_after_boot(self):
+        """monotonic() compte depuis le démarrage : à 10 s, la première relance doit passer (l'ancienne
+        valeur de départ 0.0 la refusait pendant la première minute, et le test échouait au hasard)."""
+        import importlib
+        import types
+        from odysseus.backend import trashwatch
+        fresh = importlib.reload(trashwatch)          # valeur de départ du module, comme au lancement
+        try:
+            fresh.time = types.SimpleNamespace(monotonic=lambda: 10.0)
+            fresh.subprocess = types.SimpleNamespace(run=lambda *a, **k: None,
+                                                     SubprocessError=Exception)
+            self.assertTrue(fresh.restart_gvfs_trash())
+        finally:
+            importlib.reload(trashwatch)
 
 class PoolTest(unittest.TestCase):
     def test_stuck_workers_do_not_block_others(self):
