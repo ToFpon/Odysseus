@@ -70,6 +70,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.5" date="2026-12-14">
+      <description>
+        <ul>
+          <li>Cancel is now respected everywhere: playlists, image tools, tags, photo metadata, links and batch rename stop at once, and Ctrl+Z undoes what was already done</li>
+          <li>Image tools: the original is kept if the disk reports an error while writing</li>
+          <li>Bookmarks are never lost after a partial read of the bookmarks file</li>
+          <li>Two windows saving preferences at the same time can no longer corrupt them</li>
+          <li>Trash: other disks' items show up again right after the computer starts</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.4" date="2026-12-13">
       <description>
         <ul>

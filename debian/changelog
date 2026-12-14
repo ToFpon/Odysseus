@@ -1,3 +1,19 @@
+odysseus (2.5.5~noble1) noble; urgency=medium
+
+  * Annuler est respecté partout : listes de lecture, outils image,
+    étiquettes, métadonnées des photos, liens et renommage multiple
+    s'arrêtent tout de suite, et Ctrl+Z défait ce qui a déjà été fait.
+  * Outils image : l'original reste si le disque signale une erreur
+    pendant l'écriture.
+  * Signets : jamais perdus après une lecture incomplète du fichier.
+  * Préférences : deux fenêtres qui enregistrent en même temps ne
+    peuvent plus abîmer le fichier.
+  * Corbeille : les éléments des autres disques réapparaissent aussi
+    juste après le démarrage de l'ordinateur.
+  * Merci à Codex pour ces neuf corrections.
+
+ -- Tof <nourpon@gmail.com>  Mon, 14 Dec 2026 09:18:22 +0000
+
 odysseus (2.5.4~noble1) noble; urgency=medium
 
   * Listes de lecture faites sous Windows : BOM et fins de ligne gardés
