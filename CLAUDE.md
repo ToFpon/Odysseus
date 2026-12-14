@@ -713,7 +713,10 @@ fenêtre de recherche dans le contenu.
   conserver l’original et passer à l’image suivante (`test_replace_fsync_error_preserves_original`).
   Vérifier l’annulation après synchronisation, juste avant le remplacement, la création ou la mise
   à la corbeille. Si la conversion est déjà en place, garder les deux fichiers. Nettoyer le temporaire
-  et signaler l’interruption à `on_file` (`test_cancel_before_replace_or_trash`).
+  et signaler l’interruption à `on_file` (`test_cancel_before_replace_or_trash`). Ctrl+Z après
+  interruption utilise `job.partial.new_items` pour les copies déjà créées, y compris la conversion
+  interrompue avant la mise à la corbeille. Exclure les remplacements terminés et les images réécrites
+  sur place, même dans un lot mixte (`test_cancel_batch_undo_only_copies`).
   Ubuntu 24.04 :
   HEIC / AVIF en lecture seule, et le décodeur HEIC (`libheif-plugin-libde265`) n'est que suggéré par
   libheif → Recommends du paquet, composant `lib:heif-libde265` (features.LIBS), message clair sinon.

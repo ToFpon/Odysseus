@@ -182,7 +182,7 @@ class ImageToolsDialog:
         n = len(paths)
         self.window._run(ntr("Traitement de {0} image", "Traitement de {0} images", n).format(n),
                          lambda j: images.process(j, paths, o, on_file=mark),
-                         undo=(None if o.replace else lambda r: ("create", list(r.new_items)) if r.new_items else None),
+                         undo=lambda r: ("create", list(r.new_items)) if r.new_items else None,
                          on_done=lambda _j: self.dialog.close())
 
     def present(self, parent):

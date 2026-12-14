@@ -110,6 +110,27 @@ class ImagesTest(unittest.TestCase):
                 self.assertEqual(self.leftovers(), [])
                 self.assertEqual(marks, [(0, False)])
 
+                self.assertIsInstance(job.partial, fileops.Result)
+                self.assertEqual(job.partial.new_items, [dest] if stage == "flush_to_disk" else [])
+
+    def test_cancel_batch_undo_only_copies(self):
+        """Ctrl+Z peut retirer une copie, jamais une image qui remplace son original."""
+        for fmt, replace in (("jpg", False), ("jpg", True), ("png", True)):
+            with self.subTest(fmt=fmt, replace=replace):
+                stem = f"lot-{fmt}-{replace}"
+                first = self.make(stem + ".png")
+                second = self.make(stem + "-suite.png")
+                options = images.Options(fmt=fmt, rotate=90, replace=replace)
+                job = Job("test", lambda j: images.process(j, [first, second], options,
+                                                           on_file=lambda i, ok: j.cancel()))
+                job.run_sync()
+                self.assertEqual(job.state, "cancelled")
+                self.assertEqual(size(second)[:2], (400, 200))
+                out = os.path.join(self.d, stem + "." + fmt)
+                self.assertEqual(size(out)[:2], (200, 400))
+                self.assertIsInstance(job.partial, fileops.Result)
+                self.assertEqual(job.partial.new_items, [] if replace else [out])
+
     def test_replace_fsync_error_preserves_original(self):
         """Échec du premier fsync après conversion : garder la source et poursuivre le lot."""
         import errno
