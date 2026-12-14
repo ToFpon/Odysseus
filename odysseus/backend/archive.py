@@ -15,7 +15,7 @@ from typing import Callable, Optional
 
 from . import formats
 from ..i18n import tr
-from .engine import (Job, PasswordRequired, ToolError, raise_for_7z, relay,
+from .engine import (Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
                      normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
 SEVENZ_PROGRESS = ["-bsp1", "-bso0", "-bse1", "-y"]
@@ -1320,6 +1320,7 @@ def _tar_delete(job: Job, archive: str, paths: list[str]):
     """Suppression par GNU tar, sur une copie posée à côté puis échangée d'un coup : tar --delete réécrit
     le fichier sur place, une coupure (disque plein, annulation) laisserait une archive à moitié écrite."""
     from .fileops import _fsync_dir, _tmp_name
+    original = Original.read(archive)
     folder = os.path.dirname(os.path.abspath(archive))
     tmp = _tmp_name(folder, "archive") + ".tar"
     try:
@@ -1327,6 +1328,8 @@ def _tar_delete(job: Job, archive: str, paths: list[str]):
         job.run_tool(["tar", "--delete", "--no-wildcards", "-f", tmp, "--"] + list(paths), label=tr("Suppression"))
         with open(tmp, "rb") as fh:
             os.fsync(fh.fileno())
+        original.check(archive)
+        job.check_cancel()
         os.replace(tmp, archive)
         _fsync_dir(folder)
     finally:

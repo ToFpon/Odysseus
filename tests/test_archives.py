@@ -476,6 +476,49 @@ class DotTarDeleteTest(unittest.TestCase):
         self.assertIn("./b.txt", left)              # « *.txt » est un nom, pas un joker
         self.assertEqual(sorted(os.listdir(self.root)), ["src", "x.tar"])     # aucune copie laissée
 
+    def test_delete_concurrent_update(self):
+        """Un ajout extérieur pendant la suppression ne doit pas disparaître avec la copie de travail."""
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import patch
+
+        src = Path(self.root, "src")
+        (src / "ajout").write_text("à conserver")
+        sync = os.fsync
+        appended = False
+
+        def append_during_sync(fd):
+            nonlocal appended
+            sync(fd)
+            if not appended:
+                appended = True
+                subprocess.run(["tar", "-rf", self.tar, "./ajout"], cwd=src, check=True)
+
+        with patch.object(os, "fsync", append_during_sync):
+            j = Job("test", lambda j: archive.delete_from_archive(j, self.tar, ["./a.txt"])).run_sync()
+        self.assertIn("./ajout", self.names())
+        self.assertIn("./a.txt", self.names())
+        self.assertEqual(j.state, "failed")
+        self.assertEqual(sorted(os.listdir(self.root)), ["src", "x.tar"])
+
+    def test_cancel_delete_during_sync(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        before = Path(self.tar).read_bytes()
+        j = Job("test", lambda job: archive.delete_from_archive(job, self.tar, ["./a.txt"]))
+        sync = os.fsync
+
+        def cancel_during_sync(fd):
+            sync(fd)
+            j.cancel()
+
+        with patch.object(os, "fsync", cancel_during_sync):
+            j.run_sync()
+        self.assertEqual(Path(self.tar).read_bytes(), before)
+        self.assertEqual(j.state, "cancelled")
+        self.assertEqual(sorted(os.listdir(self.root)), ["src", "x.tar"])
+
     def test_silent_noop_is_reported(self):
         """Filet : 7-Zip sans la correction (sa réponse « OK » sans rien supprimer) → erreur, pas un succès."""
         real = archive._dot_tar
