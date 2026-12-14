@@ -6145,3 +6145,9 @@ msgstr "Symbolgröße"
 
 msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
 msgstr "Der ursprüngliche Name konnte nicht wiederhergestellt werden. Bitte prüfen Sie den temporären Pfad „{0}“."
+
+#: odysseus/ui/menus.py:145
+msgid "Nouveau dossier contenant la sélection ({0} élément)"
+msgid_plural "Nouveau dossier contenant la sélection ({0} éléments)"
+msgstr[0] "Neuer Ordner mit Auswahl ({0} Element)"
+msgstr[1] "Neuer Ordner mit Auswahl ({0} Elemente)"

@@ -540,7 +540,10 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             or (len(sel) > 1 and p.mode in ("fs", "search", "starred") and all(r.path for r in sel)),
             "trash": fs and bool(local_sel),
             "delete": bool(sel) and (p.mode in ("fs", "search", "starred", "trash") or gvfs),
-            "new-folder": has_dir or p.mode == "archive", "new-file": has_dir, "new-empty-file": has_dir,
+            "new-folder": has_dir or p.mode == "archive",
+            "new-folder-with-selection": p.mode in ("fs", "remote") and bool(p.current_dir())
+            and len(sel) > 1 and all(r.path for r in sel),
+            "new-file": has_dir, "new-empty-file": has_dir,
             "copy-to-other": fs and bool(local_sel), "move-to-other": fs and bool(local_sel),
             "restore": p.mode == "trash" and bool(sel), "properties": bool(sel) or bool(p.current_dir()),
             "extract-all": p.mode == "archive" and p.listing is not None,

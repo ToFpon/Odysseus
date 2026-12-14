@@ -6086,3 +6086,9 @@ msgstr "Icon Size"
 
 msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
 msgstr "Could not restore the original name. Check the temporary path “{0}”."
+
+#: odysseus/ui/menus.py:145
+msgid "Nouveau dossier contenant la sélection ({0} élément)"
+msgid_plural "Nouveau dossier contenant la sélection ({0} éléments)"
+msgstr[0] "New Folder with Selection ({0} Item)"
+msgstr[1] "New Folder with Selection ({0} Items)"

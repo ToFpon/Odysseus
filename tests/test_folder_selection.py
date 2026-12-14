@@ -1,0 +1,334 @@
+"""Tests de « Nouveau dossier contenant la sélection » (préfixe commun, menu, Ctrl+Z / Ctrl+Maj+Z)."""
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from odysseus import i18n  # noqa: E402
+from odysseus.backend import fileops  # noqa: E402
+from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.ui import actions_files as af  # noqa: E402
+from odysseus.ui import menus  # noqa: E402
+
+
+def _rec(folder: str, name: str, is_dir: bool = False, with_path: bool = True):
+    path = os.path.join(folder, name) if with_path else None
+    return SimpleNamespace(
+        name=name,
+        path=path,
+        uri=None if with_path else f"dav://example/{name}",
+        is_dir=is_dir,
+        is_executable=False,
+        is_broken_link=False,
+        content_type="inode/directory" if is_dir else "text/plain",
+        extra=None,
+    )
+
+
+def _write(path: str, data: str = "x"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(data)
+
+
+def _read(path: str):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _menu_actions(menu) -> list[tuple[str, str]]:
+    out = []
+    for i in range(menu.get_n_items()):
+        label = menu.get_item_attribute_value(i, "label")
+        action = menu.get_item_attribute_value(i, "action")
+        if action is not None:
+            out.append((label.get_string() if label is not None else "", action.get_string()))
+        for link in ("section", "submenu"):
+            sub = menu.get_item_link(i, link)
+            if sub is not None:
+                out.extend(_menu_actions(sub))
+    return out
+
+
+class _SyncManager:
+    def __init__(self):
+        self.current = None
+
+    def submit(self, title, func, done):
+        job = Job(title, func)
+        self.current = job
+        job.run_sync()
+        done(job)
+        return job
+
+
+class _Sidebar:
+    def refresh_trash_count(self):
+        pass
+
+
+class _DummyWin(af.FileActions):
+    def __init__(self, pane=None):
+        self.undo_stack = []
+        self.redo_stack = []
+        self.sidebar = _Sidebar()
+        self.pane = pane
+        self.asked = None
+        self.selected_after = []
+
+    def is_dual(self):
+        return False
+
+    def is_admin(self):
+        return False
+
+    def lookup_action(self, _name):
+        return None
+
+    def all_panes(self):
+        return [self.pane] if self.pane is not None else []
+
+    def _watch_progress(self, _job):
+        pass
+
+    def _ask_conflict(self, _conflict):
+        return ("rename", True)
+
+    def ask_name(self, heading, initial, action, callback, folder="", select_stem=True, **_kw):
+        self.asked = (heading, initial, action, folder, select_stem, callback)
+
+
+class FolderSelectionTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="odysseus-foldersel-")
+        self.mgr = _SyncManager()
+        self.log = []
+        self._saved = (af.manager, af.toast, af.alert, af.finished_toast)
+        af.manager = self.mgr
+        af.toast = lambda _w, msg, *a, **k: self.log.append(("toast", msg))
+        af.alert = lambda _w, title, text="", **k: self.log.append(("alert", title, text))
+        af.finished_toast = lambda _w, job, _msg: self.log.append(("finished", job.state))
+
+    def tearDown(self):
+        af.manager, af.toast, af.alert, af.finished_toast = self._saved
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _pane(self, recs, mode="fs", folder=None):
+        loc = self.d if folder is None else folder
+        return SimpleNamespace(
+            mode=mode,
+            location=loc,
+            view_mode="list",
+            miller=None,
+            model=SimpleNamespace(loading=False, items=list(recs), _monitor=object()),
+            current_dir=lambda: loc,
+            selected_recs=lambda: list(recs),
+            select_names=lambda names: self.log.append(("select", list(names))),
+            follow_move=lambda old, new: self.log.append(("follow", old, new)),
+            open=lambda target, **_kw: self.log.append(("open", target)),
+        )
+
+    def test_common_folder_name(self):
+        self.assertEqual(
+            af.common_folder_name([_rec(self.d, "Vacances_2026_1.jpg"), _rec(self.d, "Vacances_2026_2.png")]),
+            "Vacances_2026",
+        )
+        self.assertEqual(
+            af.common_folder_name([_rec(self.d, "Rapport (1).pdf"), _rec(self.d, "Rapport (2).pdf")]),
+            "Rapport",
+        )
+        self.assertEqual(
+            af.common_folder_name([_rec(self.d, "Projet [2026] - 1.pdf"), _rec(self.d, "Projet [2026] - 2.pdf")]),
+            "Projet [2026]",
+        )
+        self.assertEqual(
+            af.common_folder_name([_rec(self.d, "sauvegarde-1.tar.gz"), _rec(self.d, "sauvegarde-2.tar.xz")]),
+            "sauvegarde",
+        )
+        self.assertEqual(
+            af.common_folder_name([_rec(self.d, "app-1.2", is_dir=True), _rec(self.d, "app-1.2-doc", is_dir=True)]),
+            "app-1.2",
+        )
+        self.assertEqual(af.common_folder_name([_rec(self.d, "ab_1.txt"), _rec(self.d, "ab_2.txt")]), "")
+        self.assertEqual(af.common_folder_name([_rec(self.d, "alpha.txt"), _rec(self.d, "bravo.txt")]), "")
+
+    def test_create_undo_and_redo_restores_items_and_folder(self):
+        _write(f"{self.d}/Facture_1.pdf", "un")
+        _write(f"{self.d}/Facture_2/detail.txt", "deux")
+        recs = [_rec(self.d, "Facture_1.pdf"), _rec(self.d, "Facture_2", is_dir=True)]
+        w = _DummyWin(self._pane(recs))
+
+        w.new_folder_with_selection()
+        self.assertIsNotNone(w.asked)
+        heading, initial, action, folder, select_stem, callback = w.asked
+        self.assertEqual(initial, "Facture")
+        self.assertEqual(folder, self.d)
+        self.assertFalse(select_stem)
+
+        callback("Factures 2026")
+        dest = f"{self.d}/Factures 2026"
+        self.assertEqual(_read(f"{dest}/Facture_1.pdf"), "un")
+        self.assertEqual(_read(f"{dest}/Facture_2/detail.txt"), "deux")
+        self.assertFalse(os.path.lexists(f"{self.d}/Facture_1.pdf"))
+        self.assertFalse(os.path.lexists(f"{self.d}/Facture_2"))
+        self.assertEqual(len(w.undo_stack), 1)
+        self.assertEqual(w.undo_stack[-1][0], "folder-selection")
+        self.assertEqual(w.undo_label(w.undo_stack[-1]), i18n.tr("Annuler la création"))
+        self.assertEqual(w.undo_label(w.undo_stack[-1], redo=True), i18n.tr("Rétablir la création"))
+
+        # Ctrl+Z : éléments remis à leur place ET dossier créé retiré.
+        w.undo()
+        self.assertEqual(_read(f"{self.d}/Facture_1.pdf"), "un")
+        self.assertEqual(_read(f"{self.d}/Facture_2/detail.txt"), "deux")
+        self.assertFalse(os.path.lexists(dest))
+        self.assertEqual(len(w.redo_stack), 1)
+
+        # Une entrée plus ancienne dans redo_stack doit survivre au rétablissement (keep_redo=True).
+        older_redo = ("rename", f"{self.d}/x", f"{self.d}/y")
+        w.redo_stack.insert(0, older_redo)
+
+        # Ctrl+Maj+Z : dossier recréé et sélection replacée dedans.
+        w.redo()
+        self.assertEqual(_read(f"{dest}/Facture_1.pdf"), "un")
+        self.assertEqual(_read(f"{dest}/Facture_2/detail.txt"), "deux")
+        self.assertFalse(os.path.lexists(f"{self.d}/Facture_1.pdf"))
+        self.assertEqual(w.redo_stack, [older_redo])
+        self.assertEqual(w.undo_stack[-1][0], "folder-selection")
+
+    def test_undo_preserves_folder_when_not_empty_or_source_taken(self):
+        # 1. Un fichier extérieur a été déposé dans le dossier créé avant Ctrl+Z.
+        _write(f"{self.d}/a.txt", "A")
+        _write(f"{self.d}/b.txt", "B")
+        w = _DummyWin(self._pane([_rec(self.d, "a.txt"), _rec(self.d, "b.txt")]))
+        w.new_folder_with_selection()
+        w.asked[5]("Lot")
+        _write(f"{self.d}/Lot/externe.txt", "précieux")
+        w.undo()
+        self.assertEqual(_read(f"{self.d}/a.txt"), "A")
+        self.assertEqual(_read(f"{self.d}/b.txt"), "B")
+        self.assertEqual(_read(f"{self.d}/Lot/externe.txt"), "précieux")
+
+        # 2. Un nouveau « a.txt » a été créé dans le dossier parent avant Ctrl+Z.
+        shutil.rmtree(f"{self.d}/Lot")
+        w2 = _DummyWin(self._pane([_rec(self.d, "a.txt"), _rec(self.d, "b.txt")]))
+        w2.new_folder_with_selection()
+        w2.asked[5]("Lot2")
+        _write(f"{self.d}/a.txt", "NOUVEAU")
+        w2.undo()
+        self.assertEqual(_read(f"{self.d}/a.txt"), "NOUVEAU")
+        self.assertEqual(_read(f"{self.d}/Lot2/a.txt"), "A")
+        self.assertEqual(_read(f"{self.d}/b.txt"), "B")
+        self.assertEqual(w2.redo_stack[-1], ("folder-selection", f"{self.d}/Lot2", [(f"{self.d}/b.txt", f"{self.d}/Lot2/b.txt")]))
+        w2.redo()
+        self.assertEqual(_read(f"{self.d}/a.txt"), "NOUVEAU")
+        self.assertEqual(_read(f"{self.d}/Lot2/a.txt"), "A")
+        self.assertEqual(_read(f"{self.d}/Lot2/b.txt"), "B")
+
+    def test_cancel_before_or_during_move(self):
+        run_sync = Job.run_sync
+        rename_new = fileops._rename_new
+
+        def cancel_immediately(job):
+            job.cancel()
+            return run_sync(job)
+
+        def move_one_then_cancel(src, dst):
+            rename_new(src, dst)
+            self.mgr.current.cancel()
+
+        for mode in ("before", "partial"):
+            with self.subTest(mode=mode):
+                sub = os.path.join(self.d, mode)
+                _write(f"{sub}/a.txt", "A")
+                _write(f"{sub}/b.txt", "B")
+                recs = [_rec(sub, "a.txt"), _rec(sub, "b.txt")]
+                w = _DummyWin(self._pane(recs, folder=sub))
+                previous = ("rename", f"{sub}/ancien", f"{sub}/a.txt")
+                w._push_undo(previous)
+                w.new_folder_with_selection()
+                cb = w.asked[5]
+                if mode == "before":
+                    with mock.patch.object(Job, "run_sync", cancel_immediately):
+                        cb("Groupe")
+                    self.assertFalse(os.path.lexists(f"{sub}/Groupe"))
+                    self.assertEqual(w.undo_stack, [previous])
+                else:
+                    with mock.patch.object(fileops, "_rename_new", move_one_then_cancel):
+                        cb("Groupe")
+                    self.assertEqual(self.mgr.current.state, "cancelled")
+                    self.assertTrue(os.path.isdir(f"{sub}/Groupe"))
+                    self.assertEqual(w.undo_stack[-1][0], "folder-selection")
+                    w.undo()
+                    self.assertFalse(os.path.lexists(f"{sub}/Groupe"))
+                    self.assertEqual(w.undo_stack, [previous])
+                self.assertEqual(_read(f"{sub}/a.txt"), "A")
+                self.assertEqual(_read(f"{sub}/b.txt"), "B")
+
+    def test_pending_undo_blocks_redo_until_finished(self):
+        _write(f"{self.d}/a.txt", "A")
+        _write(f"{self.d}/b.txt", "B")
+        w = _DummyWin(self._pane([_rec(self.d, "a.txt"), _rec(self.d, "b.txt")]))
+        w.new_folder_with_selection()
+        w.asked[5]("Lot")
+
+        queued = []
+        real_submit = self.mgr.submit
+        self.mgr.submit = lambda *args: queued.append(args)
+        w.undo()
+        self.mgr.submit = real_submit
+        self.assertFalse(w._can_redo())
+        w.redo()
+        self.assertTrue(os.path.isdir(f"{self.d}/Lot"))
+
+        real_submit(*queued[0])
+        self.assertTrue(w._can_redo())
+        self.assertFalse(os.path.lexists(f"{self.d}/Lot"))
+
+    def test_context_menu_and_locale_catalogs(self):
+        one = [_rec(self.d, "a.txt")]
+        two = [_rec(self.d, "a.txt"), _rec(self.d, "b.txt")]
+        no_path = [_rec(self.d, "a.txt", with_path=False), _rec(self.d, "b.txt", with_path=False)]
+
+        w = _DummyWin()
+        self.assertNotIn("win.new-folder-with-selection",
+                         [a for _l, a in _menu_actions(menus.context_menu(w, self._pane(one), True))])
+        self.assertNotIn("win.new-folder-with-selection",
+                         [a for _l, a in _menu_actions(menus.context_menu(w, self._pane(two, mode="search"), True))])
+        self.assertNotIn("win.new-folder-with-selection",
+                         [a for _l, a in _menu_actions(menus.context_menu(w, self._pane(no_path, mode="remote"), True))])
+
+        top_menu = menus.context_menu(w, self._pane(two), True)
+        first_section = top_menu.get_item_link(0, "section")
+        self.assertEqual(_menu_actions(first_section)[0][1], "win.new-folder-with-selection")
+
+        key = (
+            "Nouveau dossier contenant la sélection ({0} élément)",
+            "Nouveau dossier contenant la sélection ({0} éléments)",
+        )
+        en = i18n.parse_po(os.path.join(i18n.LOCALE_DIR, "en.po"))
+        de = i18n.parse_po(os.path.join(i18n.LOCALE_DIR, "de.po"))
+        self.assertEqual(en.get(key), [
+            "New Folder with Selection ({0} Item)",
+            "New Folder with Selection ({0} Items)",
+        ])
+        self.assertEqual(de.get(key), [
+            "Neuer Ordner mit Auswahl ({0} Element)",
+            "Neuer Ordner mit Auswahl ({0} Elemente)",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

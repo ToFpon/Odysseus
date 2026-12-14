@@ -9,7 +9,7 @@ from gi.repository import Gio, GLib
 
 from .. import features
 from ..backend import archive, folder_colors, formats, media, playlist, starred
-from ..i18n import tr
+from ..i18n import ntr, tr
 from ..settings import settings
 from .common import shown
 
@@ -138,6 +138,13 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
     paths = [r.path for r in sel if r.path]
     dirs = [r for r in sel if r.is_dir]
     files = [r for r in sel if not r.is_dir]
+
+    if pane.mode in ("fs", "remote") and pane.current_dir() and len(sel) > 1 and len(paths) == len(sel):
+        s = Gio.Menu()
+        label = ntr("Nouveau dossier contenant la sélection ({0} élément)",
+                    "Nouveau dossier contenant la sélection ({0} éléments)", len(sel)).format(len(sel))
+        s.append(label, "win.new-folder-with-selection")
+        m.append_section(None, s)
 
     s = Gio.Menu()
     default = _default_app(one) if one is not None and not one.is_dir else None
