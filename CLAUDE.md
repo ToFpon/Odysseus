@@ -737,6 +737,9 @@ fenêtre de recherche dans le contenu.
   dossiers rwx, valeurs proposées d'après l'umask, liens jamais suivis ni modifiés). Ne recalculer que
   la catégorie modifiée (tout recalculer changeait les autres catégories), jamais de chmod / chown à
   travers un lien.
+- Lots de métadonnées (`write_tags`, `write_photo_meta`) : renseigner `job.partial` avant la boucle
+  pour que Ctrl+Z après interruption retrouve les versions déjà gardées ou les copies photo créées.
+  Sinon il défait l’opération précédente (`undo_audit_cases.test_cancelled_metadata_stays_undoable`).
 - Étiquettes audio (fonctionnalité `tag_editor`, idée de Tof, module Python `mutagen` → python3-mutagen en
   Recommends, `install.sh` le propose) : clic droit sur des fichiers audio → « Modifier les étiquettes… »
   (`ui/tag_dialog.py`, menu d'après le nom seulement), moteur `backend/tags.py` — MP3 / WAV / AIFF (ID3,

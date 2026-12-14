@@ -120,6 +120,7 @@ class ToolActions:
             res.count = 0
             res.kept = []
             res.no_undo = 0
+            job.partial = res
             backups = keep.Backups("tags")
             for i, p in enumerate(paths):
                 job.check_cancel()
@@ -177,6 +178,7 @@ class ToolActions:
             res.count = 0
             res.kept = []
             res.no_undo = 0
+            job.partial = res
             backups = keep.Backups("photo")
             for i, p in enumerate(paths):
                 job.check_cancel()
