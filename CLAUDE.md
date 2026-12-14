@@ -560,7 +560,9 @@ fenêtre de recherche dans le contenu.
   file://, flux), doublons reconnus par chemin réel, liste sans #EXTM3U complétée en chemins simples ; copie
   cachée + fsync + `os.replace`. Listes importées : ignorer le BOM UTF-8 en tête pour reconnaître le premier
   morceau, le conserver sur disque. Lire avec `newline=""` pour garder les fins de ligne et les reprendre
-  à l’ajout (LF si absentes ou mélangées). Testé : `test_playlist`, `liste_de_lecture` d'ui_smoke.
+  à l’ajout (LF si absentes ou mélangées). Création et ajout : vérifier l’annulation après le fsync
+  du temporaire, juste avant `place_new` ou `os.replace`, sinon la liste change malgré « Annulé ».
+  Testé : `test_playlist`, `liste_de_lecture` d'ui_smoke.
 - Fenêtre de progression : `ProgressWindow._fit` recalcule la hauteur quand le nombre d'opérations
   change ou à la réouverture (GTK garde la taille d'une fenêtre masquée).
 - `.desktop` en `DBusActivatable=true` : GIO (dock, `gio open`, autres applications) passe par D-Bus et
