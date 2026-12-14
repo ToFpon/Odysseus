@@ -75,6 +75,41 @@ class ImagesTest(unittest.TestCase):
         with open(os.path.join(self.d, "photo [1].jpg")) as f:
             self.assertEqual(f.read(), "déjà là")
 
+    def test_cancel_before_replace_or_trash(self):
+        """Annuler pendant la synchronisation doit protéger l'original, même après conversion."""
+        from unittest.mock import patch
+
+        for name, fmt, stage in (("taille", "png", "_fsync"), ("format", "jpg", "_fsync"),
+                                 ("disque", "jpg", "flush_to_disk")):
+            with self.subTest(name=name):
+                src = self.make(name + ".png")
+                dest = os.path.join(self.d, name + ".jpg")
+                with open(src, "rb") as fh:
+                    original = fh.read()
+                options = images.Options(fmt=fmt, resize="scale", scale=25, replace=True)
+                marks = []
+                job = Job("test", lambda j: images.process(j, [src], options,
+                                                           on_file=lambda i, ok: marks.append((i, ok))))
+                module = images.keep if stage == "_fsync" else fileops
+                sync = getattr(module, stage)
+
+                def cancel_on_sync(path):
+                    sync(path)
+                    job.cancel()
+
+                with patch.object(module, stage, cancel_on_sync):
+                    job.run_sync()
+                self.assertEqual(job.state, "cancelled")
+                self.assertTrue(os.path.isfile(src))
+                with open(src, "rb") as fh:
+                    self.assertEqual(fh.read(), original)
+                if stage == "flush_to_disk":
+                    self.assertEqual(size(dest), (100, 50, "JPEG"))
+                else:
+                    self.assertFalse(os.path.exists(dest))
+                self.assertEqual(self.leftovers(), [])
+                self.assertEqual(marks, [(0, False)])
+
     def test_replace_fsync_error_preserves_original(self):
         """Échec du premier fsync après conversion : garder la source et poursuivre le lot."""
         import errno
