@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from typing import Any
 
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "odysseus")
@@ -137,19 +138,25 @@ class Settings:
         # ensure_ascii : un chemin non UTF-8 (clé FAT, zip venu de Windows : « caf\udce9 ») s'écrit
         # « \udce9 » et se relit à l'identique ; sans lui, json levait UnicodeEncodeError à CHAQUE
         # enregistrement suivant (plus rien de retenu, fermeture de fenêtre interrompue)
-        tmp = self.path + ".tmp"
+        # Deux instances peuvent enregistrer en même temps. Chacune garde son propre fichier
+        # jusqu'au remplacement, sinon une écriture peut continuer dans le JSON déjà publié.
+        folder = os.path.dirname(self.path) or "."
+        tmp = None
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as fh:
+            os.makedirs(folder, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder,
+                                            prefix=".settings-", delete=False) as fh:
+                tmp = fh.name
                 json.dump(self.data, fh, indent=2, ensure_ascii=True)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, self.path)
         except (OSError, ValueError, TypeError):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
 
 
 settings = Settings()

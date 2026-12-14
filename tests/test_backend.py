@@ -678,6 +678,29 @@ class MiscTest(unittest.TestCase):
                 self.assertTrue(bookmarks.toggle(p, f))
                 self.assertEqual(bookmarks.load(f)[-1].uri, Gio.File.new_for_path(p).get_uri())
 
+    def test_settings_overlapping_writes(self):
+        """Une seconde sauvegarde finit pendant que la première écrit encore son JSON."""
+        import json
+        from unittest.mock import patch
+        from odysseus.settings import Settings
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            first, second = Settings(path), Settings(path)
+            first.data["marque"] = "A" * 30
+            second.data["marque"] = "B" * 100
+            dump = json.dump
+
+            def overlap(data, fh, **kwargs):
+                if data is first.data:
+                    second.save()
+                dump(data, fh, **kwargs)
+
+            with patch.object(json, "dump", overlap):
+                first.save()
+            with open(path, encoding="utf-8") as fh:
+                self.assertIn(json.load(fh)["marque"], (first.data["marque"], second.data["marque"]))
+            self.assertEqual(os.listdir(d), ["settings.json"])
+
     def test_settings_wrong_types(self):
         """Audit : un réglage du mauvais type (fichier retouché) est ignoré, il ne bloque plus l'ouverture."""
         import json

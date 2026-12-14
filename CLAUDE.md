@@ -333,7 +333,9 @@ toujours) et prévient `dropped` d'une tâche retirée ; recherche dans le conte
 (au-delà de 64 Ko de « Permission non accordée », grep et nous nous attendions à vie), « Arrêter » tue le groupe de
 processus tout de suite ; compteur de la corbeille et relectures GIO : le plus récent gagne (numéros de séquence) ;
 minuteurs d'Autres emplacements / Ce PC retirés à l'arrêt.
-Réglages : settings.json en `ensure_ascii` (un dernier emplacement non UTF-8 bloquait TOUT enregistrement) + fsync,
+Réglages : chaque sauvegarde a son propre temporaire dans le dossier de destination. Un .tmp partagé
+permettait à un autre processus de continuer à écrire dans le JSON déjà renommé (test_settings_overlapping_writes).
+La dernière sauvegarde terminée gagne, sans fusion des réglages. settings.json en `ensure_ascii` (un dernier emplacement non UTF-8 bloquait TOUT enregistrement) + fsync,
 JSON abîmé gardé en `.bad` ; une opération en cours garde l'application en vie (`app._sync_hold` : fermer la
 fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait) ; hôte caché des Propriétés
 partagé et compté (`_prop_users`), jamais pris pour « dernier emplacement » ni montré par le dock
