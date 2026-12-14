@@ -234,6 +234,48 @@ class UndoAuditTest(unittest.TestCase):
         self.assertEqual(read(f"{self.d}/D/a.txt"), "TRAVAIL")     # avant : mis à la corbeille
         self.assertFalse(os.path.exists(f"{self.d}/D/a (2).txt"))
 
+    def test_cancelled_metadata_stays_undoable(self):
+        """Interrompre après le premier fichier : Ctrl+Z doit laisser le renommage précédent intact."""
+        from unittest.mock import patch
+        from odysseus.backend import photometa, tags
+        from odysseus.ui.actions_tools import ToolActions
+
+        class ToolsWin(Win, ToolActions):
+            pass
+
+        def edit(path, *args, dest=None):
+            # Simuler uniquement le codec, avec un nouvel inode comme lors d'une vraie réécriture.
+            write(path + ".tmp", "modifié")
+            os.replace(path + ".tmp", dest or path)
+            self.mgr.current.cancel()
+            return dest or path
+
+        for kind in ("tags", "photo-meta", "create"):
+            with self.subTest(kind=kind):
+                w = ToolsWin()
+                base = f"{self.d}/{kind}"
+                first, second = f"{base}/a", f"{base}/b"
+                write(first, "original")
+                write(second, "suivant")
+                previous = ("rename", f"{base}/ancien", second)
+                w._push_undo(previous)
+                if kind == "tags":
+                    with patch.object(tags, "write", edit):
+                        w.write_tags([first, second], {}, None, False)
+                else:
+                    with patch.object(photometa, "write", edit):
+                        w.write_photo_meta([first, second], {}, "copie" if kind == "create" else "")
+                self.assertEqual(self.mgr.current.state, "cancelled")
+                out = first + " (copie)" if kind == "create" else first
+                self.assertEqual(read(out), "modifié")
+                self.assertEqual(w.undo_stack[-1][0], kind)
+                w.undo()
+                self.assertEqual(w.undo_stack, [previous])
+                self.assertEqual(read(first), "original")
+                self.assertEqual(read(second), "suivant")
+                if kind == "create":
+                    self.assertFalse(os.path.exists(out))
+
     def test_cancelled_move_stays_undoable(self):
         S, D = f"{self.d}/S", f"{self.d}/D"
         for i in range(10):
