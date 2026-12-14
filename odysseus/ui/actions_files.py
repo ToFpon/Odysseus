@@ -547,7 +547,7 @@ class FileActions:
             except OSError:
                 action = "copy"
         if action == "link":
-            self._run(tr("Création de liens"), lambda j: fileops.make_link(j, paths, dest), dest)
+            self._create_links(paths, dest)
             return
         self.run_transfer(paths, dest, move=(action == "move"))
 
@@ -1007,8 +1007,11 @@ class FileActions:
         paths = self._sel_paths()
         folder = self.pane.current_dir()
         if paths and folder:
-            self._run(tr("Création de liens"), lambda j: fileops.make_link(j, paths, folder), folder,
-                      undo=lambda r: ("create", list(r.created)))
+            self._create_links(paths, folder)
+
+    def _create_links(self, paths: list[str], folder: str):
+        self._run(tr("Création de liens"), lambda j: fileops.make_link(j, paths, folder), folder,
+                  undo=lambda r: ("create", list(r.created)) if r.created else None)
 
     # ------------------------------------------------------------------
     # Corbeille et suppression

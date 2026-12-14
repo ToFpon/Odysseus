@@ -1280,7 +1280,9 @@ def rename(path: str, new_name: str) -> str:
 
 def make_link(job: Job, sources: list[str], dest_dir: str) -> Result:
     res = Result("link")
+    job.partial = res
     for s in sources:
+        job.check_cancel()
         name = tr("Lien vers {0}").format(os.path.basename(s))
         dst = os.path.join(dest_dir, unique_name(dest_dir, name))
         try:

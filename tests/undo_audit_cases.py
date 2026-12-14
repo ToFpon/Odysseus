@@ -234,6 +234,53 @@ class UndoAuditTest(unittest.TestCase):
         self.assertEqual(read(f"{self.d}/D/a.txt"), "TRAVAIL")     # avant : mis à la corbeille
         self.assertFalse(os.path.exists(f"{self.d}/D/a (2).txt"))
 
+    def test_link_undo_after_drop_or_cancel(self):
+        """Le dépôt et le menu doivent enregistrer uniquement les liens réellement créés."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        run_sync = Job.run_sync
+        symlink = os.symlink
+
+        def cancel_before_start(job):
+            job.cancel()
+            return run_sync(job)
+
+        def link_and_cancel(src, dst):
+            symlink(src, dst)
+            self.mgr.current.cancel()
+
+        for mode in ("drop", "cancel", "empty"):
+            with self.subTest(mode=mode):
+                w = Win()
+                folder = f"{self.d}/{mode}"
+                paths = [f"{folder}/a", f"{folder}/b"]
+                for path in paths:
+                    write(path, "original")
+                previous = ("rename", f"{folder}/ancien", paths[0])
+                w._push_undo(previous)
+                if mode == "drop":
+                    w.drop_files(paths, folder, "link")
+                else:
+                    w.pane = SimpleNamespace(current_dir=lambda: folder)
+                    w._sel_paths = lambda: paths
+                    if mode == "empty":
+                        with patch.object(Job, "run_sync", cancel_before_start):
+                            w.make_link()
+                    else:
+                        with patch.object(os, "symlink", link_and_cancel):
+                            w.make_link()
+                    self.assertEqual(self.mgr.current.state, "cancelled")
+                links = [f"{folder}/{n}" for n in os.listdir(folder) if os.path.islink(f"{folder}/{n}")]
+                self.assertEqual(len(links), {"drop": 2, "cancel": 1, "empty": 0}[mode])
+                if links:
+                    self.assertEqual(w.undo_stack[-1][0], "create")
+                    self.assertCountEqual(w.undo_stack[-1][1], links)
+                    w.undo()
+                self.assertEqual(w.undo_stack, [previous])
+                self.assertEqual(sorted(os.listdir(folder)), ["a", "b"])
+                self.assertEqual([read(p) for p in paths], ["original", "original"])
+
     def test_cancelled_metadata_stays_undoable(self):
         """Interrompre après le premier fichier : Ctrl+Z doit laisser le renommage précédent intact."""
         from unittest.mock import patch

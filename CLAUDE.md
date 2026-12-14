@@ -311,6 +311,9 @@ CET élément (`restore_trashed_uris`), pas le plus récent homonyme ; disparu �
 GVfs peut réattribuer une URI après suppression définitive : vérifier aussi `trash::orig-path` au moment
 de restaurer (test `test_undo_trash_uri_reused_in_another_folder`). Même URI et même chemin d'origine
 restent indiscernables avec ces deux seules informations.
+Création de liens (menu, Ctrl+M ou dépôt) : même `_create_links`. Vérifier l’annulation avant chaque
+lien et ne garder dans l’historique que les liens créés (`job.partial.created`). Si aucun lien n’a été
+créé, garder les piles intactes (`test_link_undo_after_drop_or_cancel`).
 Opération annulée en cours : `job.partial` (transfer / trash, dans un finally) → entrée posée quand même (avant,
 Ctrl+Z défaisait l'opération d'AVANT). Bouton « Annuler » d'une notification = SON entrée (`_undo_entry`), refusé
 si ce n'est plus la dernière. Rétablir une copie : entrée = où elle est revenue (« a (2).txt »), jamais le fichier
