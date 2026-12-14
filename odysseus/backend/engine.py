@@ -18,6 +18,27 @@ from ..i18n import decimal, tr
 _PERCENT_RE = re.compile(r"(\d{1,3})%")
 
 
+@dataclass(frozen=True)
+class Original:
+    target: str
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+    @classmethod
+    def read(cls, path: str) -> Original:
+        """Cible et métadonnées à revérifier avant de remplacer un original."""
+        target = os.path.realpath(path, strict=True)
+        st = os.stat(target)
+        return cls(target, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+    def check(self, path: str) -> None:
+        if Original.read(path) != self:
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+
+
 def _read_umask() -> int:
     m = os.umask(0o022)
     os.umask(m)

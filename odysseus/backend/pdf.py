@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ..i18n import tr
-from .engine import Job, ToolError, normal_mode
+from .engine import Job, Original, ToolError, normal_mode
 
 GS_LEVELS = [("/screen", tr("Écran (72 ppp, le plus léger)")), ("/ebook", tr("Livre numérique (150 ppp)")),
              ("/printer", tr("Impression (300 ppp)")), ("/prepress", tr("Prépresse (couleurs préservées)")),
@@ -167,26 +167,12 @@ def _check_output(path: str, pages: int = 0):
         raise ToolError(tr("Le PDF produit est vide ou incomplet"))
 
 
-@dataclass(frozen=True)
-class _Original:
-    target: str
-    device: int
-    inode: int
-    size: int
-    mtime_ns: int
-    ctime_ns: int
-
-
-def _original(src: str, dst: str) -> Optional[_Original]:
+def _original(src: str, dst: str) -> Optional[Original]:
     """Seul le même chemin demandé en entrée et en sortie autorise le remplacement."""
-    if src != dst:
-        return None
-    target = os.path.realpath(src, strict=True)
-    st = os.stat(target)
-    return _Original(target, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return Original.read(src) if src == dst else None
 
 
-def _tmp_near(dst: str, original: Optional[_Original] = None) -> str:
+def _tmp_near(dst: str, original: Optional[Original] = None) -> str:
     # Sur place à travers un lien, travailler sur le disque de la cible initiale.
     path = original.target if original else dst
     fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=os.path.dirname(os.path.abspath(path)))
@@ -194,7 +180,7 @@ def _tmp_near(dst: str, original: Optional[_Original] = None) -> str:
     return tmp
 
 
-def _finish(job: Job, tmp: str, dst: str, original: Optional[_Original] = None) -> str:
+def _finish(job: Job, tmp: str, dst: str, original: Optional[Original] = None) -> str:
     """Remplace uniquement l’original attendu. Pour une nouvelle sortie, renvoie le nom libre obtenu."""
     normal_mode(tmp, like=original.target if original else None)
     if original:
@@ -560,7 +546,7 @@ def delete_pages(job: Job, src: str, ranges: str, dst: str) -> str:
     return _select(job, src, keep, dst, original)
 
 
-def _select(job: Job, src: str, idx: list[int], dst: str, original: Optional[_Original] = None) -> str:
+def _select(job: Job, src: str, idx: list[int], dst: str, original: Optional[Original] = None) -> str:
     tmp = _tmp_near(dst, original)
     try:
         if qpdf():
