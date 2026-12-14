@@ -213,7 +213,10 @@ travers). « Supprimer l'archive après » : gardée si des éléments ont été
 Supprimer dans une archive : 7-Zip peut répondre « OK » sans rien supprimer — tar fait avec « . »
 (`tar -cf x.tar .`, entrées `./x` : 7-Zip retire le `./` des noms donnés, ne trouve rien). tar ordinaire avec
 des noms en `./` : GNU `tar --delete --no-wildcards` (noms exacts, dossier avec son contenu) sur une copie
-cachée posée à côté, fsync, puis `os.replace` (`_tar_delete`). Tous formats : l'archive est relue après, un
+cachée posée à côté. Dans `_tar_delete`, relever `engine.Original` avant la copie, puis après fsync
+revérifier l’archive et l’annulation juste avant `os.replace`. Le verrou interne ne couvre pas un
+ajout extérieur par `tar -rf` (`DotTarDeleteTest`).
+Tous formats : l'archive est relue après, un
 élément resté → erreur « Non supprimé de l'archive : … » au lieu d'un succès (`DotTarDeleteTest`).
 Sorties qui n'écrasent jamais : `archive.free_output` (« nom (2) », premier volume `.001` compris ;
 en 7z / zip, `update_mode="new"` par défaut, la mise à jour d'une archive existante reste un choix
