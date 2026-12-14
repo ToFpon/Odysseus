@@ -296,6 +296,37 @@ def admin_uri(path: str) -> str:
     l'éditeur enregistrait en root) « Wi-Fi » (audit 2026)."""
     return "admin://" + Gio.File.new_for_path(path).get_uri()[len("file://"):]
 
+
+def common_folder_name(recs: list) -> str:
+    """Préfixe commun d'au moins 4 caractères des éléments choisis (sans extension pour les fichiers),
+    proposé comme nom de dossier initial à la manière de Nautilus 46."""
+    if len(recs) < 2:
+        return ""
+    stems = [shown(r.name) if r.is_dir else (fileops.split_ext(shown(r.name))[0] or shown(r.name))
+             for r in recs]
+    prefix = os.path.commonprefix(stems).rstrip(" ._-([{").strip()
+    return prefix if len(prefix) >= 4 and not fileops.valid_name(prefix) else ""
+
+
+def _prune_empty_folder(created_dir: str, dst_paths: list[str]):
+    """Retire created_dir (et ses sous-dossiers devenus vides) par os.rmdir uniquement : si un autre
+    fichier a été ajouté dedans entre-temps, ENOTEMPTY préserve le dossier et son contenu."""
+    root = os.path.abspath(created_dir)
+    prefix = root.rstrip("/") + "/"
+    nested = sorted({os.path.abspath(os.path.dirname(p)) for p in dst_paths}, key=len, reverse=True)
+    for d in nested:
+        while d != root and d.startswith(prefix):
+            try:
+                os.rmdir(d)
+            except OSError:
+                break
+            d = os.path.dirname(d)
+    try:
+        os.rmdir(root)
+    except OSError:
+        pass
+
+
 class FileActions:
     """Mélangé à MainWindow."""
 
@@ -309,7 +340,8 @@ class FileActions:
             "copy-to-other": lambda: self.to_other(False), "move-to-other": lambda: self.to_other(True),
             "rename": self.rename, "make-link": self.make_link, "trash": self.trash, "delete": self.delete,
             "restore": self.restore, "empty-trash": self.empty_trash,
-            "new-folder": self.new_folder, "new-file": self.new_file_named, "new-empty-file": self.new_file_named,
+            "new-folder": self.new_folder, "new-folder-with-selection": self.new_folder_with_selection,
+            "new-file": self.new_file_named, "new-empty-file": self.new_file_named,
             "copy-path": self.copy_path, "copy-location": self.copy_location, "bookmark": self.bookmark_toggle,
             "properties": self.properties, "properties-folder": self.properties_folder,
             "terminal": self.terminal_here, "terminal-selected": self.terminal_selected,
@@ -855,6 +887,14 @@ class FileActions:
                 p.model.connect_once_ready(lambda p=p, n=names: p.select_names(n)) if p.model.loading \
                     else GLib.timeout_add(400, lambda p=p, n=names: (p.select_names(n), False)[1])
 
+    def _select_in_folder(self, folder: str, names: list[str]):
+        if not folder or not names:
+            return
+        for p in self.all_panes():
+            if p.mode in ("fs", "remote") and p.current_dir() == folder:
+                p.model.connect_once_ready(lambda p=p, n=list(names): p.select_names(n)) if p.model.loading \
+                    else GLib.timeout_add(300, lambda p=p, n=list(names): (p.select_names(n), False)[1])
+
     def run_transfer(self, paths: list[str], dest: str, move: bool = False):
         n = len(paths)
         title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n) if move else
@@ -1107,6 +1147,49 @@ class FileActions:
             GLib.timeout_add(300, lambda: (p.select_names([name]), False)[1])
         self.ask_name(tr("Nouveau dossier"), fileops.unique_name(folder, tr("Nouveau dossier"), True),
                       tr("Créer"), make, folder, select_stem=False)
+
+    def new_folder_with_selection(self):
+        """« Nouveau dossier contenant la sélection » de Nautilus 46 : crée le dossier puis y déplace
+        la sélection par fileops.transfer, avec une seule entrée Ctrl+Z qui défait le tout."""
+        p = self.pane
+        if p is None or p.mode not in ("fs", "remote"):
+            return
+        folder = p.current_dir()
+        sel = self._sel()
+        if not folder or len(sel) <= 1 or not all(r.path for r in sel):
+            return
+        paths = [r.path for r in sel]
+        base = common_folder_name(sel) or tr("Nouveau dossier")
+        initial = fileops.unique_name(folder, base, True)
+
+        def make(name):
+            try:
+                dest = fileops.make_folder(folder, name)
+            except (OSError, ToolError) as e:
+                alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
+                return
+            n = len(paths)
+            title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n).format(n)
+                     + " → " + name)
+
+            def work(j):
+                try:
+                    return fileops.transfer(j, paths, dest, self._ask_conflict, move=True)
+                finally:
+                    partial = getattr(j, "partial", None)
+                    if not (isinstance(partial, fileops.Result) and (partial.new_moves or partial.created)):
+                        try:
+                            os.rmdir(dest)
+                        except OSError:
+                            pass
+
+            def undo(res):
+                return (("folder-selection", dest, list(res.new_moves), dict(res.replaced))
+                        if res.new_moves else None)
+
+            self._run(title, work, folder, undo=undo,
+                      on_done=lambda _j: self._select_in_folder(folder, [name]))
+        self.ask_name(tr("Nouveau dossier"), initial, tr("Créer"), make, folder, select_stem=False)
 
     def new_file_named(self, template: str = ""):
         p = self.pane
@@ -1382,8 +1465,11 @@ class FileActions:
             shutil.rmtree(d, ignore_errors=True)
 
     def _can_redo(self):
-        # Une restauration en cours réserve sa place, sans chemin à remettre à la corbeille.
-        return bool(self.redo_stack) and self.redo_stack[-1] != ("trash", [])
+        # Une restauration ou annulation en cours réserve sa place, sans chemin à rejouer tant qu'elle tourne.
+        if not self.redo_stack:
+            return False
+        top = self.redo_stack[-1]
+        return top != ("trash", []) and not (top[0] == "folder-selection" and not top[2])
 
     def _update_undo_actions(self):
         for name, stack in (("undo", self.undo_stack), ("redo", self.redo_stack)):
@@ -1397,6 +1483,8 @@ class FileActions:
         kind = entry[0] if entry else ""
         if kind == "batch-rename":
             kind = "rename"
+        elif kind == "folder-selection":
+            kind = "create"
         if redo:
             return {"rename": tr("Rétablir le renommage"), "move": tr("Rétablir le déplacement"),
                     "tags": tr("Rétablir la modification des étiquettes"),
@@ -1528,6 +1616,55 @@ class FileActions:
                 if moved:
                     self._push_undo(("move", moved), keep_redo=True)
             self._run(tr("Déplacement"), work, on_done=redone)
+        elif kind == "folder-selection":
+            _k, created_dir, pairs = entry[:3]
+
+            def work(j):
+                res = fileops.Result("move")
+                j.partial = res
+                made_dir = False
+                try:
+                    j.check_cancel()
+                    if os.path.lexists(created_dir):
+                        if not os.path.isdir(created_dir):
+                            raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(created_dir)))
+                    else:
+                        os.makedirs(created_dir)
+                        made_dir = True
+                    for src, dst in pairs:
+                        j.check_cancel()
+                        try:
+                            if os.path.lexists(dst):
+                                raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(dst)))
+                            os.makedirs(os.path.dirname(dst), exist_ok=True)
+                            fileops.move_new(src, dst)
+                            res.created.append(dst)
+                            res.moved.append((src, dst))
+                        except OSError as e:
+                            res.errors.append((src, e.strerror or str(e)))
+                except OSError as e:
+                    res.errors.append((created_dir, e.strerror or str(e)))
+                finally:
+                    if made_dir and not res.moved:
+                        try:
+                            os.rmdir(created_dir)
+                        except OSError:
+                            pass
+                fileops._raise_partial(res)
+                return res
+
+            def redone(j):
+                moved = list(j.result.moved) if isinstance(j.result, fileops.Result) else []
+                if moved:
+                    self._push_undo(("folder-selection", created_dir, moved, {}), keep_redo=True)
+                    self._select_in_folder(os.path.dirname(created_dir), [os.path.basename(created_dir)])
+
+            def failed(j):
+                moved = (list(j.partial.moved)
+                         if j.state == "cancelled" and isinstance(j.partial, fileops.Result) else [])
+                if moved:
+                    self._push_undo(("folder-selection", created_dir, moved, {}), keep_redo=True)
+            self._run(tr("Déplacement"), work, on_done=redone, on_failure=failed)
         elif kind == "trash":
             originals = [p for p in entry[1] if os.path.lexists(p)]
 
@@ -1569,7 +1706,12 @@ class FileActions:
             return
         entry = self.undo_stack.pop()
         kind = entry[0]
-        pending = ("trash", []) if kind == "trash" else entry
+        if kind == "trash":
+            pending = ("trash", [])
+        elif kind == "folder-selection":
+            pending = ("folder-selection", entry[1], [])
+        else:
+            pending = entry
         self.redo_stack.append(pending)
         self._update_undo_actions()
         if kind in ("tags", "photo-meta"):
@@ -1614,6 +1756,52 @@ class FileActions:
             if replaced:
                 self._drop_redo(entry)             # un remplacement ne se rejoue pas
             self._run(tr("Annulation du déplacement"), work)
+        elif kind == "folder-selection":
+            _k, created_dir, pairs = entry[:3]
+            replaced = entry[3] if len(entry) > 3 else {}
+
+            def work(j):
+                res = fileops.Result("move")
+                j.partial = res
+                for src, dst in pairs:
+                    j.check_cancel()
+                    try:
+                        if os.path.lexists(src):
+                            raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(src)))
+                        os.makedirs(os.path.dirname(src), exist_ok=True)
+                        fileops.move_new(dst, src)
+                        res.created.append(src)
+                        res.moved.append((dst, src))
+                    except OSError as e:
+                        res.errors.append((dst, e.strerror or str(e)))
+                _put_back_replaced(j, res, replaced)
+                if not j.cancelled:
+                    _prune_empty_folder(created_dir, [dst for _src, dst in pairs])
+                fileops._raise_partial(res)
+                return res
+
+            def finish_undo(moved_back):
+                if not os.path.lexists(created_dir):
+                    self._update_searches(gone=[created_dir])
+                    parent = os.path.dirname(created_dir)
+                    for p in self.all_panes():
+                        if p.mode == "fs" and p.location == created_dir and parent:
+                            p.open(parent, push=False)
+                forward = [(orig_src, orig_dst) for orig_dst, orig_src in moved_back]
+                if forward and not replaced:
+                    self._set_redo(pending, ("folder-selection", created_dir, forward))
+                else:
+                    self._drop_redo(pending)
+
+            def undone(j):
+                moved_back = list(j.result.moved) if isinstance(j.result, fileops.Result) else []
+                finish_undo(moved_back)
+
+            def failed(j):
+                moved_back = (list(j.partial.moved)
+                              if j.state == "cancelled" and isinstance(j.partial, fileops.Result) else [])
+                finish_undo(moved_back)
+            self._run(tr("Annulation du déplacement"), work, on_done=undone, on_failure=failed)
         elif kind == "trash":
             originals = entry[1]
             uris = entry[2] if len(entry) > 2 else {}

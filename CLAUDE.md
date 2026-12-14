@@ -1064,3 +1064,10 @@ fenêtre de recherche dans le contenu.
   GSettings : `get_string("exec")` donne déjà la valeur brute. Laisser les guillemets à `_split_cmd`,
   sinon un profil final comme `--profile "Travail perso"` est coupé en deux et un chemin d’exécutable
   entre guillemets contenant une espace peut faire choisir un autre terminal (`tests/test_terminal.py`).
+- « Nouveau dossier contenant la sélection ({0} éléments) » comme Nautilus 46 (`win.new-folder-with-selection`
+  en tête du menu contextuel dès 2 éléments sélectionnés dans un dossier modifiable `fs` / `remote`, sans
+  raccourci clavier par défaut) : préfixe commun ≥ 4 caractères proposé (`common_folder_name`), création par
+  `fileops.make_folder` puis déplacement par `fileops.transfer(..., move=True)` (dossier vide retiré si
+  annulation ou échec avant tout déplacement), et une seule entrée d'annulation `"folder-selection"` dont
+  `Ctrl+Z` ramène les éléments et ne retire le dossier créé que s'il est vide (`os.rmdir`), avec `Ctrl+Maj+Z`
+  symétrique (`tests/test_folder_selection.py`).
