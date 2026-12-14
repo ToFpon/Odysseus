@@ -207,6 +207,11 @@ class FolderSelectionTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(f"{self.d}/Facture_1.pdf"))
         self.assertEqual(w.redo_stack, [older_redo])
         self.assertEqual(w.undo_stack[-1][0], "folder-selection")
+        # Le dossier recréé par Ctrl+Maj+Z a sa propre identité.
+        w.undo()
+        self.assertFalse(os.path.lexists(dest))
+        self.assertEqual(_read(f"{self.d}/Facture_1.pdf"), "un")
+        self.assertEqual(_read(f"{self.d}/Facture_2/detail.txt"), "deux")
 
     def test_undo_preserves_folder_when_not_empty_or_source_taken(self):
         # 1. Un fichier extérieur a été déposé dans le dossier créé avant Ctrl+Z.
@@ -231,11 +236,54 @@ class FolderSelectionTest(unittest.TestCase):
         self.assertEqual(_read(f"{self.d}/a.txt"), "NOUVEAU")
         self.assertEqual(_read(f"{self.d}/Lot2/a.txt"), "A")
         self.assertEqual(_read(f"{self.d}/b.txt"), "B")
-        self.assertEqual(w2.redo_stack[-1], ("folder-selection", f"{self.d}/Lot2", [(f"{self.d}/b.txt", f"{self.d}/Lot2/b.txt")]))
+        st = os.lstat(f"{self.d}/Lot2")
+        self.assertEqual(w2.redo_stack[-1], ("folder-selection", f"{self.d}/Lot2",
+                                             [(f"{self.d}/b.txt", f"{self.d}/Lot2/b.txt")],
+                                             (st.st_dev, st.st_ino)))
         w2.redo()
         self.assertEqual(_read(f"{self.d}/a.txt"), "NOUVEAU")
         self.assertEqual(_read(f"{self.d}/Lot2/a.txt"), "A")
         self.assertEqual(_read(f"{self.d}/Lot2/b.txt"), "B")
+
+    def test_group_replaced_before_undo_or_redo(self):
+        """Un dossier homonyme ou un lien ne doit ni fournir ni recevoir les fichiers du lot."""
+        for action in ("undo", "redo", "partial_redo"):
+            for link in (False, True):
+                with self.subTest(action=action, link=link):
+                    root = os.path.join(self.d, action + str(link))
+                    group = f"{root}/Lot"
+                    for name in ("a", "b"):
+                        _write(f"{root}/{name}", name)
+                    w = _DummyWin(self._pane([_rec(root, "a"), _rec(root, "b")], folder=root))
+                    w.new_folder_with_selection()
+                    w.asked[5]("Lot")
+                    if action == "partial_redo":
+                        _write(f"{group}/extra", "perso")
+                    if action != "undo":
+                        w.undo()
+                    if os.path.isdir(group):
+                        os.rename(group, f"{root}/ancien")
+                    if link:
+                        os.mkdir(f"{root}/ailleurs")
+                        os.symlink(f"{root}/ailleurs", group)
+                    else:
+                        os.mkdir(group)
+                    if action == "undo":
+                        for name in ("a", "b"):
+                            _write(f"{group}/{name}", "autre")
+                        w.undo()
+                        for name in ("a", "b"):
+                            self.assertEqual(_read(f"{group}/{name}"), "autre")
+                            self.assertFalse(os.path.lexists(f"{root}/{name}"))
+                            self.assertEqual(_read(f"{root}/ancien/{name}"), name)
+                        self.assertFalse(w._can_redo())
+                    else:
+                        w.redo()
+                        self.assertEqual(os.listdir(group), [])
+                        for name in ("a", "b"):
+                            self.assertEqual(_read(f"{root}/{name}"), name)
+                        self.assertFalse(w.undo_stack)
+                    self.assertEqual(self.mgr.current.state, "failed")
 
     def test_cancel_before_or_during_move(self):
         run_sync = Job.run_sync

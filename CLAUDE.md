@@ -1082,3 +1082,8 @@ fenêtre de recherche dans le contenu.
   symétrique (`tests/test_folder_selection.py`).
   Pull request ToFpon/Odysseus#28 de Boccolarg (libellés vérifiés sur les traductions de Nautilus d'Ubuntu 24.04).
   VALIDÉ chez Tof (2.5.7 : « super bien, fonctionne parfaitement »).
+  Pour Ctrl+Z et Ctrl+Maj+Z, garder le couple périphérique/inode du dossier créé (`_group_id`,
+  `lstat` sans suivre un lien). Si Ctrl+Z a retiré le dossier, Ctrl+Maj+Z exige un nom libre et
+  mémorise la nouvelle identité. Si le dossier est resté, seul celui-ci peut être réutilisé.
+  Vérifier avant les déplacements et le nettoyage, sans se fier au seul nom du dossier
+  (`test_group_replaced_before_undo_or_redo`). Le contrôle et le déplacement ne sont pas atomiques.
