@@ -70,6 +70,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.7" date="2026-12-14">
+      <description>
+        <ul>
+          <li>New Folder with Selection, as in GNOME Files: right-click two or more items to move them into a new folder, with a suggested name and a single undo</li>
+          <li>PDF tools: Cancel is respected, splitting a PDF never touches the original, and an in-place compression no longer overwrites a save made meanwhile</li>
+          <li>Image tools: replacing the original no longer overwrites or trashes a save made meanwhile</li>
+          <li>Terminal: quoted profile names and paths with spaces in the desktop setting are kept</li>
+          <li>Thanks to Boccolarg and Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.6" date="2026-12-14">
       <description>
         <ul>

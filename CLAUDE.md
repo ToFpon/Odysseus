@@ -1080,3 +1080,5 @@ fenêtre de recherche dans le contenu.
   annulation ou échec avant tout déplacement), et une seule entrée d'annulation `"folder-selection"` dont
   `Ctrl+Z` ramène les éléments et ne retire le dossier créé que s'il est vide (`os.rmdir`), avec `Ctrl+Maj+Z`
   symétrique (`tests/test_folder_selection.py`).
+  Pull request ToFpon/Odysseus#28 de Boccolarg (libellés vérifiés sur les traductions de Nautilus d'Ubuntu 24.04).
+  VALIDÉ chez Tof (2.5.7 : « super bien, fonctionne parfaitement »).

@@ -1,3 +1,18 @@
+odysseus (2.5.7~noble1) noble; urgency=medium
+
+  * Nouveau dossier contenant la sélection, comme dans Nautilus : clic
+    droit sur plusieurs éléments, nom proposé, un seul Ctrl+Z.
+  * Outils PDF : Annuler est respecté, éclater un PDF ne touche jamais
+    l'original, et la compression sur place n'écrase plus une
+    sauvegarde faite entre-temps.
+  * Outils image : remplacer l'original n'écrase plus une sauvegarde
+    faite entre-temps et ne la met plus à la corbeille.
+  * Terminal : guillemets du réglage du bureau gardés (profil avec une
+    espace, chemin avec une espace).
+  * Merci à Boccolarg et à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Mon, 14 Dec 2026 16:28:56 +0000
+
 odysseus (2.5.6~noble1) noble; urgency=medium
 
   * Terminal : Odysseus suit le terminal choisi dans les réglages du
