@@ -415,6 +415,10 @@ fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, 
   multiple : les plus profonds d'abord + chemins réécrits après un dossier renommé (dossier + contenu ensemble),
   chemins d'arrivée finaux pour l'annulation ; résultats de recherche suivis après nos opérations
   (`DirModel.static_follow`) ; « fini » lu avec le dernier lot ; nom replié mis en cache (`DirModel.folded`).
+  Dans `search.apply_replace`, relever `engine.Original` avant lecture et revérifier le chemin demandé
+  avant la sauvegarde éventuelle et juste avant l’échange. Si le fichier a changé, signaler le conflit
+  et poursuivre le lot (`ReplaceTest.test_replace_concurrent_save`). Ce contrôle commence à la lecture
+  du fichier lors de l’application, pas à l’aperçu.
 - Fenêtres / D-Bus : annulation d'une opération finie après la fermeture de sa fenêtre → fenêtre vivante ; Ctrl+Q
   avec des opérations : UNE question avant de fermer (fenêtres d'archive / Propriétés ne comptent plus) ; recherche
   différée retirée au `_teardown` ; ligne de commande et FileManager1 : jamais l'hôte caché des Propriétés
