@@ -18,7 +18,7 @@ from typing import Optional
 
 from ..i18n import tr
 from . import media, scanner
-from .engine import Job, ToolError
+from .engine import Job, Original, ToolError
 
 AUDIO_EXTS = frozenset({".mp3", ".flac", ".wav", ".ogg", ".oga", ".m4a", ".opus", ".aac", ".wma",
                         ".aiff", ".aif", ".alac", ".ape", ".wv", ".mka", ".mpc", ".m4b"})
@@ -156,6 +156,7 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     Le contenu existant est gardé tel quel (commentaires, flux réseau compris)."""
     from .fileops import _fsync_dir, _tmp_name
     folder = os.path.dirname(playlist)
+    original = Original.read(playlist)
     with open(playlist, encoding="utf-8", errors="surrogateescape", newline="") as fh:
         old = fh.read()
         eol = fh.newlines if isinstance(fh.newlines, str) else "\n"
@@ -178,6 +179,8 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
             shutil.copymode(playlist, tmp)
         except OSError:
             pass
+        if Original.read(playlist) != original:
+            raise ToolError(f"{os.path.basename(playlist)} : " + tr("Modifié depuis : laissé tel quel"))
         job.check_cancel()
         os.replace(tmp, playlist)                    # remplacement voulu : la liste complétée
         _fsync_dir(folder)
