@@ -690,7 +690,9 @@ fenêtre de recherche dans le contenu.
   erreur garde son nom. Pour un simple changement de casse, F2 et le lot passent par
   `fileops._rename_case_only` : si la seconde étape échoue, rendre le nom initial avec `_rename_new`.
   Si ce nom est repris, indiquer le chemin temporaire dans l'erreur (voir `test_batchrename`).
-  Une seule entrée d'annulation (« batch-rename »).
+  Une seule entrée d'annulation (« batch-rename »). À l’interruption du lot, terminer la permutation
+  déjà engagée sous un nom temporaire puis rendre les chemins finaux à `job.partial` pour Ctrl+Z
+  (`test_cancelled_batch_rename_stays_undoable`).
 - Aperçu rapide (fonctionnalité `quick_look`) = Sushi piloté comme par Nautilus 46 (`ui/sushi.py`,
   D-Bus org.gnome.NautilusPreviewer2 : ShowFile(uri, « x11:<xid> », fermer si visible), propriété
   Visible, signal SelectionEvent(GtkDirectionType) → `Pane.move_selection`). Espace pris en capture par

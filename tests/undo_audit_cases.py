@@ -234,6 +234,43 @@ class UndoAuditTest(unittest.TestCase):
         self.assertEqual(read(f"{self.d}/D/a.txt"), "TRAVAIL")     # avant : mis à la corbeille
         self.assertFalse(os.path.exists(f"{self.d}/D/a (2).txt"))
 
+    def test_cancelled_batch_rename_stays_undoable(self):
+        """Arrêt au premier renommage sûr, même au milieu d'un échange de noms."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        rename = fileops._rename_new
+
+        def rename_and_cancel(src, dst):
+            rename(src, dst)
+            self.mgr.current.cancel()
+
+        for cycle in (False, True):
+            with self.subTest(cycle=cycle):
+                w = Win()
+                folder = f"{self.d}/{cycle}"
+                paths = [f"{folder}/{name}" for name in "abcd"]
+                for path, name in zip(paths, "abcd"):
+                    write(path, name)
+                previous = ("rename", f"{folder}/ancien", paths[-1])
+                w._push_undo(previous)
+                pairs = list(zip(paths, "badc" if cycle else "wxyz"))
+                sel = [SimpleNamespace(path=p, is_dir=False) for p in paths]
+                with patch.object(af, "BatchRenameDialog") as dialog:
+                    w.batch_rename(sel)
+                    apply = dialog.call_args.args[2]
+                with patch.object(fileops, "_rename_new", rename_and_cancel):
+                    apply(pairs)
+                self.assertEqual(self.mgr.current.state, "cancelled")
+                expected = "abcd" if cycle else "bcdw"
+                self.assertEqual(sorted(os.listdir(folder)), list(expected))
+                self.assertEqual([read(f"{folder}/{n}") for n in expected],
+                                 list("bacd" if cycle else "bcda"))
+                self.assertEqual(w.undo_stack[-1][0], "batch-rename")
+                w.undo()
+                self.assertEqual(w.undo_stack, [previous])
+                self.assertEqual([read(p) for p in paths], list("abcd"))
+
     def test_link_undo_after_drop_or_cancel(self):
         """Le dépôt et le menu doivent enregistrer uniquement les liens réellement créés."""
         from types import SimpleNamespace

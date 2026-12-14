@@ -228,8 +228,8 @@ def conflicts(items: list[Item], new_names: dict[str, str],
     return out
 
 
-def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], None]] = None
-          ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], None]] = None,
+          *, cancelled: Optional[Callable[[], bool]] = None) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Renomme [(chemin, nouveau nom)…]. Ordre calculé pour les chaînes (a → b alors que b → c :
     b d'abord) ; une permutation (a ↔ b) passe par un nom temporaire caché. Jamais d'écrasement
     (renameat2 RENAME_NOREPLACE). Renvoie (faits [(ancien chemin, nouveau chemin)], erreurs
@@ -250,6 +250,12 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
     errors: list[tuple[str, str]] = []
     total = len(todo)
     origin = {id(t): t[0] for t in todo}              # chemin d'origine, même après un passage en temporaire
+
+    # Finir la permutation en cours avant de s'arrêter : aucun nom temporaire à abandonner.
+    staged = set()
+
+    def stop():
+        return not staged and cancelled is not None and cancelled()
 
     def rename_one(t) -> bool:
         src, dst = t
@@ -283,16 +289,21 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
             progress(len(done) + len(errors), total)
         return True
 
-    while todo:
+    while todo and not stop():
         sources = {key(t[0]) for t in todo}
         free = [t for t in todo if key(t[1]) not in sources or key(t[1]) == key(t[0])]
         if free:
             # les plus profonds d'abord : le contenu d'un dossier avant le dossier lui-même
             for t in sorted(free, key=lambda t: t[0].count("/"), reverse=True):
+                if stop():
+                    break
                 if t in todo:
                     todo.remove(t)
                     rename_one(t)
+                    staged.discard(id(t))
             continue
+        if stop():
+            break
         # uniquement des cycles : on en sort un sous un nom temporaire, la suite se débloque
         t = todo[0]
         tmp = fileops._tmp_name(os.path.dirname(t[0]), "renommage")
@@ -303,6 +314,7 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
             errors.append((origin[id(t)], e.strerror or str(e)))
             continue
         t[0] = tmp
+        staged.add(id(t))
     # chemins d'arrivée tels qu'ils sont À LA FIN (un dossier parent renommé après eux) : l'annulation s'en sert
     final = []
     for i, (old, new) in enumerate(done):
