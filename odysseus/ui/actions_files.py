@@ -23,32 +23,169 @@ from .common import (AlertDialog, alert, choose_folder, copy_to_clipboard, descr
 from .jobs import ProgressWindow, finished_toast, manager
 
 TERMINALS = ["x-terminal-emulator", "gnome-terminal", "kgx", "ptyxis", "tilix", "terminator", "konsole",
-             "xfce4-terminal", "mate-terminal", "lxterminal", "alacritty", "kitty", "xterm"]
+             "xfce4-terminal", "mate-terminal", "lxterminal", "ghostty", "alacritty", "kitty", "wezterm",
+             "foot", "xterm"]
 EDITORS = ["gnome-text-editor", "gedit", "xed", "pluma", "mousepad", "kate", "kwrite", "featherpad", "geany"]
+
+_GSETTINGS_TERMINALS = (
+    (("cinnamon",), "org.cinnamon.desktop.default-applications.terminal"),
+    (("mate",), "org.mate.applications-terminal"),
+    (("gnome", "zorin", "ubuntu", "budgie", "pantheon", "unity", "pop", "cosmic"),
+     "org.gnome.desktop.default-applications.terminal"),
+)
+_GENERIC_TERMINALS = {"x-terminal-emulator", "sensible-terminal", "xdg-terminal-exec"}
+_WORKDIR_EQUALS = {"gnome-terminal", "kgx", "ptyxis", "ghostty", "xfce4-terminal", "mate-terminal",
+                   "terminator", "tilix", "alacritty", "foot"}
+
+
+def _split_cmd(cmd: str) -> list[str]:
+    try:
+        return shlex.split(cmd)
+    except ValueError:
+        return cmd.split()
+
+
+def _which_terminal(prog: str) -> Optional[str]:
+    """Résout l'exécutable d'un terminal, y compris dans ~/.local/bin (installateur officiel de kitty…)
+    souvent absent de PATH quand Odysseus est lancé depuis un fichier .desktop ou par D-Bus."""
+    if not prog:
+        return None
+    if os.path.isabs(prog):
+        return prog if os.path.isfile(prog) and os.access(prog, os.X_OK) else None
+    found = shutil.which(prog)
+    if found:
+        return found
+    for extra_dir in (
+        os.path.expanduser("~/.local/bin"),
+        os.path.expanduser("~/.local/kitty.app/bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+        "/snap/bin",
+    ):
+        cand = os.path.join(extra_dir, prog)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _kde_terminal() -> Optional[str]:
+    cfg_dir = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    path = os.path.join(cfg_dir, "kdeglobals")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            in_general = False
+            for raw in fh:
+                line = raw.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    in_general = (line.lower() == "[general]")
+                elif in_general and "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    if k.strip() == "TerminalApplication":
+                        val = v.strip()
+                        if val.endswith(".desktop"):
+                            val = val[:-8]
+                        parts = _split_cmd(val)
+                        if parts and parts[0] not in _GENERIC_TERMINALS and _which_terminal(parts[0]):
+                            return val
+    except OSError:
+        pass
+    return None
+
+
+def _desktop_terminal() -> Optional[str]:
+    """Terminal par défaut choisi dans l'environnement de bureau actif (GSettings sous GNOME / Zorin /
+    Cinnamon / MATE, kdeglobals sous KDE Plasma) : prioritaire sur x-terminal-emulator, dont l'alternative
+    système Debian/Ubuntu ne suit pas le réglage utilisateur du bureau."""
+    desktop = ":".join((os.environ.get("XDG_CURRENT_DESKTOP", ""),
+                        os.environ.get("DESKTOP_SESSION", ""))).lower()
+    tokens = {t.strip() for t in desktop.replace("-", ":").split(":") if t.strip()}
+    if "kde" in tokens or "plasma" in tokens:
+        kde = _kde_terminal()
+        if kde:
+            return kde
+
+    schema_src = Gio.SettingsSchemaSource.get_default()
+    if schema_src is None:
+        return None
+    matched = [s for keys, s in _GSETTINGS_TERMINALS if tokens & set(keys)]
+    ordered = matched if matched else ([s for _k, s in _GSETTINGS_TERMINALS] if not tokens else [])
+    for schema_id in ordered:
+        try:
+            schema = schema_src.lookup(schema_id, True)
+            if schema is None or not schema.has_key("exec"):
+                continue
+            val = (Gio.Settings.new(schema_id).get_string("exec") or "").strip().strip("'\"")
+            parts = _split_cmd(val)
+            if not parts or os.path.basename(parts[0]) in _GENERIC_TERMINALS:
+                continue
+            if _which_terminal(parts[0]):
+                return val
+        except Exception:  # noqa: BLE001
+            pass
+    return None
 
 
 def find_terminal() -> Optional[str]:
-    if settings["terminal"] and shutil.which(settings["terminal"].split()[0]):
-        return settings["terminal"]
+    for candidate in ((settings["terminal"] or "").strip(),
+                      _desktop_terminal() or "",
+                      (os.environ.get("TERMINAL") or "").strip()):
+        if candidate:
+            parts = _split_cmd(candidate)
+            if parts and _which_terminal(parts[0]):
+                return candidate
     for t in TERMINALS:
-        if shutil.which(t):
+        if _which_terminal(t):
             return t
     return None
 
 
+def _terminal_argv_and_kinds(term: str) -> tuple[list[str], set[str]]:
+    argv = _split_cmd(term)
+    if not argv:
+        return [], set()
+    exe = _which_terminal(argv[0]) or argv[0]
+    if not os.path.isabs(argv[0]) and not shutil.which(argv[0]) and exe != argv[0]:
+        argv[0] = exe
+    # Ne pas retirer « .wrapper » : sous Debian / Ubuntu, /usr/bin/gnome-terminal.wrapper traduit les
+    # options de type xterm (-e) et ignore « -- » comme « --working-directory= ».
+    kinds = {os.path.basename(p) for p in (argv[0], exe, os.path.realpath(exe))}
+    return argv, kinds
+
+
+def terminal_open_argv(term: str, folder: str) -> list[str]:
+    """Ligne de commande pour ouvrir un terminal interactif dans `folder`. Les terminaux à instance
+    unique (D-Bus : gnome-terminal, Ptyxis, Console, Ghostty, WezTerm…) demandent une nouvelle fenêtre
+    au processus déjà ouvert — qui ignore le `cwd` passé à `Popen` et s'ouvrait dans `~` sans option."""
+    argv, kinds = _terminal_argv_and_kinds(term)
+    if not argv or not folder:
+        return argv
+    if any(a.startswith(("--working-directory", "--directory", "--workdir", "--cwd")) for a in argv[1:]):
+        return argv
+    if "kitty" in kinds:
+        return argv + [f"--directory={folder}"]
+    if kinds & _WORKDIR_EQUALS:
+        return argv + [f"--working-directory={folder}"]
+    if "konsole" in kinds:
+        return argv + ["--workdir", folder]
+    if "wezterm" in kinds:
+        return argv + ["start", "--cwd", folder]
+    return argv
+
+
 def terminal_command(term: str, command: list) -> list:
     """Ligne de commande qui fait exécuter `command` par le terminal `term` : chacun a sa syntaxe."""
-    argv = term.split()
-    name = os.path.basename(argv[0])
-    if name in ("gnome-terminal", "kgx", "ptyxis"):
+    argv, kinds = _terminal_argv_and_kinds(term)
+    if kinds & {"gnome-terminal", "kgx", "ptyxis", "xdg-terminal-exec"}:
         return argv + ["--"] + command
-    if name == "kitty":
+    if "kitty" in kinds:
         return argv + command
-    if name in ("xfce4-terminal", "mate-terminal", "terminator"):
+    if "wezterm" in kinds:
+        return argv + ["start", "--"] + command
+    if kinds & {"xfce4-terminal", "mate-terminal", "terminator"}:
         return argv + ["-x"] + command
-    if name == "lxterminal":
+    if "lxterminal" in kinds:
         return argv + ["-e", shlex.join(command)]
-    return argv + ["-e"] + command          # x-terminal-emulator (Debian / Ubuntu), xterm, konsole, tilix…
+    return argv + ["-e"] + command          # x-terminal-emulator (*.wrapper : options xterm), ghostty, xterm…
 
 
 # Programmes binaires : lancés directement au double-clic, comme Nautilus 46 (un script texte, lui, s'ouvre
@@ -1578,10 +1715,7 @@ class FileActions:
         if not term:
             alert(self, tr("Aucun terminal trouvé"), tr("Indiquez votre terminal dans les préférences."))
             return
-        argv = term.split()
-        name = os.path.basename(argv[0])
-        if name == "gnome-terminal":
-            argv += ["--working-directory", folder]
+        argv = terminal_open_argv(term, folder)
         try:
             subprocess.Popen(argv, cwd=folder, start_new_session=True)
         except OSError as e:

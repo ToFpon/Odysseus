@@ -1042,3 +1042,11 @@ fenêtre de recherche dans le contenu.
   fenêtre est rendue insensible puis sensible (GTK fait alors le ménage complet), puis navigation en
   `idle_add`. Événements lus par `Gtk.EventControllerLegacy` + `get_current_event()` (le paramètre
   `event` vaut None en Python). Test avec de vrais clics : `tests/ui_mouse.py` (xdotool).
+- Terminal (`ui/actions_files.py`, `find_terminal` / `terminal_open_argv` / `terminal_command`) :
+  priorité au réglage d'Odysseus, puis à celui du bureau actif selon `XDG_CURRENT_DESKTOP` (GSettings
+  sous GNOME / Zorin / Cinnamon / MATE, `kdeglobals` sous KDE Plasma), puis `$TERMINAL`, avant
+  `x-terminal-emulator` et `TERMINALS` ; cherche aussi dans `~/.local/bin` (souvent hors `PATH` depuis
+  un `.desktop`). Dossier de travail passé explicitement aux terminaux à instance unique
+  (`--working-directory=…`, `--directory=…`, `--workdir`, `start --cwd`), y compris derrière un lien
+  direct d'alternative Debian (`realpath`), mais jamais pour `*.wrapper` (`gnome-terminal.wrapper`
+  traduit `-e` de type xterm et ignore `--` / `--working-directory=`). Testé : `tests/test_terminal.py`.
