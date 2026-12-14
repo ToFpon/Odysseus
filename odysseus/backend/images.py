@@ -19,7 +19,7 @@ from gi.repository import Gio, GLib
 from .. import features
 from ..i18n import tr
 from . import fileops, keep
-from .engine import Cancelled, Job, ToolError
+from .engine import Cancelled, Job, Original, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
 OUTPUT_FORMATS = [("jpg", "JPEG"), ("png", "PNG"), ("webp", "WebP"), ("tiff", "TIFF"), ("bmp", "BMP"),
@@ -112,16 +112,19 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
     for i, src in enumerate(sources):
         job.check_cancel()
         job.progress(i / total, tr("{0} ({1} sur {2})").format(os.path.basename(src), i + 1, total))
-        if o.replace:
-            src = os.path.realpath(src)              # lien symbolique : c'est l'image visée qu'on remplace
-        folder = o.dest_dir if (o.dest_dir and not o.replace) else os.path.dirname(src)
-        name = output_name(src, o)
-        dst = os.path.join(folder, name)
-        tmp = fileops._tmp_name(folder, "image")
+        requested = src
         ok = False
         safe = None
         pending_copy = None
+        tmp = None
         try:
+            original = Original.read(requested) if o.replace else None
+            if original:
+                src = original.target
+            folder = o.dest_dir if (o.dest_dir and not o.replace) else os.path.dirname(src)
+            name = output_name(src, o)
+            dst = os.path.join(folder, name)
+            tmp = fileops._tmp_name(folder, "image")
             im_src, im_out = src, tmp
             if "%" in src or "%" in tmp:
                 # ImageMagick lit « %d », « %o », « %x »… d'un chemin comme un gabarit, à l'entrée comme à la
@@ -149,24 +152,28 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                         "sudo apt install libheif-plugin-libde265")
                 raise OSError(0, text)
             keep._fsync(tmp)
-            if o.replace and os.path.abspath(dst) == os.path.abspath(src):
+            if original and os.path.abspath(dst) == os.path.abspath(src):
                 try:
                     os.chmod(tmp, os.stat(src).st_mode & 0o7777)
                 except OSError:
                     pass
+                original.check(requested)
                 job.check_cancel()
                 os.replace(tmp, src)                     # remplacement voulu, d'un coup
                 fileops._fsync_dir(folder)
                 res.created.append(src)
             else:
+                if original:
+                    original.check(requested)
                 job.check_cancel()
                 final = fileops.place_new(tmp, dst)
                 res.created.append(final)
-                if o.replace:
+                if original:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
                     pending_copy = final
                     fileops._fsync_dir(folder)
                     fileops.flush_to_disk(folder)
+                    original.check(requested)
                     job.check_cancel()
                     pending_copy = None
                     Gio.File.new_for_path(src).trash(None)
@@ -175,15 +182,15 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     res.new_items.append(final)
             ok = True
         except (Cancelled, OSError, GLib.Error) as e:
-            if os.path.lexists(tmp):
+            if tmp and os.path.lexists(tmp):
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
+            # Tant que la mise à la corbeille n’a pas commencé, Ctrl+Z peut retirer la copie.
+            if pending_copy is not None:
+                res.new_items.append(pending_copy)
             if job.cancelled:
-                # Tant que la mise à la corbeille n’a pas commencé, Ctrl+Z peut retirer la copie.
-                if pending_copy is not None:
-                    res.new_items.append(pending_copy)
                 if on_file:
                     on_file(i, False)
                 job.check_cancel()

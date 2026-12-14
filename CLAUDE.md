@@ -733,6 +733,11 @@ fenêtre de recherche dans le contenu.
   interruption utilise `job.partial.new_items` pour les copies déjà créées, y compris la conversion
   interrompue avant la mise à la corbeille. Exclure les remplacements terminés et les images réécrites
   sur place, même dans un lot mixte (`test_cancel_batch_undo_only_copies`).
+  « Remplacer l’original » — comme pour les PDF, relever la cible et ses métadonnées avant
+  traitement (`engine.Original`). Revérifier le chemin demandé (lien compris) avant remplacement
+  ou dépôt de la conversion, puis après synchronisation avant la corbeille. En cas de changement,
+  signaler l’image et poursuivre le lot. Une conversion déjà déposée reste annulable par Ctrl+Z.
+  Le contrôle et l’opération suivante restent distincts (`test_replace_concurrent_save`).
   Ubuntu 24.04 :
   HEIC / AVIF en lecture seule, et le décodeur HEIC (`libheif-plugin-libde265`) n'est que suggéré par
   libheif → Recommends du paquet, composant `lib:heif-libde265` (features.LIBS), message clair sinon.

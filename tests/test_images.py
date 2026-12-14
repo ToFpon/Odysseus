@@ -162,6 +162,56 @@ class ImagesTest(unittest.TestCase):
                 self.assertEqual(size(res.created[0])[:2], (100, 50))
                 self.assertEqual(self.leftovers(), [])
 
+    def test_replace_concurrent_save(self):
+        """Une sauvegarde ou un changement de cible pendant le traitement ne doit pas être perdu."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for name, fmt in (("réécriture", "png"), ("remplacement", "png"), ("lien", "png"),
+                          ("conversion", "jpg"), ("disque", "jpg")):
+            with self.subTest(name=name):
+                src = Path(self.make(name + ".png"))
+                other = Path(self.make(name + "-nouvelle.png", 30, 20))
+                saved = other.read_bytes()
+                before = src.read_bytes()
+                requested = src
+                if name == "lien":
+                    requested = src.with_name("alias.png")
+                    requested.symlink_to(src)
+                following = self.make(name + "-suite.png")
+                options = images.Options(fmt=fmt, resize="scale", scale=25, replace=True)
+                marks = []
+                late = name == "disque"
+                module, stage = (fileops, "flush_to_disk") if late else (images.keep, "_fsync")
+                sync = getattr(module, stage)
+
+                def save_on_sync(path):
+                    sync(path)
+                    if marks:
+                        return
+                    if name == "lien":
+                        requested.unlink()
+                        requested.symlink_to(other)
+                    elif name == "remplacement":
+                        os.replace(other, src)
+                    else:
+                        src.write_bytes(saved)
+
+                with patch.object(module, stage, save_on_sync):
+                    res = run(lambda j: images.process(j, [str(requested), following], options,
+                                                       on_file=lambda i, ok: marks.append((i, ok))))
+                self.assertTrue(src.exists())
+                self.assertEqual(src.read_bytes(), before if name == "lien" else saved)
+                self.assertEqual(requested.read_bytes(), saved)
+                self.assertEqual(marks, [(0, False), (1, True)])
+                self.assertEqual([p for p, _ in res.errors], [str(src)])
+                self.assertEqual(res.trashed, [following] if fmt == "jpg" else [])
+                dest = src.with_suffix(".jpg")
+                self.assertEqual(dest.exists(), late)
+                self.assertEqual(res.new_items, [str(dest)] if late else [])
+                self.assertEqual(size(res.created[-1])[:2], (100, 50))
+                self.assertEqual(self.leftovers(), [])
+
     def test_replace_same_format(self):
         p = self.make("r.png")
         os.chmod(p, 0o640)
