@@ -548,6 +548,59 @@ class ReplaceTest(unittest.TestCase):
         total, _files, _err = search.apply_replace(q, targets, "BAR", backup=False)
         self.assertEqual(total, 3)
 
+    def test_replace_concurrent_save(self):
+        """Une sauvegarde pendant le remplacement doit survivre, le lot doit continuer."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for case in ("réécriture", "renommage", "lien", "suppression"):
+            with self.subTest(case=case):
+                folder = Path(self.d, case)
+                folder.mkdir()
+                src, other, following = (folder / n for n in ("a", "b", "suite"))
+                src.write_text("bonjour")
+                following.write_text("bonjour")
+                other.write_text("nouvelle version")
+                requested = src
+                if case == "lien":
+                    requested = folder / "alias"
+                    requested.symlink_to(src)
+                sync = os.fsync
+                changed = False
+
+                def save_during_sync(fd):
+                    nonlocal changed
+                    sync(fd)
+                    if changed:
+                        return
+                    changed = True
+                    if case == "lien":
+                        requested.unlink()
+                        requested.symlink_to(other)
+                    elif case == "renommage":
+                        os.replace(other, src)
+                    elif case == "suppression":
+                        src.unlink()
+                    else:
+                        src.write_text("nouvelle version")
+
+                targets = {str(requested): {1}, str(following): {1}}
+                with patch.object(os, "fsync", save_during_sync):
+                    total, files, errors = search.apply_replace(
+                        search.Query("bonjour", str(folder)), targets, "salut", backup=case == "réécriture")
+                if case == "suppression":
+                    self.assertFalse(src.exists())
+                else:
+                    self.assertEqual(requested.read_text(), "nouvelle version")
+                if case == "lien":
+                    self.assertEqual(src.read_text(), "bonjour")
+                if case == "réécriture":
+                    self.assertEqual((folder / "a.bak").read_text(), "bonjour")
+                self.assertEqual((total, files), (1, 1))
+                self.assertEqual([path for path, _ in errors], [str(requested)])
+                self.assertEqual(following.read_text(), "salut")
+                self.assertFalse(list(folder.glob(".odysseus*")))
+
     def test_backup_never_overwrites_existing_bak(self):
         p = os.path.join(self.d, "f.txt")
         with open(p, "w") as f:

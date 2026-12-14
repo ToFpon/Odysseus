@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from ..i18n import tr
+from .engine import Original
 
 MAX_RESULTS = 5000
 SKIP_DIRS = (".git", "node_modules", "__pycache__", ".venv", ".tox")
@@ -250,7 +251,9 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
     errors = []
     for path, lines in targets.items():
         try:
-            with open(path, "rb") as fh:
+            original = Original.read(path)
+            real = original.target
+            with open(real, "rb") as fh:
                 raw = fh.read()
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -276,8 +279,8 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
             from .fileops import _fsync_dir, _tmp_name
             # lien symbolique : c'est le VRAI fichier qu'on remplace, le lien reste (audit 2026 : le lien
             # devenait un fichier, le vrai restait tel quel)
-            real = os.path.realpath(path)
             if backup:
+                original.check(path)
                 bak = backup_name(path)
                 shutil.copy2(real, bak)
                 if backups is not None:
@@ -292,6 +295,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
                 fh.flush()
                 os.fsync(fh.fileno())
             os.chmod(tmp, st.st_mode & 0o7777)
+            original.check(path)
             os.replace(tmp, real)
             tmp = None
             _fsync_dir(folder)
