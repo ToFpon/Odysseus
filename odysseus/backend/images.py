@@ -18,7 +18,7 @@ from gi.repository import Gio, GLib
 
 from .. import features
 from ..i18n import tr
-from . import fileops
+from . import fileops, keep
 from .engine import Job, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
@@ -102,17 +102,6 @@ def command(src: str, out: str, o: Options) -> list[str]:
     return cmd
 
 
-def _fsync(path: str):
-    try:
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
-
-
 def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.Result:
     """Traite chaque image. on_file(index, ok) signale chaque fin d'image."""
     if not tool():
@@ -158,7 +147,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     text = tr("Décodeur HEIC absent. Installez-le avec :\n{0}").format(
                         "sudo apt install libheif-plugin-libde265")
                 raise OSError(0, text)
-            _fsync(tmp)
+            keep._fsync(tmp)
             if o.replace and os.path.abspath(dst) == os.path.abspath(src):
                 try:
                     os.chmod(tmp, os.stat(src).st_mode & 0o7777)

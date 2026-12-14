@@ -708,7 +708,10 @@ fenêtre de recherche dans le contenu.
   explicite (`[0]`, GIF animé → GIF : `[0-99999]` + coalesce) sinon « photo [1].jpg » est mal lu ;
   chemin absolu (un « x:y.png » relatif = format « x »). `-auto-orient` d'abord (photos de téléphone).
   Sortie sous un nom caché puis `place_new` ; « remplacer » : même format → `os.replace` après fsync,
-  autre format → nouvelle image posée et mise sur disque, puis original à la corbeille. Ubuntu 24.04 :
+  autre format → nouvelle image posée et mise sur disque, puis original à la corbeille.
+  `keep._fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
+  conserver l’original et passer à l’image suivante (`test_replace_fsync_error_preserves_original`).
+  Ubuntu 24.04 :
   HEIC / AVIF en lecture seule, et le décodeur HEIC (`libheif-plugin-libde265`) n'est que suggéré par
   libheif → Recommends du paquet, composant `lib:heif-libde265` (features.LIBS), message clair sinon.
   Testé par `tests/test_images.py` et ui_smoke.

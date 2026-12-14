@@ -75,6 +75,37 @@ class ImagesTest(unittest.TestCase):
         with open(os.path.join(self.d, "photo [1].jpg")) as f:
             self.assertEqual(f.read(), "déjà là")
 
+    def test_replace_fsync_error_preserves_original(self):
+        """Échec du premier fsync après conversion : garder la source et poursuivre le lot."""
+        import errno
+        from unittest.mock import patch
+
+        sync = os.fsync
+
+        def fail_first(fd):
+            if mocked_sync.call_count == 1:
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            sync(fd)
+
+        for fmt in ("png", "jpg"):
+            with self.subTest(fmt=fmt):
+                first = self.make(f"premiere-{fmt}.png")
+                second = self.make(f"seconde-{fmt}.png")
+                with open(first, "rb") as fh:
+                    original = fh.read()
+                options = images.Options(fmt=fmt, resize="scale", scale=25, replace=True)
+                with patch.object(os, "fsync", side_effect=fail_first) as mocked_sync:
+                    res = run(lambda j: images.process(j, [first, second], options))
+                self.assertTrue(os.path.isfile(first))
+                with open(first, "rb") as fh:
+                    self.assertEqual(fh.read(), original)
+                if fmt == "jpg":
+                    self.assertFalse(os.path.exists(os.path.join(self.d, "premiere-jpg.jpg")))
+                self.assertEqual(res.errors, [(first, os.strerror(errno.EIO))])
+                self.assertEqual(res.created, [os.path.join(self.d, f"seconde-{fmt}.{fmt}")])
+                self.assertEqual(size(res.created[0])[:2], (100, 50))
+                self.assertEqual(self.leftovers(), [])
+
     def test_replace_same_format(self):
         p = self.make("r.png")
         os.chmod(p, 0o640)
