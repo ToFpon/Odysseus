@@ -111,6 +111,38 @@ class PlaylistTest(unittest.TestCase):
                     with open(target, "rb") as fh:
                         self.assertEqual(fh.read(), original)
 
+    def test_append_concurrent_save(self):
+        """Le lecteur peut enregistrer ou retirer la liste pendant la préparation de l'ajout."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        tracks = [os.path.join(self.music, "Album A/1 - Un.flac")]
+        saved = b"#EXTM3U\r\n#Radio\r\nhttps://example.org/flux\r\n"
+        write = playlist._write
+        for mode in ("rewrite", "replace", "remove"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                target = Path(folder, "mix.m3u8")
+                target.write_bytes(b"#EXTM3U\nancien.mp3\n")
+
+                def save_during_append(tmp, text):
+                    write(tmp, text)
+                    if mode == "rewrite":
+                        target.write_bytes(saved)
+                    elif mode == "replace":
+                        other = target.with_suffix(".tmp")
+                        other.write_bytes(saved)
+                        other.replace(target)
+                    else:
+                        target.unlink()
+
+                with patch.object(playlist, "_write", save_during_append):
+                    job = Job("test", lambda j: playlist.append(j, str(target), tracks)).run_sync()
+                self.assertEqual(os.listdir(folder), [] if mode == "remove" else [target.name])
+                if mode != "remove":
+                    self.assertEqual(target.read_bytes(), saved)
+                self.assertEqual(job.state, "failed")
+                self.assertIn(target.name, job.error)
+
     def test_append_keeps_existing_lines(self):
         """Liste écrite par un autre programme (chemins absolus, URI, flux réseau, sans #EXTM3U) : gardée
         telle quelle, doublons reconnus quelle que soit leur écriture."""

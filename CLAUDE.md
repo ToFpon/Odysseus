@@ -588,6 +588,9 @@ fenêtre de recherche dans le contenu.
   morceau, le conserver sur disque. Lire avec `newline=""` pour garder les fins de ligne et les reprendre
   à l’ajout (LF si absentes ou mélangées). Création et ajout : vérifier l’annulation après le fsync
   du temporaire, juste avant `place_new` ou `os.replace`, sinon la liste change malgré « Annulé ».
+  À l’ajout, relever `engine.Original` avant lecture et revérifier la liste après écriture du
+  temporaire, juste avant le contrôle d’annulation. Le lecteur a pu l’enregistrer ou la supprimer
+  pendant la lecture des métadonnées des morceaux (`test_append_concurrent_save`).
   Testé : `test_playlist`, `liste_de_lecture` d'ui_smoke.
 - Fenêtre de progression : `ProgressWindow._fit` recalcule la hauteur quand le nombre d'opérations
   change ou à la réouverture (GTK garde la taille d'une fenêtre masquée).
