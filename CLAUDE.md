@@ -711,6 +711,9 @@ fenêtre de recherche dans le contenu.
   autre format → nouvelle image posée et mise sur disque, puis original à la corbeille.
   `keep._fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
   conserver l’original et passer à l’image suivante (`test_replace_fsync_error_preserves_original`).
+  Vérifier l’annulation après synchronisation, juste avant le remplacement, la création ou la mise
+  à la corbeille. Si la conversion est déjà en place, garder les deux fichiers. Nettoyer le temporaire
+  et signaler l’interruption à `on_file` (`test_cancel_before_replace_or_trash`).
   Ubuntu 24.04 :
   HEIC / AVIF en lecture seule, et le décodeur HEIC (`libheif-plugin-libde265`) n'est que suggéré par
   libheif → Recommends du paquet, composant `lib:heif-libde265` (features.LIBS), message clair sinon.

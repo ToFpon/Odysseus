@@ -19,7 +19,7 @@ from gi.repository import Gio, GLib
 from .. import features
 from ..i18n import tr
 from . import fileops, keep
-from .engine import Job, ToolError
+from .engine import Cancelled, Job, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
 OUTPUT_FORMATS = [("jpg", "JPEG"), ("png", "PNG"), ("webp", "WebP"), ("tiff", "TIFF"), ("bmp", "BMP"),
@@ -137,8 +137,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
             _out, err = p.communicate()
             if safe and os.path.isfile(im_out) and not os.path.islink(im_out):
                 shutil.move(im_out, tmp)               # un codeur a recréé la sortie au lieu d'écrire à travers
-            if job.cancelled:
-                raise OSError(0, tr("Annulé"))
+            job.check_cancel()
             if p.returncode != 0 or not os.path.isfile(tmp) or os.path.getsize(tmp) == 0:
                 msg = (err or "").strip().splitlines()
                 text = msg[-1] if msg else tr("ImageMagick a échoué")
@@ -153,22 +152,25 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     os.chmod(tmp, os.stat(src).st_mode & 0o7777)
                 except OSError:
                     pass
+                job.check_cancel()
                 os.replace(tmp, src)                     # remplacement voulu, d'un coup
                 fileops._fsync_dir(folder)
                 res.created.append(src)
             else:
+                job.check_cancel()
                 final = fileops.place_new(tmp, dst)
                 res.created.append(final)
                 if o.replace:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
                     fileops._fsync_dir(folder)
                     fileops.flush_to_disk(folder)
+                    job.check_cancel()
                     Gio.File.new_for_path(src).trash(None)
                     res.trashed.append(src)
                 else:
                     res.new_items.append(final)
             ok = True
-        except (OSError, GLib.Error) as e:
+        except (Cancelled, OSError, GLib.Error) as e:
             if os.path.lexists(tmp):
                 try:
                     os.remove(tmp)
