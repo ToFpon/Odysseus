@@ -363,6 +363,9 @@ cachée puis `place_new` (plus de `-y` sous le vrai nom), sortie de ffmpeg en `e
 BLAKE2b) et tous les candidats de la longueur calculés en une lecture (SHA-256 dans un « .md5 »), lignes échappées
 de sha256sum (`_unescape_gnu`), nom finissant par une espace. Listes de lecture : « #1 Hit.mp3 » / « ␣x.mp3 »
 écrits « ./… » et relus sans strip. `pdf.page_count` en `errors="replace"`.
+PDF : `pdf._finish` vérifie l’annulation avant `os.replace` ou `place_new`. Un arrêt pendant
+`PdfWriter.write` pouvait laisser un document amputé d’une page malgré « Annulé ». Garder ce contrôle
+après l’écriture, en plus de ceux entre les pages. Voir `PdfCancelTest` (original, lien et copie).
 
 Audit « Mister Audit » (novembre 2026, 5 agents : réseau, recherche / renommage, propriétés / sécurité, archives,
 fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, `test_perm_audit`, `nas_releve`) :

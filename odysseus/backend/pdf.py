@@ -176,7 +176,7 @@ def _tmp_near(dst: str, suffix: str = ".pdf") -> str:
     return tmp
 
 
-def _finish(tmp: str, dst: str, src: str = "") -> str:
+def _finish(job: Job, tmp: str, dst: str, src: str = "") -> str:
     """Pose le résultat. Sur place (sortie = entrée) : remplacement voulu. Sinon nouvelle sortie,
     jamais par-dessus un fichier apparu entre-temps (autre opération lancée en même temps) :
     « nom (2) ». Renvoie le chemin final."""
@@ -184,9 +184,12 @@ def _finish(tmp: str, dst: str, src: str = "") -> str:
     if src and os.path.realpath(dst) == os.path.realpath(src):
         # le VRAI fichier : remplacer le chemin d'un lien symbolique en faisait un fichier ordinaire, et
         # le PDF visé restait tel quel (audit de novembre 2026)
-        os.replace(tmp, os.path.realpath(dst))
+        target = os.path.realpath(dst)
+        job.check_cancel()
+        os.replace(tmp, target)
         return dst
     from .fileops import place_new
+    job.check_cancel()
     return place_new(tmp, dst)
 
 
@@ -253,9 +256,9 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
             os.remove(tmp)
             if os.path.abspath(dst) != os.path.abspath(src):
                 shutil.copy2(src, tmp)
-                dst = _finish(tmp, dst, src)
+                dst = _finish(job, tmp, dst, src)
             return CompressResult(src, dst, before, before, kept_original=True)
-        dst = _finish(tmp, dst, src)
+        dst = _finish(job, tmp, dst, src)
         return CompressResult(src, dst, before, after)
     except BaseException:
         if os.path.exists(tmp):
@@ -307,6 +310,7 @@ def merge(job: Job, items: list[tuple[str, str]], dst: str) -> str:
                 job.progress(k / len(selections), os.path.basename(path))
                 r = PdfReader(path)
                 for i in idx:
+                    job.check_cancel()
                     w.add_page(r.pages[i])
             with open(tmp, "wb") as fh:
                 w.write(fh)
@@ -319,7 +323,7 @@ def merge(job: Job, items: list[tuple[str, str]], dst: str) -> str:
             _check_output(tmp, total)
         else:
             raise ToolError(tr("Installez qpdf pour fusionner des PDF (sudo apt install qpdf)"))
-        return _finish(tmp, dst)
+        return _finish(job, tmp, dst)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -504,10 +508,10 @@ def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
             _run(job, [exe, "-sDEVICE=pdfimage24", f"-r{int(o.dpi)}", "-sCompression=JPEG", "-dJPEGQ=90",
                        "-dNOPAUSE", "-dBATCH", _gs_output(flat), tmp], tr("Aplatissement"), n, (0.5, 0.5))
             _check_output(flat, n)
-            dst = _finish(flat, dst, src)
+            dst = _finish(job, flat, dst, src)
             os.remove(tmp)
         else:
-            dst = _finish(tmp, dst, src)
+            dst = _finish(job, tmp, dst, src)
         return dst
     finally:
         for f in (wm, tmp, flat):
@@ -546,12 +550,13 @@ def _select(job: Job, src: str, idx: list[int], dst: str) -> str:
             r = PdfReader(src)
             w = PdfWriter()
             for i in idx:
+                job.check_cancel()
                 w.add_page(r.pages[i])
             with open(tmp, "wb") as fh:
                 w.write(fh)
         else:
             raise ToolError(tr("Installez qpdf (sudo apt install qpdf)"))
-        return _finish(tmp, dst, src)
+        return _finish(job, tmp, dst, src)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -574,6 +579,7 @@ def rotate_pages(job: Job, src: str, ranges: str, angle: int, dst: str) -> str:
             w = PdfWriter()
             wanted = set(idx)
             for i, page in enumerate(r.pages):
+                job.check_cancel()
                 if i in wanted:
                     page.rotate(angle)
                 w.add_page(page)
@@ -581,7 +587,7 @@ def rotate_pages(job: Job, src: str, ranges: str, angle: int, dst: str) -> str:
                 w.write(fh)
         else:
             raise ToolError(tr("Installez qpdf (sudo apt install qpdf)"))
-        return _finish(tmp, dst, src)
+        return _finish(job, tmp, dst, src)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)

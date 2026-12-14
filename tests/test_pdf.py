@@ -4,6 +4,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -21,6 +23,30 @@ def run(func):
     if j.state != "done":
         raise AssertionError(f"{j.state}: {j.error}\n{j.log}")
     return j.result
+
+
+class PdfCancelTest(unittest.TestCase):
+    def test_cancel_before_placing_pdf(self):
+        # Simuler la fin du calcul sans exiger qpdf ni pypdf.
+        def produce(job, argv):
+            Path(argv[-1]).write_bytes(b"resultat")
+            job.cancel()
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(pdf, "page_count", return_value=3), \
+                mock.patch.object(pdf, "qpdf", return_value="qpdf"), \
+                mock.patch.object(pdf, "_run", side_effect=produce):
+            src = Path(folder, "original.pdf")
+            link = Path(folder, "lien.pdf")
+            link.symlink_to(src)
+            for dst in (src, link, Path(folder, "copie.pdf")):
+                with self.subTest(dst=dst.name):
+                    src.write_bytes(b"original")
+                    job = Job("test", lambda j: pdf.delete_pages(j, str(link), "2", str(dst))).run_sync()
+                    self.assertEqual(job.state, "cancelled")
+                    self.assertEqual(src.read_bytes(), b"original")
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(set(Path(folder).iterdir()), {src, link})
 
 
 @unittest.skipUnless(cairo and shutil.which("qpdf") and shutil.which("gs"), "qpdf, gs et cairo requis")
