@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from odysseus.backend import debpkg, images, media, pdf, playlist, tools  # noqa: E402
@@ -59,6 +61,45 @@ class ToolsAuditTest(unittest.TestCase):
         run(lambda j: pdf.compress(j, link, link, keep_if_bigger=False))
         self.assertTrue(os.path.islink(link))
         self.assertNotEqual(os.path.getsize(real), before)
+
+    @unittest.skipUnless(shutil.which("gs") and shutil.which("qpdf"), "ghostscript / qpdf")
+    def test_compress_in_place_preserves_concurrent_save(self):
+        check = pdf._check_output
+        for change in ("replace", "rewrite", "redirect", "remove"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory(dir=self.d) as folder:
+                src = Path(folder, "original.pdf")
+                other = Path(folder, "nouveau.pdf")
+                link = Path(folder, "lien.pdf")
+                make_pdf(str(src), 3)
+                make_pdf(str(other), 4)
+                link.symlink_to(src.name)
+                before, saved = src.read_bytes(), other.read_bytes()
+                path = str(link if change == "redirect" else src)
+
+                def save_during_compression(tmp, pages):
+                    check(tmp, pages)
+                    if change == "replace":
+                        other.replace(src)
+                    elif change == "rewrite":
+                        src.write_bytes(saved)
+                    elif change == "redirect":
+                        link.unlink()
+                        link.symlink_to(other.name)
+                    else:
+                        src.unlink()
+
+                with mock.patch.object(pdf, "_check_output", save_during_compression):
+                    job = Job("test", lambda j: pdf.compress(j, path, path, keep_if_bigger=False)).run_sync()
+                if change == "remove":
+                    self.assertFalse(src.exists())
+                elif change == "redirect":
+                    self.assertEqual(other.read_bytes(), saved)
+                    self.assertEqual(src.read_bytes(), before)
+                    self.assertEqual(link.readlink(), Path(other.name))
+                else:
+                    self.assertEqual(src.read_bytes(), saved)
+                self.assertEqual(job.state, "failed")
+                self.assertFalse(list(Path(folder).glob(".odysseus-*")))
 
     @unittest.skipUnless(images.tool(), "ImageMagick")
     def test_imagemagick_percent_names(self):
