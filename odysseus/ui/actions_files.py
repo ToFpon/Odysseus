@@ -899,10 +899,12 @@ class FileActions:
         def apply(pairs):
             def work(j):
                 res = fileops.Result("rename")
-                done, errors = batchrename.apply(pairs, lambda n, total: j.progress(n / max(1, total)))
+                done, errors = batchrename.apply(pairs, lambda n, total: j.progress(n / max(1, total)),
+                                                 cancelled=lambda: j.cancelled)
                 res.moved = done
                 res.created = [new for _old, new in done]
                 res.errors = errors
+                j.partial = res
                 return res
             self._run(tr("Renommage"), work,
                       undo=lambda r: ("batch-rename", list(r.moved)) if r.moved else None)
