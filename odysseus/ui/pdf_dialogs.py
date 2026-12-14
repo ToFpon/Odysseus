@@ -235,7 +235,7 @@ class MergeDialog:
         out = _free_output(out)       # jamais par-dessus une fusion précédente
         self.dialog.close()
         _submit(self.window, tr("Fusion de {0} PDF").format(len(items)), lambda j: pdf.merge(j, items, out),
-                lambda j: tr("{0} créé").format(os.path.basename(out)), os.path.dirname(out))
+                lambda j: tr("{0} créé").format(os.path.basename(j.result)), os.path.dirname(out))
 
     def present(self, parent):
         self.dialog.present(parent)
@@ -594,7 +594,7 @@ class PagesDialog:
             "rotate_180": lambda j: pdf.rotate_pages(j, src, ranges, 180, out),
         }
         _submit(self.window, tr("Pages de {0}").format(os.path.basename(src)), funcs[key],
-                lambda j: tr("{0} créé").format(os.path.basename(out)), os.path.dirname(out))
+                lambda j: tr("{0} créé").format(os.path.basename(j.result)), os.path.dirname(out))
 
     def present(self, parent):
         self.dialog.present(parent)
