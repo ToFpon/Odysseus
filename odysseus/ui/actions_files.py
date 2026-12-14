@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import threading
 from typing import Optional
@@ -308,7 +309,16 @@ def common_folder_name(recs: list) -> str:
     return prefix if len(prefix) >= 4 and not fileops.valid_name(prefix) else ""
 
 
-def _prune_empty_folder(created_dir: str, dst_paths: list[str]):
+def _group_id(path: str, expected=None) -> tuple[int, int]:
+    """Le contenu peut changer, mais le dossier du lot doit rester le même."""
+    st = os.lstat(path)
+    identity = (st.st_dev, st.st_ino)
+    if not stat.S_ISDIR(st.st_mode) or (expected is not None and identity != expected):
+        raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+    return identity
+
+
+def _prune_empty_folder(created_dir: str, dst_paths: list[str]) -> bool:
     """Retire created_dir (et ses sous-dossiers devenus vides) par os.rmdir uniquement : si un autre
     fichier a été ajouté dedans entre-temps, ENOTEMPTY préserve le dossier et son contenu."""
     root = os.path.abspath(created_dir)
@@ -323,8 +333,9 @@ def _prune_empty_folder(created_dir: str, dst_paths: list[str]):
             d = os.path.dirname(d)
     try:
         os.rmdir(root)
+        return True
     except OSError:
-        pass
+        return False
 
 
 class FileActions:
@@ -1165,6 +1176,7 @@ class FileActions:
         def make(name):
             try:
                 dest = fileops.make_folder(folder, name)
+                identity = _group_id(dest)
             except (OSError, ToolError) as e:
                 alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
                 return
@@ -1174,17 +1186,19 @@ class FileActions:
 
             def work(j):
                 try:
+                    _group_id(dest, identity)
                     return fileops.transfer(j, paths, dest, self._ask_conflict, move=True)
                 finally:
                     partial = getattr(j, "partial", None)
                     if not (isinstance(partial, fileops.Result) and (partial.new_moves or partial.created)):
                         try:
+                            _group_id(dest, identity)
                             os.rmdir(dest)
                         except OSError:
                             pass
 
             def undo(res):
-                return (("folder-selection", dest, list(res.new_moves), dict(res.replaced))
+                return (("folder-selection", dest, list(res.new_moves), dict(res.replaced), identity)
                         if res.new_moves else None)
 
             self._run(title, work, folder, undo=undo,
@@ -1617,22 +1631,25 @@ class FileActions:
                     self._push_undo(("move", moved), keep_redo=True)
             self._run(tr("Déplacement"), work, on_done=redone)
         elif kind == "folder-selection":
-            _k, created_dir, pairs = entry[:3]
+            _k, created_dir, pairs, identity = entry
 
             def work(j):
+                nonlocal identity
                 res = fileops.Result("move")
                 j.partial = res
                 made_dir = False
                 try:
                     j.check_cancel()
-                    if os.path.lexists(created_dir):
-                        if not os.path.isdir(created_dir):
-                            raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(created_dir)))
-                    else:
+                    if not os.path.lexists(created_dir):
                         os.makedirs(created_dir)
+                        identity = _group_id(created_dir)
                         made_dir = True
+                    elif identity is None:
+                        # Ctrl+Z avait retiré le dossier. Tout occupant est nouveau.
+                        raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(created_dir)))
                     for src, dst in pairs:
                         j.check_cancel()
+                        _group_id(created_dir, identity)
                         try:
                             if os.path.lexists(dst):
                                 raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(dst)))
@@ -1647,6 +1664,7 @@ class FileActions:
                 finally:
                     if made_dir and not res.moved:
                         try:
+                            _group_id(created_dir, identity)
                             os.rmdir(created_dir)
                         except OSError:
                             pass
@@ -1656,14 +1674,14 @@ class FileActions:
             def redone(j):
                 moved = list(j.result.moved) if isinstance(j.result, fileops.Result) else []
                 if moved:
-                    self._push_undo(("folder-selection", created_dir, moved, {}), keep_redo=True)
+                    self._push_undo(("folder-selection", created_dir, moved, {}, identity), keep_redo=True)
                     self._select_in_folder(os.path.dirname(created_dir), [os.path.basename(created_dir)])
 
             def failed(j):
                 moved = (list(j.partial.moved)
                          if j.state == "cancelled" and isinstance(j.partial, fileops.Result) else [])
                 if moved:
-                    self._push_undo(("folder-selection", created_dir, moved, {}), keep_redo=True)
+                    self._push_undo(("folder-selection", created_dir, moved, {}, identity), keep_redo=True)
             self._run(tr("Déplacement"), work, on_done=redone, on_failure=failed)
         elif kind == "trash":
             originals = [p for p in entry[1] if os.path.lexists(p)]
@@ -1757,26 +1775,34 @@ class FileActions:
                 self._drop_redo(entry)             # un remplacement ne se rejoue pas
             self._run(tr("Annulation du déplacement"), work)
         elif kind == "folder-selection":
-            _k, created_dir, pairs = entry[:3]
-            replaced = entry[3] if len(entry) > 3 else {}
+            _k, created_dir, pairs, replaced, identity = entry
+            removed = False
 
             def work(j):
+                nonlocal removed
                 res = fileops.Result("move")
                 j.partial = res
-                for src, dst in pairs:
-                    j.check_cancel()
-                    try:
-                        if os.path.lexists(src):
-                            raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(src)))
-                        os.makedirs(os.path.dirname(src), exist_ok=True)
-                        fileops.move_new(dst, src)
-                        res.created.append(src)
-                        res.moved.append((dst, src))
-                    except OSError as e:
-                        res.errors.append((dst, e.strerror or str(e)))
-                _put_back_replaced(j, res, replaced)
-                if not j.cancelled:
-                    _prune_empty_folder(created_dir, [dst for _src, dst in pairs])
+                try:
+                    for src, dst in pairs:
+                        j.check_cancel()
+                        _group_id(created_dir, identity)
+                        try:
+                            if os.path.lexists(src):
+                                raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(src)))
+                            os.makedirs(os.path.dirname(src), exist_ok=True)
+                            fileops.move_new(dst, src)
+                            res.created.append(src)
+                            res.moved.append((dst, src))
+                        except OSError as e:
+                            res.errors.append((dst, e.strerror or str(e)))
+                    if replaced:
+                        _group_id(created_dir, identity)
+                        _put_back_replaced(j, res, replaced)
+                    if not j.cancelled:
+                        _group_id(created_dir, identity)
+                        removed = _prune_empty_folder(created_dir, [dst for _src, dst in pairs])
+                except OSError as e:
+                    res.errors.append((created_dir, e.strerror or str(e)))
                 fileops._raise_partial(res)
                 return res
 
@@ -1789,7 +1815,7 @@ class FileActions:
                             p.open(parent, push=False)
                 forward = [(orig_src, orig_dst) for orig_dst, orig_src in moved_back]
                 if forward and not replaced:
-                    self._set_redo(pending, ("folder-selection", created_dir, forward))
+                    self._set_redo(pending, ("folder-selection", created_dir, forward, None if removed else identity))
                 else:
                     self._drop_redo(pending)
 
