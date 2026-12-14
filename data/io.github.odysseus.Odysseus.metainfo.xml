@@ -70,6 +70,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.6" date="2026-12-14">
+      <description>
+        <ul>
+          <li>Terminal: Odysseus follows the terminal chosen in the desktop settings (Cinnamon, MATE, KDE Plasma) and also finds terminals installed in ~/.local/bin</li>
+          <li>Open in Terminal: the terminal now always opens in the right folder, even when one is already open</li>
+          <li>Ghostty, WezTerm and foot are recognised</li>
+          <li>Thanks to Boccolarg for this contribution</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.5" date="2026-12-14">
       <description>
         <ul>
