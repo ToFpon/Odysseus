@@ -128,6 +128,7 @@ def create(job: Job, tracks: list[str], dest: str) -> str:
     tmp = _tmp_name(folder, "liste")
     try:
         _write(tmp, body)
+        job.check_cancel()
         final = place_new(tmp, dest)
     finally:
         if os.path.lexists(tmp):
@@ -177,6 +178,7 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
             shutil.copymode(playlist, tmp)
         except OSError:
             pass
+        job.check_cancel()
         os.replace(tmp, playlist)                    # remplacement voulu : la liste complétée
         _fsync_dir(folder)
     finally:

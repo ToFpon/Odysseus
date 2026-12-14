@@ -83,6 +83,34 @@ class PlaylistTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(lists)), ["Medley.m3u"])            # aucun fichier caché laissé
         self.assertEqual(run(lambda j: playlist.append(j, m, b)), (0, 2))
 
+    def test_cancel_during_temporary_write(self):
+        """Annuler pendant la synchronisation du temporaire doit laisser le dossier intact."""
+        from unittest.mock import patch
+
+        tracks = [os.path.join(self.music, "Album A/1 - Un.flac")]
+        original = b"#EXTM3U\r\nAlbum B/02 - test.mp3\r\n"
+        sync = os.fsync
+
+        def cancel_on_sync(fd):
+            sync(fd)
+            job.cancel()
+
+        for mode in ("create", "append"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                target = os.path.join(folder, "mix.m3u")
+                if mode == "create":
+                    job = Job("test", lambda j: playlist.create(j, tracks, target))
+                else:
+                    touch(target, original)
+                    job = Job("test", lambda j: playlist.append(j, target, tracks))
+                with patch.object(playlist.os, "fsync", cancel_on_sync):
+                    job.run_sync()
+                self.assertEqual(job.state, "cancelled")
+                self.assertEqual(os.listdir(folder), [] if mode == "create" else ["mix.m3u"])
+                if mode == "append":
+                    with open(target, "rb") as fh:
+                        self.assertEqual(fh.read(), original)
+
     def test_append_keeps_existing_lines(self):
         """Liste écrite par un autre programme (chemins absolus, URI, flux réseau, sans #EXTM3U) : gardée
         telle quelle, doublons reconnus quelle que soit leur écriture."""
