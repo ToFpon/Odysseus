@@ -271,6 +271,11 @@ seconde). Testé : `GvfsScanTest` (même résultat que `scan_local`). Banc : `ap
 invité, `gvfsd` + `gvfsd-fuse` sous dbus-run-session, `gio mount smb://127.0.0.1:4450/share` (pas de
 netem dans le noyau du bac à sable : relais asyncio qui retarde chaque paquet).
 
+Métadonnées sur copie (`keep.rewrite` et `tags._ffmpeg_rewrite`) : relever `engine.Original` avant
+la copie, puis revérifier le chemin demandé après fsync et avant l’échange. Conserver ce chemin
+jusqu’au contrôle pour détecter aussi un lien redirigé (`VideoTagsTest.test_metadata_concurrent_save`).
+Le parcours en place de mkvpropedit reste distinct.
+
 Audit 2.0 (5 agents, corrigé, tests `*AuditTest`) : étiquettes et métadonnées photo réécrites par
 `backend/keep.py` — `rewrite` suit les liens symboliques (la cible change, le lien reste), refuse un fichier à
 plusieurs liens durs (hors nos propres sauvegardes : `_own_links`, sinon la 2e modification était refusée),
