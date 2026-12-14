@@ -1835,6 +1835,49 @@ class VideoTagsTest(unittest.TestCase):
                 v = tags.read(p)
                 self.assertEqual((v["title"], v["date"], v["genre"]), (["Le Dîner de cons"], ["1998"], ["Comédie"]))
 
+    def test_metadata_concurrent_save(self):
+        """Une sauvegarde ou un lien redirigé pendant l'édition doit empêcher l'échange final."""
+        from pathlib import Path
+        from unittest.mock import patch
+        from odysseus.backend import keep, tags
+
+        sync = keep._fsync
+        for ext in ("mp4", "mov", "mkv"):
+            with self.subTest(ext=ext):
+                if ext == "mp4" and not tags.available():
+                    self.skipTest("mutagen absent")
+                for change in ("lien", "remplacement"):
+                    with self.subTest(change=change):
+                        target = Path(self._make(change + "." + ext, "Avant"))
+                        other = Path(self._make("montage-" + change + "." + ext, "Montage"))
+                        before, saved = target.read_bytes(), other.read_bytes()
+                        path = target
+                        if change == "lien":
+                            path = target.with_name("alias." + ext)
+                            path.symlink_to(target)
+
+                        def save_after_sync(tmp):
+                            sync(tmp)
+                            if change == "lien":
+                                path.unlink()
+                                path.symlink_to(other)
+                            else:
+                                other.replace(target)
+
+                        with patch.object(tags, "mkvtoolnix", return_value=False), \
+                                patch.object(keep, "_fsync", save_after_sync):
+                            error = None
+                            try:
+                                tags.write(str(path), {"title": ["Titre modifié"]})
+                            except OSError as e:
+                                error = e
+                        self.assertEqual(path.read_bytes(), saved)
+                        if change == "lien":
+                            self.assertTrue(path.is_symlink())
+                            self.assertEqual(target.read_bytes(), before)
+                        self.assertIsNotNone(error)
+                        self.assertFalse(list(Path(self.d).glob(".odysseus-*")))
+
     def test_mkv_mkvpropedit(self):
         import shutil
         import subprocess

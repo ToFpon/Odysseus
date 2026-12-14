@@ -24,6 +24,7 @@ from gi.repository import GLib
 
 from ..i18n import tr
 from . import fileops
+from .engine import Original
 
 UNDO_DIR = os.path.join(GLib.get_user_cache_dir(), "odysseus", "undo")
 COPY_LIMIT = 512 * 1024 * 1024
@@ -67,7 +68,8 @@ def _own_links(st: os.stat_result) -> int:
 def rewrite(path: str, edit: Callable[[str], None]) -> str:
     """Applique `edit(copie)` à une copie cachée de `path` (cible réelle d'un lien), puis l'échange avec
     l'original. Renvoie le chemin réellement réécrit. L'original reste intact en cas d'échec."""
-    target = real(path)
+    original = Original.read(path)
+    target = original.target
     st = os.stat(target)
     if st.st_nlink > 1 and st.st_nlink - _own_links(st) > 1:
         raise MultipleLinks(0, tr("Ce fichier a plusieurs liens durs : le modifier les séparerait"))
@@ -83,6 +85,7 @@ def rewrite(path: str, edit: Callable[[str], None]) -> str:
         edit(tmp)
         os.chmod(tmp, st.st_mode & 0o7777)
         _fsync(tmp)
+        original.check(path)
         os.replace(tmp, target)
         fileops._fsync_dir(folder)
         return target
