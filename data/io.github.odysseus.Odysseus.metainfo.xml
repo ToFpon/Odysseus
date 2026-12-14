@@ -70,6 +70,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.8" date="2026-12-14">
+      <description>
+        <ul>
+          <li>Search and replace no longer overwrites a file saved meanwhile by another program</li>
+          <li>Deleting inside a tar archive no longer loses an addition made meanwhile, and Cancel is respected</li>
+          <li>Adding to a playlist no longer overwrites a version saved meanwhile by your player</li>
+          <li>Audio and video tags and photo metadata no longer overwrite a file saved meanwhile, nor the new target of a link</li>
+          <li>New Folder with Selection: undo and redo check that the folder is still the same one</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.7" date="2026-12-14">
       <description>
         <ul>

@@ -1,3 +1,20 @@
+odysseus (2.5.8~noble1) noble; urgency=medium
+
+  * Rechercher et remplacer : un fichier enregistré entre-temps par un
+    autre programme n'est plus écrasé.
+  * Archives tar : supprimer un élément ne fait plus disparaître un
+    ajout fait entre-temps, et Annuler est respecté.
+  * Listes de lecture : l'ajout n'écrase plus une version enregistrée
+    entre-temps par le lecteur.
+  * Étiquettes audio et vidéo, métadonnées des photos : un fichier
+    enregistré entre-temps n'est plus écrasé, ni la nouvelle cible
+    d'un lien.
+  * Nouveau dossier contenant la sélection : Ctrl+Z et Ctrl+Maj+Z
+    vérifient qu'il s'agit bien du même dossier.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Mon, 14 Dec 2026 17:51:16 +0000
+
 odysseus (2.5.7~noble1) noble; urgency=medium
 
   * Nouveau dossier contenant la sélection, comme dans Nautilus : clic
