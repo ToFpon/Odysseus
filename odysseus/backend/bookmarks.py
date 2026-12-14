@@ -52,12 +52,17 @@ def _same(a: "Bookmark", uri: str) -> bool:
     return False
 
 
-def load(path: str = BOOKMARKS_FILE) -> list[Bookmark]:
+def load(path: str = BOOKMARKS_FILE, *, for_update: bool = False) -> list[Bookmark]:
+    """Affichage tolérant. Avant modification, seule l'absence du fichier vaut une liste vide."""
     out = []
     try:
         # ligne non UTF-8 (fichier retouché à la main, vieil outil) : lue quand même ; avant, l'erreur
         # empêchait la fenêtre de s'ouvrir
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        try:
+            stream = open(path, encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return []
+        with stream as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -65,7 +70,8 @@ def load(path: str = BOOKMARKS_FILE) -> list[Bookmark]:
                 uri, _, label = line.partition(" ")
                 out.append(Bookmark(uri, label.strip()))
     except OSError:
-        pass
+        if for_update:
+            raise
     return out
 
 
@@ -83,11 +89,13 @@ def contains(target: str, path: str = BOOKMARKS_FILE) -> bool:
     return any(_same(b, uri) for b in load(path))
 
 
-def toggle(target: str, path: str = BOOKMARKS_FILE) -> bool:
+def toggle(target: str, path: str = BOOKMARKS_FILE, *, add_only: bool = False) -> bool:
     """Ajoute ou retire un signet ; renvoie True s'il a été ajouté."""
     uri = to_uri(target)
-    items = load(path)
+    items = load(path, for_update=True)
     if any(_same(b, uri) for b in items):
+        if add_only:
+            return False
         save([b for b in items if not _same(b, uri)], path)
         return False
     items.append(Bookmark(uri))
@@ -97,7 +105,7 @@ def toggle(target: str, path: str = BOOKMARKS_FILE) -> bool:
 
 def rename(target: str, label: str, path: str = BOOKMARKS_FILE):
     uri = to_uri(target)
-    items = load(path)
+    items = load(path, for_update=True)
     for b in items:
         if _same(b, uri):
             b.label = label.strip()
@@ -106,7 +114,7 @@ def rename(target: str, label: str, path: str = BOOKMARKS_FILE):
 
 def move(target: str, index: int, path: str = BOOKMARKS_FILE):
     uri = to_uri(target)
-    items = load(path)
+    items = load(path, for_update=True)
     cur = [b for b in items if _same(b, uri)]
     if not cur:
         return

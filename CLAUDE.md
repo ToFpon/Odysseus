@@ -69,7 +69,9 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   les emplacements fixes dans la langue et la police courantes (`MainWindow.fit_sidebar`, suivi en direct).
   Signets (`~/.config/gtk-3.0/bookmarks`, partagé avec Nautilus et Thunar) vers un dossier déjà affiché
   dans les emplacements : masqués comme dans Nautilus (Thunar y met Documents, Images…), jamais retirés
-  du fichier.
+  du fichier. Lecture tolérante pour la barre latérale. Avant toute modification, utiliser
+  `bookmarks.load(for_update=True)` pour éviter de remplacer les signets par une liste incomplète
+  après une erreur de lecture. Au dépôt, tester et ajouter en une seule lecture (`add_only=True`).
 - Chaque fonctionnalité issue d'une extension est déclarée dans `odysseus/features.py` et doit rester
   désactivable sans redémarrage (`features.enabled(id)` au moment de l'usage, pas à l'import).
 - Tout texte visible passe par `tr()` / `ntr()` (jamais `_`). Après modification :

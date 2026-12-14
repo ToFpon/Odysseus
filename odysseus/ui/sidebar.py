@@ -674,7 +674,7 @@ class Sidebar(Gtk.Box):
         s2 = Gio.Menu()
         if row.kind == "bookmark":
             add("rename", tr("Renommer…"), lambda: self._rename_bookmark(row), s2)
-            add("remove", tr("Retirer des signets"), lambda: bookmarks.toggle(row.target), s2)
+            add("remove", tr("Retirer des signets"), lambda: self._edit_bookmark(bookmarks.toggle, row.target), s2)
         elif row.target and row.kind == "place" and row.target != TRASH:
             pass
         if row.kind == "device" and (row.mount is not None or row.volume is not None):
@@ -696,9 +696,15 @@ class Sidebar(Gtk.Box):
         ok, pt = lb.compute_point(self, Graphene.Point().init(x, y))
         popup_menu(self, menu, pt.x if ok else x, pt.y if ok else y)
 
+    def _edit_bookmark(self, operation, *args):
+        try:
+            operation(*args)
+        except OSError as e:
+            alert(self, tr("Enregistrement impossible"), str(e))
+
     def _rename_bookmark(self, row: SidebarRow):
         ask_text(self, tr("Renommer le signet"), tr("Nom"), row.label.get_text(),
-                 lambda name: bookmarks.rename(row.target, name), tr("Renommer"))
+                 lambda name: self._edit_bookmark(bookmarks.rename, row.target, name), tr("Renommer"))
 
     # -- déposer ----------------------------------------------------------------
     def _spring_open(self):
@@ -759,8 +765,10 @@ class Sidebar(Gtk.Box):
             return True
         # déposer un dossier entre les lignes : nouveau signet
         added = 0
-        for p in paths:
-            if os.path.isdir(p) and not bookmarks.contains(p):
-                bookmarks.toggle(p)
-                added += 1
+        try:
+            for p in paths:
+                if os.path.isdir(p) and bookmarks.toggle(p, add_only=True):
+                    added += 1
+        except OSError as e:
+            alert(self, tr("Enregistrement impossible"), str(e))
         return bool(added)
