@@ -1,3 +1,12 @@
+odysseus (2.5.9~noble1) noble; urgency=medium
+
+  * Traduction en portugais du Brésil, au choix dans Préférences →
+    Langue.
+  * Les traducteurs sont crédités dans « À propos ».
+  * Merci à Marcos Gabriel de Araújo pour cette contribution.
+
+ -- Tof <nourpon@gmail.com>  Tue, 15 Dec 2026 05:26:26 +0000
+
 odysseus (2.5.8~noble1) noble; urgency=medium
 
   * Rechercher et remplacer : un fichier enregistré entre-temps par un
