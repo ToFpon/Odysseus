@@ -260,6 +260,8 @@ class PreviewDocsTest(unittest.TestCase):
         self.assertIn((i18n.tr("Diapositives"), "2"), odata["rows"])
         self.assertIn((i18n.tr("Titre"), "Deck"), odata["rows"])
 
+    # Vrais widgets GTK : sans écran (suite du moteur lancée sans xvfb), GTK plante tout le processus.
+    @unittest.skipIf(Gdk.Display.get_default() is None, "widgets GTK : écran requis (xvfb-run)")
     def test_pdf_stepper_navigation_cache_and_coalescing(self):
         # 1 PDF d'une seule page -> aucun sélecteur ajouté.
         box1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
