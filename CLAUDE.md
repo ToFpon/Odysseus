@@ -80,8 +80,10 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
 - Chaque fonctionnalité issue d'une extension est déclarée dans `odysseus/features.py` et doit rester
   désactivable sans redémarrage (`features.enabled(id)` au moment de l'usage, pas à l'import).
 - Tout texte visible passe par `tr()` / `ntr()` (jamais `_`). Après modification :
-  `python3 tools/update-pot.py`, compléter `data/locale/en.po` et `de.po`, puis
+  `python3 tools/update-pot.py`, compléter `data/locale/en.po`, `de.po` et `pt.po`, puis
   `msgfmt -c --statistics` et `msgcmp` (aucune chaîne non traduite, placeholders identiques).
+  Portugais du Brésil (`pt`, issue ToFpon/Odysseus#35 de m4rcosg4briel, crédité dans « À propos » → Traductions) :
+  0 prend le singulier comme en français (`ntr`) ; vocabulaire de GNOME pt_BR (Lixeira, Colar, Nova pasta…).
 
 ## Lecture rapide des dossiers (ne pas casser)
 

@@ -7,6 +7,7 @@
   <summary>File manager in the style of GNOME Files, with built-in tools</summary>
   <summary xml:lang="fr">Gestionnaire de fichiers dans le style de Fichiers de GNOME, outils intégrés</summary>
   <summary xml:lang="de">Dateiverwaltung im Stil von GNOME Dateien, mit eingebauten Werkzeugen</summary>
+  <summary xml:lang="pt_BR">Gerenciador de arquivos no estilo do Arquivos do GNOME, com ferramentas integradas</summary>
   <developer id="io.github.odysseus">
     <name>Tof</name>
   </developer>
@@ -25,6 +26,11 @@
       Odysseus sieht aus wie GNOME Dateien (Nautilus), verhält sich wie dieses und folgt dem Thema der
       Arbeitsumgebung. Es enthält die Funktionen von Nautilus-Erweiterungen, die sich jeweils ohne
       Neustart abschalten lassen.
+    </p>
+    <p xml:lang="pt_BR">
+      O Odysseus tem a aparência e o comportamento do Arquivos do GNOME (Nautilus) e segue o tema da
+      área de trabalho. Ele integra os recursos de extensões populares do Nautilus, e cada um pode ser
+      desativado sem reiniciar.
     </p>
     <ul>
       <li>Dual panel, column view, preview panel and tabs</li>
@@ -46,6 +52,13 @@
       <li>PDF-Werkzeuge: komprimieren, zusammenführen, Wasserzeichen, Seiten</li>
       <li>Video zu Audio, Wiedergabelisten, Bild bearbeiten, Prüfsummen, Suche in Dateiinhalten</li>
       <li>Sichere Dateivorgänge: Originale werden erst gelöscht, wenn die Kopien auf dem Datenträger sind</li>
+    </ul>
+    <ul xml:lang="pt_BR">
+      <li>Painel duplo, visão em colunas, painel de pré-visualização e abas</li>
+      <li>Arquivos compactados com o mecanismo do 7-Zip: navegar, extrair, compactar, dividir</li>
+      <li>Ferramentas de PDF: comprimir, juntar, marca-d’água, páginas</li>
+      <li>Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo</li>
+      <li>Operações seguras: um original só é removido depois que a cópia está no disco</li>
     </ul>
   </description>
   <url type="homepage">https://github.com/ToFpon/Odysseus</url>

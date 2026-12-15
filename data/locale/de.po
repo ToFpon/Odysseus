@@ -6151,3 +6151,7 @@ msgid "Nouveau dossier contenant la sélection ({0} élément)"
 msgid_plural "Nouveau dossier contenant la sélection ({0} éléments)"
 msgstr[0] "Neuer Ordner mit Auswahl ({0} Element)"
 msgstr[1] "Neuer Ordner mit Auswahl ({0} Elemente)"
+
+#: odysseus/app.py:271
+msgid "Traductions"
+msgstr "Übersetzungen"

@@ -269,6 +269,8 @@ class OdysseusApp(Adw.Application):
             license_type=Gtk.License.GPL_3_0,
         )
         about.add_credit_section(tr("Basé sur"), [tr("Les extensions Nautilus de Tof https://github.com/ToFpon/Nautilus-Extensions")])
+        about.add_credit_section(tr("Traductions"), [
+            "Marcos Gabriel de Araújo (português do Brasil) https://github.com/m4rcosg4briel"])
         about.add_acknowledgement_section(tr("Remerciements"), [
             "Ponce De Leon https://forum.zorin.com/u/Ponce-De-Leon",
             "Forpli https://forum.zorin.com/u/Forpli",
