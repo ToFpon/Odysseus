@@ -6155,3 +6155,19 @@ msgstr[1] "Neuer Ordner mit Auswahl ({0} Elemente)"
 #: odysseus/app.py:271
 msgid "Traductions"
 msgstr "Übersetzungen"
+
+#: odysseus/ui/preview.py:197
+msgid "Diapositives"
+msgstr "Folien"
+
+#: odysseus/ui/preview.py:198
+msgid "Feuilles"
+msgstr "Tabellen"
+
+#: odysseus/ui/preview.py:394
+msgid "Page précédente"
+msgstr "Vorherige Seite"
+
+#: odysseus/ui/preview.py:396
+msgid "Page suivante"
+msgstr "Nächste Seite"
