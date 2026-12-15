@@ -6096,3 +6096,19 @@ msgstr[1] "New Folder with Selection ({0} Items)"
 #: odysseus/app.py:271
 msgid "Traductions"
 msgstr "Translations"
+
+#: odysseus/ui/preview.py:197
+msgid "Diapositives"
+msgstr "Slides"
+
+#: odysseus/ui/preview.py:198
+msgid "Feuilles"
+msgstr "Sheets"
+
+#: odysseus/ui/preview.py:394
+msgid "Page précédente"
+msgstr "Previous page"
+
+#: odysseus/ui/preview.py:396
+msgid "Page suivante"
+msgstr "Next page"

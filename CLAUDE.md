@@ -1109,3 +1109,10 @@ fenêtre de recherche dans le contenu.
   mémorise la nouvelle identité. Si le dossier est resté, seul celui-ci peut être réutilisé.
   Vérifier avant les déplacements et le nettoyage, sans se fier au seul nom du dossier
   (`test_group_replaced_before_undo_or_redo`). Le contrôle et le déplacement ne sont pas atomiques.
+- Panneau d'aperçu `F4` (`ui/preview.py`) : sélecteur de page `< 1 / N >` sous les PDF multipages
+  (`attach_pdf_stepper`, repli sur `pdf.page_count` sans Poppler, cache borné des pages déjà rendues et
+  au plus un rendu en arrière-plan à la fois pour que les clics rapides sautent directement à la page
+  demandée) ; métadonnées des documents OOXML (`.docx`, `.pptx`, `.xlsx`…) et OpenDocument (`.odt`,
+  `.odp`, `.ods`, `.odg`…) extraites par `office_metadata` (pages / diapositives / feuilles, titre,
+  auteur, sujet) avec décompression bornée (`_CappedReader`) et rejet des déclarations `<!ENTITY` contre
+  les bombes ZIP / XML (`tests/test_preview_docs.py`).

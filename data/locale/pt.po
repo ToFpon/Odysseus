@@ -6141,3 +6141,19 @@ msgstr "Removido dos marcadores"
 #: odysseus/ui/window.py:1108
 msgid "Taille d'icône"
 msgstr "Tamanho do ícone"
+
+#: odysseus/ui/preview.py:197
+msgid "Diapositives"
+msgstr "Slides"
+
+#: odysseus/ui/preview.py:198
+msgid "Feuilles"
+msgstr "Planilhas"
+
+#: odysseus/ui/preview.py:394
+msgid "Page précédente"
+msgstr "Página anterior"
+
+#: odysseus/ui/preview.py:396
+msgid "Page suivante"
+msgstr "Próxima página"

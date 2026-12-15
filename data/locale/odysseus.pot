@@ -363,7 +363,7 @@ msgstr ""
 msgid "Mots-clés"
 msgstr ""
 
-#: odysseus/backend/fileinfo.py:383 odysseus/ui/photo_meta_dialog.py:62 odysseus/ui/preview.py:160
+#: odysseus/backend/fileinfo.py:383 odysseus/ui/photo_meta_dialog.py:62 odysseus/ui/preview.py:255 odysseus/ui/preview.py:291
 msgid "Auteur"
 msgstr ""
 
@@ -401,11 +401,11 @@ msgid_plural "{0} secondes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileinfo.py:465 odysseus/ui/preview.py:144 odysseus/ui/tag_dialog.py:29
+#: odysseus/backend/fileinfo.py:465 odysseus/ui/preview.py:367 odysseus/ui/tag_dialog.py:29
 msgid "Artiste"
 msgstr ""
 
-#: odysseus/backend/fileinfo.py:465 odysseus/ui/preview.py:144 odysseus/ui/tag_dialog.py:29
+#: odysseus/backend/fileinfo.py:465 odysseus/ui/preview.py:367 odysseus/ui/tag_dialog.py:29
 msgid "Album"
 msgstr ""
 
@@ -485,7 +485,7 @@ msgstr ""
 msgid "{0} {1}"
 msgstr ""
 
-#: odysseus/backend/fileinfo.py:447 odysseus/backend/fileinfo.py:449 odysseus/ui/menus.py:57 odysseus/ui/preview.py:134
+#: odysseus/backend/fileinfo.py:447 odysseus/backend/fileinfo.py:449 odysseus/ui/menus.py:57 odysseus/ui/preview.py:357
 msgid "Durée"
 msgstr ""
 
@@ -527,7 +527,7 @@ msgstr ""
 msgid "{0} kbit/s"
 msgstr ""
 
-#: odysseus/backend/fileinfo.py:491 odysseus/ui/preview.py:125
+#: odysseus/backend/fileinfo.py:491 odysseus/ui/preview.py:348
 msgid "Dimensions"
 msgstr ""
 
@@ -1731,7 +1731,7 @@ msgstr ""
 msgid "Originaux conservés"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:245 odysseus/ui/preview.py:106 odysseus/ui/views.py:42
+#: odysseus/ui/actions_archives.py:245 odysseus/ui/preview.py:329 odysseus/ui/views.py:42
 msgid "Compressé"
 msgstr ""
 
@@ -1783,7 +1783,7 @@ msgstr ""
 msgid "L'archive a été créée sans eux."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:244 odysseus/ui/archive_dialogs.py:462 odysseus/ui/preview.py:254 odysseus/ui/properties.py:540
+#: odysseus/ui/actions_archives.py:244 odysseus/ui/archive_dialogs.py:462 odysseus/ui/preview.py:570 odysseus/ui/properties.py:540
 msgid "Dossiers"
 msgstr ""
 
@@ -2617,7 +2617,7 @@ msgstr ""
 msgid "Extraire"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:352 odysseus/ui/preview.py:82 odysseus/ui/views.py:114
+#: odysseus/ui/archive_dialogs.py:352 odysseus/ui/preview.py:305 odysseus/ui/views.py:114
 msgid "Dossier"
 msgstr ""
 
@@ -2633,7 +2633,7 @@ msgstr ""
 msgid "Propriétés de l'archive"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:459 odysseus/ui/preview.py:96 odysseus/ui/preview.py:240 odysseus/ui/preview.py:100
+#: odysseus/ui/archive_dialogs.py:459 odysseus/ui/preview.py:319 odysseus/ui/preview.py:556 odysseus/ui/preview.py:323
 msgid "Contenu"
 msgstr ""
 
@@ -2847,7 +2847,7 @@ msgstr ""
 msgid "Lecture impossible"
 msgstr ""
 
-#: odysseus/ui/archive_window.py:372 odysseus/ui/preview.py:240 odysseus/ui/preview.py:96 odysseus/ui/properties.py:169
+#: odysseus/ui/archive_window.py:372 odysseus/ui/preview.py:556 odysseus/ui/preview.py:319 odysseus/ui/properties.py:169
 msgid "{0} élément"
 msgid_plural "{0} éléments"
 msgstr[0] ""
@@ -3305,7 +3305,7 @@ msgstr ""
 msgid "Taille (plus gros d'abord)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:89 odysseus/ui/menus.py:53 odysseus/ui/pdf_dialogs.py:280 odysseus/ui/preview.py:82
+#: odysseus/ui/dialogs.py:89 odysseus/ui/menus.py:53 odysseus/ui/pdf_dialogs.py:280 odysseus/ui/preview.py:305
 msgid "Type"
 msgstr ""
 
@@ -4461,7 +4461,7 @@ msgstr ""
 msgid "Mot de passe incorrect, réessayez."
 msgstr ""
 
-#: odysseus/ui/pane.py:862 odysseus/ui/preview.py:97
+#: odysseus/ui/pane.py:862 odysseus/ui/preview.py:320
 msgid "{0} dossier"
 msgid_plural "{0} dossiers"
 msgstr[0] ""
@@ -4517,7 +4517,7 @@ msgid_plural "(contenant {0} éléments)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pane.py:1700 odysseus/ui/preview.py:249
+#: odysseus/ui/pane.py:1700 odysseus/ui/preview.py:565
 msgid "{0} élément sélectionné"
 msgid_plural "{0} éléments sélectionnés"
 msgstr[0] ""
@@ -4959,88 +4959,104 @@ msgstr[1] ""
 msgid "{0} (valeurs différentes)"
 msgstr ""
 
-#: odysseus/ui/preview.py:52
+#: odysseus/ui/preview.py:71
 msgid "Appareil"
 msgstr ""
 
-#: odysseus/ui/preview.py:52
+#: odysseus/ui/preview.py:71
 msgid "Modèle"
 msgstr ""
 
-#: odysseus/ui/preview.py:52
+#: odysseus/ui/preview.py:71
 msgid "Date de prise"
 msgstr ""
 
-#: odysseus/ui/preview.py:53
+#: odysseus/ui/preview.py:72
 msgid "Focale"
 msgstr ""
 
-#: odysseus/ui/preview.py:53
+#: odysseus/ui/preview.py:72
 msgid "ISO"
 msgstr ""
 
-#: odysseus/ui/preview.py:54
+#: odysseus/ui/preview.py:73
 msgid "Vitesse"
 msgstr ""
 
-#: odysseus/ui/preview.py:54
+#: odysseus/ui/preview.py:73
 msgid "Ouverture"
 msgstr ""
 
-#: odysseus/ui/preview.py:108
-msgid "Modifié"
+#: odysseus/ui/preview.py:438
+msgid "Page précédente"
 msgstr ""
 
-#: odysseus/ui/preview.py:110 odysseus/ui/views.py:46 odysseus/ui/views.py:53
-msgid "Droits"
+#: odysseus/ui/preview.py:440
+msgid "Page suivante"
 msgstr ""
 
-#: odysseus/ui/preview.py:202
-msgid "Fermer l'aperçu (F4)"
-msgstr ""
-
-#: odysseus/ui/preview.py:254
-msgid "Taille des fichiers"
-msgstr ""
-
-#: odysseus/ui/preview.py:113
-msgid "Lien vers"
-msgstr ""
-
-#: odysseus/ui/preview.py:187 odysseus/ui/search_dialog.py:142
-msgid "Aperçu"
-msgstr ""
-
-#: odysseus/ui/preview.py:98
-msgid "Fichiers (ce niveau)"
-msgstr ""
-
-#: odysseus/ui/preview.py:145
-msgid "Date"
-msgstr ""
-
-#: odysseus/ui/preview.py:136
-msgid "Débit"
-msgstr ""
-
-#: odysseus/ui/preview.py:185
-msgid "Lignes"
-msgstr ""
-
-#: odysseus/ui/preview.py:139
-msgid "Vidéo"
-msgstr ""
-
-#: odysseus/ui/preview.py:142
-msgid "Audio"
-msgstr ""
-
-#: odysseus/ui/preview.py:159
+#: odysseus/ui/preview.py:217 odysseus/ui/preview.py:384 odysseus/ui/preview.py:396
 msgid "Pages"
 msgstr ""
 
-#: odysseus/ui/preview.py:161
+#: odysseus/ui/preview.py:331
+msgid "Modifié"
+msgstr ""
+
+#: odysseus/ui/preview.py:333 odysseus/ui/views.py:46 odysseus/ui/views.py:53
+msgid "Droits"
+msgstr ""
+
+#: odysseus/ui/preview.py:518
+msgid "Fermer l'aperçu (F4)"
+msgstr ""
+
+#: odysseus/ui/preview.py:570
+msgid "Taille des fichiers"
+msgstr ""
+
+#: odysseus/ui/preview.py:336
+msgid "Lien vers"
+msgstr ""
+
+#: odysseus/ui/preview.py:420 odysseus/ui/search_dialog.py:142
+msgid "Aperçu"
+msgstr ""
+
+#: odysseus/ui/preview.py:215
+msgid "Diapositives"
+msgstr ""
+
+#: odysseus/ui/preview.py:216
+msgid "Feuilles"
+msgstr ""
+
+#: odysseus/ui/preview.py:321
+msgid "Fichiers (ce niveau)"
+msgstr ""
+
+#: odysseus/ui/preview.py:368
+msgid "Date"
+msgstr ""
+
+#: odysseus/ui/preview.py:359
+msgid "Débit"
+msgstr ""
+
+#: odysseus/ui/preview.py:418
+msgid "Lignes"
+msgstr ""
+
+#: odysseus/ui/preview.py:257 odysseus/ui/preview.py:293 odysseus/ui/preview.py:386
 msgid "Sujet"
+msgstr ""
+
+#: odysseus/ui/preview.py:362
+msgid "Vidéo"
+msgstr ""
+
+#: odysseus/ui/preview.py:365
+msgid "Audio"
 msgstr ""
 
 #: odysseus/ui/properties.py:48
