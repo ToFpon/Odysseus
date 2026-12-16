@@ -1030,7 +1030,13 @@ def _protected(path: str) -> bool:
 
 def extract(job: Job, archive: str, o: ExtractOptions) -> str:
     ids = set()
+    originals = {}
     for v in volume_set(archive):
+        if o.delete_after:
+            original = Original.read(v)
+            originals[v] = original
+            ids.add((original.device, original.inode))
+            continue
         try:
             s = os.stat(v)
             ids.add((s.st_dev, s.st_ino))
@@ -1038,12 +1044,12 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
             pass
     _protect.ids = ids
     try:
-        return _extract(job, archive, o)
+        return _extract(job, archive, o, originals)
     finally:
         _protect.ids = None
 
 
-def _extract(job: Job, archive: str, o: ExtractOptions) -> str:
+def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Original]) -> str:
     det = formats.detect(archive)
     if o.subfolder == "smart" and not o.files:
         dest = _extract_smart(job, archive, det, o)
@@ -1080,7 +1086,14 @@ def _extract(job: Job, archive: str, o: ExtractOptions) -> str:
         else:
             from .fileops import flush_to_disk
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
-            for v in volume_set(archive):
+            # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
+            job.check_cancel()
+            if volume_set(archive) != list(originals):
+                raise ToolError(tr("Modifié depuis : laissé tel quel"))
+            for v, original in originals.items():
+                original.check(v)
+            job.check_cancel()
+            for v in originals:
                 if _protected(v):        # toujours NOTRE archive (pas un élément extrait à sa place)
                     os.remove(v)
     return dest

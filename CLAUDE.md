@@ -169,6 +169,10 @@ pendant la synchronisation doit laisser le fichier en place (`test_split_recheck
 Avant cette suppression, vérifier aussi chaque volume après synchronisation et l’absence du suivant.
 Relever les métadonnées par `fstat` après `flush` sur le fichier encore ouvert : son nom peut déjà
 désigner un autre fichier. Voir `test_split_recheck_volumes_before_removing_original`.
+Extraction avec suppression : relever `Original` pour chaque volume avant l’extraction.
+Après `flush_to_disk`, vérifier l’annulation, la liste et tous les originaux avant le premier retrait.
+`_protected` seul ne détecte pas une modification sur place et ne protège pas le début de la série
+si le deuxième volume disparaît. Voir `BackendTest.test_extract_delete_rechecks_archive`.
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),
