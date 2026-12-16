@@ -259,6 +259,11 @@ Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, r
 inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
+Liens physiques et « Supprimer après » : le retrait d’un nom change `ctime` et `nlink` des autres.
+Dans `_remove_sources`, relever leur nouvel état par `fstat` sur le même descripteur si le nombre
+de liens baisse de un et que les autres champs restent identiques. Ne pas ignorer `ctime` pour
+les retraits suivants. Voir `AuditArchiveTest.test_compress_hard_links`.
+
 Audit de novembre 2026 (agents, corrigé, tests `AuditFileopsTest` / `AuditArchiveTest`) : écriture
 courte vers un autre disque complétée (boucle sur `os.write`) + taille vérifiée avant de poser le fichier ;
 « Remplacer » sur FAT note le nom (`_created`, sinon la casse suivante écrasait) ; nouveau dossier créé

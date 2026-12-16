@@ -67,15 +67,15 @@ msgstr ""
 msgid "Quitter"
 msgstr ""
 
-#: odysseus/backend/archive.py:685
+#: odysseus/backend/archive.py:702
 msgid "Des exclusions ou des options 7-Zip étaient actives : l'archive ne contient peut-être pas tout, les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:688
+#: odysseus/backend/archive.py:705
 msgid "« Rafraîchir » ne met à jour que les fichiers déjà présents dans l'archive : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:1251
+#: odysseus/backend/archive.py:1268
 msgid "Flux valide"
 msgstr ""
 
@@ -91,31 +91,31 @@ msgstr ""
 msgid "Mot de passe requis"
 msgstr ""
 
-#: odysseus/backend/archive.py:594
+#: odysseus/backend/archive.py:611
 msgid "Aucun fichier à compresser"
 msgstr ""
 
-#: odysseus/backend/archive.py:694
+#: odysseus/backend/archive.py:711
 msgid "L'archive a été enregistrée dans un dossier compressé : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:724
+#: odysseus/backend/archive.py:741
 msgid "Impossible de confirmer que les sources sont inchangées. Les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:1253 odysseus/backend/archive.py:1247 odysseus/backend/archive.py:1250
+#: odysseus/backend/archive.py:1270 odysseus/backend/archive.py:1264 odysseus/backend/archive.py:1267
 msgid "Test"
 msgstr ""
 
-#: odysseus/backend/archive.py:1312
+#: odysseus/backend/archive.py:1329
 msgid "Ce format ne peut pas être modifié ; convertissez-le d'abord (7Z, ZIP, TAR, WIM)"
 msgstr ""
 
-#: odysseus/backend/archive.py:1348 odysseus/backend/archive.py:1398
+#: odysseus/backend/archive.py:1365 odysseus/backend/archive.py:1415
 msgid "Ce format ne peut pas être modifié"
 msgstr ""
 
-#: odysseus/backend/archive.py:1401 odysseus/ui/actions_files.py:1537 odysseus/ui/actions_files.py:1098
+#: odysseus/backend/archive.py:1418 odysseus/ui/actions_files.py:1537 odysseus/ui/actions_files.py:1098
 msgid "Renommage"
 msgstr ""
 
@@ -127,23 +127,23 @@ msgstr ""
 msgid "Module auto-extractible (7zCon.sfx) introuvable"
 msgstr ""
 
-#: odysseus/backend/archive.py:935 odysseus/backend/archive.py:959 odysseus/backend/archive.py:949 odysseus/ui/dialogs.py:333
+#: odysseus/backend/archive.py:952 odysseus/backend/archive.py:976 odysseus/backend/archive.py:966 odysseus/ui/dialogs.py:333
 msgid "Extraction"
 msgstr ""
 
-#: odysseus/backend/archive.py:1330 odysseus/backend/archive.py:1342
+#: odysseus/backend/archive.py:1347 odysseus/backend/archive.py:1359
 msgid "Ajout"
 msgstr ""
 
-#: odysseus/backend/archive.py:1355 odysseus/backend/archive.py:1383
+#: odysseus/backend/archive.py:1372 odysseus/backend/archive.py:1400
 msgid "Suppression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1411 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_files.py:1159
+#: odysseus/backend/archive.py:1428 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_files.py:1159
 msgid "Nouveau dossier"
 msgstr ""
 
-#: odysseus/backend/archive.py:1425
+#: odysseus/backend/archive.py:1442
 msgid "L'archive est vide"
 msgstr ""
 
@@ -151,23 +151,23 @@ msgstr ""
 msgid "Le programme « {prog} » est nécessaire pour ce format"
 msgstr ""
 
-#: odysseus/backend/archive.py:613 odysseus/backend/archive.py:636 odysseus/backend/archive.py:660
+#: odysseus/backend/archive.py:630 odysseus/backend/archive.py:653 odysseus/backend/archive.py:677
 msgid "Compression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1134 odysseus/backend/engine.py:39 odysseus/backend/keep.py:112 odysseus/backend/pdf.py:189
+#: odysseus/backend/archive.py:1151 odysseus/backend/engine.py:39 odysseus/backend/keep.py:112 odysseus/backend/pdf.py:189
 msgid "Modifié depuis : laissé tel quel"
 msgstr ""
 
-#: odysseus/backend/archive.py:1318
+#: odysseus/backend/archive.py:1335
 msgid "Plusieurs éléments portent le même nom : {0}"
 msgstr ""
 
-#: odysseus/backend/archive.py:1363
+#: odysseus/backend/archive.py:1380
 msgid "Non supprimé de l'archive : {0}"
 msgstr ""
 
-#: odysseus/backend/archive.py:655
+#: odysseus/backend/archive.py:672
 msgid "Le format {0} ne compresse qu'un seul fichier ; utilisez TAR.* pour un dossier"
 msgstr ""
 

@@ -467,9 +467,8 @@ def describe_create(sources: list[str], out: str, o: CreateOptions) -> str:
         return str(e)
 
 
-def _source_state(path, *, dir_fd=None):
-    st = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
-    return st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+def _source_state(st):
+    return st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_nlink
 
 
 def _source_snapshot(job, sources):
@@ -482,7 +481,7 @@ def _source_snapshot(job, sources):
             path = todo.pop()
             if path in states:
                 continue
-            states[path] = _source_state(path)
+            states[path] = _source_state(os.lstat(path))
             if stat.S_ISDIR(states[path][2]):
                 with os.scandir(path) as entries:
                     todo.extend(e.path for e in entries)
@@ -493,18 +492,36 @@ def _source_snapshot(job, sources):
 
 def _remove_sources(sources, keep, states):
     """Ne retirer que les entrées inventoriées, jamais tout un dossier avec rmtree."""
+    updated = {}
+
     def remove(path, name, fd=None):
         if path in keep or path not in states:
             return
         expected = states[path]
+        key = expected[:2]
+        expected = updated.get(key, expected)
         try:
-            current = _source_state(name, dir_fd=fd)
+            current = _source_state(os.lstat(name, dir_fd=fd))
             if stat.S_ISDIR(expected[2]):
                 # Retirer les enfants change les dates du dossier. Vérifier son identité.
                 if current[:2] == expected[:2]:
                     os.rmdir(name, dir_fd=fd)
             elif current == expected:
-                os.remove(name, dir_fd=fd)
+                if current[-1] == 1:
+                    os.remove(name, dir_fd=fd)
+                    return
+                # Retirer un lien physique change ctime et nlink des autres noms. Relever
+                # ces changements sur le même inode, sans ouvrir son contenu ni suivre de lien.
+                handle = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    if _source_state(os.fstat(handle)) != expected:
+                        return
+                    os.remove(name, dir_fd=fd)
+                    after = _source_state(os.fstat(handle))
+                    if after[:5] == expected[:5] and after[-1] == expected[-1] - 1:
+                        updated[key] = after
+                finally:
+                    os.close(handle)
         except OSError:
             if fd is None and not stat.S_ISDIR(expected[2]):
                 raise
