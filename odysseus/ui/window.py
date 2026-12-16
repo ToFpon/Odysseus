@@ -1133,7 +1133,12 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         if p is None or not features.enabled("column_view"):
             return
         if p.view_mode == "columns":
-            p.set_view_mode(getattr(p, "_before_columns", "list"))
+            previous = getattr(p, "_before_columns", "list")
+            if settings["folder_view"] and p.mode == "fs":
+                # On a pu changer de dossier dans les colonnes. F9 ne choisit pas sa vue.
+                p.set_view_mode(p.place_view(p.location, previous), save=False)
+            else:
+                p.set_view_mode(previous)
         else:
             p._before_columns = p.view_mode
             p.set_view_mode("columns")

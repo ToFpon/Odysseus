@@ -3313,6 +3313,44 @@ def vue_par_dossier(win):
 
 
 @step
+def f9_vue_par_dossier(win):
+    """F9 est un détour par les colonnes, même si on y change de dossier."""
+    from odysseus.backend import folder_view
+    p = win.pane
+    default = settings["view_mode"]
+    settings["view_mode"] = "list"
+    settings["folder_view"] = True
+    try:
+        with tempfile.TemporaryDirectory(dir=D) as a:
+            b = os.path.join(a, "sans choix")
+            os.mkdir(b)
+            p.open(a)
+            yield Wait(5, until=lambda: not p.model.loading)
+            p.set_view_mode("grid")
+            for mode in ("columns", "grid"):
+                win.activate_action("win.toggle-columns", None)
+                yield pump(0.4)
+                check(p.view_mode == mode and settings["view_mode"] == "list",
+                      f"F9 vers {mode} : la vue par défaut reste Liste")
+            p.open(b)
+            yield Wait(5, until=lambda: not p.model.loading)
+            check(p.view_mode == "list", "après deux F9 : Liste dans un dossier sans choix")
+            p.set_view_mode("list", save=False)  # départ identique même si le contrôle précédent échoue
+            win.activate_action("win.toggle-columns", None)
+            yield pump(0.4)
+            p.columns_location(a)
+            win.activate_action("win.toggle-columns", None)
+            yield Wait(5, until=lambda: not p.model.loading)
+            check(p.view_mode == "grid" and folder_view.get(a) == "grid" and folder_view.get(b) is None,
+                  "F9 après navigation : vue du dossier atteint, sans enregistrer de nouveau choix")
+            p.open(D)
+            yield Wait(5, until=lambda: not p.model.loading)
+    finally:
+        settings["folder_view"] = False
+        settings["view_mode"] = default
+
+
+@step
 def favoris(win):
     """Favoris comme Nautilus 46 : étoile en fin de ligne, « Marquer comme favori » / « Démarquer »,
     page « Favoris » sous Récents, l'étoile suit un renommage ; désactivable sans redémarrer."""
