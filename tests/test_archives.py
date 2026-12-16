@@ -278,6 +278,46 @@ class BackendTest(unittest.TestCase):
         run(lambda j: archive.extract(j, arc, archive.ExtractOptions(dest=out, delete_after=True)))
         self.assertFalse(os.path.exists(arc), "tout extrait : l'archive est supprimée comme demandé")
 
+    def test_extract_delete_rechecks_archive(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for action in ("edit", "cancel", "replace_second", "missing_second"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as d:
+                multi = action.endswith("_second")
+                base = Path(d, "test.7z" if multi else "test.zip")
+                options = archive.CreateOptions(fmt="7z" if multi else "zip", level=0,
+                                                volume_size="20k" if multi else "")
+                run(lambda j: archive.create(j, [self.src], str(base), options))
+                first = Path(str(base) + ".001") if multi else base
+                second = Path(str(base) + ".002")
+                before = first.read_bytes()
+                dest = Path(d, "sortie")
+                opts = archive.ExtractOptions(dest=str(dest), subfolder="never", delete_after=True)
+                job = Job("test", lambda j: archive.extract(j, str(first), opts))
+
+                def flush(path):
+                    if action == "edit":
+                        with first.open("ab") as fh:
+                            fh.write(b"nouveau")
+                    elif action == "cancel":
+                        job.cancel()
+                    elif action == "replace_second":
+                        other = Path(d, "autre")
+                        other.write_bytes(b"autre")
+                        other.replace(second)
+                    else:
+                        second.unlink()
+
+                with patch("odysseus.backend.fileops.flush_to_disk", flush):
+                    job.run_sync()
+                self.assertTrue((dest / "projet" / "lisez-moi.txt").is_file(), job.error)
+                self.assertTrue(first.exists(), "premier volume supprimé")
+                self.assertEqual(first.read_bytes(), before + (b"nouveau" if action == "edit" else b""))
+                if action == "replace_second":
+                    self.assertEqual(second.read_bytes(), b"autre")
+                self.assertEqual(job.state, "cancelled" if action == "cancel" else "failed")
+
     def test_smart_folder_permissions(self):
         """Extraction intelligente à plusieurs éléments : dossier en droits ordinaires (pas 0700)."""
         import stat
