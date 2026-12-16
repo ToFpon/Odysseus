@@ -1099,15 +1099,15 @@ msgstr ""
 msgid "25 Go (Blu-ray)"
 msgstr ""
 
-#: odysseus/backend/tools.py:492
+#: odysseus/backend/tools.py:508
 msgid "Inventaire des fichiers…"
 msgstr ""
 
-#: odysseus/backend/tools.py:638
+#: odysseus/backend/tools.py:654
 msgid "Faible"
 msgstr ""
 
-#: odysseus/backend/tools.py:657
+#: odysseus/backend/tools.py:673
 msgid "Banc d'essai en cours…"
 msgstr ""
 
@@ -1115,35 +1115,35 @@ msgstr ""
 msgid "La taille doit être positive"
 msgstr ""
 
-#: odysseus/backend/tools.py:450
+#: odysseus/backend/tools.py:466
 msgid "Choisissez le premier volume (fichier se terminant par .001)"
 msgstr ""
 
-#: odysseus/backend/tools.py:457
+#: odysseus/backend/tools.py:473
 msgid "Aucun volume trouvé"
 msgstr ""
 
-#: odysseus/backend/tools.py:626 odysseus/ui/properties.py:48 odysseus/ui/properties.py:27 odysseus/ui/properties.py:32
+#: odysseus/backend/tools.py:642 odysseus/ui/properties.py:48 odysseus/ui/properties.py:27 odysseus/ui/properties.py:32
 msgid "Aucun"
 msgstr ""
 
-#: odysseus/backend/tools.py:640
+#: odysseus/backend/tools.py:656
 msgid "Moyen"
 msgstr ""
 
-#: odysseus/backend/tools.py:651
+#: odysseus/backend/tools.py:667
 msgid "7-Zip est introuvable"
 msgstr ""
 
-#: odysseus/backend/tools.py:562
+#: odysseus/backend/tools.py:578
 msgid "Comparaison"
 msgstr ""
 
-#: odysseus/backend/tools.py:642
+#: odysseus/backend/tools.py:658
 msgid "Fort"
 msgstr ""
 
-#: odysseus/backend/tools.py:644
+#: odysseus/backend/tools.py:660
 msgid "Très fort"
 msgstr ""
 
@@ -1151,11 +1151,11 @@ msgstr ""
 msgid "Taille invalide : {text}"
 msgstr ""
 
-#: odysseus/backend/tools.py:465 odysseus/backend/tools.py:396
+#: odysseus/backend/tools.py:481 odysseus/backend/tools.py:396
 msgid "Le fichier existe déjà : {out}"
 msgstr ""
 
-#: odysseus/backend/tools.py:665
+#: odysseus/backend/tools.py:681
 msgid "Dictionnaire 2^{0}"
 msgstr ""
 
@@ -1163,7 +1163,7 @@ msgstr ""
 msgid "Passe {0}/{passes} — {1}"
 msgstr ""
 
-#: odysseus/backend/tools.py:428
+#: odysseus/backend/tools.py:432
 msgid "Volume {i} — {0}"
 msgstr ""
 
