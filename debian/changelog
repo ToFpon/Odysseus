@@ -1,3 +1,12 @@
+odysseus (2.7.1~noble1) noble; urgency=medium
+
+  * Retenir la vue de chaque dossier : un aller-retour par la vue en
+    colonnes avec F9 ne change plus la vue par défaut ni la vue
+    enregistrée pour un dossier.
+  * Merci à Codex pour cette contribution.
+
+ -- Tof <nourpon@gmail.com>  Wed, 16 Dec 2026 17:55:52 +0000
+
 odysseus (2.7.0~noble1) noble; urgency=medium
 
   * Nouvelle option : retenir la vue (liste ou grille) de chaque
