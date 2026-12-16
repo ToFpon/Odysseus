@@ -582,6 +582,61 @@ class AuditArchiveTest(unittest.TestCase):
                 if action == "replace":
                     self.assertEqual(out.read_bytes(), b"autre")
 
+    def test_compress_preserves_changed_sources(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for fmt in ("zip", "tar.gz"):
+            for action in ("add", "edit", "replace"):
+                with self.subTest(fmt=fmt, action=action), tempfile.TemporaryDirectory() as d:
+                    folder = Path(d, "projet")
+                    nested = folder / "sous"
+                    nested.mkdir(parents=True)
+                    old = nested / "note"
+                    old.write_bytes(b"avant")
+                    changed = nested / "nouveau" if action == "add" else old
+                    source = old if action == "replace" else folder
+                    out = Path(d, "projet." + fmt)
+                    opts = archive.CreateOptions(fmt=fmt, delete_after=True)
+
+                    def flush(path):
+                        if action == "replace":
+                            other = Path(d, "autre")
+                            other.write_bytes(b"apres")
+                            other.replace(old)
+                        else:
+                            changed.write_bytes(b"nouvelle version")
+
+                    with patch("odysseus.backend.fileops.flush_to_disk", flush):
+                        job = Job("test", lambda j: archive.create(j, [str(source)], str(out), opts)).run_sync()
+                    self.assertTrue(out.is_file(), job.error)
+                    self.assertTrue(changed.exists(), "version non archivée supprimée")
+                    self.assertEqual(changed.read_bytes(), b"apres" if action == "replace" else b"nouvelle version")
+                    self.assertEqual(job.state, "done", job.error)
+                    self.assertTrue(job.sources_kept)
+                    self.assertTrue(job.sources_kept_reason)
+
+    def test_compress_preserves_late_arrival(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        late = Path(self.src, "nouveau")
+        note = Path(self.src, "garde.txt")
+        remove = archive._remove_sources
+
+        def arrive(*args, **kwargs):
+            late.write_bytes(b"nouveau")
+            note.write_bytes(b"derniere version")
+            remove(*args, **kwargs)
+
+        with patch.object(archive, "_remove_sources", arrive):
+            run(lambda j: archive.create(j, [self.src], os.path.join(self.root, "proj.zip"),
+                                         archive.CreateOptions(fmt="zip", delete_after=True)))
+        self.assertTrue(late.exists())
+        self.assertEqual(late.read_bytes(), b"nouveau")
+        self.assertEqual(note.read_bytes(), b"derniere version")
+        self.assertFalse(Path(self.src, "important.log").exists())
+
     def test_excludes_keep_sources(self):
         for fmt in ("7z", "tar.gz"):
             with self.subTest(fmt=fmt):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -466,34 +467,55 @@ def describe_create(sources: list[str], out: str, o: CreateOptions) -> str:
         return str(e)
 
 
-def _remove_sources(sources: list[str], keep: frozenset = frozenset()):
-    """Supprime les sources après compression, sauf keep (fichiers absents de l'archive : illisibles)
-    et les dossiers qui les contiennent."""
-    for s in sources:
-        s = os.path.abspath(s).rstrip("/")
-        if os.path.isdir(s) and not os.path.islink(s):
-            if not keep:
-                shutil.rmtree(s, ignore_errors=True)
+def _source_state(path, *, dir_fd=None):
+    st = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    return st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _source_snapshot(job, sources):
+    """Inventaire avant compression, sans suivre les liens. Si incomplet, garder les sources."""
+    states = {}
+    todo = [os.path.abspath(s) for s in sources]
+    try:
+        while todo:
+            job.check_cancel()
+            path = todo.pop()
+            if path in states:
                 continue
-            for root, dirs, files in os.walk(s, topdown=False):
-                for n in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
-                    p = os.path.join(root, n)
-                    if p not in keep:
-                        try:
-                            os.remove(p)
-                        except OSError:
-                            pass
-                for n in dirs:
-                    try:
-                        os.rmdir(os.path.join(root, n))      # vide seulement
-                    except OSError:
-                        pass
-            try:
-                os.rmdir(s)
-            except OSError:
-                pass
-        elif os.path.lexists(s) and s not in keep:
-            os.remove(s)
+            states[path] = _source_state(path)
+            if stat.S_ISDIR(states[path][2]):
+                with os.scandir(path) as entries:
+                    todo.extend(e.path for e in entries)
+    except OSError:
+        return None
+    return states
+
+
+def _remove_sources(sources, keep, states):
+    """Ne retirer que les entrées inventoriées, jamais tout un dossier avec rmtree."""
+    def remove(path, name, fd=None):
+        if path in keep or path not in states:
+            return
+        expected = states[path]
+        try:
+            current = _source_state(name, dir_fd=fd)
+            if stat.S_ISDIR(expected[2]):
+                # Retirer les enfants change les dates du dossier. Vérifier son identité.
+                if current[:2] == expected[:2]:
+                    os.rmdir(name, dir_fd=fd)
+            elif current == expected:
+                os.remove(name, dir_fd=fd)
+        except OSError:
+            if fd is None and not stat.S_ISDIR(expected[2]):
+                raise
+
+    for source in sources:
+        path = os.path.abspath(source)
+        if stat.S_ISDIR(states[path][2]):
+            for root, dirs, files, fd in os.fwalk(path, topdown=False):
+                for name in files + dirs:
+                    remove(os.path.join(root, name), name, fd)
+        remove(path, path)
 
 
 def _skipped_paths(sources: list[str], skipped: list) -> Optional[frozenset]:
@@ -571,6 +593,9 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     if not sources:
         raise ToolError(tr("Aucun fichier à compresser"))
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+    states = None
+    if o.delete_after and not _keep_sources_reason(sources, o, out):
+        states = _source_snapshot(job, sources)
     if fmt.engine != "7z" or o.update_mode == "new":
         # tar.*, gz… ne savent pas mettre à jour ; en 7z / zip, « a » modifiait sans question
         # l'archive existante (une sauvegarde…) : on garde les deux, comme Nautilus
@@ -594,7 +619,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                 os.remove(target)
         # 7-Zip saute un fichier illisible avec un simple avertissement (code 1) : on le dit
         job.skipped_files = getattr(job, "skipped_files", []) + unreadable_from_7z(text)
-        _delete_sources_after(job, sources, o, out)
+        _delete_sources_after(job, sources, o, out, states)
         return out
 
     from .fileops import _tmp_name
@@ -649,7 +674,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     if o.volume_size:
         from .tools import split_file, parse_size
         parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
-    _delete_sources_after(job, sources, o, out, parts)
+    _delete_sources_after(job, sources, o, out, states, parts)
     return out
 
 
@@ -665,12 +690,12 @@ def _keep_sources_reason(sources: list[str], o: CreateOptions, out: str) -> str:
     real_out = os.path.realpath(out)
     for s in sources:
         rs = os.path.realpath(s).rstrip("/")
-        if os.path.isdir(rs) and (real_out + "/").startswith(rs + "/"):
+        if not rs or (os.path.isdir(rs) and (real_out + "/").startswith(rs + "/")):
             return tr("L'archive a été enregistrée dans un dossier compressé : les originaux sont conservés.")
     return ""
 
 
-def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str,
+def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str, states,
                           parts: Optional[list[str]] = None):
     """« Supprimer après » : seulement une fois l'archive posée sous son vrai nom ET écrite sur le
     disque (coupure de courant), et jamais les fichiers que l'outil n'a pas pu lire."""
@@ -694,10 +719,15 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
     keep = _skipped_paths(sources, skipped) if skipped else frozenset()
     if keep is not None:          # un fichier sauté introuvable : on ne supprime rien
         job.check_cancel()
+        if states is None or _source_snapshot(job, sources) != states:
+            job.sources_kept = True
+            job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
+                                         "Les originaux sont conservés.")
+            return
         for path, original in outputs.items():
             original.check(path)
         job.check_cancel()
-        _remove_sources(sources, keep)
+        _remove_sources(sources, keep, states)
     else:
         job.sources_kept = True
 
