@@ -404,6 +404,10 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     if write_hash:
         check_free(base + ".sha256")
 
+    def signature(st):
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+    signatures = []
     parts = []
     done = 0
     sha = hashlib.sha256() if write_hash else None
@@ -426,6 +430,13 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                     written += len(data)
                     done += len(data)
                     job.progress(done / (size or 1), tr('Volume {i} — {0}').format(human_size(done), i=i))
+                if original is not None:
+                    # Le nom peut déjà désigner un autre fichier : relever celui qu'on écrit.
+                    fout.flush()
+                    st = os.fstat(fout.fileno())
+                    if st.st_size != written:
+                        raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
+                    signatures.append(signature(st))
             parts.append(name)
             if written < chunk:
                 break
@@ -438,6 +449,11 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         from .fileops import flush_to_disk
         flush_to_disk(parts[0] if parts else path)     # volumes sur le disque avant de retirer l'original
         # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
+        for name, expected in zip(parts, signatures, strict=True):
+            job.check_cancel()
+            if signature(os.lstat(name)) != expected:
+                raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
+        check_free(f"{base}.{len(parts) + 1:03d}")
         job.check_cancel()
         original.check(path)
         os.remove(path)

@@ -166,6 +166,9 @@ le volume suivant : l’ancien code le tronquait puis le supprimait. Voir `Backe
 Si le découpage doit supprimer l’archive, relever `Original` avant la lecture et vérifier
 l’annulation et `original.check(path)` **après** `flush_to_disk` : une sauvegarde ou une annulation
 pendant la synchronisation doit laisser le fichier en place (`test_split_recheck_before_removing_original`).
+Avant cette suppression, vérifier aussi chaque volume après synchronisation et l’absence du suivant.
+Relever les métadonnées par `fstat` après `flush` sur le fichier encore ouvert : son nom peut déjà
+désigner un autre fichier. Voir `test_split_recheck_volumes_before_removing_original`.
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),

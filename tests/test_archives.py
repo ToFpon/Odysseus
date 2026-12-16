@@ -203,6 +203,45 @@ class BackendTest(unittest.TestCase):
                     self.assertEqual(src.read_bytes(), expected[action])
                     self.assertEqual(job.state, "cancelled" if action == "cancel" else "failed")
 
+    def test_split_recheck_volumes_before_removing_original(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for action in ("missing", "edit", "extra", "replace_open"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as d:
+                src = Path(d, "archive")
+                src.write_bytes(b"abcdefgh")
+                first = Path(d, "archive.001")
+                second = Path(d, "archive.002")
+                extra = Path(d, "archive.003")
+                job = Job("test", lambda j: tools.split_file(j, str(src), 4, remove_original=True))
+
+                def progress(*args):
+                    # Le premier volume est encore ouvert en écriture.
+                    if action == "replace_open" and first.exists() and not second.exists():
+                        other = Path(d, "autre")
+                        other.write_bytes(b"1234")
+                        other.replace(first)
+
+                def flush(path):
+                    if action == "missing":
+                        second.unlink()
+                    elif action == "edit":
+                        first.write_bytes(b"modification")
+                    elif action == "extra":
+                        extra.write_bytes(b"autre")
+
+                job.progress = progress
+                with patch("odysseus.backend.fileops.flush_to_disk", flush):
+                    job.run_sync()
+                self.assertTrue(src.exists())
+                self.assertEqual(src.read_bytes(), b"abcdefgh")
+                self.assertEqual(job.state, "failed")
+                if action == "replace_open":
+                    self.assertEqual(first.read_bytes(), b"1234")
+                elif action == "extra":
+                    self.assertEqual(extra.read_bytes(), b"autre")
+
     def test_split_exact_and_empty(self):
         from pathlib import Path
 
