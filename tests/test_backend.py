@@ -1584,6 +1584,70 @@ class DefaultAppAliasTest(unittest.TestCase):
             self.assertIn("text/plain=gedit.desktop", text)        # les autres types ne bougent pas
 
 
+class KeepRestoreTest(unittest.TestCase):
+    def test_restore_expected_version(self):
+        from pathlib import Path
+        from odysseus.backend import keep
+
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d, "photo.jpg")
+            backup = Path(d, "sauvegarde")
+            backup.write_bytes(b"avant")
+            keep.restore(str(backup), str(target))
+            stamp = keep.Backups.stamp(str(target))
+            target.write_bytes(b"modification")
+            with self.assertRaises(OSError):
+                keep.restore(str(backup), str(target), expected=stamp)
+            self.assertEqual(target.read_bytes(), b"modification")
+            target.unlink()
+            with self.assertRaises(FileNotFoundError):
+                keep.restore(str(backup), str(target), expected=stamp)
+            self.assertFalse(target.exists())
+
+    def test_restore_concurrent_save(self):
+        """Un enregistrement pendant la copie de Ctrl+Z ou Rétablir reste prioritaire."""
+        from pathlib import Path
+        from unittest.mock import patch
+        from odysseus.backend import keep
+
+        sync = keep._fsync
+        for change in ("remplacement", "lien", "création"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as d:
+                backup = Path(d, "sauvegarde")
+                backup.write_bytes(b"avant")
+                target = Path(d, "photo.jpg")
+                if change != "création":
+                    target.write_bytes(b"apres")
+                other = Path(d, "autre.jpg")
+                other.write_bytes(b"tiers")
+                path = target
+                if change == "lien":
+                    path = Path(d, "alias.jpg")
+                    path.symlink_to(target)
+
+                def save_after_sync(tmp):
+                    sync(tmp)
+                    if change == "lien":
+                        path.unlink()
+                        path.symlink_to(other)
+                    else:
+                        other.replace(target)
+
+                error = None
+                with patch.object(keep, "_fsync", save_after_sync):
+                    try:
+                        keep.restore(str(backup), str(path))
+                    except OSError as exc:
+                        error = exc
+                self.assertEqual(path.read_bytes(), b"tiers")
+                if change == "lien":
+                    self.assertTrue(path.is_symlink())
+                    self.assertEqual(target.read_bytes(), b"apres")
+                self.assertIsNotNone(error)
+                self.assertEqual(backup.read_bytes(), b"avant")
+                self.assertFalse(list(Path(d).glob(".odysseus-*")))
+
+
 @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "ffmpeg absent")
 class TagsTest(unittest.TestCase):
     """Étiquettes audio (mutagen) : lecture, écriture, pochette, champs non touchés gardés, original intact

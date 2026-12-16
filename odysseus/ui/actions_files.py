@@ -1556,9 +1556,9 @@ class FileActions:
                         raise OSError(2, tr("Version gardée introuvable"))
                     # état noté juste après notre écriture (pas celui de la sauvegarde « après » : c'est un
                     # lien dur vers le fichier, une modification sur place par un autre programme la suivrait)
-                    if keep.Backups.stamp(p)[:2] != tuple(stamp)[:2]:
-                        raise OSError(0, tr("Modifié depuis : laissé tel quel"))
                     if values:
+                        if keep.Backups.stamp(p)[:2] != tuple(stamp)[:2]:
+                            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
                         from ..backend import tags
                         try:
                             tags.put_values(p, src[1])
@@ -1567,7 +1567,7 @@ class FileActions:
                             # l'annulation des suivants
                             raise OSError(0, str(e)) from None
                     else:
-                        keep.restore(src, p)
+                        keep.restore(src, p, expected=stamp)
                     done.append((p, before, after, keep.Backups.stamp(p)))
                     res.count += 1
                 except OSError as e:

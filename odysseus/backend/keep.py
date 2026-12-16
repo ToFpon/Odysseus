@@ -97,14 +97,24 @@ def rewrite(path: str, edit: Callable[[str], None]) -> str:
         raise
 
 
-def restore(backup: str, path: str):
+def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
     """Remet `backup` sous `path` (cible réelle d'un lien), par une copie cachée échangée d'un coup :
-    la sauvegarde reste intacte (Rétablir / annuler de nouveau)."""
-    target = real(path)
+    la sauvegarde reste intacte (Rétablir / annuler de nouveau). Si l'historique fournit une
+    empreinte, vérifier taille et date sur la même cible que celle à surveiller pendant la copie."""
+    try:
+        original = Original.read(path)
+    except FileNotFoundError:
+        if expected is not None:
+            raise
+        original = None
+    else:
+        if expected is not None and (original.size, original.mtime_ns) != tuple(expected)[:2]:
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+    target = original.target if original else real(path)
     folder = os.path.dirname(target)
     tmp = fileops._tmp_name(folder, "edit") + os.path.splitext(target)[1].lower()
     try:
-        st = os.stat(target) if os.path.exists(target) else None
+        st = os.stat(target) if original else None
         shutil.copy2(backup, tmp)
         if st is not None:
             try:
@@ -113,7 +123,11 @@ def restore(backup: str, path: str):
             except OSError:
                 pass
         _fsync(tmp)
-        os.replace(tmp, target)
+        if original:
+            original.check(path)
+            os.replace(tmp, target)
+        else:
+            fileops._rename_new(tmp, target)
         fileops._fsync_dir(folder)
     except BaseException:
         try:
