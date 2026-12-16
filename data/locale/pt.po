@@ -6160,3 +6160,6 @@ msgstr "Próxima página"
 
 msgid "Impossible de confirmer que les sources sont inchangées. Les originaux sont conservés."
 msgstr "Não foi possível confirmar que as fontes permanecem inalteradas. Os originais foram mantidos."
+
+msgid "Avertissements de compression"
+msgstr "Avisos de compactação"
