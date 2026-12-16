@@ -67,15 +67,15 @@ msgstr ""
 msgid "Quitter"
 msgstr ""
 
-#: odysseus/backend/archive.py:659
+#: odysseus/backend/archive.py:660
 msgid "Des exclusions ou des options 7-Zip étaient actives : l'archive ne contient peut-être pas tout, les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:662
+#: odysseus/backend/archive.py:663
 msgid "« Rafraîchir » ne met à jour que les fichiers déjà présents dans l'archive : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:1209
+#: odysseus/backend/archive.py:1221
 msgid "Flux valide"
 msgstr ""
 
@@ -95,23 +95,23 @@ msgstr ""
 msgid "Aucun fichier à compresser"
 msgstr ""
 
-#: odysseus/backend/archive.py:668
+#: odysseus/backend/archive.py:669
 msgid "L'archive a été enregistrée dans un dossier compressé : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:1211 odysseus/backend/archive.py:1205 odysseus/backend/archive.py:1208
+#: odysseus/backend/archive.py:1223 odysseus/backend/archive.py:1217 odysseus/backend/archive.py:1220
 msgid "Test"
 msgstr ""
 
-#: odysseus/backend/archive.py:1270
+#: odysseus/backend/archive.py:1282
 msgid "Ce format ne peut pas être modifié ; convertissez-le d'abord (7Z, ZIP, TAR, WIM)"
 msgstr ""
 
-#: odysseus/backend/archive.py:1306 odysseus/backend/archive.py:1356
+#: odysseus/backend/archive.py:1318 odysseus/backend/archive.py:1368
 msgid "Ce format ne peut pas être modifié"
 msgstr ""
 
-#: odysseus/backend/archive.py:1359 odysseus/ui/actions_files.py:1537 odysseus/ui/actions_files.py:1098
+#: odysseus/backend/archive.py:1371 odysseus/ui/actions_files.py:1537 odysseus/ui/actions_files.py:1098
 msgid "Renommage"
 msgstr ""
 
@@ -123,23 +123,23 @@ msgstr ""
 msgid "Module auto-extractible (7zCon.sfx) introuvable"
 msgstr ""
 
-#: odysseus/backend/archive.py:893 odysseus/backend/archive.py:917 odysseus/backend/archive.py:907 odysseus/ui/dialogs.py:333
+#: odysseus/backend/archive.py:905 odysseus/backend/archive.py:929 odysseus/backend/archive.py:919 odysseus/ui/dialogs.py:333
 msgid "Extraction"
 msgstr ""
 
-#: odysseus/backend/archive.py:1288 odysseus/backend/archive.py:1300
+#: odysseus/backend/archive.py:1300 odysseus/backend/archive.py:1312
 msgid "Ajout"
 msgstr ""
 
-#: odysseus/backend/archive.py:1313 odysseus/backend/archive.py:1341
+#: odysseus/backend/archive.py:1325 odysseus/backend/archive.py:1353
 msgid "Suppression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1369 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_files.py:1159
+#: odysseus/backend/archive.py:1381 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_files.py:1159
 msgid "Nouveau dossier"
 msgstr ""
 
-#: odysseus/backend/archive.py:1383
+#: odysseus/backend/archive.py:1395
 msgid "L'archive est vide"
 msgstr ""
 
@@ -151,15 +151,15 @@ msgstr ""
 msgid "Compression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1092 odysseus/backend/engine.py:39 odysseus/backend/keep.py:112 odysseus/backend/pdf.py:189
+#: odysseus/backend/archive.py:1104 odysseus/backend/engine.py:39 odysseus/backend/keep.py:112 odysseus/backend/pdf.py:189
 msgid "Modifié depuis : laissé tel quel"
 msgstr ""
 
-#: odysseus/backend/archive.py:1276
+#: odysseus/backend/archive.py:1288
 msgid "Plusieurs éléments portent le même nom : {0}"
 msgstr ""
 
-#: odysseus/backend/archive.py:1321
+#: odysseus/backend/archive.py:1333
 msgid "Non supprimé de l'archive : {0}"
 msgstr ""
 

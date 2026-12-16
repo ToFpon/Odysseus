@@ -645,10 +645,11 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     finally:
         if os.path.exists(tmp_out):
             os.remove(tmp_out)
+    parts = None
     if o.volume_size:
         from .tools import split_file, parse_size
-        split_file(job, out, parse_size(o.volume_size), remove_original=True)
-    _delete_sources_after(job, sources, o, out)
+        parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
+    _delete_sources_after(job, sources, o, out, parts)
     return out
 
 
@@ -669,7 +670,8 @@ def _keep_sources_reason(sources: list[str], o: CreateOptions, out: str) -> str:
     return ""
 
 
-def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str):
+def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str,
+                          parts: Optional[list[str]] = None):
     """« Supprimer après » : seulement une fois l'archive posée sous son vrai nom ET écrite sur le
     disque (coupure de courant), et jamais les fichiers que l'outil n'a pas pu lire."""
     if not o.delete_after:
@@ -681,10 +683,20 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         job.sources_kept_reason = reason
         return
     from .fileops import flush_to_disk
+    # Le découpage interne fournit la liste exacte. Pour les volumes natifs de 7-Zip,
+    # le nom sans suffixe n'existe pas : relever la série à partir du .001.
+    if parts is None and o.volume_size and formats.FORMATS_BY_KEY[o.fmt].volumes:
+        from .tools import find_volumes
+        parts = find_volumes(out + ".001")
+    outputs = {p: Original.read(p) for p in (parts or [out])}
     flush_to_disk(out)
     skipped = getattr(job, "skipped_files", [])
     keep = _skipped_paths(sources, skipped) if skipped else frozenset()
     if keep is not None:          # un fichier sauté introuvable : on ne supprime rien
+        job.check_cancel()
+        for path, original in outputs.items():
+            original.check(path)
+        job.check_cancel()
         _remove_sources(sources, keep)
     else:
         job.sources_kept = True
