@@ -940,7 +940,10 @@ fenêtre de recherche dans le contenu.
   issue) : `backend/folder_view.py`, views.json (liste / grille seulement, 2000 dossiers au plus, écriture sûre, aucun
   appel système sur le dossier). Activé : changer de vue l'enregistre pour CE dossier sans toucher à la vue par défaut
   (`Pane.set_view_mode`) ; à l'ouverture (`Pane._take_place_view`, dans `_open_dir`) sa vue, sinon la vue par défaut ;
-  jamais en vue en colonnes. Testé : `test_folder_view`, `vue_par_dossier` d'ui_smoke.
+  jamais en vue en colonnes. Avec ce réglage, entrer en colonnes ne change pas la vue par défaut.
+  Au retour par F9 ou le bouton, relire la vue du dossier atteint (`Pane.place_view`) avec `save=False`
+  pour ne pas lui attribuer la vue du dossier de départ. Si le défaut est Colonnes et le dossier sans
+  choix, reprendre la vue précédente. Tests : `test_folder_view`, `vue_par_dossier`, `f9_vue_par_dossier` d'ui_smoke.
 - Fenêtre d'archive (réglage `archive_window`, par défaut) = Archive Browser de Tof, pas une deuxième
   Odysseus : double-clic, « Parcourir l'archive », F7 → `actions_files.browse_archive_path` →
   `ui/archive_window.ArchiveWindow` (Adw.ApplicationWindow, une par archive). À gauche l'arbre de

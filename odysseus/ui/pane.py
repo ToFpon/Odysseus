@@ -986,9 +986,12 @@ class Pane(Gtk.Box):
         défaut. Jamais en vue en colonnes (une façon de naviguer, elle reste telle quelle)."""
         if not settings["folder_view"] or self.view_mode == "columns":
             return
+        self.view_mode = self.place_view(path, self.view_mode)
+
+    def place_view(self, path: str, fallback: str) -> str:
+        """Liste ou grille du dossier. Si le défaut est Colonnes, garder la vue précédente."""
         want = folder_view.get(path) or settings["view_mode"]
-        if want in folder_view.MODES:
-            self.view_mode = want
+        return want if want in folder_view.MODES else fallback
 
     def set_view_mode(self, mode: str, save: bool = True):
         if mode == "columns" and (not features.enabled("column_view") or self.mode != "fs"):
@@ -997,8 +1000,9 @@ class Pane(Gtk.Box):
                 mode = "list"
         leaving_columns = self.view_mode == "columns" and mode != "columns"
         self.view_mode = mode
-        if save and settings["folder_view"] and self.mode == "fs" and mode in folder_view.MODES:
-            folder_view.save(self.location, mode)   # pour ce dossier ; la vue par défaut ne change pas
+        if save and settings["folder_view"] and self.mode == "fs":
+            if mode in folder_view.MODES:
+                folder_view.save(self.location, mode)   # Colonnes ne change pas le défaut non plus
         elif save:
             settings["view_mode"] = mode
         if leaving_columns and self.miller is not None:
