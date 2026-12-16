@@ -1099,51 +1099,51 @@ msgstr ""
 msgid "25 Go (Blu-ray)"
 msgstr ""
 
-#: odysseus/backend/tools.py:488
+#: odysseus/backend/tools.py:492
 msgid "Inventaire des fichiers…"
 msgstr ""
 
-#: odysseus/backend/tools.py:634
+#: odysseus/backend/tools.py:638
 msgid "Faible"
 msgstr ""
 
-#: odysseus/backend/tools.py:653
+#: odysseus/backend/tools.py:657
 msgid "Banc d'essai en cours…"
 msgstr ""
 
-#: odysseus/backend/tools.py:381 odysseus/backend/tools.py:391
+#: odysseus/backend/tools.py:381 odysseus/backend/tools.py:392
 msgid "La taille doit être positive"
 msgstr ""
 
-#: odysseus/backend/tools.py:446
+#: odysseus/backend/tools.py:450
 msgid "Choisissez le premier volume (fichier se terminant par .001)"
 msgstr ""
 
-#: odysseus/backend/tools.py:453
+#: odysseus/backend/tools.py:457
 msgid "Aucun volume trouvé"
 msgstr ""
 
-#: odysseus/backend/tools.py:622 odysseus/ui/properties.py:48 odysseus/ui/properties.py:27 odysseus/ui/properties.py:32
+#: odysseus/backend/tools.py:626 odysseus/ui/properties.py:48 odysseus/ui/properties.py:27 odysseus/ui/properties.py:32
 msgid "Aucun"
 msgstr ""
 
-#: odysseus/backend/tools.py:636
+#: odysseus/backend/tools.py:640
 msgid "Moyen"
 msgstr ""
 
-#: odysseus/backend/tools.py:647
+#: odysseus/backend/tools.py:651
 msgid "7-Zip est introuvable"
 msgstr ""
 
-#: odysseus/backend/tools.py:558
+#: odysseus/backend/tools.py:562
 msgid "Comparaison"
 msgstr ""
 
-#: odysseus/backend/tools.py:638
+#: odysseus/backend/tools.py:642
 msgid "Fort"
 msgstr ""
 
-#: odysseus/backend/tools.py:640
+#: odysseus/backend/tools.py:644
 msgid "Très fort"
 msgstr ""
 
@@ -1151,11 +1151,11 @@ msgstr ""
 msgid "Taille invalide : {text}"
 msgstr ""
 
-#: odysseus/backend/tools.py:461 odysseus/backend/tools.py:395
+#: odysseus/backend/tools.py:465 odysseus/backend/tools.py:396
 msgid "Le fichier existe déjà : {out}"
 msgstr ""
 
-#: odysseus/backend/tools.py:661
+#: odysseus/backend/tools.py:665
 msgid "Dictionnaire 2^{0}"
 msgstr ""
 
@@ -1163,7 +1163,7 @@ msgstr ""
 msgid "Passe {0}/{passes} — {1}"
 msgstr ""
 
-#: odysseus/backend/tools.py:427
+#: odysseus/backend/tools.py:428
 msgid "Volume {i} — {0}"
 msgstr ""
 

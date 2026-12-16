@@ -170,6 +170,39 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(job.state, "failed")
         self.assertEqual(src.read_bytes(), b"abcdefgh")
 
+    def test_split_recheck_before_removing_original(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for action in ("replace", "edit", "cancel", "success"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as d:
+                src = Path(d, "archive")
+                src.write_bytes(b"abcdefgh")
+                job = Job("test", lambda j: tools.split_file(j, str(src), 4, remove_original=True))
+
+                def flush(first):
+                    if action == "replace":
+                        other = Path(d, "nouvelle")
+                        other.write_bytes(b"ABCDEFGH")
+                        other.replace(src)
+                    elif action == "edit":
+                        src.write_bytes(b"modification")
+                    elif action == "cancel":
+                        job.cancel()
+
+                with patch("odysseus.backend.fileops.flush_to_disk", flush):
+                    job.run_sync()
+                self.assertEqual(Path(d, "archive.001").read_bytes(), b"abcd")
+                self.assertEqual(Path(d, "archive.002").read_bytes(), b"efgh")
+                if action == "success":
+                    self.assertEqual(job.state, "done")
+                    self.assertFalse(src.exists())
+                else:
+                    self.assertTrue(src.exists())
+                    expected = {"replace": b"ABCDEFGH", "edit": b"modification", "cancel": b"abcdefgh"}
+                    self.assertEqual(src.read_bytes(), expected[action])
+                    self.assertEqual(job.state, "cancelled" if action == "cancel" else "failed")
+
     def test_split_exact_and_empty(self):
         from pathlib import Path
 
