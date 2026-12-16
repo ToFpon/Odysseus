@@ -135,7 +135,7 @@ msgstr ""
 msgid "Suppression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1369 odysseus/ui/actions_archives.py:393 odysseus/ui/actions_archives.py:393 odysseus/ui/actions_files.py:1159
+#: odysseus/backend/archive.py:1369 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_archives.py:402 odysseus/ui/actions_files.py:1159
 msgid "Nouveau dossier"
 msgstr ""
 
@@ -1215,7 +1215,7 @@ msgstr ""
 msgid "Affichage"
 msgstr ""
 
-#: odysseus/features.py:37 odysseus/features.py:298 odysseus/ui/actions_archives.py:244 odysseus/ui/archive_dialogs.py:461
+#: odysseus/features.py:37 odysseus/features.py:298 odysseus/ui/actions_archives.py:253 odysseus/ui/archive_dialogs.py:461
 msgid "Fichiers"
 msgstr ""
 
@@ -1583,19 +1583,19 @@ msgstr ""
 msgid "Recherche rapide dans le contenu des fichiers (sinon grep, plus lent)"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:337
+#: odysseus/ui/actions_archives.py:346
 msgid "Ajouter à l'archive ?"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:357 odysseus/ui/actions_archives.py:357 odysseus/ui/actions_files.py:1075 odysseus/ui/actions_files.py:1075
+#: odysseus/ui/actions_archives.py:366 odysseus/ui/actions_archives.py:366 odysseus/ui/actions_files.py:1075 odysseus/ui/actions_files.py:1075
 msgid "Renommer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:377
+#: odysseus/ui/actions_archives.py:386
 msgid "Supprimer de l'archive ?"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:393 odysseus/ui/actions_files.py:1160 odysseus/ui/actions_files.py:1206 odysseus/ui/actions_files.py:1238
+#: odysseus/ui/actions_archives.py:402 odysseus/ui/actions_files.py:1160 odysseus/ui/actions_files.py:1206 odysseus/ui/actions_files.py:1238
 msgid "Créer"
 msgstr ""
 
@@ -1607,19 +1607,19 @@ msgstr ""
 msgid "Choisir les fichiers à compresser"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:281 odysseus/ui/archive_window.py:503
+#: odysseus/ui/actions_archives.py:290 odysseus/ui/archive_window.py:503
 msgid "Fichier volumineux : utilisez « Extraire »"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:311
+#: odysseus/ui/actions_archives.py:320
 msgid "Ajouter à l'archive"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:353
+#: odysseus/ui/actions_archives.py:362
 msgid "Renommage dans l'archive"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:390
+#: odysseus/ui/actions_archives.py:399
 msgid "Nouveau dossier dans l'archive"
 msgstr ""
 
@@ -1641,39 +1641,43 @@ msgstr ""
 msgid "Compression de {name}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:245 odysseus/ui/archive_window.py:113 odysseus/ui/archive_window.py:327 odysseus/ui/menus.py:53
+#: odysseus/ui/actions_archives.py:199
+msgid "L'archive n'a pas été supprimée"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:254 odysseus/ui/archive_window.py:113 odysseus/ui/archive_window.py:327 odysseus/ui/menus.py:53
 msgid "Taille"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:246
+#: odysseus/ui/actions_archives.py:255
 msgid "Archive intègre ✔"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:250
+#: odysseus/ui/actions_archives.py:259
 msgid "Test de {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:269
+#: odysseus/ui/actions_archives.py:278
 msgid "Lecture de {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:299 odysseus/ui/archive_window.py:517
+#: odysseus/ui/actions_archives.py:308 odysseus/ui/archive_window.py:517
 msgid "Ouverture de {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:307
+#: odysseus/ui/actions_archives.py:316
 msgid "Archive ouverte depuis une autre archive : en lecture seule"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:308
+#: odysseus/ui/actions_archives.py:317
 msgid "Ce format d'archive ne peut pas être modifié"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:350
+#: odysseus/ui/actions_archives.py:359
 msgid "Élément renommé"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:378
+#: odysseus/ui/actions_archives.py:387
 msgid "{0} sera retiré de {1}. Cette action est définitive."
 msgstr ""
 
@@ -1681,49 +1685,41 @@ msgstr ""
 msgid "Archives créées"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:206
-msgid "L'archive n'a pas été supprimée"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:207
-msgid "Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:216
+#: odysseus/ui/actions_archives.py:225
 msgid "Extraction de {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:221 odysseus/ui/jobs.py:208
+#: odysseus/ui/actions_archives.py:230 odysseus/ui/jobs.py:208
 msgid "{0} : annulé"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:317
+#: odysseus/ui/actions_archives.py:326
 msgid "{0} élément(s) ajouté(s)"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:331
+#: odysseus/ui/actions_archives.py:340
 msgid "Remplacer {0} élément dans l'archive ?"
 msgid_plural "Remplacer {0} éléments dans l'archive ?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:333
+#: odysseus/ui/actions_archives.py:342
 msgid "L'archive contient déjà des éléments du même nom ; ils seront remplacés."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:338 odysseus/ui/actions_archives.py:380 odysseus/ui/actions_archives.py:334 odysseus/ui/actions_files.py:594
+#: odysseus/ui/actions_archives.py:347 odysseus/ui/actions_archives.py:389 odysseus/ui/actions_archives.py:343 odysseus/ui/actions_files.py:594
 msgid "Annuler"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:338 odysseus/ui/annotate.py:351 odysseus/ui/batch_rename.py:120
+#: odysseus/ui/actions_archives.py:347 odysseus/ui/annotate.py:351 odysseus/ui/batch_rename.py:120
 msgid "Ajouter"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:375
+#: odysseus/ui/actions_archives.py:384
 msgid "Suppression dans {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:380 odysseus/ui/actions_files.py:1293 odysseus/ui/actions_files.py:1326 odysseus/ui/actions_files.py:1347
+#: odysseus/ui/actions_archives.py:389 odysseus/ui/actions_files.py:1293 odysseus/ui/actions_files.py:1326 odysseus/ui/actions_files.py:1347
 msgid "Supprimer"
 msgstr ""
 
@@ -1731,27 +1727,31 @@ msgstr ""
 msgid "Originaux conservés"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:245 odysseus/ui/preview.py:329 odysseus/ui/views.py:42
+#: odysseus/ui/actions_archives.py:215
+msgid "Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:254 odysseus/ui/preview.py:329 odysseus/ui/views.py:42
 msgid "Compressé"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:247
+#: odysseus/ui/actions_archives.py:256
 msgid "{0}\nAucune erreur détectée.\n\n{summary}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:323
+#: odysseus/ui/actions_archives.py:332
 msgid "Ajout dans {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:334 odysseus/ui/actions_files.py:779 odysseus/ui/archive_dialogs.py:324 odysseus/ui/search_dialog.py:277
+#: odysseus/ui/actions_archives.py:343 odysseus/ui/actions_files.py:779 odysseus/ui/archive_dialogs.py:324 odysseus/ui/search_dialog.py:277
 msgid "Remplacer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:372
+#: odysseus/ui/actions_archives.py:381
 msgid "{0} élément(s) supprimé(s) de l'archive"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:392
+#: odysseus/ui/actions_archives.py:401
 msgid "Dossier créé"
 msgstr ""
 
@@ -1771,11 +1771,11 @@ msgid_plural "{0} liens ignorés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:203
+#: odysseus/ui/actions_archives.py:208
 msgid "Ces liens de l'archive pointaient hors du dossier d'extraction ; tout le reste a été extrait."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:123 odysseus/ui/actions_archives.py:201 odysseus/ui/actions_files.py:853 odysseus/ui/archive_dialogs.py:406
+#: odysseus/ui/actions_archives.py:123 odysseus/ui/actions_archives.py:212 odysseus/ui/actions_files.py:853 odysseus/ui/archive_dialogs.py:406
 msgid "… et {0} autre(s)"
 msgstr ""
 
@@ -1783,7 +1783,7 @@ msgstr ""
 msgid "L'archive a été créée sans eux."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:244 odysseus/ui/archive_dialogs.py:462 odysseus/ui/preview.py:570 odysseus/ui/properties.py:540
+#: odysseus/ui/actions_archives.py:253 odysseus/ui/archive_dialogs.py:462 odysseus/ui/preview.py:570 odysseus/ui/properties.py:540
 msgid "Dossiers"
 msgstr ""
 

@@ -194,17 +194,26 @@ class ArchiveActions:
                     session_passwords[arch] = o.password
                 batch.finish(arch, dest)
                 links = getattr(job, "skipped_links", [])
-                if links:
-                    # 7-Zip a refusé des liens qui pointaient hors du dossier d'extraction
-                    text = "\n".join(f"{name} → {target}" for name, target in links[:15])
-                    if len(links) > 15:
-                        text += "\n" + tr("… et {0} autre(s)").format(len(links) - 15)
-                    alert(self, ntr("{0} lien ignoré", "{0} liens ignorés", len(links)).format(len(links)),
-                          tr("Ces liens de l'archive pointaient hors du dossier d'extraction ; tout le reste "
-                             "a été extrait.") + "\n\n" + text)
-                if getattr(job, "archive_kept", False):
-                    alert(self, tr("L'archive n'a pas été supprimée"),
-                          tr("Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."))
+                kept = getattr(job, "archive_kept", False)
+                if links or kept:
+                    title = tr("L'archive n'a pas été supprimée")
+                    details = []
+                    if links:
+                        count = ntr("{0} lien ignoré", "{0} liens ignorés", len(links)).format(len(links))
+                        if kept:
+                            details.append(count)
+                        else:
+                            title = count
+                        if not getattr(job, "extract_skipped", False):
+                            details.append(tr("Ces liens de l'archive pointaient hors du dossier d'extraction ; "
+                                              "tout le reste a été extrait."))
+                        text = "\n".join(f"{name} → {target}" for name, target in links[:15])
+                        if len(links) > 15:
+                            text += "\n" + tr("… et {0} autre(s)").format(len(links) - 15)
+                        details.append(text)
+                    if getattr(job, "extract_skipped", False):
+                        details.append(tr("Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."))
+                    alert(self, title, "\n\n".join(details))
                 if o.open_after and dest:
                     self.open_location(dest, "tab")
             else:

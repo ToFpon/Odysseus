@@ -1081,8 +1081,8 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     if o.delete_after:
-        if getattr(job, "extract_skipped", False):
-            job.archive_kept = True     # des éléments ont été ignorés : l'archive en est la seule copie
+        if getattr(job, "extract_skipped", False) or getattr(job, "skipped_links", []):
+            job.archive_kept = True     # éléments ignorés ou liens que l'on n'a pas pu recréer
         else:
             from .fileops import flush_to_disk
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
