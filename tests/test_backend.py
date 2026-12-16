@@ -745,6 +745,55 @@ class MiscTest(unittest.TestCase):
                     with open(path, "rb") as fh:
                         self.assertEqual(fh.read(), original)
 
+    def test_bookmarks_concurrent_save(self):
+        """Une autre application enregistre ses signets juste après notre lecture."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        load = bookmarks.load
+        for operation, args, existing in ((bookmarks.toggle, ("/tmp/c",), False),
+                                          (bookmarks.toggle, ("/tmp/a",), True),
+                                          (bookmarks.rename, ("/tmp/a", "Autre"), True),
+                                          (bookmarks.move, ("/tmp/a", 1), True)):
+            with self.subTest(operation=operation.__name__, existing=existing), tempfile.TemporaryDirectory() as d:
+                path = Path(d, "bookmarks")
+                if existing:
+                    path.write_bytes(b"file:///tmp/a A\nfile:///tmp/b B\n")
+                saved = b"file:///tmp/a A\nfile:///tmp/b B\nfile:///tmp/nouveau\n"
+
+                def concurrent(*a, **kw):
+                    items = load(*a, **kw)
+                    other = Path(d, "autre")
+                    other.write_bytes(saved)
+                    other.replace(path)
+                    return items
+
+                error = None
+                with patch.object(bookmarks, "load", concurrent):
+                    try:
+                        operation(*args, path=str(path))
+                    except OSError as exc:
+                        error = exc
+                self.assertEqual(path.read_bytes(), saved)
+                self.assertIsNotNone(error)
+                self.assertEqual(list(Path(d).iterdir()), [path])
+
+    def test_bookmarks_private_temp(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "bookmarks")
+            other = Path(d, "bookmarks.tmp")
+            other.write_bytes(b"en cours")
+            self.assertTrue(bookmarks.toggle("/tmp/a", str(path)))
+            self.assertTrue(other.exists())
+            self.assertEqual(other.read_bytes(), b"en cours")
+            with self.assertRaises(UnicodeEncodeError):
+                bookmarks.rename("/tmp/a", "invalide\udcff", str(path))
+            self.assertEqual(path.read_bytes(), b"file:///tmp/a\n")
+            self.assertEqual(other.read_bytes(), b"en cours")
+            self.assertEqual(set(Path(d).iterdir()), {path, other})
+
     def test_bookmarks(self):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "bookmarks")
