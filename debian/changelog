@@ -1,3 +1,15 @@
+odysseus (2.6.2~noble1) noble; urgency=medium
+
+  * Compresser puis supprimer les originaux : un fichier qui porte
+    plusieurs noms (liens physiques) est maintenant entièrement retiré.
+  * Une archive par élément : les avertissements de chaque archive sont
+    affichés, comme un fichier illisible laissé de côté.
+  * Listes de lecture : l'ajout de morceaux par un lien symbolique met
+    à jour la vraie liste et conserve le lien.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Wed, 16 Dec 2026 12:31:42 +0000
+
 odysseus (2.6.1~noble1) noble; urgency=medium
 
   * Découpage en volumes : chaque volume est revérifié avant de

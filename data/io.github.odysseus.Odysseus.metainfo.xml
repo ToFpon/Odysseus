@@ -83,6 +83,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.6.2" date="2026-12-16">
+      <description>
+        <ul>
+          <li>Compress and delete the originals: a file with several names (hard links) is now fully removed</li>
+          <li>One archive per item: warnings of each archive are shown, such as an unreadable file left out</li>
+          <li>Playlists: adding tracks through a symbolic link updates the real playlist and keeps the link</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.6.1" date="2026-12-16">
       <description>
         <ul>
