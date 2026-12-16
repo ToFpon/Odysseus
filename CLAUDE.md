@@ -942,7 +942,9 @@ fenêtre de recherche dans le contenu.
   (`Pane.set_view_mode`) ; à l'ouverture (`Pane._take_place_view`, dans `_open_dir`) sa vue, sinon la vue par défaut ;
   jamais en vue en colonnes. Avec ce réglage, entrer en colonnes ne change pas la vue par défaut.
   Au retour par F9 ou le bouton, relire la vue du dossier atteint (`Pane.place_view`) avec `save=False`
-  pour ne pas lui attribuer la vue du dossier de départ. Si le défaut est Colonnes et le dossier sans
+  pour ne pas lui attribuer la vue du dossier de départ. Vue changée à l'ouverture (`_open_dir`) : l'ancienne vue
+  reste affichée jusqu'à la fin de la lecture (le modèle garde l'ancien dossier ; montrée tout de suite, la nouvelle
+  vue affichait un instant l'ANCIEN dossier en liste — retour de Tof). Si le défaut est Colonnes et le dossier sans
   choix, reprendre la vue précédente. Tests : `test_folder_view`, `vue_par_dossier`, `f9_vue_par_dossier` d'ui_smoke.
 - Fenêtre d'archive (réglage `archive_window`, par défaut) = Archive Browser de Tof, pas une deuxième
   Odysseus : double-clic, « Parcourir l'archive », F7 → `actions_files.browse_archive_path` →

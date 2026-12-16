@@ -3303,6 +3303,19 @@ def vue_par_dossier(win):
         check(win.lookup_action("view-mode").get_state().get_string() == other, "bouton de vue à jour")
         folder_view.forget_cache()
         check(folder_view.get(a) == other, "vue relue depuis views.json")
+        # passage d'une vue à l'autre : jamais l'ancien dossier montré dans la nouvelle vue (retour de Tof)
+        p.open(D)
+        yield Wait(5, until=lambda: not p.model.loading)
+        yield pump(0.2)
+        shown = p.stack.get_visible_child_name()
+        p.open(a)
+        check(not p.model.loading or p.stack.get_visible_child_name() != other,
+              "nouvelle vue montrée seulement une fois le dossier lu")
+        check(p.stack.get_visible_child_name() in (shown, "loading"), "ancienne vue gardée pendant la lecture")
+        yield Wait(5, until=lambda: not p.model.loading)
+        yield pump(0.2)
+        check(p.stack.get_visible_child_name() in (other, "empty") and p.model.location == a,
+              "dossier lu : sa vue affichée")
     finally:
         settings["folder_view"] = False
     p.open(D)

@@ -622,6 +622,7 @@ class Pane(Gtk.Box):
         self._select_after = select
         self._to_top = True              # nouvel emplacement : affiché depuis le début
         self.model.show_hidden = settings["show_hidden"]     # cachés montrés pour un fichier choisi : pas ailleurs
+        before = self.view_mode
         self._take_place_view(path)
         self._take_place_sort()
         self.list_view.update_columns()
@@ -636,7 +637,11 @@ class Pane(Gtk.Box):
         if features.enabled("samba_share"):
             from .share_dialog import refresh_soon       # emblème « partagé » à jour (nautilus-share)
             refresh_soon(self.refresh_rows)
-        self._show_content()
+        if self.view_mode == before or not self.model.loading:
+            self._show_content()
+        # vue propre au dossier (liste ↔ grille) : le modèle garde l'ancien dossier jusqu'à la fin de la
+        # lecture ; montrée tout de suite, la nouvelle vue affichait un instant l'ANCIEN dossier dans la
+        # nouvelle présentation (retour de Tof). L'ancienne vue reste jusqu'à « ready » (ou au sablier).
         self.emit("location-changed")
 
     def _open_other(self, uri: str, push: bool):
