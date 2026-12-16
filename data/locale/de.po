@@ -6171,3 +6171,6 @@ msgstr "Vorherige Seite"
 #: odysseus/ui/preview.py:396
 msgid "Page suivante"
 msgstr "Nächste Seite"
+
+msgid "Impossible de confirmer que les sources sont inchangées. Les originaux sont conservés."
+msgstr "Es konnte nicht bestätigt werden, dass die Quelldateien unverändert sind. Die Originale wurden beibehalten."

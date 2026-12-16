@@ -253,7 +253,11 @@ Sorties qui n'écrasent jamais : `archive.free_output` (« nom (2) », premier v
 en 7z / zip, `update_mode="new"` par défaut, la mise à jour d'une archive existante reste un choix
 explicite du dialogue), fichier temporaire `_tmp_name` (jamais un « X.part » existant), Éclater PDF,
 Pages / filigrane (`pdf_dialogs._free_output`, au lancement). Compression + « supprimer après » :
-les fichiers illisibles (absents de l'archive) restent (`_remove_sources(keep=…)`).
+les fichiers illisibles (absents de l'archive) restent (`keep` dans `_remove_sources`).
+Inventorier les sources sans suivre les liens avant compression et comparer après synchronisation.
+Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, revérifier chaque entrée
+inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
+fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
 Audit de novembre 2026 (agents, corrigé, tests `AuditFileopsTest` / `AuditArchiveTest`) : écriture
 courte vers un autre disque complétée (boucle sur `os.write`) + taille vérifiée avant de poser le fichier ;
