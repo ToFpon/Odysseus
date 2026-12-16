@@ -3269,6 +3269,50 @@ def corbeille_relance_gvfs(win):
 
 
 @step
+def vue_par_dossier(win):
+    """Issue #50 : réglage « Retenir la vue de chaque dossier » (coupé par défaut). Une vue choisie
+    vaut pour ce dossier seulement ; la vue par défaut des Préférences ne change pas."""
+    from odysseus.backend import folder_view
+    p = win.pane
+    a, default = os.path.join(D, "dossier A"), settings["view_mode"]
+    check(settings["folder_view"] is False, "vue par dossier coupée par défaut")
+    if p.view_mode == "columns":
+        p.set_view_mode("list", save=False)
+    settings["folder_view"] = True
+    try:
+        p.open(D)
+        yield Wait(5, until=lambda: not p.model.loading)
+        base = p.view_mode
+        p.open(a)
+        yield Wait(5, until=lambda: not p.model.loading)
+        other = "grid" if base == "list" else "list"
+        win.activate_action("win.view-mode", GLib.Variant.new_string(other))
+        yield pump(0.4)
+        check(folder_view.get(a) == other and settings["view_mode"] == default,
+              "vue choisie : retenue pour ce dossier, vue par défaut inchangée")
+        p.open(D)
+        yield Wait(5, until=lambda: not p.model.loading)
+        yield pump(0.3)
+        check(p.view_mode == (default if default in folder_view.MODES else base),
+              "dossier sans choix : vue par défaut")
+        win.activate_action("win.back", None)
+        yield Wait(5, until=lambda: p.location == a and not p.model.loading)
+        yield pump(0.4)
+        check(p.view_mode == other and p.stack.get_visible_child_name() in (other, "empty"),
+              "dossier rouvert : sa vue retrouvée")
+        check(win.lookup_action("view-mode").get_state().get_string() == other, "bouton de vue à jour")
+        folder_view.forget_cache()
+        check(folder_view.get(a) == other, "vue relue depuis views.json")
+    finally:
+        settings["folder_view"] = False
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+    check(p.view_mode == other, "réglage coupé : la vue n'est plus changée à l'ouverture")
+    p.set_view_mode(default if default in folder_view.MODES else "list", save=False)
+    yield pump(0.3)
+
+
+@step
 def favoris(win):
     """Favoris comme Nautilus 46 : étoile en fin de ligne, « Marquer comme favori » / « Démarquer »,
     page « Favoris » sous Récents, l'étoile suit un renommage ; désactivable sans redémarrer."""
@@ -3351,6 +3395,30 @@ def favoris(win):
     starred.star([new])
     yield Wait(5, until=lambda: bool(p.model.items))
     check([r.path for r in p.model.items] == [new], "étoile posée ailleurs : la page se met à jour")
+    # issue #50 : avec Emplacement (240 px) en plus des colonnes fixes, le nom n'avait que 56 px dans une
+    # fenêtre de 900 px ; il garde maintenant de quoi se lire, les colonnes facultatives s'effacent
+    old_size = win.get_default_size()
+    old_cols = list(p.list_view.columns)
+
+    def name_title_width():
+        stack = [p.list_view.view]
+        while stack:
+            w = stack.pop(0)
+            if type(w).__name__ == "GtkColumnViewTitle":
+                return w.get_width()
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+        return 0
+    for width in (900, 700):
+        win.set_default_size(width, old_size[1])
+        yield pump(1.0)
+        check(p.list_view.get_width() > 0 and name_title_width() >= 200 and "location" in p.list_view.columns,
+              f"Favoris dans une fenêtre de {width} px : colonne Nom lisible ({name_title_width()} px)")
+    win.set_default_size(*old_size)
+    yield pump(1.0)
+    check(list(p.list_view.columns) == old_cols, "fenêtre rendue : colonnes revenues")
     features.set_enabled("starred", False)
     yield pump(0.4)
     rows = []

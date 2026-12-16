@@ -13,7 +13,7 @@ from typing import Optional
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk
 
 from .. import features
-from ..backend import archive, folder_columns, folder_sort, formats, fsinfo, scanner, starred, trashwatch
+from ..backend import archive, folder_columns, folder_sort, folder_view, formats, fsinfo, scanner, starred, trashwatch
 from ..backend.engine import PasswordRequired, human_size
 from ..backend.scanner import Rec
 from ..i18n import ntr, tr
@@ -622,6 +622,7 @@ class Pane(Gtk.Box):
         self._select_after = select
         self._to_top = True              # nouvel emplacement : affiché depuis le début
         self.model.show_hidden = settings["show_hidden"]     # cachés montrés pour un fichier choisi : pas ailleurs
+        self._take_place_view(path)
         self._take_place_sort()
         self.list_view.update_columns()
         self._load_token += 1
@@ -980,6 +981,15 @@ class Pane(Gtk.Box):
             self.stack.add_named(self.miller, "columns")
         return self.miller
 
+    def _take_place_view(self, path: str):
+        """Réglage « Retenir la vue de chaque dossier » : liste ou grille du dossier, sinon la vue par
+        défaut. Jamais en vue en colonnes (une façon de naviguer, elle reste telle quelle)."""
+        if not settings["folder_view"] or self.view_mode == "columns":
+            return
+        want = folder_view.get(path) or settings["view_mode"]
+        if want in folder_view.MODES:
+            self.view_mode = want
+
     def set_view_mode(self, mode: str, save: bool = True):
         if mode == "columns" and (not features.enabled("column_view") or self.mode != "fs"):
             mode = "list" if mode == "columns" and self.mode != "fs" else mode
@@ -987,7 +997,9 @@ class Pane(Gtk.Box):
                 mode = "list"
         leaving_columns = self.view_mode == "columns" and mode != "columns"
         self.view_mode = mode
-        if save:
+        if save and settings["folder_view"] and self.mode == "fs" and mode in folder_view.MODES:
+            folder_view.save(self.location, mode)   # pour ce dossier ; la vue par défaut ne change pas
+        elif save:
             settings["view_mode"] = mode
         if leaving_columns and self.miller is not None:
             self.miller.stop()                     # plus de surveillance des dossiers des colonnes

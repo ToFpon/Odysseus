@@ -18,6 +18,7 @@ DEFAULTS: dict[str, Any] = {
     "show_hidden": False,
     "folders_first": True,
     "view_mode": "list",            # list, grid ou columns (vue par défaut des nouveaux panneaux)
+    "folder_view": False,           # retenir la vue (liste / grille) de chaque dossier (backend/folder_view.py)
     "list_zoom": "small",           # small (16 px, compact), medium (32 px), large (48 px) — comme Nautilus
     "grid_zoom": "medium",          # small 64, medium 96, large 128, larger 256 px
     "sort_key": "name",             # name, size, type, date, duration

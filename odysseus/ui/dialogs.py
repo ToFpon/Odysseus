@@ -204,6 +204,8 @@ class PreferencesDialog(Adw.PreferencesWindow):
         g = Adw.PreferencesGroup(title=tr("Affichage des dossiers"))
         g.add(_choice(tr("Vue par défaut"), "view_mode", [tr("Liste"), tr("Grille"), tr("Colonnes")],
                       ["list", "grid", "columns"]))
+        g.add(_switch(tr("Retenir la vue de chaque dossier"), "folder_view",
+                      tr("Liste ou grille, retrouvée à la prochaine ouverture du dossier")))
         g.add(_default_sort())
         g.add(_switch(tr("Dossiers en premier"), "folders_first"))
         g.add(_switch(tr("Afficher les fichiers cachés"), "show_hidden"))

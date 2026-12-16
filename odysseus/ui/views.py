@@ -72,6 +72,15 @@ def column_sequence(order: list) -> list:
     return seq + ["location", "star"]
 SORT_TO_COLUMN = {c[4]: c[0] for c in COLUMNS if c[4]}
 
+# Pages avec la colonne « Emplacement » (Favoris, Recherche, Corbeille) : ses 240 px s'ajoutaient aux
+# colonnes fixes, le nom ne recevait que le reste (56 px dans une fenêtre de 900 px, issue #50).
+# Le nom garde au moins NAME_TEXT_MIN de texte ; d'abord Emplacement rétrécit, puis les colonnes
+# facultatives s'effacent dans cet ordre. Les dossiers ordinaires ne sont pas concernés.
+LOCATION_MODES = ("search", "trash", "starred")
+NAME_TEXT_MIN = 200
+LOCATION_MIN = 140
+FIT_DROP_ORDER = ["perms", "owner", "type", "duration", "date", "size"]
+
 # Chemins en cours de glisser depuis Odysseus (pour choisir copier ou déplacer à l'arrivée)
 DRAG_PATHS: list[str] = []
 
@@ -449,6 +458,9 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         self._rebuilding = False
         self._order_pending = 0
         self._narrow = 0
+        self._width = 0
+        self._fit = (frozenset(), None)      # (colonnes retirées, largeur d'Emplacement) : pages à Emplacement
+        self._loc_auto = None                # largeur d'Emplacement posée par nous (pas par l'utilisateur)
         self.apply_zoom()
         self.update_columns()
         self.sync_sort()
@@ -461,9 +473,40 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         # Seulement en double panneau : en simple, une fenêtre étroite (écran HiDPI ×2 : 960 px logiques)
         # masquait sans rien dire une colonne que l'on venait de cocher dans « Colonnes visibles ».
         level = 0 if width >= 900 or not self._in_dual() else (1 if width >= 520 else (2 if width >= 400 else 3))
-        if level != self._narrow:
+        self._width = width
+        fit = self._compute_fit(width)
+        if level != self._narrow or fit != self._fit:
             self._narrow = level
             GLib.idle_add(self._idle_columns)
+
+    def _name_min(self) -> int:
+        """Largeur minimale de la colonne Nom : marque « copié » (3 + 10), icône (+ 10), texte, marges."""
+        size, _compact = self.pane.list_zoom
+        mark = 13 if features.enabled("copy_mark") else 0
+        return mark + size + 10 + NAME_TEXT_MIN + 24
+
+    def _compute_fit(self, width: int) -> tuple:
+        """Sur une page à Emplacement : ce qu'il faut rétrécir ou retirer pour que le nom reste lisible."""
+        if self.pane.mode not in LOCATION_MODES or width <= 0:
+            return (frozenset(), None)
+        vis = self._wanted_columns(fit=False)
+        if not vis.get("location"):
+            return (frozenset(), None)
+        loc_pref = self._widths.get("location") or COLUMN_INFO["location"][2]
+        avail = width - 16 - self._name_min()           # 16 : barre de défilement
+        others = {k: (self._widths.get(k) or COLUMN_INFO[k][2]) for k, on in vis.items()
+                  if on and k not in ("name", "location")}
+        room = avail - sum(others.values())
+        if room >= loc_pref:
+            return (frozenset(), None)
+        dropped = set()
+        for key in FIT_DROP_ORDER:
+            if room >= LOCATION_MIN:
+                break
+            if key in others:
+                room += others.pop(key)
+                dropped.add(key)
+        return (frozenset(dropped), max(LOCATION_MIN, min(room, loc_pref)))
 
     def _in_dual(self) -> bool:
         w = self.get_parent()
@@ -489,13 +532,23 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         d'une colonne : quand l'ensemble change, la vue est reconstruite avec les bonnes colonnes,
         modèle débranché (pas de lignes, pas de cellules). C'est rare : passage étroit ↔ large,
         corbeille, archive, recherche, réglage des colonnes."""
+        self._fit = self._compute_fit(self._width)
         vis = self._wanted_columns()
         wanted = [key for key in column_sequence(self.pane.column_prefs()[1]) if vis[key]]
         if self.view is None or wanted != list(self.columns):
             self._rebuild(wanted)
         loc = self.columns.get("location")
         if loc is not None:
+            # largeur d'Emplacement : celle de l'utilisateur, rétrécie si le nom manque de place
+            # (sans rétrécissement en cours, on n'y touche pas : réglage à la main gardé)
+            if self._fit[1] or self._loc_auto is not None:
+                w = self._fit[1] or self._widths.get("location") or COLUMN_INFO["location"][2]
+                if loc.get_fixed_width() != w:
+                    loc.set_fixed_width(w)
+            self._loc_auto = self._fit[1]
             loc.set_title(tr("Emplacement d'origine") if self.pane.mode == "trash" else tr("Emplacement"))
+        else:
+            self._loc_auto = None
         date = self.columns.get("date")
         if date is not None:
             date.set_title(tr("Mis à la corbeille le") if self.pane.mode == "trash" else tr("Dernière modification"))
@@ -506,7 +559,10 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         adj = self.get_vadjustment()
         top = adj.get_value() if (old is not None and adj is not None) else 0
         for key, col in self.columns.items():       # largeurs réglées à la main : gardées
-            self._widths[key] = col.get_fixed_width()
+            w = col.get_fixed_width()
+            if key == "location" and self._loc_auto is not None and w == self._loc_auto:
+                continue                            # rétrécie par nous : pas un choix de l'utilisateur
+            self._widths[key] = w
         if old is not None:
             old.set_model(None)
         pane = self.pane
@@ -587,11 +643,13 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
             self.pane.set_column_prefs(visible, new)
         return False
 
-    def _wanted_columns(self) -> dict:
+    def _wanted_columns(self, fit: bool = True) -> dict:
         mode = self.pane.mode
         wanted = set(self.pane.column_prefs()[0])
         drop = {0: set(), 1: {"perms", "owner", "type"}, 2: {"perms", "owner", "type", "packed", "ratio", "date"},
                 3: {"perms", "owner", "type", "date", "duration", "packed", "ratio", "location"}}[self._narrow]
+        if fit and mode in LOCATION_MODES:
+            drop = drop | self._fit[0]
         wanted -= drop
         out = {}
         for key, *_ in COLUMNS:

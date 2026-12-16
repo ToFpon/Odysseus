@@ -929,6 +929,18 @@ fenêtre de recherche dans le contenu.
   pour ce dossier, les panneaux qui l'affichent suivent (`folder_sort.listeners`). `settings` sort_key /
   sort_reverse = tri par défaut (Préférences), plus changé par les menus. Actions `win.sort-*` : état
   = tri du panneau actif (`MainWindow._sync_sort_actions`).
+- Colonne Nom sur les pages à colonne Emplacement (Favoris, Recherche, Corbeille ; issue ToFpon/Odysseus#50 de
+  lauren7ino) : les 240 px d'Emplacement s'ajoutaient aux colonnes fixes, le nom n'avait que le reste (56 px dans une
+  fenêtre de 900 px). `ListView._compute_fit` garde au nom `_name_min` (marque « copié » 3 + 10 px, icône, 200 px de
+  texte) : Emplacement rétrécit d'abord (140 px au moins, largeur posée par nous jamais prise pour un réglage de
+  l'utilisateur : `_loc_auto`), puis les colonnes facultatives s'effacent (`FIT_DROP_ORDER`), et reviennent quand la
+  place revient. Dossiers ordinaires : inchangés (une colonne cochée ne disparaît pas sans prévenir). Testé : fin de
+  `favoris` d'ui_smoke (900 et 700 px, échoue sur l'ancien code).
+- Vue propre à chaque dossier (réglage `folder_view`, COUPÉ par défaut, Préférences → Affichage des dossiers ; même
+  issue) : `backend/folder_view.py`, views.json (liste / grille seulement, 2000 dossiers au plus, écriture sûre, aucun
+  appel système sur le dossier). Activé : changer de vue l'enregistre pour CE dossier sans toucher à la vue par défaut
+  (`Pane.set_view_mode`) ; à l'ouverture (`Pane._take_place_view`, dans `_open_dir`) sa vue, sinon la vue par défaut ;
+  jamais en vue en colonnes. Testé : `test_folder_view`, `vue_par_dossier` d'ui_smoke.
 - Fenêtre d'archive (réglage `archive_window`, par défaut) = Archive Browser de Tof, pas une deuxième
   Odysseus : double-clic, « Parcourir l'archive », F7 → `actions_files.browse_archive_path` →
   `ui/archive_window.ArchiveWindow` (Adw.ApplicationWindow, une par archive). À gauche l'arbre de

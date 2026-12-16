@@ -127,7 +127,7 @@ msgstr ""
 msgid "Module auto-extractible (7zCon.sfx) introuvable"
 msgstr ""
 
-#: odysseus/backend/archive.py:959 odysseus/backend/archive.py:983 odysseus/backend/archive.py:973 odysseus/ui/dialogs.py:333
+#: odysseus/backend/archive.py:959 odysseus/backend/archive.py:983 odysseus/backend/archive.py:973 odysseus/ui/dialogs.py:335
 msgid "Extraction"
 msgstr ""
 
@@ -1215,7 +1215,7 @@ msgstr ""
 msgid "« net usershare » a échoué ({0})"
 msgstr ""
 
-#: odysseus/features.py:36 odysseus/ui/dialogs.py:390
+#: odysseus/features.py:36 odysseus/ui/dialogs.py:392
 msgid "Affichage"
 msgstr ""
 
@@ -1235,7 +1235,7 @@ msgstr ""
 msgid "Système"
 msgstr ""
 
-#: odysseus/features.py:44 odysseus/ui/dialogs.py:392 odysseus/ui/menus.py:358
+#: odysseus/features.py:44 odysseus/ui/dialogs.py:394 odysseus/ui/menus.py:358
 msgid "Double panneau"
 msgstr ""
 
@@ -1251,7 +1251,7 @@ msgstr ""
 msgid "Colonnes enchaînées à la manière du Finder pour descendre rapidement dans l'arborescence"
 msgstr ""
 
-#: odysseus/features.py:50 odysseus/ui/dialogs.py:392
+#: odysseus/features.py:50 odysseus/ui/dialogs.py:394
 msgid "Panneau d'aperçu"
 msgstr ""
 
@@ -1259,7 +1259,7 @@ msgstr ""
 msgid "Aperçu du fichier sélectionné : images, vidéos, PDF, textes, informations détaillées"
 msgstr ""
 
-#: odysseus/features.py:54 odysseus/ui/dialogs.py:212
+#: odysseus/features.py:54 odysseus/ui/dialogs.py:214
 msgid "Miniatures"
 msgstr ""
 
@@ -1307,7 +1307,7 @@ msgstr ""
 msgid "Durée des fichiers audio et vidéo (ffprobe), avec cache"
 msgstr ""
 
-#: odysseus/features.py:73 odysseus/features.py:276 odysseus/ui/dialogs.py:327
+#: odysseus/features.py:73 odysseus/features.py:276 odysseus/ui/dialogs.py:329
 msgid "Archives"
 msgstr ""
 
@@ -1331,7 +1331,7 @@ msgstr ""
 msgid "Ouvrir directement les fichiers texte sélectionnés dans l'éditeur choisi"
 msgstr ""
 
-#: odysseus/features.py:84 odysseus/ui/dialogs.py:400 odysseus/ui/window.py:242
+#: odysseus/features.py:84 odysseus/ui/dialogs.py:402 odysseus/ui/window.py:242
 msgid "Terminal ici"
 msgstr ""
 
@@ -1603,7 +1603,7 @@ msgstr ""
 msgid "Créer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:73 odysseus/ui/dialogs.py:452 odysseus/ui/jobs.py:204 odysseus/ui/menus.py:152
+#: odysseus/ui/actions_archives.py:73 odysseus/ui/dialogs.py:454 odysseus/ui/jobs.py:204 odysseus/ui/menus.py:152
 msgid "Ouvrir"
 msgstr ""
 
@@ -1999,7 +1999,7 @@ msgstr[1] ""
 msgid "Suppression définitive"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1362 odysseus/ui/pane.py:1090 odysseus/ui/sidebar.py:294
+#: odysseus/ui/actions_files.py:1362 odysseus/ui/pane.py:1102 odysseus/ui/sidebar.py:294
 msgid "La corbeille est vide"
 msgstr ""
 
@@ -2145,7 +2145,7 @@ msgstr[1] ""
 msgid "Impossible de lancer « {0} »"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:528 odysseus/ui/actions_files.py:1269 odysseus/ui/dialogs.py:396 odysseus/ui/menus.py:296
+#: odysseus/ui/actions_files.py:528 odysseus/ui/actions_files.py:1269 odysseus/ui/dialogs.py:398 odysseus/ui/menus.py:296
 msgid "Mettre à la corbeille"
 msgstr ""
 
@@ -2157,7 +2157,7 @@ msgstr ""
 msgid "Existant : {0}"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1431 odysseus/ui/dialogs.py:432
+#: odysseus/ui/actions_files.py:1431 odysseus/ui/dialogs.py:434
 msgid "Cette application ne sait pas ouvrir les fichiers distants."
 msgstr ""
 
@@ -2489,11 +2489,11 @@ msgstr ""
 msgid "Intelligent (si plusieurs éléments)"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:322 odysseus/ui/dialogs.py:213
+#: odysseus/ui/archive_dialogs.py:322 odysseus/ui/dialogs.py:215
 msgid "Toujours"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:322 odysseus/ui/dialogs.py:213
+#: odysseus/ui/archive_dialogs.py:322 odysseus/ui/dialogs.py:215
 msgid "Jamais"
 msgstr ""
 
@@ -2549,7 +2549,7 @@ msgstr ""
 msgid "Caractéristiques"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:460 odysseus/ui/views.py:49 odysseus/ui/views.py:498
+#: odysseus/ui/archive_dialogs.py:460 odysseus/ui/views.py:49 odysseus/ui/views.py:549
 msgid "Emplacement"
 msgstr ""
 
@@ -2629,7 +2629,7 @@ msgstr ""
 msgid "Extraire"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:352 odysseus/ui/preview.py:305 odysseus/ui/views.py:114
+#: odysseus/ui/archive_dialogs.py:352 odysseus/ui/preview.py:305 odysseus/ui/views.py:123
 msgid "Dossier"
 msgstr ""
 
@@ -2637,7 +2637,7 @@ msgstr ""
 msgid "Créer un sous-dossier"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:360 odysseus/ui/dialogs.py:335
+#: odysseus/ui/archive_dialogs.py:360 odysseus/ui/dialogs.py:337
 msgid "Fichiers déjà présents"
 msgstr ""
 
@@ -2831,11 +2831,11 @@ msgstr ""
 msgid "Nouveau dossier…"
 msgstr ""
 
-#: odysseus/ui/archive_window.py:98 odysseus/ui/dialogs.py:386 odysseus/ui/properties.py:189
+#: odysseus/ui/archive_window.py:98 odysseus/ui/dialogs.py:388 odysseus/ui/properties.py:189
 msgid "Dossier parent"
 msgstr ""
 
-#: odysseus/ui/archive_window.py:104 odysseus/ui/dialogs.py:387 odysseus/ui/menus.py:349
+#: odysseus/ui/archive_window.py:104 odysseus/ui/dialogs.py:389 odysseus/ui/menus.py:349
 msgid "Actualiser"
 msgstr ""
 
@@ -2851,7 +2851,7 @@ msgstr ""
 msgid "Tout extraire"
 msgstr ""
 
-#: odysseus/ui/archive_window.py:341 odysseus/ui/pane.py:775
+#: odysseus/ui/archive_window.py:341 odysseus/ui/pane.py:776
 msgid "Lecture de l'archive…"
 msgstr ""
 
@@ -2865,7 +2865,7 @@ msgid_plural "{0} éléments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/archive_window.py:413 odysseus/ui/audio_dialog.py:42 odysseus/ui/pane.py:861 odysseus/ui/pdf_dialogs.py:50
+#: odysseus/ui/archive_window.py:413 odysseus/ui/audio_dialog.py:42 odysseus/ui/pane.py:862 odysseus/ui/pdf_dialogs.py:50
 msgid "{0} fichier"
 msgid_plural "{0} fichiers"
 msgstr[0] ""
@@ -3003,7 +3003,7 @@ msgstr ""
 msgid "Absent"
 msgstr ""
 
-#: odysseus/ui/checksum_dialog.py:22 odysseus/ui/pane.py:806
+#: odysseus/ui/checksum_dialog.py:22 odysseus/ui/pane.py:807
 msgid "Illisible"
 msgstr ""
 
@@ -3075,7 +3075,7 @@ msgstr ""
 msgid "Le fichier est intact"
 msgstr ""
 
-#: odysseus/ui/checksum_window.py:83 odysseus/ui/common.py:602 odysseus/ui/dialogs.py:360 odysseus/ui/jobs.py:148
+#: odysseus/ui/checksum_window.py:83 odysseus/ui/common.py:602 odysseus/ui/dialogs.py:362 odysseus/ui/jobs.py:148
 msgid "Copier"
 msgstr ""
 
@@ -3289,11 +3289,11 @@ msgstr ""
 msgid "Pour les dossiers sans tri à eux : un tri choisi dans un dossier est gardé pour lui, comme dans Nautilus"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:383
+#: odysseus/ui/dialogs.py:385
 msgid "Navigation"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:401
+#: odysseus/ui/dialogs.py:403
 msgid "Outils"
 msgstr ""
 
@@ -3337,23 +3337,23 @@ msgstr ""
 msgid "Langue"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:224
+#: odysseus/ui/dialogs.py:226
 msgid "Afficher « Ce PC »"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:225
+#: odysseus/ui/dialogs.py:227
 msgid "Dossiers et disques avec leur espace libre sur une seule page, comme sous Windows"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:227
+#: odysseus/ui/dialogs.py:229
 msgid "Dossiers dans « Ce PC »"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:228
+#: odysseus/ui/dialogs.py:230
 msgid "Sinon, seulement les disques et le réseau : les dossiers restent dans la barre latérale"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:408 odysseus/ui/menus.py:44
+#: odysseus/ui/dialogs.py:410 odysseus/ui/menus.py:44
 msgid "Raccourcis clavier"
 msgstr ""
 
@@ -3421,371 +3421,379 @@ msgstr ""
 msgid "Vue par défaut"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:208
-msgid "Dossiers en premier"
+#: odysseus/ui/dialogs.py:207
+msgid "Retenir la vue de chaque dossier"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:209 odysseus/ui/menus.py:40 odysseus/ui/menus.py:76
-msgid "Afficher les fichiers cachés"
+#: odysseus/ui/dialogs.py:208
+msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
 msgstr ""
 
 #: odysseus/ui/dialogs.py:210
+msgid "Dossiers en premier"
+msgstr ""
+
+#: odysseus/ui/dialogs.py:211 odysseus/ui/menus.py:40 odysseus/ui/menus.py:76
+msgid "Afficher les fichiers cachés"
+msgstr ""
+
+#: odysseus/ui/dialogs.py:212
 msgid "Taille des icônes de la liste"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:214
+#: odysseus/ui/dialogs.py:216
 msgid "Ouvrir d'un simple clic"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:215
+#: odysseus/ui/dialogs.py:217
 msgid "Sinon, double-clic comme dans Nautilus"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:216
+#: odysseus/ui/dialogs.py:218
 msgid "Taper au clavier pour aller au fichier"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:217
+#: odysseus/ui/dialogs.py:219
 msgid "Taper le début d'un nom sélectionne le fichier, comme dans Nemo ou Thunar ; sinon, taper lance la recherche, comme dans Nautilus (Ctrl+F reste disponible)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:219
+#: odysseus/ui/dialogs.py:221
 msgid "Ouvrir les dossiers survolés pendant un glisser"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:220
+#: odysseus/ui/dialogs.py:222
 msgid "Tenir un élément une demi-seconde au-dessus d'un dossier l'ouvre, comme dans Nautilus"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:223 odysseus/ui/dialogs.py:389
+#: odysseus/ui/dialogs.py:225 odysseus/ui/dialogs.py:391
 msgid "Barre latérale"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:231
+#: odysseus/ui/dialogs.py:233
 msgid "Afficher le Bureau"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:232
+#: odysseus/ui/dialogs.py:234
 msgid "Nombre d'éléments à côté de la Corbeille"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:235
+#: odysseus/ui/dialogs.py:237
 msgid "Comportement"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:237
+#: odysseus/ui/dialogs.py:239
 msgid "Confirmer la mise à la corbeille"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:238
+#: odysseus/ui/dialogs.py:240
 msgid "Confirmer la suppression définitive"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:239
+#: odysseus/ui/dialogs.py:241
 msgid "Rechercher dans les sous-dossiers par défaut"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:242
+#: odysseus/ui/dialogs.py:244
 msgid "Applications"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:252
+#: odysseus/ui/dialogs.py:254
 msgid "Extensions ouvertes dans l'éditeur"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:263
+#: odysseus/ui/dialogs.py:265
 msgid "Gestionnaire de fichiers par défaut"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:282 odysseus/ui/menus.py:361
+#: odysseus/ui/dialogs.py:284 odysseus/ui/menus.py:361
 msgid "Fonctionnalités"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:284
+#: odysseus/ui/dialogs.py:286
 msgid "Toutes les extensions Nautilus de Tof sont intégrées. Désactivez celles dont vous n'avez pas besoin : le changement est immédiat."
 msgstr ""
 
-#: odysseus/ui/dialogs.py:328
+#: odysseus/ui/dialogs.py:330
 msgid "Parcourir les archives"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:329
+#: odysseus/ui/dialogs.py:331
 msgid "Ouvrir les archives dans une fenêtre à part"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:330
+#: odysseus/ui/dialogs.py:332
 msgid "Double-clic sur une archive : sa propre fenêtre, d'où glisser n'importe quel élément vers n'importe quel dossier ; sinon, l'archive s'ouvre dans le panneau"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:334
+#: odysseus/ui/dialogs.py:336
 msgid "Sous-dossier par défaut"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:336
+#: odysseus/ui/dialogs.py:338
 msgid "Ouvrir le dossier après extraction"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:337
+#: odysseus/ui/dialogs.py:339
 msgid "Mémoriser les mots de passe pendant la session"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:338
+#: odysseus/ui/dialogs.py:340
 msgid "Jamais enregistrés sur le disque"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:347
+#: odysseus/ui/dialogs.py:349
 msgid "Composants"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:349
+#: odysseus/ui/dialogs.py:351
 msgid "Programmes externes utilisés par Odysseus. S'il en manque un, seules les fonctions qui en ont besoin sont touchées."
 msgstr ""
 
-#: odysseus/ui/dialogs.py:384
+#: odysseus/ui/dialogs.py:386
 msgid "Ctrl+L"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:384 odysseus/ui/pathbar.py:73
+#: odysseus/ui/dialogs.py:386 odysseus/ui/pathbar.py:73
 msgid "Saisir un emplacement"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:384
+#: odysseus/ui/dialogs.py:386
 msgid "Alt+← / Retour arrière"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:384
+#: odysseus/ui/dialogs.py:386
 msgid "Précédent"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:385
+#: odysseus/ui/dialogs.py:387
 msgid "Alt+→"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:385
+#: odysseus/ui/dialogs.py:387
 msgid "Suivant"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:385
+#: odysseus/ui/dialogs.py:387
 msgid "Boutons latéraux de la souris"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:385
+#: odysseus/ui/dialogs.py:387
 msgid "Précédent / suivant"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:386
+#: odysseus/ui/dialogs.py:388
 msgid "Alt+↑"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:386
+#: odysseus/ui/dialogs.py:388
 msgid "Alt+Origine"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:387
+#: odysseus/ui/dialogs.py:389
 msgid "F5 / Ctrl+R"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:387
+#: odysseus/ui/dialogs.py:389
 msgid "Ctrl+F"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:387 odysseus/ui/search_dialog.py:47 odysseus/ui/search_dialog.py:90 odysseus/ui/search_dialog.py:142
+#: odysseus/ui/dialogs.py:389 odysseus/ui/search_dialog.py:47 odysseus/ui/search_dialog.py:90 odysseus/ui/search_dialog.py:142
 msgid "Rechercher"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:387
+#: odysseus/ui/dialogs.py:389
 msgid "Ctrl+H"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:387 odysseus/ui/search_dialog.py:82
+#: odysseus/ui/dialogs.py:389 odysseus/ui/search_dialog.py:82
 msgid "Fichiers cachés"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:388
+#: odysseus/ui/dialogs.py:390
 msgid "Ctrl+T / Ctrl+W"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:388
+#: odysseus/ui/dialogs.py:390
 msgid "Ouvrir / fermer un onglet"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:388
+#: odysseus/ui/dialogs.py:390
 msgid "Ctrl+N"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:388 odysseus/ui/menus.py:24
+#: odysseus/ui/dialogs.py:390 odysseus/ui/menus.py:24
 msgid "Nouvelle fenêtre"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:389
+#: odysseus/ui/dialogs.py:391
 msgid "Ctrl+D"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:389 odysseus/ui/menus.py:332 odysseus/ui/menus.py:350
+#: odysseus/ui/dialogs.py:391 odysseus/ui/menus.py:332 odysseus/ui/menus.py:350
 msgid "Ajouter aux signets"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:389
+#: odysseus/ui/dialogs.py:391
 msgid "Ctrl+F9"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:391
+#: odysseus/ui/dialogs.py:393
 msgid "Ctrl+1 / Ctrl+2 / Ctrl+3"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:391
+#: odysseus/ui/dialogs.py:393
 msgid "Liste / grille / colonnes"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:391
+#: odysseus/ui/dialogs.py:393
 msgid "Ctrl++ / Ctrl+− / Ctrl+0"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:391
+#: odysseus/ui/dialogs.py:393
 msgid "Taille des icônes"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:392
+#: odysseus/ui/dialogs.py:394
 msgid "F3"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:392
+#: odysseus/ui/dialogs.py:394
 msgid "Ctrl+Tab"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:392
+#: odysseus/ui/dialogs.py:394
 msgid "Changer de panneau (ou d'onglet)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:392
+#: odysseus/ui/dialogs.py:394
 msgid "F4"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:393
+#: odysseus/ui/dialogs.py:395
 msgid "F9"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:393
+#: odysseus/ui/dialogs.py:395
 msgid "Basculer la vue en colonnes"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:395
+#: odysseus/ui/dialogs.py:397
 msgid "Ctrl+C / Ctrl+X / Ctrl+V"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:395
+#: odysseus/ui/dialogs.py:397
 msgid "Copier / couper / coller"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:395
+#: odysseus/ui/dialogs.py:397
 msgid "F2"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:396
+#: odysseus/ui/dialogs.py:398
 msgid "Suppr"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:396
+#: odysseus/ui/dialogs.py:398
 msgid "Maj+Suppr"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:396 odysseus/ui/menus.py:129
+#: odysseus/ui/dialogs.py:398 odysseus/ui/menus.py:129
 msgid "Supprimer définitivement"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:397
+#: odysseus/ui/dialogs.py:399
 msgid "Ctrl+Maj+N"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:397
+#: odysseus/ui/dialogs.py:399
 msgid "Ctrl+I"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:397 odysseus/ui/menus.py:301 odysseus/ui/menus.py:336 odysseus/ui/menus.py:366
+#: odysseus/ui/dialogs.py:399 odysseus/ui/menus.py:301 odysseus/ui/menus.py:336 odysseus/ui/menus.py:366
 msgid "Propriétés"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:397
+#: odysseus/ui/dialogs.py:399
 msgid "Ctrl+M"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:397 odysseus/ui/menus.py:187
+#: odysseus/ui/dialogs.py:399 odysseus/ui/menus.py:187
 msgid "Créer un lien"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:398
+#: odysseus/ui/dialogs.py:400
 msgid "Ctrl+Z"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:398
+#: odysseus/ui/dialogs.py:400
 msgid "Ctrl+A"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:398 odysseus/ui/menus.py:315
+#: odysseus/ui/dialogs.py:400 odysseus/ui/menus.py:315
 msgid "Tout sélectionner"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:398
+#: odysseus/ui/dialogs.py:400
 msgid "Ctrl+Maj+I"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:398
+#: odysseus/ui/dialogs.py:400
 msgid "Inverser la sélection"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:399
+#: odysseus/ui/dialogs.py:401
 msgid "F6 / Maj+F6"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:399
+#: odysseus/ui/dialogs.py:401
 msgid "Copier / déplacer vers l'autre panneau"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:399
+#: odysseus/ui/dialogs.py:401
 msgid "Ctrl+Maj+C"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:399 odysseus/ui/menus.py:300 odysseus/ui/menus.py:417 odysseus/ui/search_dialog.py:328
+#: odysseus/ui/dialogs.py:401 odysseus/ui/menus.py:300 odysseus/ui/menus.py:417 odysseus/ui/search_dialog.py:328
 msgid "Copier le chemin"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:400
+#: odysseus/ui/dialogs.py:402
 msgid "Ctrl+Alt+T"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:402
+#: odysseus/ui/dialogs.py:404
 msgid "F7"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:402
+#: odysseus/ui/dialogs.py:404
 msgid "Parcourir l'archive sélectionnée"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:402
+#: odysseus/ui/dialogs.py:404
 msgid "Ctrl+E"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:402 odysseus/ui/menus.py:192
+#: odysseus/ui/dialogs.py:404 odysseus/ui/menus.py:192
 msgid "Extraire vers…"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:403
+#: odysseus/ui/dialogs.py:405
 msgid "Ctrl+Maj+E"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:403 odysseus/ui/menus.py:191 odysseus/ui/window.py:238
+#: odysseus/ui/dialogs.py:405 odysseus/ui/menus.py:191 odysseus/ui/window.py:238
 msgid "Extraire ici"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:403
+#: odysseus/ui/dialogs.py:405
 msgid "F8"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:403
+#: odysseus/ui/dialogs.py:405
 msgid "Rechercher dans le contenu des fichiers"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:471
+#: odysseus/ui/dialogs.py:473
 msgid "Toujours utiliser pour ce type de fichiers"
 msgstr ""
 
@@ -3809,89 +3817,89 @@ msgstr ""
 msgid "Colonnes"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:211
+#: odysseus/ui/dialogs.py:213
 msgid "Petite (compacte)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:211
+#: odysseus/ui/dialogs.py:213
 msgid "Moyenne"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:211
+#: odysseus/ui/dialogs.py:213
 msgid "Grande"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:213
+#: odysseus/ui/dialogs.py:215
 msgid "Fichiers locaux seulement"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:265
+#: odysseus/ui/dialogs.py:267
 msgid "Dossiers ouverts depuis le bureau, le dock et les autres applications, « Afficher dans le dossier » (Firefox, téléchargements…) ; coupé, Nautilus reprend la main."
 msgstr ""
 
-#: odysseus/ui/dialogs.py:270
+#: odysseus/ui/dialogs.py:272
 msgid "Odysseus n'est pas installé (lancé depuis les sources)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:355
+#: odysseus/ui/dialogs.py:357
 msgid "Installer ce qui manque"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:356
+#: odysseus/ui/dialogs.py:358
 msgid "À copier dans un terminal (mot de passe administrateur demandé)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:444 odysseus/ui/search_dialog.py:324
+#: odysseus/ui/dialogs.py:446 odysseus/ui/search_dialog.py:324
 msgid "Ouvrir le fichier"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:444
+#: odysseus/ui/dialogs.py:446
 msgid "Ouvrir les fichiers"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:244
+#: odysseus/ui/dialogs.py:246
 msgid "Terminal (vide = automatique : {0})"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:248
+#: odysseus/ui/dialogs.py:250
 msgid "Éditeur de texte (vide = automatique : {0})"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:315
+#: odysseus/ui/dialogs.py:317
 msgid "Délai avant affichage (secondes)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:460
+#: odysseus/ui/dialogs.py:462
 msgid "Choisir une application pour ouvrir <b>{0}</b>"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:461
+#: odysseus/ui/dialogs.py:463
 msgid "Choisir une application pour ouvrir le fichier"
 msgid_plural "Choisir une application pour ouvrir les {0} fichiers"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/dialogs.py:311
+#: odysseus/ui/dialogs.py:313
 msgid "Atténuation des fichiers cachés"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:372
+#: odysseus/ui/dialogs.py:374
 msgid "non installé — paquet {0}"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:300
+#: odysseus/ui/dialogs.py:302
 msgid "⚠ Manquant : {0} (voir l'onglet Composants)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:312
+#: odysseus/ui/dialogs.py:314
 msgid "Icône seulement"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:312
+#: odysseus/ui/dialogs.py:314
 msgid "Icône et nom"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:361
+#: odysseus/ui/dialogs.py:363
 msgid "Copié"
 msgstr ""
 
@@ -4285,11 +4293,11 @@ msgstr ""
 msgid "Parcourir l'archive"
 msgstr ""
 
-#: odysseus/ui/menus.py:205 odysseus/ui/views.py:701
+#: odysseus/ui/menus.py:205 odysseus/ui/views.py:759
 msgid "Marquer comme favori"
 msgstr ""
 
-#: odysseus/ui/menus.py:207 odysseus/ui/views.py:701
+#: odysseus/ui/menus.py:207 odysseus/ui/views.py:759
 msgid "Démarquer"
 msgstr ""
 
@@ -4409,7 +4417,7 @@ msgstr ""
 msgid "Cliquez pour monter"
 msgstr ""
 
-#: odysseus/ui/pane.py:31 odysseus/ui/pane.py:1626 odysseus/ui/pane.py:244 odysseus/ui/pathbar.py:100
+#: odysseus/ui/pane.py:31 odysseus/ui/pane.py:1638 odysseus/ui/pane.py:244 odysseus/ui/pathbar.py:100
 msgid "Corbeille"
 msgstr ""
 
@@ -4429,7 +4437,7 @@ msgstr ""
 msgid "Ce PC"
 msgstr ""
 
-#: odysseus/ui/pane.py:772 odysseus/ui/photo_meta_dialog.py:44
+#: odysseus/ui/pane.py:773 odysseus/ui/photo_meta_dialog.py:44
 msgid "Lecture…"
 msgstr ""
 
@@ -4437,101 +4445,101 @@ msgstr ""
 msgid "🔒 chiffrée"
 msgstr ""
 
-#: odysseus/ui/pane.py:268 odysseus/ui/pane.py:1094 odysseus/ui/pane.py:1098 odysseus/ui/properties.py:291
+#: odysseus/ui/pane.py:268 odysseus/ui/pane.py:1106 odysseus/ui/pane.py:1110 odysseus/ui/properties.py:291
 msgid "Dossier vide"
 msgstr ""
 
-#: odysseus/ui/pane.py:279 odysseus/ui/pane.py:1673 odysseus/ui/pane.py:1104
+#: odysseus/ui/pane.py:279 odysseus/ui/pane.py:1685 odysseus/ui/pane.py:1116
 msgid "Chargement…"
 msgstr ""
 
-#: odysseus/ui/pane.py:286 odysseus/ui/pane.py:796
+#: odysseus/ui/pane.py:286 odysseus/ui/pane.py:797
 msgid "Les noms de fichiers sont chiffrés. Saisissez le mot de passe."
 msgstr ""
 
-#: odysseus/ui/pane.py:799
+#: odysseus/ui/pane.py:800
 msgid "Contenu verrouillé"
 msgstr ""
 
-#: odysseus/ui/pane.py:807
+#: odysseus/ui/pane.py:808
 msgid "Archive illisible"
 msgstr ""
 
-#: odysseus/ui/pane.py:1082 odysseus/ui/pane.py:1249
+#: odysseus/ui/pane.py:1094 odysseus/ui/pane.py:1261
 msgid "Aucun résultat"
 msgstr ""
 
-#: odysseus/ui/pane.py:1115
+#: odysseus/ui/pane.py:1127
 msgid "Accès impossible"
 msgstr ""
 
-#: odysseus/ui/pane.py:797
+#: odysseus/ui/pane.py:798
 msgid "Mot de passe incorrect, réessayez."
 msgstr ""
 
-#: odysseus/ui/pane.py:862 odysseus/ui/preview.py:320
+#: odysseus/ui/pane.py:863 odysseus/ui/preview.py:320
 msgid "{0} dossier"
 msgid_plural "{0} dossiers"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pane.py:1086
+#: odysseus/ui/pane.py:1098
 msgid "Aucun fichier favori"
 msgstr ""
 
-#: odysseus/ui/pane.py:1624
+#: odysseus/ui/pane.py:1636
 msgid "Recherche « {0} »"
 msgstr ""
 
-#: odysseus/ui/pane.py:1683 odysseus/ui/pane.py:1698
+#: odysseus/ui/pane.py:1695 odysseus/ui/pane.py:1710
 msgid "« {0} » sélectionné"
 msgstr ""
 
-#: odysseus/ui/pane.py:864
+#: odysseus/ui/pane.py:865
 msgid "{0} décompressés"
 msgstr ""
 
-#: odysseus/ui/pane.py:865
+#: odysseus/ui/pane.py:866
 msgid "ratio {0} %"
 msgstr ""
 
-#: odysseus/ui/pane.py:1083 odysseus/ui/pane.py:1250
+#: odysseus/ui/pane.py:1095 odysseus/ui/pane.py:1262
 msgid "Rien ne correspond à « {0} »"
 msgstr ""
 
-#: odysseus/ui/pane.py:1688
+#: odysseus/ui/pane.py:1700
 msgid "{0} dossier sélectionné"
 msgid_plural "{0} dossiers sélectionnés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pane.py:1695
+#: odysseus/ui/pane.py:1707
 msgid "{0} autre élément sélectionné"
 msgid_plural "{0} autres éléments sélectionnés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pane.py:1095
+#: odysseus/ui/pane.py:1107
 msgid "Déposez des fichiers ici pour les ajouter à l'archive."
 msgstr ""
 
-#: odysseus/ui/pane.py:1243
+#: odysseus/ui/pane.py:1255
 msgid "Recherche… {0} résultat(s)"
 msgstr ""
 
-#: odysseus/ui/pane.py:1685
+#: odysseus/ui/pane.py:1697
 msgid "(contenant {0} élément)"
 msgid_plural "(contenant {0} éléments)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pane.py:1700 odysseus/ui/preview.py:565
+#: odysseus/ui/pane.py:1712 odysseus/ui/preview.py:565
 msgid "{0} élément sélectionné"
 msgid_plural "{0} éléments sélectionnés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pane.py:1690
+#: odysseus/ui/pane.py:1702
 msgid "(contenant {0} élément au total)"
 msgid_plural "(contenant {0} éléments au total)"
 msgstr[0] ""
@@ -5199,7 +5207,7 @@ msgstr ""
 msgid "Ouvrir la cible du lien"
 msgstr ""
 
-#: odysseus/ui/properties.py:220 odysseus/ui/views.py:45 odysseus/ui/views.py:52 odysseus/ui/views.py:501
+#: odysseus/ui/properties.py:220 odysseus/ui/views.py:45 odysseus/ui/views.py:52 odysseus/ui/views.py:554
 msgid "Dernière modification"
 msgstr ""
 
@@ -5633,11 +5641,11 @@ msgstr ""
 msgid "Ratio"
 msgstr ""
 
-#: odysseus/ui/views.py:498
+#: odysseus/ui/views.py:549
 msgid "Emplacement d'origine"
 msgstr ""
 
-#: odysseus/ui/views.py:501
+#: odysseus/ui/views.py:554
 msgid "Mis à la corbeille le"
 msgstr ""
 

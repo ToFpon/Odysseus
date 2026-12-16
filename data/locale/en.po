@@ -6118,3 +6118,9 @@ msgstr "Cannot confirm that the sources are unchanged. The originals have been k
 
 msgid "Avertissements de compression"
 msgstr "Compression warnings"
+
+msgid "Retenir la vue de chaque dossier"
+msgstr "Remember the view of each folder"
+
+msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
+msgstr "List or grid, restored the next time the folder is opened"

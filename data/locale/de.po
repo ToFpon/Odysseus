@@ -6177,3 +6177,9 @@ msgstr "Es konnte nicht bestätigt werden, dass die Quelldateien unverändert si
 
 msgid "Avertissements de compression"
 msgstr "Warnungen beim Komprimieren"
+
+msgid "Retenir la vue de chaque dossier"
+msgstr "Ansicht für jeden Ordner merken"
+
+msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
+msgstr "Liste oder Raster, beim nächsten Öffnen des Ordners wiederhergestellt"

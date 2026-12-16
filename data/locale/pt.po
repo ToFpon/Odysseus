@@ -6163,3 +6163,9 @@ msgstr "Não foi possível confirmar que as fontes permanecem inalteradas. Os or
 
 msgid "Avertissements de compression"
 msgstr "Avisos de compactação"
+
+msgid "Retenir la vue de chaque dossier"
+msgstr "Lembrar a visualização de cada pasta"
+
+msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
+msgstr "Lista ou grade, restaurada na próxima vez que a pasta for aberta"
