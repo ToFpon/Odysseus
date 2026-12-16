@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from . import fileops
-from .engine import Original
+from .engine import Original, normal_mode
 
 BOOKMARKS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                               "gtk-3.0", "bookmarks")
@@ -96,19 +96,24 @@ def save(items: list[Bookmark], path: str = BOOKMARKS_FILE):
 
 
 def _save(items: list[Bookmark], path: str, original: Optional[Original]):
-    folder = os.path.dirname(path)
-    os.makedirs(folder, exist_ok=True)
+    # Un lien vers les dotfiles doit rester en place, même sur un autre disque.
+    target = original.target if original else path
+    folder = os.path.dirname(target)
+    if original is None:
+        os.makedirs(folder, exist_ok=True)
     tmp = fileops._tmp_name(folder, "bookmarks")
     stream = open(tmp, "x", encoding="utf-8")
     try:
         with stream as fh:
+            if original:
+                normal_mode(tmp, like=target)
             for b in items:
                 fh.write(b.uri + (" " + b.label if b.label else "") + "\n")
         if original is None:
             fileops._rename_new(tmp, path)
         else:
             original.check(path)
-            os.replace(tmp, path)
+            os.replace(tmp, target)
     except BaseException:
         try:
             os.unlink(tmp)
