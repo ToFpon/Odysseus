@@ -173,6 +173,10 @@ Extraction avec suppression : relever `Original` pour chaque volume avant l’ex
 Après `flush_to_disk`, vérifier l’annulation, la liste et tous les originaux avant le premier retrait.
 `_protected` seul ne détecte pas une modification sur place et ne protège pas le début de la série
 si le deuxième volume disparaît. Voir `BackendTest.test_extract_delete_rechecks_archive`.
+Compression avec suppression : `_delete_sources_after` relève les sorties avant la synchronisation
+et revérifie leur état et l’annulation avant de retirer les sources. Utiliser les chemins renvoyés par
+`split_file` ou la série native 7-Zip depuis le .001, car le nom sans suffixe peut ne pas exister.
+Voir `AuditArchiveTest.test_compress_rechecks_output_before_deleting_sources`.
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),

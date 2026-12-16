@@ -541,6 +541,47 @@ class AuditArchiveTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_compress_rechecks_output_before_deleting_sources(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for fmt, action in (("zip", "replace"), ("tar.gz", "edit"), ("zip", "cancel"),
+                            ("7z", "missing_part"), ("tar.gz", "missing_part")):
+            with self.subTest(fmt=fmt, action=action), tempfile.TemporaryDirectory() as d:
+                src = Path(d, "photo.bin")
+                data = os.urandom(50000)
+                src.write_bytes(data)
+                out = Path(d, "photo." + fmt)
+                multi = action == "missing_part"
+                opts = archive.CreateOptions(fmt=fmt, delete_after=True, volume_size="20k" if multi else "")
+                job = Job("test", lambda j: archive.create(j, [str(src)], str(out), opts))
+
+                events = []
+
+                def flush(path):
+                    if multi and out.exists():
+                        return  # première synchronisation du découpage interne
+                    if action == "replace":
+                        other = Path(d, "autre")
+                        other.write_bytes(b"autre")
+                        other.replace(out)
+                    elif action == "edit":
+                        out.write_bytes(b"modification")
+                    elif action == "cancel":
+                        job.cancel()
+                    else:
+                        Path(str(out) + ".002").unlink()
+                    events.append(action)
+
+                with patch("odysseus.backend.fileops.flush_to_disk", flush):
+                    job.run_sync()
+                self.assertEqual(events, [action], job.error)
+                self.assertTrue(src.exists(), "source supprimée")
+                self.assertEqual(src.read_bytes(), data)
+                self.assertEqual(job.state, "cancelled" if action == "cancel" else "failed")
+                if action == "replace":
+                    self.assertEqual(out.read_bytes(), b"autre")
+
     def test_excludes_keep_sources(self):
         for fmt in ("7z", "tar.gz"):
             with self.subTest(fmt=fmt):
