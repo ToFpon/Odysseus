@@ -1,3 +1,13 @@
+odysseus (2.7.0~noble1) noble; urgency=medium
+
+  * Nouvelle option : retenir la vue (liste ou grille) de chaque
+    dossier, coupée par défaut (Préférences, Affichage des dossiers).
+  * Favoris, Recherche et Corbeille : la colonne Nom n'est plus
+    écrasée par la colonne Emplacement dans une fenêtre étroite.
+  * Merci à lauren7ino pour le signalement et l'idée.
+
+ -- Tof <nourpon@gmail.com>  Wed, 16 Dec 2026 17:21:02 +0000
+
 odysseus (2.6.2~noble1) noble; urgency=medium
 
   * Compresser puis supprimer les originaux : un fichier qui porte

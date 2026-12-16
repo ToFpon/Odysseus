@@ -83,6 +83,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.0" date="2026-12-16">
+      <description>
+        <ul>
+          <li>New option: remember the view (list or grid) of each folder, off by default (Preferences, Folder display)</li>
+          <li>Starred, Search and Trash: the Name column is no longer squeezed by the Location column in a narrow window</li>
+          <li>Thanks to lauren7ino for the report and the idea</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.6.2" date="2026-12-16">
       <description>
         <ul>
