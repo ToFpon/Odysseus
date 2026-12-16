@@ -278,6 +278,12 @@ la copie, puis revérifier le chemin demandé après fsync et avant l’échange
 jusqu’au contrôle pour détecter aussi un lien redirigé (`VideoTagsTest.test_metadata_concurrent_save`).
 Le parcours en place de mkvpropedit reste distinct.
 
+Pour Ctrl+Z et Rétablir sur les métadonnées, transmettre l’empreinte de l’historique à
+`keep.restore`. Comparer taille et date sur le même `Original` que celui revérifié après la copie
+et son fsync. Sinon, une sauvegarde effectuée pendant la restauration est écrasée. Si la cible
+manque, seul un appel sans empreinte peut la recréer, avec `_rename_new`. Le contrôle et
+l’échange restent deux opérations distinctes. Voir `KeepRestoreTest` dans `tests/test_backend.py`.
+
 Audit 2.0 (5 agents, corrigé, tests `*AuditTest`) : étiquettes et métadonnées photo réécrites par
 `backend/keep.py` — `rewrite` suit les liens symboliques (la cible change, le lien reste), refuse un fichier à
 plusieurs liens durs (hors nos propres sauvegardes : `_own_links`, sinon la 2e modification était refusée),
