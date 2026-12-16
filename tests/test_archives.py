@@ -670,6 +670,57 @@ class AuditArchiveTest(unittest.TestCase):
                     self.assertEqual(second.read_bytes(), b"nouvelle version")
                     self.assertTrue(second.samefile(outside))
 
+    def test_create_each_keeps_warning_for_actual_output(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        first = Path(self.root, "note.txt")
+        second = Path(self.root, "autre.txt")
+        first.write_bytes(b"avant")
+        second.write_bytes(b"autre")
+        sources = [str(first), str(second)]
+        opts = archive.CreateOptions(fmt="zip", delete_after=True)
+        taken = Path(archive.default_output([str(first)], "zip"))
+        taken.write_bytes(b"archive existante")
+
+        def flush(path):
+            if first.read_bytes() == b"avant":
+                first.write_bytes(b"apres")
+
+        with patch("odysseus.backend.fileops.flush_to_disk", flush):
+            job = Job("test", lambda j: archive.create_each(j, sources, self.root, opts)).run_sync()
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(first.read_bytes(), b"apres")
+        self.assertFalse(second.exists())
+        self.assertEqual(taken.read_bytes(), b"archive existante")
+        self.assertNotEqual(job.result[0], str(taken))
+        warnings = getattr(job, "archive_warnings", [])
+        self.assertEqual(len(warnings), 1)
+        path, skipped, kept, reason = warnings[0]
+        self.assertEqual(path, job.result[0])
+        self.assertEqual(skipped, [])
+        self.assertTrue(kept and reason)
+
+    def test_create_each_reports_skipped_files_before_failure(self):
+        from unittest.mock import patch
+
+        def create(sub, sources, out, opts):
+            if sources == ["dernier"]:
+                raise OSError("arrêt du lot")
+            sub.skipped_files = [("note.txt", "illisible")]
+            return out
+
+        with patch.object(archive, "create", create):
+            job = Job("test", lambda j: archive.create_each(
+                j, ["a", "b", "dernier"], self.root, archive.CreateOptions(fmt="zip"))).run_sync()
+        self.assertEqual(job.state, "failed")
+        warnings = getattr(job, "archive_warnings", [])
+        self.assertEqual(len(warnings), 2)
+        self.assertNotEqual(warnings[0][0], warnings[1][0])
+        for _, skipped, kept, reason in warnings:
+            self.assertEqual(skipped, [("note.txt", "illisible")])
+            self.assertFalse(kept or reason)
+
     def test_excludes_keep_sources(self):
         for fmt in ("7z", "tar.gz"):
             with self.subTest(fmt=fmt):

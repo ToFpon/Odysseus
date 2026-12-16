@@ -259,6 +259,11 @@ Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, r
 inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
+« Une archive par élément » : `create_each` transmet les avertissements des sous-tâches
+dans `job.archive_warnings`, avec le chemin réellement créé. Ne pas généraliser « Rien n’a été
+supprimé » à tout le lot. Garder les avertissements précédents si une archive échoue ou si le lot
+est annulé. Voir `AuditArchiveTest.test_create_each_*`.
+
 Liens physiques et « Supprimer après » : le retrait d’un nom change `ctime` et `nlink` des autres.
 Dans `_remove_sources`, relever leur nouvel état par `fstat` sur le même descripteur si le nombre
 de liens baisse de un et que les autres champs restent identiques. Ne pas ignorer `ctime` pour

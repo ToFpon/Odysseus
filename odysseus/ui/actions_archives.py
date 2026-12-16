@@ -21,6 +21,29 @@ from .jobs import finished_toast, manager
 PREVIEW_LIMIT = 512 * 1024 * 1024
 
 
+def _batch_warnings(warnings, delete_after):
+    """Un seul message pour le lot, avec le nom réellement attribué à chaque archive."""
+    sections = []
+    for path, skipped, kept, reason in warnings[:15]:
+        lines = [os.path.basename(path)]
+        if skipped:
+            lines.append(ntr("{0} fichier n'a pas pu être lu", "{0} fichiers n'ont pas pu être lus",
+                             len(skipped)).format(len(skipped)))
+            lines.extend(f"{name} : {why}" for name, why in skipped[:15])
+            if len(skipped) > 15:
+                lines.append(tr("… et {0} autre(s)").format(len(skipped) - 15))
+        if reason:
+            lines.append(reason)
+        elif kept:
+            lines.append(tr("Rien n'a été supprimé."))
+        elif delete_after and skipped:
+            lines.append(tr("Ils n'ont pas été supprimés."))
+        sections.append("\n".join(lines))
+    if len(warnings) > 15:
+        sections.append(tr("… et {0} autre(s)").format(len(warnings) - 15))
+    return "\n\n".join(sections)
+
+
 class _Batch:
     """Extractions lancées ensemble : un seul toast quand la dernière se termine, au lieu d'un
     par archive. Erreurs et mots de passe restent traités archive par archive."""
@@ -108,6 +131,7 @@ class ArchiveActions:
 
         def done(job):
             folder = os.path.dirname(out)
+            warnings = _batch_warnings(getattr(job, "archive_warnings", []), o.delete_after)
             if job.state == "done":
                 # nom réellement créé : « projet (2).tar.gz » si l'archive existait déjà
                 made = job.result if (not each and isinstance(job.result, str)) else out
@@ -129,8 +153,13 @@ class ArchiveActions:
                           + "\n\n" + text)
                 elif getattr(job, "sources_kept_reason", ""):
                     alert(self, tr("Originaux conservés"), job.sources_kept_reason)
+            elif job.state == "failed" and warnings:
+                alert(self, job.title + tr(" a échoué"), job.error + "\n\n" + warnings)
+                return
             else:
                 finished_toast(self, job, "")
+            if warnings:
+                alert(self, tr("Avertissements de compression"), warnings)
         self._watch_progress(manager.submit(title, func, done))
 
     # -- extraction ------------------------------------------------------

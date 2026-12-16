@@ -751,6 +751,7 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
 
 def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) -> list[str]:
     """Une archive séparée par élément (option « chaque élément dans sa propre archive »)."""
+    job.archive_warnings = []
     results = []
     n = len(sources)
     for i, s in enumerate(sources):
@@ -764,6 +765,12 @@ def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) ->
                                                    f"[{i + 1}/{n}] {sj.status}"))
         out = create(sub, [s], out, o)
         job.commands += sub.commands
+        # Un lot peut mêler fichiers ignorés, originaux conservés et suppressions normales.
+        skipped = getattr(sub, "skipped_files", [])
+        kept = getattr(sub, "sources_kept", False)
+        reason = getattr(sub, "sources_kept_reason", "")
+        if skipped or kept or reason:
+            job.archive_warnings.append((out, skipped, kept, reason))
         results.append(out)
     return results
 
