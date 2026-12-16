@@ -72,6 +72,11 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   du fichier. Lecture tolérante pour la barre latérale. Avant toute modification, utiliser
   `bookmarks.load(for_update=True)` pour éviter de remplacer les signets par une liste incomplète
   après une erreur de lecture. Au dépôt, tester et ajouter en une seule lecture (`add_only=True`).
+  Pour ajouter, retirer, renommer ou déplacer, `_for_update` relève `Original` avant cette lecture.
+  `_save` écrit dans son propre fichier temporaire, revérifie l’état avant le remplacement, ou utilise
+  `_rename_new` si le fichier manquait. Sinon, une sauvegarde de Nautilus ou Thunar peut disparaître.
+  Le contrôle et le remplacement restent distincts. Voir `MiscTest.test_bookmarks_concurrent_save` et
+  `test_bookmarks_private_temp`.
 - Pull requests (Codex cherche les cas tordus, Boccolarg ajoute des fonctions ; schéma validé par Tof) : relire, lancer
   le test de la PR sur l'ancien code (doit échouer) puis sur la PR, puis moteur + ui_smoke ; fusionner sur l'accord
   de Tof, remercier sur la PR. Tri : perte / écrasement de données possible, même rare → on prend si la correction

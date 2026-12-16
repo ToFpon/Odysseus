@@ -7,6 +7,9 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Optional
 
+from . import fileops
+from .engine import Original
+
 BOOKMARKS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                               "gtk-3.0", "bookmarks")
 
@@ -75,13 +78,43 @@ def load(path: str = BOOKMARKS_FILE, *, for_update: bool = False) -> list[Bookma
     return out
 
 
+def _original(path: str) -> Optional[Original]:
+    try:
+        return Original.read(path)
+    except FileNotFoundError:
+        return None
+
+
+def _for_update(path: str):
+    # Relever l'état AVANT la lecture : un autre gestionnaire peut enregistrer pendant celle-ci.
+    original = _original(path)
+    return load(path, for_update=True), original
+
+
 def save(items: list[Bookmark], path: str = BOOKMARKS_FILE):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        for b in items:
-            fh.write(b.uri + (" " + b.label if b.label else "") + "\n")
-    os.replace(tmp, path)
+    _save(items, path, _original(path))
+
+
+def _save(items: list[Bookmark], path: str, original: Optional[Original]):
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    tmp = fileops._tmp_name(folder, "bookmarks")
+    stream = open(tmp, "x", encoding="utf-8")
+    try:
+        with stream as fh:
+            for b in items:
+                fh.write(b.uri + (" " + b.label if b.label else "") + "\n")
+        if original is None:
+            fileops._rename_new(tmp, path)
+        else:
+            original.check(path)
+            os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def contains(target: str, path: str = BOOKMARKS_FILE) -> bool:
@@ -92,32 +125,32 @@ def contains(target: str, path: str = BOOKMARKS_FILE) -> bool:
 def toggle(target: str, path: str = BOOKMARKS_FILE, *, add_only: bool = False) -> bool:
     """Ajoute ou retire un signet ; renvoie True s'il a été ajouté."""
     uri = to_uri(target)
-    items = load(path, for_update=True)
+    items, original = _for_update(path)
     if any(_same(b, uri) for b in items):
         if add_only:
             return False
-        save([b for b in items if not _same(b, uri)], path)
+        _save([b for b in items if not _same(b, uri)], path, original)
         return False
     items.append(Bookmark(uri))
-    save(items, path)
+    _save(items, path, original)
     return True
 
 
 def rename(target: str, label: str, path: str = BOOKMARKS_FILE):
     uri = to_uri(target)
-    items = load(path, for_update=True)
+    items, original = _for_update(path)
     for b in items:
         if _same(b, uri):
             b.label = label.strip()
-    save(items, path)
+    _save(items, path, original)
 
 
 def move(target: str, index: int, path: str = BOOKMARKS_FILE):
     uri = to_uri(target)
-    items = load(path, for_update=True)
+    items, original = _for_update(path)
     cur = [b for b in items if _same(b, uri)]
     if not cur:
         return
     items = [b for b in items if not _same(b, uri)]
     items.insert(max(0, min(index, len(items))), cur[0])
-    save(items, path)
+    _save(items, path, original)
