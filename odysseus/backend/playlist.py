@@ -155,9 +155,10 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     """Ajoute à la fin de playlist les morceaux qui n'y sont pas déjà ; renvoie (ajoutés, déjà là).
     Le contenu existant est gardé tel quel (commentaires, flux réseau compris)."""
     from .fileops import _fsync_dir, _tmp_name
-    folder = os.path.dirname(playlist)
     original = Original.read(playlist)
-    with open(playlist, encoding="utf-8", errors="surrogateescape", newline="") as fh:
+    # Les chemins relatifs et le temporaire appartiennent au dossier de la vraie liste.
+    folder = os.path.dirname(original.target)
+    with open(original.target, encoding="utf-8", errors="surrogateescape", newline="") as fh:
         old = fh.read()
         eol = fh.newlines if isinstance(fh.newlines, str) else "\n"
     # Le BOM appartient au fichier, pas au premier chemin.
@@ -176,13 +177,13 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     try:
         _write(tmp, text)
         try:
-            shutil.copymode(playlist, tmp)
+            shutil.copymode(original.target, tmp)
         except OSError:
             pass
         if Original.read(playlist) != original:
             raise ToolError(f"{os.path.basename(playlist)} : " + tr("Modifié depuis : laissé tel quel"))
         job.check_cancel()
-        os.replace(tmp, playlist)                    # remplacement voulu : la liste complétée
+        os.replace(tmp, original.target)             # conserver le lien éventuel
         _fsync_dir(folder)
     finally:
         if os.path.lexists(tmp):

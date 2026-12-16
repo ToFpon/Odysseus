@@ -111,6 +111,21 @@ class PlaylistTest(unittest.TestCase):
                     with open(target, "rb") as fh:
                         self.assertEqual(fh.read(), original)
 
+    def test_append_symlink(self):
+        """Le raccourci et la liste doivent continuer à désigner le même medley."""
+        target = os.path.join(self.music, "mix.m3u")
+        link = os.path.join(self.root, "favoris.m3u")
+        touch(target, b"Album A/1 - Un.flac\n")
+        os.symlink("Musique/mix.m3u", link)
+        tracks = [os.path.join(self.music, name) for name in ("Album A/1 - Un.flac", "Album A/10 - Fin.mp3")]
+
+        result = run(lambda j: playlist.append(j, link, tracks))
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(os.readlink(link), "Musique/mix.m3u")
+        self.assertEqual(result, (1, 1))
+        self.assertEqual(entries(target), ["Album A/1 - Un.flac", "Album A/10 - Fin.mp3"])
+        self.assertEqual(run(lambda j: playlist.append(j, link, tracks)), (0, 2))
+
     def test_append_concurrent_save(self):
         """Le lecteur peut enregistrer ou retirer la liste pendant la préparation de l'ajout."""
         from pathlib import Path

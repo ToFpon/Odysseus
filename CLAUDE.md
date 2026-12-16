@@ -647,6 +647,10 @@ fenêtre de recherche dans le contenu.
   À l’ajout, relever `engine.Original` avant lecture et revérifier la liste après écriture du
   temporaire, juste avant le contrôle d’annulation. Le lecteur a pu l’enregistrer ou la supprimer
   pendant la lecture des métadonnées des morceaux (`test_append_concurrent_save`).
+  Liste ouverte par un lien symbolique : calculer les chemins des morceaux et créer le temporaire
+  dans le dossier de `original.target`. Remplacer cette cible, sinon le lien devient une copie et
+  la liste d’origine ne reçoit rien. Garder la vérification sur le chemin choisi pour détecter un
+  lien redirigé pendant l’ajout (`test_append_symlink`).
   Testé : `test_playlist`, `liste_de_lecture` d'ui_smoke.
 - Fenêtre de progression : `ProgressWindow._fit` recalcule la hauteur quand le nombre d'opérations
   change ou à la réouverture (GTK garde la taille d'une fenêtre masquée).
