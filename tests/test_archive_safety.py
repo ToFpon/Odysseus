@@ -201,6 +201,25 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(self.d, "pkg"))), ["a.txt", "b.txt"])
         self.assertEqual(getattr(j, "skipped_links", []), [("pkg/zone", "/usr/share/zoneinfo")])
 
+    def test_delete_after_keeps_zip_with_refused_link(self):
+        from pathlib import Path
+
+        data = zip_bytes([{"name": "pkg/a.txt", "data": b"a"},
+                          {"name": "pkg/zone", "kind": "sym", "target": "/usr/share/zoneinfo"}])
+        for mode in ("smart", "never"):
+            with self.subTest(mode=mode):
+                path = Path(self.d, mode + ".zip")
+                path.write_bytes(data)
+                dest = Path(self.d, mode)
+                opts = archive.ExtractOptions(dest=str(dest), subfolder=mode, delete_after=True)
+                j = Job("x", lambda job: archive.extract(job, str(path), opts)).run_sync()
+                self.assertEqual(j.state, "done", j.error)
+                self.assertEqual((dest / "pkg/a.txt").read_bytes(), b"a")
+                self.assertEqual(j.skipped_links, [("pkg/zone", "/usr/share/zoneinfo")])
+                self.assertTrue(path.exists(), "archive supprimée malgré un lien ignoré")
+                self.assertEqual(path.read_bytes(), data)
+                self.assertTrue(j.archive_kept)
+
     def test_inner_relative_dir_links_restored(self):
         """Vu chez Tof (thème d'icônes FairyWren) : « symbolic/apps -> ../apps » refusé par 7-Zip (« Dangerous
         symbolic link path ») alors qu'il reste dans l'archive ; l'extraction était annoncée en échec. Recréé ;

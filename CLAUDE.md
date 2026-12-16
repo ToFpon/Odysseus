@@ -234,6 +234,9 @@ absolus d'un tar vers l'intérieur du dossier de sortie (notre dossier temporair
 Toute extraction passe par un dossier temporaire caché dans la destination, puis est rangée par
 nous (`_merge_into` : un lien déjà présent à destination n'est jamais suivi ; 7-Zip, lui, écrivait à
 travers). « Supprimer l'archive après » : gardée si des éléments ont été ignorés (`archive_kept`).
+Inclure les liens encore refusés après `_restore_inner_links` (`job.skipped_links`) : une seule
+alerte liste ces liens et précise que l’archive est conservée. Un lien interne recréé ne bloque
+pas la suppression. Voir `LegitArchiveWithLinksTest.test_delete_after_keeps_zip_with_refused_link`.
 Supprimer dans une archive : 7-Zip peut répondre « OK » sans rien supprimer — tar fait avec « . »
 (`tar -cf x.tar .`, entrées `./x` : 7-Zip retire le `./` des noms donnés, ne trouve rien). tar ordinaire avec
 des noms en `./` : GNU `tar --delete --no-wildcards` (noms exacts, dossier avec son contenu) sur une copie
