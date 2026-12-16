@@ -1099,51 +1099,51 @@ msgstr ""
 msgid "25 Go (Blu-ray)"
 msgstr ""
 
-#: odysseus/backend/tools.py:472
+#: odysseus/backend/tools.py:488
 msgid "Inventaire des fichiers…"
 msgstr ""
 
-#: odysseus/backend/tools.py:618
+#: odysseus/backend/tools.py:634
 msgid "Faible"
 msgstr ""
 
-#: odysseus/backend/tools.py:637
+#: odysseus/backend/tools.py:653
 msgid "Banc d'essai en cours…"
 msgstr ""
 
-#: odysseus/backend/tools.py:381
+#: odysseus/backend/tools.py:381 odysseus/backend/tools.py:391
 msgid "La taille doit être positive"
 msgstr ""
 
-#: odysseus/backend/tools.py:430
+#: odysseus/backend/tools.py:446
 msgid "Choisissez le premier volume (fichier se terminant par .001)"
 msgstr ""
 
-#: odysseus/backend/tools.py:437
+#: odysseus/backend/tools.py:453
 msgid "Aucun volume trouvé"
 msgstr ""
 
-#: odysseus/backend/tools.py:606 odysseus/ui/properties.py:48 odysseus/ui/properties.py:27 odysseus/ui/properties.py:32
+#: odysseus/backend/tools.py:622 odysseus/ui/properties.py:48 odysseus/ui/properties.py:27 odysseus/ui/properties.py:32
 msgid "Aucun"
 msgstr ""
 
-#: odysseus/backend/tools.py:620
+#: odysseus/backend/tools.py:636
 msgid "Moyen"
 msgstr ""
 
-#: odysseus/backend/tools.py:631
+#: odysseus/backend/tools.py:647
 msgid "7-Zip est introuvable"
 msgstr ""
 
-#: odysseus/backend/tools.py:542
+#: odysseus/backend/tools.py:558
 msgid "Comparaison"
 msgstr ""
 
-#: odysseus/backend/tools.py:622
+#: odysseus/backend/tools.py:638
 msgid "Fort"
 msgstr ""
 
-#: odysseus/backend/tools.py:624
+#: odysseus/backend/tools.py:640
 msgid "Très fort"
 msgstr ""
 
@@ -1151,11 +1151,11 @@ msgstr ""
 msgid "Taille invalide : {text}"
 msgstr ""
 
-#: odysseus/backend/tools.py:445
+#: odysseus/backend/tools.py:461 odysseus/backend/tools.py:395
 msgid "Le fichier existe déjà : {out}"
 msgstr ""
 
-#: odysseus/backend/tools.py:645
+#: odysseus/backend/tools.py:661
 msgid "Dictionnaire 2^{0}"
 msgstr ""
 
@@ -1163,7 +1163,7 @@ msgstr ""
 msgid "Passe {0}/{passes} — {1}"
 msgstr ""
 
-#: odysseus/backend/tools.py:409
+#: odysseus/backend/tools.py:427
 msgid "Volume {i} — {0}"
 msgstr ""
 

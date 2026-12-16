@@ -159,6 +159,10 @@ si pris entre-temps) ; `os.replace` seulement pour un remplacement voulu (choix 
 modifié sur place). Boucles de reprise bornées (vfat : lexists dit libre, le noyau dit pris).
 Testé par `ConcurrentTest` / `ConcurrentArchiveTest` : barrière après la vérification « libre »
 (avant : contenus mélangés, premier fichier écrasé, sources de déplacement supprimées).
+Découpage interne (`tools.split_file`) : vérifier tous les noms avant de commencer, y compris
+le volume suivant (sinon `find_volumes` le recolle) et le .sha256 demandé. Création exclusive
+si un nom est pris entre-temps. Pour une taille exacte, regarder la fin du flux avant d’ouvrir
+le volume suivant : l’ancien code le tronquait puis le supprimait. Voir `BackendTest.test_split_*`.
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),
