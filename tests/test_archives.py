@@ -637,6 +637,39 @@ class AuditArchiveTest(unittest.TestCase):
         self.assertEqual(note.read_bytes(), b"derniere version")
         self.assertFalse(Path(self.src, "important.log").exists())
 
+    def test_compress_hard_links(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        for action in ("normal", "edit"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as d:
+                folder = Path(d, "projet")
+                nested = folder / "sous"
+                nested.mkdir(parents=True)
+                outside = Path(d, "externe")
+                outside.write_bytes(b"avant")
+                first = nested / "a"
+                second = folder / "b"
+                os.link(outside, first)
+                os.link(outside, second)
+                unlink = os.remove
+
+                def remove(name, **kwargs):
+                    unlink(name, **kwargs)
+                    if action == "edit" and name == "a":
+                        outside.write_bytes(b"nouvelle version")
+
+                with patch.object(os, "remove", remove):
+                    run(lambda j: archive.create(j, [str(folder)], str(Path(d, "projet.zip")),
+                                                 archive.CreateOptions(fmt="zip", delete_after=True)))
+                self.assertFalse(first.exists())
+                if action == "normal":
+                    self.assertFalse(folder.exists(), "second lien laissé après compression")
+                    self.assertEqual(outside.read_bytes(), b"avant")
+                else:
+                    self.assertEqual(second.read_bytes(), b"nouvelle version")
+                    self.assertTrue(second.samefile(outside))
+
     def test_excludes_keep_sources(self):
         for fmt in ("7z", "tar.gz"):
             with self.subTest(fmt=fmt):
