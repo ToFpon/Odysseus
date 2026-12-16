@@ -163,6 +163,9 @@ Découpage interne (`tools.split_file`) : vérifier tous les noms avant de comme
 le volume suivant (sinon `find_volumes` le recolle) et le .sha256 demandé. Création exclusive
 si un nom est pris entre-temps. Pour une taille exacte, regarder la fin du flux avant d’ouvrir
 le volume suivant : l’ancien code le tronquait puis le supprimait. Voir `BackendTest.test_split_*`.
+Si le découpage doit supprimer l’archive, relever `Original` avant la lecture et vérifier
+l’annulation et `original.check(path)` **après** `flush_to_disk` : une sauvegarde ou une annulation
+pendant la synchronisation doit laisser le fichier en place (`test_split_recheck_before_removing_original`).
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),

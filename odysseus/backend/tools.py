@@ -12,7 +12,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from .engine import Job, ToolError, human_size, sevenzip_path
+from .engine import Job, Original, ToolError, human_size, sevenzip_path
 from ..i18n import tr
 
 # ---------------------------------------------------------------------------
@@ -384,7 +384,8 @@ def parse_size(text: str) -> int:
 
 def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_original: bool = False,
                write_hash: bool = False) -> list[str]:
-    size = os.path.getsize(path)
+    original = Original.read(path) if remove_original else None
+    size = original.size if original else os.path.getsize(path)
     out_dir = out_dir or os.path.dirname(os.path.abspath(path))
     base = os.path.join(out_dir, os.path.basename(path))
     if chunk <= 0:
@@ -433,9 +434,12 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     if sha:
         with open(base + ".sha256", "x") as fh:
             fh.write(f"{sha.hexdigest()}  {os.path.basename(path)}\n")
-    if remove_original:
+    if original is not None:
         from .fileops import flush_to_disk
         flush_to_disk(parts[0] if parts else path)     # volumes sur le disque avant de retirer l'original
+        # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
+        job.check_cancel()
+        original.check(path)
         os.remove(path)
     return parts
 
