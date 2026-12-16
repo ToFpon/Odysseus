@@ -77,6 +77,9 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   `_rename_new` si le fichier manquait. Sinon, une sauvegarde de Nautilus ou Thunar peut disparaître.
   Le contrôle et le remplacement restent distincts. Voir `MiscTest.test_bookmarks_concurrent_save` et
   `test_bookmarks_private_temp`.
+  Si `bookmarks` est un lien symbolique (dotfiles), écrire le temporaire à côté de `original.target`,
+  conserver les droits de la cible et remplacer celle-ci après `original.check(path)` sur le chemin
+  initial. Un lien cassé reste protégé par `_rename_new`. Voir `MiscTest.test_bookmarks_symlink`.
 - Pull requests (Codex cherche les cas tordus, Boccolarg ajoute des fonctions ; schéma validé par Tof) : relire, lancer
   le test de la PR sur l'ancien code (doit échouer) puis sur la PR, puis moteur + ui_smoke ; fusionner sur l'accord
   de Tof, remercier sur la PR. Tri : perte / écrasement de données possible, même rare → on prend si la correction

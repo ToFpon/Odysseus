@@ -778,6 +778,48 @@ class MiscTest(unittest.TestCase):
                 self.assertIsNotNone(error)
                 self.assertEqual(list(Path(d).iterdir()), [path])
 
+    def test_bookmarks_symlink(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d, "gtk-3.0")
+            folder.mkdir()
+            path = folder / "bookmarks"
+            target = Path(d, "signets")
+            path.symlink_to("../signets")
+            with self.assertRaises(OSError):
+                bookmarks.toggle("/tmp/b", str(path))
+            self.assertTrue(path.is_symlink())
+            self.assertFalse(target.exists())
+
+            target.write_bytes(b"file:///tmp/a A\n")
+            target.chmod(0o600)
+            bookmarks.rename("/tmp/a", "Projet", str(path))
+            self.assertTrue(path.is_symlink())
+            self.assertEqual(os.readlink(path), "../signets")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(target.read_bytes(), b"file:///tmp/a Projet\n")
+
+            # Le lien vise un autre fichier après la lecture. Ne remplacer aucun des deux.
+            other = Path(d, "autre")
+            other.write_bytes(b"file:///tmp/c C\n")
+            load = bookmarks.load
+
+            def redirect(*a, **kw):
+                items = load(*a, **kw)
+                path.unlink()
+                path.symlink_to("../autre")
+                return items
+
+            with patch.object(bookmarks, "load", redirect), self.assertRaises(OSError):
+                bookmarks.toggle("/tmp/b", str(path))
+            self.assertEqual(os.readlink(path), "../autre")
+            self.assertEqual(target.read_bytes(), b"file:///tmp/a Projet\n")
+            self.assertEqual(other.read_bytes(), b"file:///tmp/c C\n")
+            self.assertEqual(set(Path(d).iterdir()), {folder, target, other})
+            self.assertEqual(list(folder.iterdir()), [path])
+
     def test_bookmarks_private_temp(self):
         from pathlib import Path
 
