@@ -1,3 +1,21 @@
+odysseus (2.6.0~noble1) noble; urgency=medium
+
+  * Panneau d'aperçu (F4) : sélecteur de page pour les PDF de plusieurs
+    pages.
+  * Panneau d'aperçu : pages, diapositives ou feuilles, titre, auteur et
+    sujet des documents Office et OpenDocument.
+  * Annuler et rétablir les étiquettes et métadonnées des photos
+    n'écrasent plus un fichier enregistré entre-temps.
+  * Signets : une modification faite entre-temps par Nautilus ou Thunar
+    n'est plus perdue, et un lien symbolique vers le fichier des
+    signets est conservé.
+  * Découpage en volumes : les volumes numérotés et les empreintes
+    déjà présents ne sont jamais écrasés, et l'original est gardé s'il
+    a changé ou si l'opération est annulée.
+  * Merci à Boccolarg et Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Wed, 16 Dec 2026 07:17:18 +0000
+
 odysseus (2.5.9~noble1) noble; urgency=medium
 
   * Traduction en portugais du Brésil, au choix dans Préférences →

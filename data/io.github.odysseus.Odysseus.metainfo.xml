@@ -83,6 +83,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.6.0" date="2026-12-16">
+      <description>
+        <ul>
+          <li>Preview panel (F4): page selector for multi-page PDFs</li>
+          <li>Preview panel: pages, slides or sheets, title, author and subject of Office and OpenDocument files</li>
+          <li>Undo and redo of tags and photo metadata no longer overwrite a file saved meanwhile</li>
+          <li>Bookmarks no longer lose a change made meanwhile by Nautilus or Thunar, and a symbolic link to the bookmarks file is kept</li>
+          <li>Split into volumes: existing numbered parts and checksum files are never overwritten, and the original is kept if it changed or the operation was cancelled</li>
+          <li>Thanks to Boccolarg and Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.5.9" date="2026-12-15">
       <description>
         <ul>
