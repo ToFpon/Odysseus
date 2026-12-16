@@ -387,6 +387,22 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     size = os.path.getsize(path)
     out_dir = out_dir or os.path.dirname(os.path.abspath(path))
     base = os.path.join(out_dir, os.path.basename(path))
+    if chunk <= 0:
+        raise ToolError(tr("La taille doit être positive"))
+
+    def check_free(name):
+        if os.path.lexists(name):
+            raise ToolError(tr('Le fichier existe déjà : {out}').format(out=name))
+
+    # Un .002 isolé échappe au choix du nom par .001. Vérifier aussi le suivant :
+    # find_volumes le recollerait à tort à la fin de notre série.
+    count = max(1, (size + chunk - 1) // chunk)
+    for i in range(1, count + 2):
+        job.check_cancel()
+        check_free(f"{base}.{i:03d}")
+    if write_hash:
+        check_free(base + ".sha256")
+
     parts = []
     done = 0
     sha = hashlib.sha256() if write_hash else None
@@ -394,9 +410,11 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         i = 1
         while True:
             job.check_cancel()
+            if i > 1 and not fin.peek(1):
+                break
             name = f"{base}.{i:03d}"
             written = 0
-            with open(name, "wb") as fout:
+            with open(name, "xb") as fout:
                 while written < chunk:
                     data = fin.read(min(1 << 20, chunk - written))
                     if not data:
@@ -407,15 +425,13 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                     written += len(data)
                     done += len(data)
                     job.progress(done / (size or 1), tr('Volume {i} — {0}').format(human_size(done), i=i))
-            if written == 0 and i > 1:
-                os.remove(name)
-                break
             parts.append(name)
             if written < chunk:
                 break
             i += 1
+    check_free(f"{base}.{len(parts) + 1:03d}")
     if sha:
-        with open(base + ".sha256", "w") as fh:
+        with open(base + ".sha256", "x") as fh:
             fh.write(f"{sha.hexdigest()}  {os.path.basename(path)}\n")
     if remove_original:
         from .fileops import flush_to_disk

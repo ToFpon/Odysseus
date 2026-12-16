@@ -134,6 +134,54 @@ class BackendTest(unittest.TestCase):
                 for n, data in first.items():
                     self.assertEqual(open(os.path.join(self.root, n), "rb").read(), data, n)
 
+    def test_split_preserves_existing_outputs(self):
+        from pathlib import Path
+
+        for suffix in (".002", ".003", ".sha256"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as d:
+                src = Path(d, "archive")
+                src.write_bytes(b"abcdefgh")
+                other = Path(d, "archive" + suffix)
+                other.write_bytes(b"autre sauvegarde")
+                job = Job("test", lambda j: tools.split_file(j, str(src), 4, remove_original=True,
+                                                            write_hash=True)).run_sync()
+                self.assertEqual(other.read_bytes() if other.exists() else None, b"autre sauvegarde")
+                self.assertEqual(job.state, "failed")
+                self.assertEqual(src.read_bytes(), b"abcdefgh")
+                self.assertEqual(set(Path(d).iterdir()), {src, other})
+
+    def test_split_late_conflict(self):
+        from pathlib import Path
+
+        src = Path(self.root, "archive")
+        src.write_bytes(b"abcdefgh")
+        other = Path(self.root, "archive.002")
+
+        def progress(*args):
+            if not other.exists():
+                other.write_bytes(b"autre sauvegarde")
+
+        def split(job):
+            job.progress = progress
+            return tools.split_file(job, str(src), 4, remove_original=True)
+
+        job = Job("test", split).run_sync()
+        self.assertEqual(other.read_bytes(), b"autre sauvegarde")
+        self.assertEqual(job.state, "failed")
+        self.assertEqual(src.read_bytes(), b"abcdefgh")
+
+    def test_split_exact_and_empty(self):
+        from pathlib import Path
+
+        for data, volumes in ((b"abcdefgh", [b"abcd", b"efgh"]), (b"", [b""])):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as d:
+                src = Path(d, "archive")
+                src.write_bytes(data)
+                parts = run(lambda j: tools.split_file(j, str(src), 4, write_hash=True))
+                self.assertEqual([Path(p).read_bytes() for p in parts], volumes)
+                self.assertTrue(Path(d, "archive.sha256").is_file())
+                self.assertFalse(Path(d, f"archive.{len(parts) + 1:03d}").exists())
+
     def test_part_file_left_alone(self):
         """« X.part » d'un téléchargement en cours ne sert jamais de fichier temporaire."""
         out = os.path.join(self.root, "projet.tar.gz")
