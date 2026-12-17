@@ -6169,3 +6169,6 @@ msgstr "Lembrar a visualização de cada pasta"
 
 msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
 msgstr "Lista ou grade, restaurada na próxima vez que a pasta for aberta"
+
+msgid "Signaler un problème"
+msgstr "Relatar um problema"

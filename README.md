@@ -160,7 +160,7 @@ odysseus --search-content FOLDER
 
 ### Languages
 
-French (source), English, German and Brazilian Portuguese. The language follows the system (`LANGUAGE`) or can be forced in Preferences.
+French (source), English, German, Brazilian Portuguese and European Portuguese. The language follows the system (`LANGUAGE`) or can be forced in Preferences.
 
 ### Architecture
 

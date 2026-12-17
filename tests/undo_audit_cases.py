@@ -28,6 +28,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from odysseus.backend import fileops  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.i18n import tr  # noqa: E402
 from odysseus.ui import actions_files as af  # noqa: E402
 
 GVFSD = None
@@ -180,8 +181,7 @@ class UndoAuditTest(unittest.TestCase):
         uri = w.undo_stack[-1][2][f"{self.d}/notes.txt"]
         gi.repository.Gio.File.new_for_uri(uri).delete(None)
         w.undo()
-        self.assertTrue(any("n'est plus dans la corbeille" in str(e) or "no longer in the trash" in str(e)
-                            for e in LOG), LOG)
+        self.assertTrue(any(tr("n'est plus dans la corbeille") in str(e) for e in LOG), LOG)
 
     def test_redo_after_failed_trash_undo_spares_new_file(self):
         if not gvfs():

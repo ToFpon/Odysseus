@@ -6124,3 +6124,6 @@ msgstr "Remember the view of each folder"
 
 msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
 msgstr "List or grid, restored the next time the folder is opened"
+
+msgid "Signaler un problème"
+msgstr "Report an Issue"

@@ -265,12 +265,14 @@ class OdysseusApp(Adw.Application):
             comments=tr("Gestionnaire de fichiers pour GNOME, inspiré de Nautilus.\n"
                         "Double panneau, colonnes, aperçu, archives, outils PDF et bien plus, intégrés."),
             website="https://github.com/ToFpon/Odysseus",
-            issue_url="https://github.com/ToFpon/Odysseus/issues",
             license_type=Gtk.License.GPL_3_0,
         )
+        # Notre lien plutôt que issue_url : libadwaita le traduit lui-même (sans pt_PT : « Reportar um problema »).
+        about.add_link(tr("Signaler un problème"), "https://github.com/ToFpon/Odysseus/issues")
         about.add_credit_section(tr("Basé sur"), [tr("Les extensions Nautilus de Tof https://github.com/ToFpon/Nautilus-Extensions")])
         about.add_credit_section(tr("Traductions"), [
-            "Marcos Gabriel de Araújo (português do Brasil) https://github.com/m4rcosg4briel"])
+            "Marcos Gabriel de Araújo (português do Brasil) https://github.com/m4rcosg4briel",
+            "Laurentino Martins (português de Portugal) https://github.com/lauren7ino"])
         about.add_acknowledgement_section(tr("Remerciements"), [
             "Ponce De Leon https://forum.zorin.com/u/Ponce-De-Leon",
             "Forpli https://forum.zorin.com/u/Forpli",
