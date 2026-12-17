@@ -244,11 +244,13 @@ def moved(pairs: list[tuple[str, str]]) -> bool:
         current = reload()
         if not current:
             return False
+        # Les destinations sont déjà finales. Pour un favori sous plusieurs sources
+        # imbriquées, seule la source la plus précise doit le déplacer.
         old, new = [], []
-        for src, dst in pairs:
+        remaining = {uri: Gio.File.new_for_uri(uri) for uri in current}
+        for src, dst in sorted(pairs, key=lambda pair: len(os.path.abspath(pair[0])), reverse=True):
             s, d = Gio.File.new_for_path(src), Gio.File.new_for_path(dst)
-            for uri in current:
-                f = Gio.File.new_for_uri(uri)
+            for uri, f in list(remaining.items()):
                 if f.equal(s):
                     target = d
                 else:
@@ -256,8 +258,11 @@ def moved(pairs: list[tuple[str, str]]) -> bool:
                     if rel is None:
                         continue
                     target = d.resolve_relative_path(rel)
+                del remaining[uri]
                 old.append(uri)
                 new.append(target.get_uri())
+            if not remaining:
+                break
         if not old:
             return False
         ok = _update("DELETE DATA { " + _triples(old) + " } ; INSERT DATA { " + _triples(new) + " }")
