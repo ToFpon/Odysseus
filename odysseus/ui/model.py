@@ -398,6 +398,7 @@ class DirModel(GObject.Object, Gio.ListModel):
         gone = {g.rstrip("/") for g in gone}
         heads = tuple(g + "/" for g in gone)
         renamed = {s.rstrip("/"): d.rstrip("/") for s, d in moved}
+        arrivals = {}
         keep, changed = [], False
         for r in self.all:
             p = r.path
@@ -418,10 +419,19 @@ class DirModel(GObject.Object, Gio.ListModel):
                         changed = True
                         break
                     parent = os.path.dirname(parent).rstrip("/")
+            if r.path != p:
+                arrivals[r.path] = r
             keep.append(r)
         if changed:
-            self.all = keep
-            self._publish(keep_selection=True)
+            # La source déplacée prime sur l’ancienne cible, quel que soit l’ordre des lignes.
+            # Ne pas resélectionner la source par le chemin d’une cible qui a disparu.
+            self.all = [r for r in keep if arrivals.get(r.path, r) is r] if arrivals else keep
+            if len(self.all) == len(keep):
+                self._publish(keep_selection=True)
+            else:
+                selected = set(self.selected_recs())
+                self._publish(keep_selection=False)
+                self.select_recs([r for r in self.all if r in selected])
 
     def set_error(self, message: str):
         self.cancel()

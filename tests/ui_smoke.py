@@ -2502,6 +2502,37 @@ def precedent_avec_focus_texte(win):
 
 
 @step
+def recherche_remplacement(win):
+    """Un déplacement avec remplacement laisse un seul résultat, sans reprendre la sélection de la cible."""
+    from odysseus.backend import fileops
+    p = win.pane
+    for chosen in ("source", "cible"):
+        base = tempfile.mkdtemp(dir=D, prefix="remplacement ")
+        paths = {}
+        for folder in ("source", "cible", "témoin"):
+            os.mkdir(os.path.join(base, folder))
+            paths[folder] = os.path.join(base, folder, "note.txt")
+            with open(paths[folder], "w") as f:
+                f.write(folder)
+        p.open(base)
+        yield Wait(5, until=lambda: not p.model.loading)
+        p.start_search("note.txt", recursive=True)
+        yield Wait(5, until=lambda: len(p.model.items) == 3)
+        rows = {r.path: r for r in p.model.items}
+        source, witness = rows[paths["source"]], rows[paths["témoin"]]
+        p.model.select_recs([rows[paths[chosen]], witness])
+        os.replace(paths["source"], paths["cible"])
+        win._update_searches(fileops.Result("move", moved=[(paths["source"], paths["cible"])]))
+        check(len(p.model.items) == 2 and source in p.model.items and source.path == paths["cible"],
+              f"recherche ({chosen}) : seul le résultat déplacé subsiste avec le témoin")
+        expected = [source, witness] if chosen == "source" else [witness]
+        check(set(p.selected_recs()) == set(expected),
+              f"recherche ({chosen}) : seuls les fichiers sélectionnés encore présents restent sélectionnés")
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def recherche_permutation(win):
     """Le résultat sélectionné reste le même fichier quand le parent et ses enfants changent de nom."""
     from odysseus.backend import batchrename, fileops

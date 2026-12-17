@@ -481,6 +481,9 @@ fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, 
   Prendre le premier parent du lot faisait pointer la sélection sur un homonyme après renommage
   de Photos en Album et échange de A et B à l’intérieur (`recherche_permutation` de ui_smoke,
   vérification par inode).
+  Déplacement avec remplacement entre deux résultats : conserver la ligne arrivée, retirer
+  l’ancienne cible et restaurer la sélection par identité des lignes restantes. Une restauration
+  par chemin sélectionnait aussi le fichier remplaçant (`recherche_remplacement` de ui_smoke).
   Dans `search.apply_replace`, relever `engine.Original` avant lecture et revérifier le chemin demandé
   avant la sauvegarde éventuelle et juste avant l’échange. Si le fichier a changé, signaler le conflit
   et poursuivre le lot (`ReplaceTest.test_replace_concurrent_save`). Ce contrôle commence à la lecture
