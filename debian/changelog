@@ -1,3 +1,20 @@
+odysseus (2.7.3~noble1) noble; urgency=medium
+
+  * Renommage multiple : échanger deux dossiers en renommant des fichiers
+    qu'ils contiennent ne renomme plus les mauvais fichiers, ne tourne
+    plus en boucle sans fin, et Ctrl+Z vise le bon fichier.
+  * Renommage multiple : après un échange interrompu, un fichier resté
+    sous un nom caché retrouve son nom dans le bon dossier, sinon son
+    chemin est indiqué.
+  * Listes de lecture : les morceaux ajoutés en passant par un lien vers
+    le dossier restent valables une fois la musique copiée ailleurs.
+  * Préférences : chaque copie de secours d'un fichier de réglages
+    abîmé est conservée, et un fichier de mauvaise forme est mis de côté
+    au lieu d'être écrasé.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Thu, 17 Dec 2026 10:23:14 +0000
+
 odysseus (2.7.2~noble1) noble; urgency=medium
 
   * Retenir la vue de chaque dossier : en passant d'un dossier en grille

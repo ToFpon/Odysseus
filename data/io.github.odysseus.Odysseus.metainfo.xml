@@ -83,6 +83,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.3" date="2026-12-17">
+      <description>
+        <ul>
+          <li>Batch rename: swapping two folders while renaming files inside them no longer renames the wrong files, loops forever, or makes Ctrl+Z rename the wrong file</li>
+          <li>Batch rename: after an interrupted swap, a file left under a temporary name is restored in the right folder, or its path is reported</li>
+          <li>Playlists: tracks added through a folder link stay valid once the music folder is copied elsewhere</li>
+          <li>Preferences: every backup of a damaged settings file is kept, and a settings file of the wrong shape is set aside instead of being overwritten</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.2" date="2026-12-16">
       <description>
         <ul>
