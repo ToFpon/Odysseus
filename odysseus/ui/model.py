@@ -408,12 +408,16 @@ class DirModel(GObject.Object, Gio.ListModel):
                 r.path, r.name = renamed[p], os.path.basename(renamed[p])
                 r.set("fold", None)
                 changed = True
-            else:
-                for s, d in renamed.items():
-                    if p and p.startswith(s + "/"):
-                        r.path = d + p[len(s):]
+            elif p and renamed:
+                # Les destinations sont finales. Si plusieurs parents changent de nom,
+                # seul le plus proche suit le bon fichier, même en cas de permutation.
+                parent = os.path.dirname(p).rstrip("/")
+                while parent:
+                    if parent in renamed:
+                        r.path = renamed[parent] + p[len(parent):]
                         changed = True
                         break
+                    parent = os.path.dirname(parent).rstrip("/")
             keep.append(r)
         if changed:
             self.all = keep

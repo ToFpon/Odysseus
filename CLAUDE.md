@@ -477,6 +477,10 @@ fenêtres / D-Bus ; corrigé, tests `Audit3ArchiveTest`, `SearchAudit2026Test`, 
   multiple : les plus profonds d'abord + chemins réécrits après un dossier renommé (dossier + contenu ensemble),
   chemins d'arrivée finaux pour l'annulation ; résultats de recherche suivis après nos opérations
   (`DirModel.static_follow`) ; « fini » lu avec le dernier lot ; nom replié mis en cache (`DirModel.folded`).
+  Dans `DirModel.static_follow`, après le chemin exact, chercher le parent renommé le plus proche.
+  Prendre le premier parent du lot faisait pointer la sélection sur un homonyme après renommage
+  de Photos en Album et échange de A et B à l’intérieur (`recherche_permutation` de ui_smoke,
+  vérification par inode).
   Dans `search.apply_replace`, relever `engine.Original` avant lecture et revérifier le chemin demandé
   avant la sauvegarde éventuelle et juste avant l’échange. Si le fichier a changé, signaler le conflit
   et poursuivre le lot (`ReplaceTest.test_replace_concurrent_save`). Ce contrôle commence à la lecture

@@ -2502,6 +2502,38 @@ def precedent_avec_focus_texte(win):
 
 
 @step
+def recherche_permutation(win):
+    """Le résultat sélectionné reste le même fichier quand le parent et ses enfants changent de nom."""
+    from odysseus.backend import batchrename, fileops
+    base = tempfile.mkdtemp(dir=D, prefix="recherche ")
+    parent = os.path.join(base, "Photos")
+    a, b = [os.path.join(parent, name) for name in ("A", "B")]
+    for folder in (a, b):
+        os.makedirs(folder)
+        open(os.path.join(folder, "image.jpg"), "w").close()
+    original = os.path.join(a, "image.jpg")
+    inode = os.stat(original).st_ino
+    p = win.pane
+    p.open(base)
+    yield Wait(5, until=lambda: not p.model.loading)
+    p.start_search("image.jpg", recursive=True)
+    yield Wait(5, until=lambda: len(p.model.items) == 2)
+    p.model.select_recs([r for r in p.model.items if r.path == original])
+    pairs = [(parent, "Album"), (a, "B"), (b, "A")]
+    for action in ("renommage", "annulation"):
+        done, errors = batchrename.apply(pairs)
+        check(not errors, f"{action} du lot sans erreur")
+        win._update_searches(fileops.Result("rename", moved=done))
+        selected = p.selected_recs()
+        check(len(selected) == 1 and os.path.isfile(selected[0].path)
+              and os.stat(selected[0].path).st_ino == inode,
+              f"recherche après {action} : le fichier sélectionné reste le même malgré son homonyme")
+        pairs = [(new, os.path.basename(old)) for old, new in done]
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def onglets_permutation(win):
     """Deux onglets sous des dossiers échangés doivent rester sur les mêmes fichiers."""
     from odysseus.backend import batchrename, fileops
