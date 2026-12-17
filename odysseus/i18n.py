@@ -21,7 +21,10 @@ def system_language() -> str:
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         value = os.environ.get(var, "")
         for part in value.split(":"):
-            code = part.split(".")[0].split("_")[0].lower()
+            code, _, region = part.split(".")[0].partition("_")
+            code = code.lower()
+            if region and f"{code}_{region.upper()}" in SUPPORTED:     # variante (pt_PT) avant la langue (pt)
+                return f"{code}_{region.upper()}"
             if code in SUPPORTED:
                 return code
             if code and code not in ("c", "posix"):
