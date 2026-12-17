@@ -104,7 +104,7 @@ class OtherLocations(Gtk.Box):
                          css_classes=["other-locations"])
         self.pane = pane
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content.append(Gtk.Label(label=tr("Sur cet appareil"), xalign=0, css_classes=["other-heading"]))
+        content.append(Gtk.Label(label=tr("Sur cet ordinateur"), xalign=0, css_classes=["other-heading"]))
         self.dev_list = self._list()
         content.append(self.dev_list)
         content.append(Gtk.Label(label=tr("Réseaux"), xalign=0, css_classes=["other-heading"]))

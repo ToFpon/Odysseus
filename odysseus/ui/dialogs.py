@@ -209,6 +209,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         g.add(_default_sort())
         g.add(_switch(tr("Dossiers en premier"), "folders_first"))
         g.add(_switch(tr("Afficher les fichiers cachés"), "show_hidden"))
+        # Traducteurs : « Moyenne » : taille moyenne des icônes de la liste (petite, moyenne, grande)
         g.add(_choice(tr("Taille des icônes de la liste"), "list_zoom",
                       [tr("Petite (compacte)"), tr("Moyenne"), tr("Grande")], ["small", "medium", "large"]))
         g.add(_choice(tr("Miniatures"), "thumbnails",

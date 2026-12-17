@@ -288,6 +288,7 @@ def flash(v) -> str:
 def metering(v) -> str:
     if not isinstance(v, int):
         return ""
+    # Traducteurs : modes de mesure de la lumière d'un appareil photo (EXIF MeteringMode)
     return {0: tr("Inconnu"), 1: tr("Moyenne globale"), 2: tr("Moyenne pondérée au centre"), 3: tr("Spot"),
             4: tr("Multi-spot"), 5: tr("Matricielle"), 6: tr("Partielle"), 255: tr("Autre")}.get(v, "")
 
@@ -483,7 +484,7 @@ def media_properties(path: str) -> tuple[str, list[tuple[str, str]]]:
             b = int(s.get("bit_rate") or 0)
         except ValueError:
             b = 0
-        return tr("{0} kbit/s").format(b // 1000) if b else ""
+        return tr("{0} kb/s").format(b // 1000) if b else ""
 
     if video:
         v = video[0]

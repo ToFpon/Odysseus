@@ -176,7 +176,7 @@ def replace_names(items: list[Item], find: str, replace: str) -> dict[str, str]:
 def name_error(name: str) -> str:
     """Message de Nautilus pour un nom inutilisable, sinon chaîne vide."""
     if not name:
-        return tr("Le nom ne peut pas être vide.")
+        return tr("Le nom ne peut pas être vide")
     if "/" in name:
         return tr("Le nom ne peut pas contenir « / ».")
     if name == ".":

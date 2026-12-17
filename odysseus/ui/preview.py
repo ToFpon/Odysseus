@@ -68,6 +68,8 @@ def _exif(path: str) -> list:
                 pass
     except Exception:  # noqa: BLE001
         return []
+    # Traducteurs : « Appareil » : la marque de l'appareil photo (EXIF Make)
+    # Traducteurs : « Vitesse » : la vitesse d'obturation (temps de pose), pas une vitesse de déplacement
     for key, label in (("Make", tr("Appareil")), ("Model", tr("Modèle")), ("DateTimeOriginal", tr("Date de prise")),
                        ("FocalLength", tr("Focale")), ("ISOSpeedRatings", tr("ISO")),
                        ("ExposureTime", tr("Vitesse")), ("FNumber", tr("Ouverture"))):
@@ -254,6 +256,7 @@ def office_metadata(path: str, ctype: str = "", name: str = "") -> list[tuple[st
                     if author:
                         rows.append((tr("Auteur"), author))
                     if found.get("subject"):
+                        # Traducteurs : sujet d'un document (métadonnée Subject), pas un sujet de photo
                         rows.append((tr("Sujet"), found["subject"]))
             elif "meta.xml" in name_set or "content.xml" in name_set:
                 meta = _read_zip_xml(zf, "meta.xml")
@@ -290,6 +293,7 @@ def office_metadata(path: str, ctype: str = "", name: str = "") -> list[tuple[st
                 if author:
                     rows.append((tr("Auteur"), author))
                 if found.get("subject"):
+                    # Traducteurs : sujet d'un document (métadonnée Subject), pas un sujet de photo
                     rows.append((tr("Sujet"), found["subject"]))
     except (OSError, zipfile.BadZipFile):
         pass

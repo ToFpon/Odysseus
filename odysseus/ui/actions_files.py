@@ -528,7 +528,7 @@ class FileActions:
                   detail, responses=(("cancel", tr("Annuler")), ("trash", tr("Mettre à la corbeille"))),
                   default="cancel", callback=lambda r: r == "trash" and self._trash_paths([rec.path]))
         else:
-            alert(self, tr("Le lien « {0} » est rompu.").format(rec.name), detail,
+            alert(self, tr("Le lien « {0} » est cassé.").format(rec.name), detail,
                   responses=(("cancel", tr("Annuler")),), default="cancel")
 
     def open_default(self):
@@ -850,7 +850,7 @@ class FileActions:
             return (scanner.display_name(p) if "://" in p else None) or os.path.basename(p.rstrip("/")) or p
         text = "\n".join(f"{name(p)} : {m}" for p, m in errors[:15])
         if len(errors) > 15:
-            text += "\n" + tr("… et {0} autre(s)").format(len(errors) - 15)
+            text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
         alert(self, tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
     def _follow_moves(self, res: fileops.Result):

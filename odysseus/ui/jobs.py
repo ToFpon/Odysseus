@@ -211,7 +211,7 @@ def finished_toast(widget: Gtk.Widget, job: Job, success: str, folder: Optional[
             on_error(job)
         else:
             from .common import alert
-            alert(widget, job.title + tr(" a échoué"), job.error,
+            alert(widget, tr("{0} a échoué").format(job.title), job.error,
                   responses=(("ok", tr("Fermer")),))
 
 

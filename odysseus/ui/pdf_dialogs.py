@@ -53,7 +53,7 @@ class CompressDialog:
             r.add_prefix(Gtk.Image(icon_name="x-office-document-symbolic"))
             g.add(r)
         if len(paths) > 12:
-            g.add(Adw.ActionRow(title=tr("… et {0} autre(s)").format(len(paths) - 12)))
+            g.add(Adw.ActionRow(title=ntr("… et {0} autre", "… et {0} autres", len(paths) - 12).format(len(paths) - 12)))
         page.add(g)
         g = Adw.PreferencesGroup(title=tr("Réglages"))
         levels = [k for k, _l in pdf.GS_LEVELS]

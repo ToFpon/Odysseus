@@ -83,6 +83,7 @@ class ImageToolsDialog:
         self.replace = Adw.SwitchRow(title=tr("Remplacer les originaux"), active=settings["image_replace"])
         out.add(self.replace)
         self.suffix = Adw.EntryRow(title=tr("Ajouter au nom des nouvelles images"))
+        # Traducteurs : suffixe ajouté au nom d'une image (« photo (redimensionnée).jpg ») ; accordé avec « image »
         self.suffix.set_text({"resize": tr(" (redimensionnée)"), "rotate": tr(" (pivotée)"), "convert": ""}[mode])
         out.add(self.suffix)
         self.dest = ""

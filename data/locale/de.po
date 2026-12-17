@@ -198,10 +198,6 @@ msgstr ""
 "Das Format {0} komprimiert nur eine einzige Datei; verwenden Sie TAR.* für "
 "einen Ordner"
 
-#: odysseus/backend/batchrename.py:179
-msgid "Le nom ne peut pas être vide."
-msgstr "Name darf nicht leer sein."
-
 #: odysseus/backend/batchrename.py:181
 msgid "Le nom ne peut pas contenir « / »."
 msgstr "Der Name darf kein „/“ enthalten."
@@ -372,7 +368,7 @@ msgstr "Belichtungszeit"
 
 #: odysseus/backend/fileinfo.py:373
 msgid "Mode d'exposition"
-msgstr "Belichtungsprogramm"
+msgstr "Belichtungsmodus"
 
 #: odysseus/backend/fileinfo.py:374
 msgid "Ouverture focale"
@@ -572,10 +568,6 @@ msgstr "Diese Datei kann nicht gelesen werden"
 #: odysseus/backend/fileinfo.py:458
 msgid "Conteneur"
 msgstr "Container"
-
-#: odysseus/backend/fileinfo.py:486
-msgid "{0} kbit/s"
-msgstr "{0} kbps"
 
 #: odysseus/backend/fileinfo.py:491 odysseus/ui/preview.py:125
 msgid "Dimensions"
@@ -850,7 +842,7 @@ msgstr "In Arbeit"
 
 #: odysseus/backend/folder_colors.py:32
 msgid "Favori"
-msgstr "Lesezeichen"
+msgstr "Favorit"
 
 #: odysseus/backend/folder_colors.py:32
 msgid "Nouveau"
@@ -1857,10 +1849,6 @@ msgstr "{0} wird entpackt"
 msgid "{0} : annulé"
 msgstr "{0}: abgebrochen"
 
-#: odysseus/ui/actions_archives.py:317
-msgid "{0} élément(s) ajouté(s)"
-msgstr "{0} Element(e) hinzugefügt"
-
 #: odysseus/ui/actions_archives.py:331
 msgid "Remplacer {0} élément dans l'archive ?"
 msgid_plural "Remplacer {0} éléments dans l'archive ?"
@@ -1922,10 +1910,6 @@ msgstr "Hinzufügen zu {0}"
 msgid "Remplacer"
 msgstr "Überschreiben"
 
-#: odysseus/ui/actions_archives.py:372
-msgid "{0} élément(s) supprimé(s) de l'archive"
-msgstr "{0} Element(e) aus dem Archiv gelöscht"
-
 #: odysseus/ui/actions_archives.py:392
 msgid "Dossier créé"
 msgstr "Ordner erstellt"
@@ -1953,11 +1937,6 @@ msgid ""
 msgstr ""
 "Diese Verknüpfungen im Archiv zeigten aus dem Entpackordner heraus; alles "
 "andere wurde entpackt."
-
-#: odysseus/ui/actions_archives.py:123 odysseus/ui/actions_archives.py:201
-#: odysseus/ui/actions_files.py:669 odysseus/ui/archive_dialogs.py:406
-msgid "… et {0} autre(s)"
-msgstr "… und {0} weitere"
 
 #: odysseus/ui/actions_archives.py:126
 msgid "L'archive a été créée sans eux."
@@ -2244,10 +2223,6 @@ msgid "Le lien « {0} » est cassé. Voulez-vous le mettre à la corbeille ?"
 msgstr ""
 "Die Verknüpfung »{0}« ist fehlerhaft. Soll sie in den Papierkorb verschoben "
 "werden?"
-
-#: odysseus/ui/actions_files.py:350 odysseus/ui/archive_window.py:238
-msgid "Le lien « {0} » est rompu."
-msgstr "Die Verknüpfung »{0}« ist fehlerhaft."
 
 #: odysseus/ui/actions_files.py:446
 msgid "{0} élément coupé"
@@ -2998,10 +2973,6 @@ msgstr "Ungültige Teilarchivgröße"
 #: odysseus/ui/archive_dialogs.py:279
 msgid "{label} — {bits:.0f} bits"
 msgstr "{label} – {bits:.0f} Bit"
-
-#: odysseus/ui/archive_dialogs.py:344
-msgid "{0} élément(s) sélectionné(s)"
-msgstr "{0} Element(e) ausgewählt"
 
 #: odysseus/ui/archive_dialogs.py:353 odysseus/ui/audio_dialog.py:34
 #: odysseus/ui/audio_dialog.py:36 odysseus/ui/image_dialog.py:89
@@ -4417,10 +4388,6 @@ msgstr "Protokoll – "
 msgid "Journal copié"
 msgstr "Protokoll kopiert"
 
-#: odysseus/ui/jobs.py:214
-msgid " a échoué"
-msgstr " ist fehlgeschlagen"
-
 #: odysseus/ui/jobs.py:124
 msgid "  ·  ≈ {m} min {s:02d} s restantes"
 msgstr "  ·  ≈ noch {m} min {s:02d} s"
@@ -4733,10 +4700,6 @@ msgstr "Keine Netzwerkorte gefunden"
 msgid "Recherche des emplacements réseau…"
 msgstr "Netzwerkorte werden gesucht …"
 
-#: odysseus/ui/other_locations.py:107
-msgid "Sur cet appareil"
-msgstr "Auf diesem Rechner"
-
 #: odysseus/ui/other_locations.py:110
 msgid "Réseaux"
 msgstr "Netzwerke"
@@ -4854,10 +4817,6 @@ msgstr[1] "{0} weitere Elemente ausgewählt"
 #: odysseus/ui/pane.py:1089
 msgid "Déposez des fichiers ici pour les ajouter à l'archive."
 msgstr "Dateien hier ablegen, um sie zum Archiv hinzuzufügen."
-
-#: odysseus/ui/pane.py:1237
-msgid "Recherche… {0} résultat(s)"
-msgstr "Suche … {0} Ergebnis(se)"
 
 #: odysseus/ui/pane.py:1665
 msgid "(contenant {0} élément)"
@@ -5680,10 +5639,6 @@ msgstr "Für jede Datei wird eine .bak-Sicherung erstellt."
 msgid "Aucune sauvegarde ne sera faite."
 msgstr "Es wird keine Sicherung erstellt."
 
-#: odysseus/ui/search_dialog.py:291
-msgid "{0} remplacement(s) dans {1} fichier(s) ✓"
-msgstr "{0} Ersetzung(en) in {1} Datei(en) ✓"
-
 #: odysseus/ui/search_dialog.py:295
 msgid "Certains fichiers n'ont pas été modifiés"
 msgstr "Einige Dateien wurden nicht geändert"
@@ -5695,10 +5650,6 @@ msgstr "Im Editor an der Zeile öffnen"
 #: odysseus/ui/search_dialog.py:326
 msgid "Afficher dans Odysseus"
 msgstr "In Odysseus anzeigen"
-
-#: odysseus/ui/search_dialog.py:249
-msgid "Aucun résultat."
-msgstr "Keine Ergebnisse."
 
 #: odysseus/ui/search_dialog.py:85
 msgid "Outil : {0}"
@@ -5732,10 +5683,6 @@ msgid_plural "{0} résultats…"
 msgstr[0] "{0} Ergebnis …"
 msgstr[1] "{0} Ergebnisse …"
 
-#: odysseus/ui/share_dialog.py:48
-msgid "puis fermez la session et reconnectez-vous."
-msgstr "und melden Sie sich anschließend ab und wieder an."
-
 #: odysseus/ui/share_dialog.py:50
 msgid ""
 "Le service de partage de Samba (smbd) n'est pas lancé. Tapez dans un "
@@ -5759,14 +5706,6 @@ msgstr "Ordner freigeben"
 msgid ""
 "Voulez-vous qu'Odysseus ajoute automatiquement ces permissions au dossier ?"
 msgstr "Soll Odysseus diese Zugriffsrechte automatisch zum Ordner hinzufügen?"
-
-#: odysseus/ui/share_dialog.py:46
-msgid ""
-"Pour partager des dossiers, votre compte doit faire partie du groupe « "
-"sambashare ». Tapez dans un terminal :"
-msgstr ""
-"Um Ordner freizugeben, muss Ihr Konto zur Gruppe „sambashare“ gehören. Geben "
-"Sie in einem Terminal ein:"
 
 #: odysseus/ui/share_dialog.py:72
 msgid "Partager ce dossier"
@@ -6186,3 +6125,46 @@ msgstr "Liste oder Raster, beim nächsten Öffnen des Ordners wiederhergestellt"
 
 msgid "Signaler un problème"
 msgstr "Ein Problem melden"
+
+msgid "Le lien « {0} » est cassé."
+msgstr "Die Verknüpfung »{0}« ist fehlerhaft."
+
+msgid "Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». Tapez dans un terminal :\n\n{0}\n\npuis fermez la session et reconnectez-vous."
+msgstr "Um Ordner freizugeben, muss Ihr Konto zur Gruppe „sambashare“ gehören. Geben Sie in einem Terminal ein:\n\n{0}\n\nund melden Sie sich anschließend ab und wieder an."
+
+msgid "Recherche… {0} résultat"
+msgid_plural "Recherche… {0} résultats"
+msgstr[0] "Suche … {0} Ergebnis"
+msgstr[1] "Suche … {0} Ergebnisse"
+
+msgid "Sur cet ordinateur"
+msgstr "Auf diesem Rechner"
+
+msgid "{0} a échoué"
+msgstr "{0} ist fehlgeschlagen"
+
+msgid "{0} dans {1} ✓"
+msgstr "{0} in {1} ✓"
+
+msgid "{0} kb/s"
+msgstr "{0} kb/s"
+
+msgid "{0} remplacement"
+msgid_plural "{0} remplacements"
+msgstr[0] "{0} Ersetzung"
+msgstr[1] "{0} Ersetzungen"
+
+msgid "{0} élément ajouté"
+msgid_plural "{0} éléments ajoutés"
+msgstr[0] "{0} Element hinzugefügt"
+msgstr[1] "{0} Elemente hinzugefügt"
+
+msgid "{0} élément supprimé de l'archive"
+msgid_plural "{0} éléments supprimés de l'archive"
+msgstr[0] "{0} Element aus dem Archiv gelöscht"
+msgstr[1] "{0} Elemente aus dem Archiv gelöscht"
+
+msgid "… et {0} autre"
+msgid_plural "… et {0} autres"
+msgstr[0] "… und {0} weiteres"
+msgstr[1] "… und {0} weitere"

@@ -341,7 +341,7 @@ class ExtractDialog:
         hero.append(Gtk.Image(icon_name="folder-download-symbolic", pixel_size=36, css_classes=["hero-icon"]))
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         col.append(Gtk.Label(label=describe_paths(archives), xalign=0, css_classes=["title-4"], ellipsize=3))
-        sub = tr('{0} élément(s) sélectionné(s)').format(len(self.files)) if self.files else \
+        sub = ntr('{0} élément sélectionné', '{0} éléments sélectionnés', len(self.files)).format(len(self.files)) if self.files else \
             human_size(sum(os.path.getsize(a) for a in archives if os.path.exists(a)))
         col.append(Gtk.Label(label=sub, xalign=0, css_classes=["dim-label"]))
         hero.append(col)
@@ -403,7 +403,7 @@ class ExtractDialog:
         for a in self.archives[:3]:
             lines.append(archive.describe_extract(a, o))
         if len(self.archives) > 3:
-            lines.append(tr('… et {0} autre(s)').format(len(self.archives) - 3))
+            lines.append(ntr('… et {0} autre', '… et {0} autres', len(self.archives) - 3).format(len(self.archives) - 3))
         self.cmd_label.set_text("\n".join(lines))
 
     def _accept(self, *_):

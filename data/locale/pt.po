@@ -199,10 +199,6 @@ msgid ""
 "dossier"
 msgstr "O formato {0} compacta apenas um arquivo; use TAR.* para uma pasta"
 
-#: odysseus/backend/batchrename.py:179
-msgid "Le nom ne peut pas être vide."
-msgstr "O nome não pode ficar vazio."
-
 #: odysseus/backend/batchrename.py:181
 msgid "Le nom ne peut pas contenir « / »."
 msgstr "O nome não pode conter “/”."
@@ -577,10 +573,6 @@ msgstr "Não foi possível ler este arquivo"
 #: odysseus/backend/fileinfo.py:458
 msgid "Conteneur"
 msgstr "Contêiner"
-
-#: odysseus/backend/fileinfo.py:486
-msgid "{0} kbit/s"
-msgstr "{0} kbit/s"
 
 #: odysseus/backend/fileinfo.py:491 odysseus/ui/preview.py:125
 msgid "Dimensions"
@@ -1867,10 +1859,6 @@ msgstr "Extraindo {0}"
 msgid "{0} : annulé"
 msgstr "{0}: cancelado"
 
-#: odysseus/ui/actions_archives.py:317
-msgid "{0} élément(s) ajouté(s)"
-msgstr "{0} item(ns) adicionado(s)"
-
 #: odysseus/ui/actions_archives.py:331
 msgid "Remplacer {0} élément dans l'archive ?"
 msgid_plural "Remplacer {0} éléments dans l'archive ?"
@@ -1933,10 +1921,6 @@ msgstr "Adicionando a {0}"
 msgid "Remplacer"
 msgstr "Substituir"
 
-#: odysseus/ui/actions_archives.py:372
-msgid "{0} élément(s) supprimé(s) de l'archive"
-msgstr "{0} item(ns) excluído(s) do arquivo compactado"
-
 #: odysseus/ui/actions_archives.py:392
 msgid "Dossier créé"
 msgstr "Pasta criada"
@@ -1964,11 +1948,6 @@ msgid ""
 msgstr ""
 "Esses links do arquivo compactado apontavam para fora da pasta de extração; "
 "todo o resto foi extraído."
-
-#: odysseus/ui/actions_archives.py:123 odysseus/ui/actions_archives.py:201
-#: odysseus/ui/actions_files.py:853 odysseus/ui/archive_dialogs.py:406
-msgid "… et {0} autre(s)"
-msgstr "… e mais {0}"
 
 #: odysseus/ui/actions_archives.py:126
 msgid "L'archive a été créée sans eux."
@@ -2246,10 +2225,6 @@ msgstr "Não foi possível iniciar o Moly"
 #: odysseus/ui/actions_files.py:527
 msgid "Le lien « {0} » est cassé. Voulez-vous le mettre à la corbeille ?"
 msgstr "O link “{0}” está quebrado. Deseja movê-lo para a lixeira?"
-
-#: odysseus/ui/actions_files.py:531 odysseus/ui/archive_window.py:242
-msgid "Le lien « {0} » est rompu."
-msgstr "O link “{0}” está quebrado."
 
 #: odysseus/ui/actions_files.py:627
 msgid "{0} élément coupé"
@@ -2997,10 +2972,6 @@ msgstr "Tamanho de volume inválido"
 #: odysseus/ui/archive_dialogs.py:279
 msgid "{label} — {bits:.0f} bits"
 msgstr "{label} — {bits:.0f} bits"
-
-#: odysseus/ui/archive_dialogs.py:344
-msgid "{0} élément(s) sélectionné(s)"
-msgstr "{0} item(ns) selecionado(s)"
 
 #: odysseus/ui/archive_dialogs.py:353 odysseus/ui/audio_dialog.py:34
 #: odysseus/ui/audio_dialog.py:36 odysseus/ui/image_dialog.py:89
@@ -4414,10 +4385,6 @@ msgstr "Registro — "
 msgid "Journal copié"
 msgstr "Registro copiado"
 
-#: odysseus/ui/jobs.py:214
-msgid " a échoué"
-msgstr " falhou"
-
 #: odysseus/ui/jobs.py:124
 msgid "  ·  ≈ {m} min {s:02d} s restantes"
 msgstr "  ·  ≈ {m} min {s:02d} s restantes"
@@ -4734,10 +4701,6 @@ msgstr "Nenhum local de rede encontrado"
 msgid "Recherche des emplacements réseau…"
 msgstr "Procurando locais de rede…"
 
-#: odysseus/ui/other_locations.py:107
-msgid "Sur cet appareil"
-msgstr "Neste dispositivo"
-
 #: odysseus/ui/other_locations.py:110
 msgid "Réseaux"
 msgstr "Redes"
@@ -4854,10 +4817,6 @@ msgstr[1] "{0} outros itens selecionados"
 #: odysseus/ui/pane.py:1095
 msgid "Déposez des fichiers ici pour les ajouter à l'archive."
 msgstr "Solte arquivos aqui para adicioná-los ao arquivo compactado."
-
-#: odysseus/ui/pane.py:1243
-msgid "Recherche… {0} résultat(s)"
-msgstr "Pesquisando… {0} resultado(s)"
 
 #: odysseus/ui/pane.py:1685
 msgid "(contenant {0} élément)"
@@ -5678,10 +5637,6 @@ msgstr "Uma cópia .bak será criada para cada arquivo."
 msgid "Aucune sauvegarde ne sera faite."
 msgstr "Nenhuma cópia de segurança será feita."
 
-#: odysseus/ui/search_dialog.py:291
-msgid "{0} remplacement(s) dans {1} fichier(s) ✓"
-msgstr "{0} substituição(ões) em {1} arquivo(s) ✓"
-
 #: odysseus/ui/search_dialog.py:295
 msgid "Certains fichiers n'ont pas été modifiés"
 msgstr "Alguns arquivos não foram modificados"
@@ -5693,10 +5648,6 @@ msgstr "Abrir no editor na linha"
 #: odysseus/ui/search_dialog.py:326
 msgid "Afficher dans Odysseus"
 msgstr "Mostrar no Odysseus"
-
-#: odysseus/ui/search_dialog.py:249
-msgid "Aucun résultat."
-msgstr "Nenhum resultado."
 
 #: odysseus/ui/search_dialog.py:85
 msgid "Outil : {0}"
@@ -5730,10 +5681,6 @@ msgid_plural "{0} résultats…"
 msgstr[0] "{0} resultado…"
 msgstr[1] "{0} resultados…"
 
-#: odysseus/ui/share_dialog.py:48
-msgid "puis fermez la session et reconnectez-vous."
-msgstr "depois encerre a sessão e entre novamente."
-
 #: odysseus/ui/share_dialog.py:50
 msgid ""
 "Le service de partage de Samba (smbd) n'est pas lancé. Tapez dans un "
@@ -5759,14 +5706,6 @@ msgid ""
 "Voulez-vous qu'Odysseus ajoute automatiquement ces permissions au dossier ?"
 msgstr ""
 "Deseja que o Odysseus adicione automaticamente estas permissões à pasta?"
-
-#: odysseus/ui/share_dialog.py:46
-msgid ""
-"Pour partager des dossiers, votre compte doit faire partie du groupe « "
-"sambashare ». Tapez dans un terminal :"
-msgstr ""
-"Para compartilhar pastas, sua conta precisa fazer parte do grupo "
-"“sambashare”. Digite em um terminal:"
 
 #: odysseus/ui/share_dialog.py:72
 msgid "Partager ce dossier"
@@ -6172,3 +6111,46 @@ msgstr "Lista ou grade, restaurada na próxima vez que a pasta for aberta"
 
 msgid "Signaler un problème"
 msgstr "Relatar um problema"
+
+msgid "Le lien « {0} » est cassé."
+msgstr "O link “{0}” está quebrado."
+
+msgid "Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». Tapez dans un terminal :\n\n{0}\n\npuis fermez la session et reconnectez-vous."
+msgstr "Para compartilhar pastas, sua conta precisa fazer parte do grupo “sambashare”. Digite em um terminal:\n\n{0}\n\ndepois encerre a sessão e entre novamente."
+
+msgid "Recherche… {0} résultat"
+msgid_plural "Recherche… {0} résultats"
+msgstr[0] "Pesquisando… {0} resultado"
+msgstr[1] "Pesquisando… {0} resultados"
+
+msgid "Sur cet ordinateur"
+msgstr "Neste computador"
+
+msgid "{0} a échoué"
+msgstr "{0} falhou"
+
+msgid "{0} dans {1} ✓"
+msgstr "{0} em {1} ✓"
+
+msgid "{0} kb/s"
+msgstr "{0} kb/s"
+
+msgid "{0} remplacement"
+msgid_plural "{0} remplacements"
+msgstr[0] "{0} substituição"
+msgstr[1] "{0} substituições"
+
+msgid "{0} élément ajouté"
+msgid_plural "{0} éléments ajoutés"
+msgstr[0] "{0} item adicionado"
+msgstr[1] "{0} itens adicionados"
+
+msgid "{0} élément supprimé de l'archive"
+msgid_plural "{0} éléments supprimés de l'archive"
+msgstr[0] "{0} item excluído do arquivo compactado"
+msgstr[1] "{0} itens excluídos do arquivo compactado"
+
+msgid "… et {0} autre"
+msgid_plural "… et {0} autres"
+msgstr[0] "… e mais {0}"
+msgstr[1] "… e mais {0}"

@@ -1261,7 +1261,7 @@ class Pane(Gtk.Box):
         if self.mode == "search":
             n = len(self.model.items)
             if not final and self._search_cancel is not None:
-                self.floating.set_text(tr("Recherche… {0} résultat(s)").format(n))
+                self.floating.set_text(ntr("Recherche… {0} résultat", "Recherche… {0} résultats", n).format(n))
                 self.floating.set_visible(True)
                 self.stack.set_visible_child_name(self.view_mode if self.view_mode != "columns" else "list")
                 return

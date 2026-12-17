@@ -246,7 +246,7 @@ class ContentSearchWindow(Adw.Window):
         if err:
             self.status.set_text(tr("Erreur : {0}").format(err))
         elif n == 0:
-            self.status.set_text(tr("Aucun résultat."))
+            self.status.set_text(tr("Aucun résultat"))
         else:
             text = ntr("{0} résultat", "{0} résultats", n).format(n)
             files = len({self.store.get_item(i).m.path for i in range(n)})
@@ -288,7 +288,11 @@ class ContentSearchWindow(Adw.Window):
         self.status.set_text(tr("Remplacement en cours…"))
 
     def _replaced(self, total, files, errors):
-        msg = tr("{0} remplacement(s) dans {1} fichier(s) ✓").format(total, files)
+        # deux nombres, chacun avec son pluriel : « 3 remplacements dans 1 fichier ✓ »
+        # Traducteurs : « {0} dans {1} ✓ » : {0} = « N remplacements », {1} = « N fichiers »
+        msg = tr("{0} dans {1} ✓").format(
+            ntr("{0} remplacement", "{0} remplacements", total).format(total),
+            ntr("{0} fichier", "{0} fichiers", files).format(files))
         self.status.set_text(msg)
         toast(self, msg)
         if errors:

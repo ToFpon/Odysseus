@@ -180,10 +180,6 @@ msgstr "Não eliminado do arquivo: {0}"
 msgid "Le format {0} ne compresse qu'un seul fichier ; utilisez TAR.* pour un dossier"
 msgstr "O formato {0} só comprime um ficheiro; use TAR.* para uma pasta"
 
-#: odysseus/backend/batchrename.py:179
-msgid "Le nom ne peut pas être vide."
-msgstr "O nome não pode estar vazio."
-
 #: odysseus/backend/batchrename.py:181
 msgid "Le nom ne peut pas contenir « / »."
 msgstr "O nome não pode conter “/”."
@@ -539,10 +535,6 @@ msgstr "Impossível ler este ficheiro"
 #: odysseus/backend/fileinfo.py:458
 msgid "Conteneur"
 msgstr "Contentor"
-
-#: odysseus/backend/fileinfo.py:486
-msgid "{0} kbit/s"
-msgstr "{0} kbit/s"
 
 #: odysseus/backend/fileinfo.py:491 odysseus/ui/preview.py:348
 msgid "Dimensions"
@@ -1640,10 +1632,6 @@ msgstr "Nova pasta no arquivo"
 msgid "Rien n'a été supprimé."
 msgstr "Nada foi eliminado."
 
-#: odysseus/ui/actions_archives.py:43 odysseus/ui/actions_archives.py:34 odysseus/ui/actions_archives.py:147 odysseus/ui/actions_archives.py:241
-msgid "… et {0} autre(s)"
-msgstr "… e mais {0}"
-
 #: odysseus/ui/actions_archives.py:64
 msgid "{0} extraite"
 msgstr "{0} extraído"
@@ -1728,10 +1716,6 @@ msgstr "Extração de {0}"
 msgid "{0} : annulé"
 msgstr "{0}: cancelado"
 
-#: odysseus/ui/actions_archives.py:355
-msgid "{0} élément(s) ajouté(s)"
-msgstr "Itens adicionados: {0}"
-
 #: odysseus/ui/actions_archives.py:369
 msgid "Remplacer {0} élément dans l'archive ?"
 msgid_plural "Remplacer {0} éléments dans l'archive ?"
@@ -1762,10 +1746,6 @@ msgstr "Eliminar"
 msgid "Originaux conservés"
 msgstr "Originais mantidos"
 
-#: odysseus/ui/actions_archives.py:157 odysseus/ui/jobs.py:214
-msgid " a échoué"
-msgstr " falhou"
-
 #: odysseus/ui/actions_archives.py:244
 msgid "Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."
 msgstr "Os itens que já existiam foram ignorados: o arquivo guarda a única cópia deles."
@@ -1785,10 +1765,6 @@ msgstr "Adição em {0}"
 #: odysseus/ui/actions_archives.py:372 odysseus/ui/actions_files.py:779 odysseus/ui/archive_dialogs.py:324 odysseus/ui/search_dialog.py:277
 msgid "Remplacer"
 msgstr "Substituir"
-
-#: odysseus/ui/actions_archives.py:410
-msgid "{0} élément(s) supprimé(s) de l'archive"
-msgstr "Itens eliminados do arquivo: {0}"
 
 #: odysseus/ui/actions_archives.py:430
 msgid "Dossier créé"
@@ -2063,10 +2039,6 @@ msgstr "Impossível iniciar o Moly"
 #: odysseus/ui/actions_files.py:527
 msgid "Le lien « {0} » est cassé. Voulez-vous le mettre à la corbeille ?"
 msgstr "O atalho “{0}” está inválido. Deseja movê-lo para o lixo?"
-
-#: odysseus/ui/actions_files.py:531 odysseus/ui/archive_window.py:242
-msgid "Le lien « {0} » est rompu."
-msgstr "O atalho “{0}” está inválido."
 
 #: odysseus/ui/actions_files.py:627
 msgid "{0} élément coupé"
@@ -2785,10 +2757,6 @@ msgstr "Tamanho de volume inválido"
 #: odysseus/ui/archive_dialogs.py:279
 msgid "{label} — {bits:.0f} bits"
 msgstr "{label} — {bits:.0f} bits"
-
-#: odysseus/ui/archive_dialogs.py:344
-msgid "{0} élément(s) sélectionné(s)"
-msgstr "Itens selecionados: {0}"
 
 #: odysseus/ui/archive_dialogs.py:353 odysseus/ui/audio_dialog.py:34 odysseus/ui/audio_dialog.py:36 odysseus/ui/image_dialog.py:89
 msgid "Dossier de destination"
@@ -4414,10 +4382,6 @@ msgstr "Nenhuma localização de rede encontrada"
 msgid "Recherche des emplacements réseau…"
 msgstr "A procurar localizações de rede…"
 
-#: odysseus/ui/other_locations.py:107
-msgid "Sur cet appareil"
-msgstr "Neste computador"
-
 #: odysseus/ui/other_locations.py:110
 msgid "Réseaux"
 msgstr "Redes"
@@ -4531,10 +4495,6 @@ msgstr[1] "{0} outros itens selecionados"
 #: odysseus/ui/pane.py:1116
 msgid "Déposez des fichiers ici pour les ajouter à l'archive."
 msgstr "Largue ficheiros aqui para os adicionar ao arquivo."
-
-#: odysseus/ui/pane.py:1264
-msgid "Recherche… {0} résultat(s)"
-msgstr "A procurar… Resultados: {0}"
 
 #: odysseus/ui/pane.py:1706
 msgid "(contenant {0} élément)"
@@ -5344,10 +5304,6 @@ msgstr "Será criada uma cópia de segurança .bak para cada ficheiro."
 msgid "Aucune sauvegarde ne sera faite."
 msgstr "Não será feita nenhuma cópia de segurança."
 
-#: odysseus/ui/search_dialog.py:291
-msgid "{0} remplacement(s) dans {1} fichier(s) ✓"
-msgstr "Substituições: {0} · Ficheiros alterados: {1} ✓"
-
 #: odysseus/ui/search_dialog.py:295
 msgid "Certains fichiers n'ont pas été modifiés"
 msgstr "Alguns ficheiros não foram modificados"
@@ -5359,10 +5315,6 @@ msgstr "Abrir no editor na linha"
 #: odysseus/ui/search_dialog.py:326
 msgid "Afficher dans Odysseus"
 msgstr "Mostrar no Odysseus"
-
-#: odysseus/ui/search_dialog.py:249
-msgid "Aucun résultat."
-msgstr "Nenhum resultado."
 
 #: odysseus/ui/search_dialog.py:85
 msgid "Outil : {0}"
@@ -5396,10 +5348,6 @@ msgid_plural "{0} résultats…"
 msgstr[0] "{0} resultado…"
 msgstr[1] "{0} resultados…"
 
-#: odysseus/ui/share_dialog.py:48
-msgid "puis fermez la session et reconnectez-vous."
-msgstr "depois termine a sessão e inicie-a novamente."
-
 #: odysseus/ui/share_dialog.py:50
 msgid "Le service de partage de Samba (smbd) n'est pas lancé. Tapez dans un terminal :"
 msgstr "O serviço de partilha do Samba (smbd) não está em execução. Escreva num terminal:"
@@ -5419,10 +5367,6 @@ msgstr "Partilha de pastas"
 #: odysseus/ui/share_dialog.py:149
 msgid "Voulez-vous qu'Odysseus ajoute automatiquement ces permissions au dossier ?"
 msgstr "Deseja que o Odysseus adicione automaticamente estas permissões à pasta?"
-
-#: odysseus/ui/share_dialog.py:46
-msgid "Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». Tapez dans un terminal :"
-msgstr "Para partilhar pastas, a sua conta tem de fazer parte do grupo “sambashare”. Escreva num terminal:"
 
 #: odysseus/ui/share_dialog.py:72
 msgid "Partager ce dossier"
@@ -5777,3 +5721,46 @@ msgstr "Removido dos marcadores"
 #: odysseus/ui/window.py:1108
 msgid "Taille d'icône"
 msgstr "Tamanho dos ícones"
+
+msgid "Le lien « {0} » est cassé."
+msgstr "O atalho “{0}” está inválido."
+
+msgid "Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». Tapez dans un terminal :\n\n{0}\n\npuis fermez la session et reconnectez-vous."
+msgstr "Para partilhar pastas, a sua conta tem de fazer parte do grupo “sambashare”. Escreva num terminal:\n\n{0}\n\ndepois termine a sessão e inicie-a novamente."
+
+msgid "Recherche… {0} résultat"
+msgid_plural "Recherche… {0} résultats"
+msgstr[0] "A procurar… {0} resultado"
+msgstr[1] "A procurar… {0} resultados"
+
+msgid "Sur cet ordinateur"
+msgstr "Neste computador"
+
+msgid "{0} a échoué"
+msgstr "{0} falhou"
+
+msgid "{0} dans {1} ✓"
+msgstr "{0} em {1} ✓"
+
+msgid "{0} kb/s"
+msgstr "{0} kb/s"
+
+msgid "{0} remplacement"
+msgid_plural "{0} remplacements"
+msgstr[0] "{0} substituição"
+msgstr[1] "{0} substituições"
+
+msgid "{0} élément ajouté"
+msgid_plural "{0} éléments ajoutés"
+msgstr[0] "{0} item adicionado"
+msgstr[1] "{0} itens adicionados"
+
+msgid "{0} élément supprimé de l'archive"
+msgid_plural "{0} éléments supprimés de l'archive"
+msgstr[0] "{0} item eliminado do arquivo"
+msgstr[1] "{0} itens eliminados do arquivo"
+
+msgid "… et {0} autre"
+msgid_plural "… et {0} autres"
+msgstr[0] "… e mais {0}"
+msgstr[1] "… e mais {0}"

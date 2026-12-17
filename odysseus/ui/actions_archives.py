@@ -31,7 +31,7 @@ def _batch_warnings(warnings, delete_after):
                              len(skipped)).format(len(skipped)))
             lines.extend(f"{name} : {why}" for name, why in skipped[:15])
             if len(skipped) > 15:
-                lines.append(tr("… et {0} autre(s)").format(len(skipped) - 15))
+                lines.append(ntr("… et {0} autre", "… et {0} autres", len(skipped) - 15).format(len(skipped) - 15))
         if reason:
             lines.append(reason)
         elif kept:
@@ -40,7 +40,7 @@ def _batch_warnings(warnings, delete_after):
             lines.append(tr("Ils n'ont pas été supprimés."))
         sections.append("\n".join(lines))
     if len(warnings) > 15:
-        sections.append(tr("… et {0} autre(s)").format(len(warnings) - 15))
+        sections.append(ntr("… et {0} autre", "… et {0} autres", len(warnings) - 15).format(len(warnings) - 15))
     return "\n\n".join(sections)
 
 
@@ -61,6 +61,7 @@ class _Batch:
             return
         if len(self.done) == 1:
             arch, dest = self.done[0]
+            # Traducteurs : {0} = nom d'une archive (féminin en français : « archive extraite »)
             text = tr("{0} extraite").format(os.path.basename(arch))
             folder = dest
         else:
@@ -136,6 +137,7 @@ class ArchiveActions:
                 # nom réellement créé : « projet (2).tar.gz » si l'archive existait déjà
                 made = job.result if (not each and isinstance(job.result, str)) else out
                 size = f" ({human_size(os.path.getsize(made))})" if not each and os.path.exists(made) else ""
+                # Traducteurs : « {name} créée{size} » : {name} = nom de l'archive créée, {size} = « (12 Mo) » ou rien ; « créée » s'accorde avec « archive »
                 finished_toast(self, job, tr("{name} créée{size}").format(name=os.path.basename(made), size=size)
                                if not each else tr("Archives créées"), folder)
                 if o.password and settings["remember_passwords"]:
@@ -144,7 +146,7 @@ class ArchiveActions:
                 if skipped:
                     text = "\n".join(f"{path} : {why}" for path, why in skipped[:15])
                     if len(skipped) > 15:
-                        text += "\n" + tr("… et {0} autre(s)").format(len(skipped) - 15)
+                        text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(skipped) - 15).format(len(skipped) - 15)
                     alert(self, ntr("{0} fichier n'a pas pu être lu", "{0} fichiers n'ont pas pu être lus",
                                     len(skipped)).format(len(skipped)),
                           tr("L'archive a été créée sans eux.")
@@ -154,7 +156,7 @@ class ArchiveActions:
                 elif getattr(job, "sources_kept_reason", ""):
                     alert(self, tr("Originaux conservés"), job.sources_kept_reason)
             elif job.state == "failed" and warnings:
-                alert(self, job.title + tr(" a échoué"), job.error + "\n\n" + warnings)
+                alert(self, tr("{0} a échoué").format(job.title), job.error + "\n\n" + warnings)
                 return
             else:
                 finished_toast(self, job, "")
@@ -238,7 +240,7 @@ class ArchiveActions:
                                               "tout le reste a été extrait."))
                         text = "\n".join(f"{name} → {target}" for name, target in links[:15])
                         if len(links) > 15:
-                            text += "\n" + tr("… et {0} autre(s)").format(len(links) - 15)
+                            text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(links) - 15).format(len(links) - 15)
                         details.append(text)
                     if getattr(job, "extract_skipped", False):
                         details.append(tr("Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."))
@@ -352,7 +354,7 @@ class ArchiveActions:
         arch, inner, pw = pane.archive_path, pane.inner, pane.password
 
         def done(job):
-            finished_toast(self, job, tr("{0} élément(s) ajouté(s)").format(len(paths)))
+            finished_toast(self, job, ntr("{0} élément ajouté", "{0} éléments ajoutés", len(paths)).format(len(paths)))
             if job.state == "done":
                 pane.refresh()
 
@@ -407,7 +409,7 @@ class ArchiveActions:
                 return
 
             def done(job):
-                finished_toast(self, job, tr("{0} élément(s) supprimé(s) de l'archive").format(len(paths)))
+                finished_toast(self, job, ntr("{0} élément supprimé de l'archive", "{0} éléments supprimés de l'archive", len(paths)).format(len(paths)))
                 if job.state != "cancelled":
                     pane.refresh()          # en erreur aussi : l'archive affichée telle qu'elle est
             manager.submit(tr("Suppression dans {0}").format(os.path.basename(arch)),

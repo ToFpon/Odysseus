@@ -653,6 +653,7 @@ def password_strength(pw: str) -> tuple[float, str]:
     if bits < 40:
         label = tr("Faible")
     elif bits < 64:
+        # Traducteurs : solidité d'un mot de passe (faible, moyen, fort)
         label = tr("Moyen")
     elif bits < 100:
         label = tr("Fort")

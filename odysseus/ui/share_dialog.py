@@ -43,9 +43,10 @@ def refresh_soon(on_change):
 def error_text(e: usershare.ShareError) -> str:
     """Message à afficher : la marche à suivre pour les deux cas courants sous Ubuntu / Zorin."""
     if e.kind == "group":
-        return (tr("Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». "
-                   "Tapez dans un terminal :") + "\n\nsudo usermod -aG sambashare $USER\n\n"
-                + tr("puis fermez la session et reconnectez-vous."))
+        # Traducteurs : {0} = la commande à taper, à garder sur sa propre ligne
+        return tr("Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». "
+                  "Tapez dans un terminal :\n\n{0}\n\npuis fermez la session et reconnectez-vous."
+                  ).format("sudo usermod -aG sambashare $USER")
     if e.kind == "service":
         return (tr("Le service de partage de Samba (smbd) n'est pas lancé. Tapez dans un terminal :")
                 + "\n\nsudo systemctl enable --now smbd")

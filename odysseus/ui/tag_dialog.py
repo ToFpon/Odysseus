@@ -107,7 +107,9 @@ class TagDialog:
             self._finish(page)
             return
         nums = Adw.PreferencesGroup(title=tr("Numérotation"))
+        # Traducteurs : numéro de piste et de disque d'un album (« Piste 3 sur 12 », « Disque 1 sur 2 »)
         nums.add(self._pair_row(tr("Piste"), "tracknumber", "tracktotal"))
+        # Traducteurs : numéro de piste et de disque d'un album (« Piste 3 sur 12 », « Disque 1 sur 2 »)
         nums.add(self._pair_row(tr("Disque"), "discnumber", "disctotal"))
         names = Adw.ActionRow(title=tr("Titres et pistes d'après les noms de fichiers"),
                               subtitle=tr("« 03 - Monospace.mp3 » → piste 3, titre « Monospace »"))
@@ -155,6 +157,7 @@ class TagDialog:
             self.entries[key] = entry
             box.append(entry)
             if key == num:
+                # Traducteurs : entre deux champs, le numéro et le total (« 3 sur 12 »)
                 box.append(Gtk.Label(label=tr("sur"), css_classes=["dim-label"]))
         row.add_suffix(box)
         return row
@@ -255,6 +258,7 @@ class TagDialog:
         e = self.entries.get("tracknumber")          # pas de numéro pour une vidéo
         if e is not None:
             e.set_text("")
+            # Traducteurs : texte grisé dans le champ du numéro de piste : il sera tiré des noms de fichiers
             e.set_placeholder_text(tr("noms"))
             e.set_sensitive(False)
         if len(self.paths) == 1:              # un seul fichier : on montre tout de suite le résultat

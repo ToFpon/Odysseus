@@ -295,6 +295,7 @@ def _run_decompress_into(job: Job, archive: str, stream: str, consumer_argv: lis
 # ---------------------------------------------------------------------------
 
 def list_archive(path: str, password: Optional[str] = None, job: Optional[Job] = None) -> ArchiveListing:
+    # Traducteurs : nom de l'opération en cours : lecture du contenu d'une archive (pas la lecture d'un média)
     job = job or Job(tr("Lecture"), lambda j: None)
     det = formats.detect(path)
     if det.kind == "tar-stream":
