@@ -96,6 +96,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.5" date="2026-12-17">
+      <description>
+        <ul>
+          <li>European Portuguese translation, picked automatically on a European Portuguese system, or chosen in Preferences → Language</li>
+          <li>Source texts that are more accurate and easier to translate: real plurals, whole sentences, a few English and German labels corrected</li>
+          <li>Report an Issue added to the About window</li>
+          <li>Thanks to Laurentino for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.4" date="2026-12-17">
       <description>
         <ul>
