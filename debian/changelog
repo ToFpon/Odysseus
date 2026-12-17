@@ -1,3 +1,15 @@
+odysseus (2.7.4~noble1) noble; urgency=medium
+
+  * Renommage multiple d'un dossier et de ses sous-dossiers, ou échange
+    de deux dossiers : les onglets ouverts, les résultats de recherche et
+    les favoris suivent désormais le bon élément.
+  * Recherche : après un déplacement d'un résultat sur un autre avec
+    « Remplacer », la liste garde une seule ligne et le fichier remplacé
+    ne transmet plus sa sélection.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Thu, 17 Dec 2026 11:31:46 +0000
+
 odysseus (2.7.3~noble1) noble; urgency=medium
 
   * Renommage multiple : échanger deux dossiers en renommant des fichiers

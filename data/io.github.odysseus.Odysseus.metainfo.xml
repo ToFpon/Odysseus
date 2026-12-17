@@ -83,6 +83,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.4" date="2026-12-17">
+      <description>
+        <ul>
+          <li>Batch rename of a folder and its subfolders, or swap of two folders: open tabs, search results and starred files now follow the right item</li>
+          <li>Search: after moving one result onto another with Replace, the list keeps a single line and the replaced file no longer passes on its selection</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.3" date="2026-12-17">
       <description>
         <ul>
