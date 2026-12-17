@@ -187,9 +187,9 @@ def thumbnails_wanted(rec: Rec) -> bool:
     policy = settings["thumbnails"]
     if policy == "never":
         return False
-    if policy == "local" and _is_remote(rec.path):
+    if policy == "local" and (_is_remote(rec.path) or fsinfo.is_network(rec.path)):
         return False
-    return thumbnails.can_thumbnail(rec.content_type)
+    return thumbnails.can_thumbnail(rec.content_type, rec.path)
 
 
 _remote_cache: dict = {}

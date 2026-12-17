@@ -350,10 +350,20 @@ def build_preview(rec: Rec, show_hidden: bool) -> dict:
             info = GdkPixbuf.Pixbuf.get_file_info(path)
             if info and info[0] is not None:
                 rows.append((tr("Dimensions"), f"{info[1]} × {info[2]} px"))
-            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, IMAGE_PX, IMAGE_PX, True)
-            pb = pb.apply_embedded_orientation() or pb
-            out["texture"] = Gdk.Texture.new_for_pixbuf(pb)
-            rows.extend(_exif(path))
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, IMAGE_PX, IMAGE_PX, True)
+                pb = pb.apply_embedded_orientation() or pb
+                out["texture"] = Gdk.Texture.new_for_pixbuf(pb)
+                rows.extend(_exif(path))
+            except GLib.Error:
+                png = thumbnails.lookup(path, rec.mtime, 512, smaller=False)
+                if (not png and not fsinfo.is_network(path) and thumbnails.can_thumbnail(ctype, path)
+                        and not thumbnails.failed(path, rec.mtime)):
+                    png = thumbnails.generate(path, ctype, rec.mtime, 512)
+                if not png:
+                    png = thumbnails.lookup(path, rec.mtime, 512)
+                if png:
+                    out["texture"] = Gdk.Texture.new_from_filename(png)
         elif ctype.startswith(("video/", "audio/")):
             info = media.probe(path)
             fmt = info.get("format", {})
@@ -406,7 +416,12 @@ def build_preview(rec: Rec, show_hidden: bool) -> dict:
         else:
             if is_office_document(ctype, rec.name):
                 rows.extend(office_metadata(path, ctype, rec.name))
-            png = thumbnails.lookup(path, rec.mtime, 512)
+            png = thumbnails.lookup(path, rec.mtime, 512, smaller=False)
+            if (not png and not fsinfo.is_network(path) and thumbnails.can_thumbnail(ctype, path)
+                    and not thumbnails.failed(path, rec.mtime)):
+                png = thumbnails.generate(path, ctype, rec.mtime, 512)
+            if not png:
+                png = thumbnails.lookup(path, rec.mtime, 512)
             if png:
                 out["texture"] = Gdk.Texture.new_from_filename(png)
         if out["texture"] is None and (ctype.startswith("text/") or ext in TEXT_EXTS or
