@@ -233,7 +233,7 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
     """Renomme [(chemin, nouveau nom)…]. Ordre calculé pour les chaînes (a → b alors que b → c :
     b d'abord) ; une permutation (a ↔ b) passe par un nom temporaire caché. Jamais d'écrasement
     (renameat2 RENAME_NOREPLACE). Renvoie (faits [(ancien chemin, nouveau chemin)], erreurs
-    [(chemin, message)]) ; un élément en erreur garde son nom, les autres continuent."""
+    [(chemin, message)]) ; en cas d’échec, tenter de rétablir le nom initial et signaler tout temporaire restant."""
     todo = []
     for path, new in pairs:
         if os.path.basename(path) != new:
@@ -270,12 +270,14 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
                 msg = tr("« {0} » existe déjà").format(os.path.basename(dst))
             else:
                 msg = e.strerror or str(e)
-            errors.append((origin[id(t)], msg))
-            if src != origin[id(t)]:                   # resté sous son nom temporaire : on le lui rend
+            if id(t) in staged:
+                # Le dossier parent a pu changer de nom dans ce lot. Seul le nom de base est à rétablir.
+                initial = os.path.join(os.path.dirname(src), os.path.basename(origin[id(t)]))
                 try:
-                    fileops._rename_new(src, origin[id(t)])
+                    fileops._rename_new(src, initial)
                 except OSError:
-                    pass
+                    msg += "\n" + tr("Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} ».").format(src)
+            errors.append((origin[id(t)], msg))
             return False
         done.append((origin[id(t)], dst))
         # un dossier renommé : les éléments qui restent à renommer DEDANS ont changé de chemin (audit 2026 :

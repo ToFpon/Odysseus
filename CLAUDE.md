@@ -778,8 +778,12 @@ fenêtre de recherche dans le contenu.
   unique, nom pris par un élément non renommé ; casse ignorée sur FAT / NTFS), bouton grisé tant qu'il
   en reste. Métadonnées lues dans un fil (EXIF maison pour JPEG / TIFF / RAW, ffprobe pour l'audio /
   la vidéo) ; une balise n'est proposée que si TOUS les éléments l'ont. `batchrename.apply` : chaînes
-  dans le bon ordre, permutations par un nom caché, `_rename_new` (jamais d'écrasement), un élément en
-  erreur garde son nom. Pour un simple changement de casse, F2 et le lot passent par
+  dans le bon ordre, permutations par un nom caché, `_rename_new` (jamais d'écrasement).
+  Si une permutation échoue, seuls les éléments de `staged` sont sous un nom temporaire. Rétablir
+  leur nom dans le dossier courant, car le lot a pu renommer le parent et un autre dossier peut
+  déjà occuper son ancien chemin. Si le nom est pris, signaler le chemin caché dans l’erreur
+  (`test_swap_failure_after_parent_rename`, `test_swap_target_taken_reports_temporary_path`).
+  Pour un simple changement de casse, F2 et le lot passent par
   `fileops._rename_case_only` : si la seconde étape échoue, rendre le nom initial avec `_rename_new`.
   Si ce nom est repris, indiquer le chemin temporaire dans l'erreur (voir `test_batchrename`).
   Une seule entrée d'annulation (« batch-rename »). À l’interruption du lot, terminer la permutation

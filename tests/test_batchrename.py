@@ -131,6 +131,49 @@ class DiskTest(unittest.TestCase):
         self.assertEqual(done, [(p["b"], os.path.join(self.d, "libre"))])
         self.assertFalse([n for n in os.listdir(self.d) if n.startswith(".odysseus")])
 
+    def test_swap_target_taken_reports_temporary_path(self):
+        """Pendant a ↔ b, un tiers reprend b juste après le passage de b vers a."""
+        a, b = self.make("a", "b")
+        rename = br.fileops._rename_new
+
+        def concurrent(src, dst):
+            rename(src, dst)
+            if src == b.path and dst == a.path:
+                with open(b.path, "x") as f:
+                    f.write("nouveau")
+
+        with mock.patch.object(br.fileops, "_rename_new", side_effect=concurrent):
+            done, errors = br.apply([(a.path, "b"), (b.path, "a")])
+        self.assertEqual(done, [(b.path, a.path)])
+        self.assertEqual([path for path, _ in errors], [a.path])
+        self.assertEqual(self.content("a"), "b")
+        self.assertEqual(self.content("b"), "nouveau")
+        tmp, = [name for name in os.listdir(self.d) if name not in ("a", "b")]
+        self.assertEqual(self.content(tmp), "a")
+        self.assertIn(os.path.join(self.d, tmp), errors[0][1])
+
+    def test_swap_failure_after_parent_rename(self):
+        """Un dossier recréé sous l’ancien nom ne doit recevoir aucun fichier du lot."""
+        parent = os.path.join(self.d, "Photos")
+        os.mkdir(parent)
+        a, b = self.make("Photos/a", "Photos/b")
+        rename = br.fileops._rename_new
+
+        def concurrent(src, dst):
+            if os.path.basename(src) == "b":
+                raise OSError("écriture impossible")
+            rename(src, dst)
+            if src == parent:
+                os.mkdir(parent)
+
+        with mock.patch.object(br.fileops, "_rename_new", side_effect=concurrent):
+            done, errors = br.apply([(parent, "Album"), (a.path, "b"), (b.path, "a")])
+        self.assertEqual(done, [(parent, os.path.join(self.d, "Album"))])
+        self.assertEqual(len(errors), 2)
+        self.assertEqual(os.listdir(parent), [])
+        self.assertEqual(self.content("Album/a"), "Photos/a")
+        self.assertEqual(self.content("Album/b"), "Photos/b")
+
     def test_case_only_failure_restores_name_and_continues(self):
         photo, other = self.make("photo.jpg", "autre")
         rename = br.fileops._rename_new
