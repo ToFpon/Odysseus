@@ -100,6 +100,22 @@ def _fits(key, value) -> bool:
     return isinstance(value, type(default))
 
 
+def _keep_bad(path: str):
+    """Réserver le nom avant le renommage, même si deux instances démarrent ensemble."""
+    backup = path + ".bad"
+    try:
+        fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        fd, backup = tempfile.mkstemp(dir=os.path.dirname(path) or ".",
+                                      prefix=os.path.basename(path) + "-", suffix=".bad")
+    os.close(fd)
+    try:
+        os.replace(path, backup)
+    except OSError:
+        os.unlink(backup)  # réservation vide
+        raise
+
+
 class Settings:
     def __init__(self, path: str = CONFIG_FILE):
         self.path = path
@@ -107,14 +123,15 @@ class Settings:
         try:
             with open(path, encoding="utf-8") as fh:
                 loaded = json.load(fh)
-            if isinstance(loaded, dict):
-                self.data.update({k: v for k, v in loaded.items() if _fits(k, v)})
+            if not isinstance(loaded, dict):
+                raise ValueError
+            self.data.update({k: v for k, v in loaded.items() if _fits(k, v)})
         except OSError:
             pass
         except ValueError:
             # fichier abîmé (coupure de courant) : gardé à côté plutôt qu'écrasé au premier enregistrement
             try:
-                os.replace(path, path + ".bad")
+                _keep_bad(path)
             except OSError:
                 pass
         self._listeners = []

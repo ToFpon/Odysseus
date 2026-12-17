@@ -891,6 +891,23 @@ class MiscTest(unittest.TestCase):
                 self.assertIn(json.load(fh)["marque"], (first.data["marque"], second.data["marque"]))
             self.assertEqual(os.listdir(d), ["settings.json"])
 
+    def test_settings_preserve_bad_files(self):
+        """Une seconde erreur ne doit pas écraser les réglages récupérables de la première."""
+        from pathlib import Path
+        from odysseus.settings import Settings
+        first = b'{"theme":"dark",'
+        for second in (b'{"language":"fr",', b'[{"theme":"light"}]'):
+            with self.subTest(second=second), tempfile.TemporaryDirectory() as d:
+                path = Path(d, "settings.json")
+                for raw in (first, second):
+                    path.write_bytes(raw)
+                    prefs = Settings(str(path))
+                    prefs["show_hidden"] = True
+                    self.assertTrue(Settings(str(path))["show_hidden"])
+                self.assertEqual(Path(d, "settings.json.bad").read_bytes(), first)
+                self.assertCountEqual([p.read_bytes() for p in Path(d).iterdir() if p != path],
+                                      [first, second])
+
     def test_settings_wrong_types(self):
         """Audit : un réglage du mauvais type (fichier retouché) est ignoré, il ne bloque plus l'ouverture."""
         import json

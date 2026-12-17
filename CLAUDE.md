@@ -405,7 +405,10 @@ minuteurs d'Autres emplacements / Ce PC retirés à l'arrêt.
 Réglages : chaque sauvegarde a son propre temporaire dans le dossier de destination. Un .tmp partagé
 permettait à un autre processus de continuer à écrire dans le JSON déjà renommé (test_settings_overlapping_writes).
 La dernière sauvegarde terminée gagne, sans fusion des réglages. settings.json en `ensure_ascii` (un dernier emplacement non UTF-8 bloquait TOUT enregistrement) + fsync,
-JSON abîmé gardé en `.bad` ; une opération en cours garde l'application en vie (`app._sync_hold` : fermer la
+JSON abîmé (y compris une racine autre qu’un objet) gardé en `settings.json.bad`. Si le nom est
+pris, réserver un `settings.json-….bad` distinct dans le même dossier. Un second incident écrasait
+la première copie récupérable (`MiscTest.test_settings_preserve_bad_files`).
+Une opération en cours garde l'application en vie (`app._sync_hold` : fermer la
 fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait) ; hôte caché des Propriétés
 partagé et compté (`_prop_users`), jamais pris pour « dernier emplacement » ni montré par le dock
 (`app._window(visible_only=True)`) ; dossier ouvert depuis une autre application = nouvel onglet ; automontage
