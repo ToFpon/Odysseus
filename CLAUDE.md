@@ -921,7 +921,11 @@ fenêtre de recherche dans le contenu.
   GestureClick comme Nautilus, jamais un bouton : sa hauteur minimale du thème grossissait toutes les lignes), menu
   « Marquer comme favori » (absent de Nautilus 46, qui marque par l'étoile) / « Démarquer » + toast
   « Annuler ». Pas de raccourci : Ctrl+D = signet, comme Nautilus. Déplacements / renommages (y compris
-  annuler, renommage multiple) : `starred.moved` dans `_follow_moves` / `_follow_rename`. Testé :
+  annuler, renommage multiple) : `starred.moved` dans `_follow_moves` / `_follow_rename`.
+  Quand le lot renomme un dossier et son sous-dossier, chaque étoile suit uniquement la source
+  la plus précise. Les destinations du lot sont déjà finales. Sinon une seconde étoile reste dans
+  la base au nom ancien du sous-dossier et peut marquer un futur homonyme. Vérifier les URI en
+  base, même celles des chemins absents (`StarredTest.test_star_nested_rename`). Testé :
   `StarredTest` (autre processus = Nautilus), étape `favoris` d'ui_smoke, vrai clic sur l'étoile
   (`star_steps` d'ui_mouse).
 - « Colonnes visibles… » (menu des vues, `win.visible-columns`) = sélecteur de Nautilus 46

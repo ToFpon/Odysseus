@@ -231,6 +231,25 @@ class StarredTest(unittest.TestCase):
         subprocess.run([sys.executable, "-c", script], check=True, env=dict(os.environ, HOME=self.home))
         self.assertIn(self.p("Docs", "sous", "c.txt"), s.starred_paths())
 
+    def test_star_nested_rename(self):
+        """Le renommage du parent ne doit pas créer un second favori sous l’ancien nom du fils."""
+        from odysseus.backend import batchrename
+        s = self.s
+        docs = self.p("Docs")
+        child = self.p("Docs", "sous")
+        photo = self.p("Docs", "sous", "c.txt")
+        self.assertTrue(s.star([photo, self.p("Docs", "a b.txt")]))
+        done, errors = batchrename.apply([(docs, "Album"), (child, "Photos")])
+        self.assertEqual(errors, [])
+        self.assertTrue(s.moved(done))
+        # Une étoile fantôme est invisible tant que personne ne reprend l’ancien chemin.
+        self.assertEqual(s.starred_uris(), {s.uri_of(self.p("Album", "Photos", "c.txt")),
+                                            s.uri_of(self.p("Album", "a b.txt"))})
+        back, errors = batchrename.apply([(new, os.path.basename(old)) for old, new in done])
+        self.assertEqual(errors, [])
+        self.assertTrue(s.moved(back[::-1]))  # parent en premier au retour
+        self.assertEqual(s.starred_uris(), {s.uri_of(photo), s.uri_of(self.p("Docs", "a b.txt"))})
+
     def test_nautilus_schema(self):
         """Même schéma que Nautilus : la copie embarquée est identique à son ontologie."""
         s = self.s
