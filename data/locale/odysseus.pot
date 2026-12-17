@@ -239,6 +239,10 @@ msgstr ""
 msgid "« {0} » existe déjà"
 msgstr ""
 
+#: odysseus/backend/batchrename.py:279 odysseus/backend/fileops.py:1252
+msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
+msgstr ""
+
 #: odysseus/backend/engine.py:138
 msgid "En attente"
 msgstr ""
@@ -721,10 +725,6 @@ msgstr ""
 
 #: odysseus/backend/fileops.py:305
 msgid "copie incomplète (taille différente de l'original)"
-msgstr ""
-
-#: odysseus/backend/fileops.py:1252
-msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
 msgstr ""
 
 #: odysseus/backend/fileops.py:394
