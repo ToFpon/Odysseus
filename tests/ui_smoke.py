@@ -2502,6 +2502,46 @@ def precedent_avec_focus_texte(win):
 
 
 @step
+def onglets_permutation(win):
+    """Deux onglets sous des dossiers échangés doivent rester sur les mêmes fichiers."""
+    from odysseus.backend import batchrename, fileops
+    base = tempfile.mkdtemp(dir=D, prefix="échange ")
+    a, b = [os.path.join(base, name) for name in ("A", "B")]
+    for folder in (a, b):
+        os.makedirs(os.path.join(folder, "Photos"))
+        open(os.path.join(folder, "Photos", os.path.basename(folder)), "w").close()
+    tabs = [win.new_tab(os.path.join(folder, "Photos")) for folder in (a, b)]
+    panes = [ws.active for ws in tabs]
+    try:
+        yield Wait(5, until=lambda: all(not p.model.loading for p in panes))
+        pairs = [(a, "B"), (b, "A")]
+        for action in ("échange", "annulation"):
+            done, errors = batchrename.apply(pairs)
+            check(not errors, f"{action} des dossiers sans erreur")
+            win._follow_moves(fileops.Result("rename", moved=done))
+            yield Wait(5, until=lambda: all(not p.model.loading for p in panes))
+            targets = (b, a) if action == "échange" else (a, b)
+            for p, marker, folder in zip(panes, ("A", "B"), targets):
+                names = [r.name for r in p.model.items]
+                check(p.location == os.path.join(folder, "Photos") and names == [marker],
+                      f"{action} : onglet {marker} resté sur son contenu ({names})")
+            pairs = [(new, os.path.basename(old)) for old, new in done]
+        panes[0].open(os.path.join(a, "Photos"))
+        yield Wait(5, until=lambda: not panes[0].model.loading)
+        done, errors = batchrename.apply([(a, "Album"), (os.path.join(a, "Photos"), "Portraits")])
+        check(not errors, "renommage du parent et du sous-dossier sans erreur")
+        os.mkdir(os.path.join(base, "Album", "Photos"))  # ancien nom repris entre-temps
+        win._follow_moves(fileops.Result("rename", moved=done[::-1]))  # parent en premier
+        yield Wait(5, until=lambda: not panes[0].model.loading)
+        check(panes[0].location == os.path.join(base, "Album", "Portraits"),
+              "l’onglet suit le dossier renommé le plus précis")
+    finally:
+        for ws in reversed(tabs):
+            win.tab_view.close_page(win.tab_view.get_page(ws))
+    yield pump(0.3)
+
+
+@step
 def renommage_multiple(win):
     """Plusieurs éléments + F2 : le dialogue « Renommer » de Nautilus (modèle, numérotation, rechercher /
     remplacer, conflits), renommage en une opération, Ctrl+Z / Ctrl+Maj+Z."""
