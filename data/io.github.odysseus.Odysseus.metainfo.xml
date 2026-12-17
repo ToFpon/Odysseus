@@ -8,6 +8,7 @@
   <summary xml:lang="fr">Gestionnaire de fichiers dans le style de Fichiers de GNOME, outils intégrés</summary>
   <summary xml:lang="de">Dateiverwaltung im Stil von GNOME Dateien, mit eingebauten Werkzeugen</summary>
   <summary xml:lang="pt_BR">Gerenciador de arquivos no estilo do Arquivos do GNOME, com ferramentas integradas</summary>
+  <summary xml:lang="pt_PT">Gestor de ficheiros ao estilo de Ficheiros do GNOME, com ferramentas integradas</summary>
   <developer id="io.github.odysseus">
     <name>Tof</name>
   </developer>
@@ -31,6 +32,11 @@
       O Odysseus tem a aparência e o comportamento do Arquivos do GNOME (Nautilus) e segue o tema da
       área de trabalho. Ele integra os recursos de extensões populares do Nautilus, e cada um pode ser
       desativado sem reiniciar.
+    </p>
+    <p xml:lang="pt_PT">
+      O Odysseus tem o aspeto e o comportamento de Ficheiros do GNOME (Nautilus) e segue o tema do
+      ambiente de trabalho. Integra as funcionalidades de extensões populares do Nautilus, cada uma
+      das quais pode ser desativada sem reiniciar.
     </p>
     <ul>
       <li>Dual panel, column view, preview panel and tabs</li>
@@ -59,6 +65,13 @@
       <li>Ferramentas de PDF: comprimir, juntar, marca-d’água, páginas</li>
       <li>Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo</li>
       <li>Operações seguras: um original só é removido depois que a cópia está no disco</li>
+    </ul>
+    <ul xml:lang="pt_PT">
+      <li>Painel duplo, vista em colunas, painel de antevisão e separadores</li>
+      <li>Arquivos com o motor do 7-Zip: explorar, extrair, comprimir, dividir</li>
+      <li>Ferramentas de PDF: comprimir, unir, marca de água, páginas</li>
+      <li>Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo dos ficheiros</li>
+      <li>Operações seguras: um original só é removido depois de as cópias estarem no disco</li>
     </ul>
   </description>
   <url type="homepage">https://github.com/ToFpon/Odysseus</url>

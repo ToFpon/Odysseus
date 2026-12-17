@@ -1,8 +1,8 @@
 """Traductions de l'interface.
 
 Le français est la langue source. Les catalogues gettext (.po) de data/locale/ sont lus
-directement au démarrage : pas d'étape de compilation. Langues : fr, en, de, pt (brésilien) ; toute autre
-langue système retombe sur l'anglais.
+directement au démarrage : pas d'étape de compilation. Langues : fr, en, de, pt (brésilien), pt_PT (portugais du
+Portugal) ; toute autre langue système retombe sur l'anglais.
 """
 
 from __future__ import annotations
@@ -12,8 +12,9 @@ import os
 
 from .settings import settings
 
-SUPPORTED = ("fr", "en", "de", "pt")
-LANGUAGE_NAMES = {"system": None, "fr": "Français", "en": "English", "de": "Deutsch", "pt": "Português (Brasil)"}
+SUPPORTED = ("fr", "en", "de", "pt", "pt_PT")
+LANGUAGE_NAMES = {"system": None, "fr": "Français", "en": "English", "de": "Deutsch", "pt": "Português (Brasil)",
+                  "pt_PT": "Português (Portugal)"}
 LOCALE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "locale")
 
 
@@ -103,7 +104,7 @@ def tr(text: str) -> str:
 
 
 def ntr(singular: str, plural: str, n: int) -> str:
-    """Traduit un texte au pluriel (règle commune à fr, en, de et pt ; 0 est singulier en fr et pt)."""
+    """Traduit un texte au pluriel (fr, en, de, pt, pt_PT ; 0 est singulier en fr et pt, pluriel en pt_PT)."""
     forms = _catalog.get((singular, plural))
     if LANGUAGE in ("fr", "pt"):
         many = n > 1

@@ -13,7 +13,7 @@ CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser(
 
 DEFAULTS: dict[str, Any] = {
     "theme": "system",              # system, light, dark
-    "language": "system",           # system, fr, en, de (appliqué au prochain démarrage)
+    "language": "system",           # system, fr, en, de, pt, pt_PT (appliqué au prochain démarrage)
     # Affichage
     "show_hidden": False,
     "folders_first": True,

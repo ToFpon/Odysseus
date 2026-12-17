@@ -6183,3 +6183,6 @@ msgstr "Ansicht für jeden Ordner merken"
 
 msgid "Liste ou grille, retrouvée à la prochaine ouverture du dossier"
 msgstr "Liste oder Raster, beim nächsten Öffnen des Ordners wiederhergestellt"
+
+msgid "Signaler un problème"
+msgstr "Ein Problem melden"

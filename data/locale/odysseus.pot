@@ -24,18 +24,22 @@ msgid "Afficher la version"
 msgstr ""
 
 #: odysseus/app.py:271
-msgid "Basé sur"
+msgid "Signaler un problème"
 msgstr ""
 
 #: odysseus/app.py:272
+msgid "Basé sur"
+msgstr ""
+
+#: odysseus/app.py:273
 msgid "Traductions"
 msgstr ""
 
-#: odysseus/app.py:274
+#: odysseus/app.py:276
 msgid "Remerciements"
 msgstr ""
 
-#: odysseus/app.py:278
+#: odysseus/app.py:280
 msgid "Moteurs"
 msgstr ""
 
@@ -51,7 +55,7 @@ msgstr ""
 msgid "Gestionnaire de fichiers pour GNOME, inspiré de Nautilus.\nDouble panneau, colonnes, aperçu, archives, outils PDF et bien plus, intégrés."
 msgstr ""
 
-#: odysseus/app.py:271
+#: odysseus/app.py:272
 msgid "Les extensions Nautilus de Tof https://github.com/ToFpon/Nautilus-Extensions"
 msgstr ""
 
