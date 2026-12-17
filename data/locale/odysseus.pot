@@ -235,11 +235,11 @@ msgstr ""
 msgid "« {0} » créerait un conflit avec un fichier existant."
 msgstr ""
 
-#: odysseus/backend/batchrename.py:270 odysseus/backend/fileops.py:1222 odysseus/backend/fileops.py:1233 odysseus/backend/fileops.py:1270
+#: odysseus/backend/batchrename.py:283 odysseus/backend/fileops.py:1222 odysseus/backend/fileops.py:1233 odysseus/backend/fileops.py:1270
 msgid "« {0} » existe déjà"
 msgstr ""
 
-#: odysseus/backend/batchrename.py:279 odysseus/backend/fileops.py:1252
+#: odysseus/backend/batchrename.py:293 odysseus/backend/fileops.py:1252
 msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
 msgstr ""
 

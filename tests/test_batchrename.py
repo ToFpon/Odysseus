@@ -119,6 +119,38 @@ class DiskTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.d)), ["a", "b", "c", "x", "y"])
         self.assertEqual([self.content(n) for n in ("a", "b", "c", "x", "y")], ["a", "b", "c", "x", "y"])
 
+    def test_undo_folder_swap_with_renamed_child(self):
+        """Après échange des dossiers, Ctrl+Z doit retrouver le bon fichier malgré un homonyme."""
+        a, b = [os.path.join(self.d, n) for n in ("A", "B")]
+        os.mkdir(a)
+        os.mkdir(b)
+        _, photo = self.make("A/photo.jpg", "B/image.jpg")
+        done, errors = br.apply([(a, "B"), (b, "A"), (photo.path, "photo.jpg")])
+        self.assertEqual(errors, [])
+        self.assertEqual(self.content("A/photo.jpg"), "B/image.jpg")
+        self.assertEqual(self.content("B/photo.jpg"), "A/photo.jpg")
+        _, errors = br.apply([(new, os.path.basename(old)) for old, new in done])
+        self.assertEqual(errors, [])
+        self.assertEqual(os.listdir(a), ["photo.jpg"])
+        self.assertEqual(os.listdir(b), ["image.jpg"])
+        self.assertEqual(self.content("A/photo.jpg"), "A/photo.jpg")
+        self.assertEqual(self.content("B/image.jpg"), "B/image.jpg")
+
+    def test_folder_swap_with_nested_swap(self):
+        """Les deux fichiers sélectionnés dans A suivent A pendant son passage en temporaire."""
+        a, b = [os.path.join(self.d, n) for n in ("A", "B")]
+        os.mkdir(a)
+        os.mkdir(b)
+        x, y = self.make("A/x", "A/y")
+        self.make("B/x", "B/y")
+        done, errors = br.apply([(a, "B"), (b, "A"), (x.path, "y"), (y.path, "x")])
+        self.assertEqual(errors, [])
+        paths = ["A/x", "A/y", "B/x", "B/y"]
+        self.assertEqual([self.content(n) for n in paths], ["B/x", "B/y", "A/y", "A/x"])
+        _, errors = br.apply([(new, os.path.basename(old)) for old, new in done])
+        self.assertEqual(errors, [])
+        self.assertEqual([self.content(n) for n in paths], paths)
+
     def test_never_overwrites(self):
         items = self.make("a", "b")
         p = {it.name: it.path for it in items}
