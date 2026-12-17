@@ -167,6 +167,12 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     new = [t for t in tracks if os.path.realpath(t) not in present]
     if not new:
         return 0, len(tracks)
+    # Même dossier atteint par un raccourci : garder les morceaux sous ce dossier
+    # portables, sans remonter vers le raccourci. Ne pas résoudre les liens des albums.
+    chosen = os.path.dirname(os.path.abspath(playlist))
+    if chosen != folder and os.path.realpath(chosen) == folder:
+        prefix = os.path.join(chosen, "")
+        new = [os.path.join(folder, t[len(prefix):]) if t.startswith(prefix) else t for t in new]
     if not body.strip():
         old = old.rstrip() + "#EXTM3U" + eol
         lines = _lines(job, new, folder)

@@ -111,6 +111,26 @@ class PlaylistTest(unittest.TestCase):
                     with open(target, "rb") as fh:
                         self.assertEqual(fh.read(), original)
 
+    def test_append_through_folder_symlink_stays_portable(self):
+        """Une liste complétée depuis un raccourci doit fonctionner sur la clé sans ce raccourci."""
+        link = os.path.join(self.root, "Favoris")
+        os.symlink(self.music, link)
+        first = "Album A/1 - Un.flac"
+        second = "Album B/01 - Café.mp3"
+        for name, header in (("Mix.m3u", b"#EXTM3U\n"), ("Simple.m3u", b"")):
+            with self.subTest(name=name):
+                path = os.path.join(link, name)
+                touch(path, header + os.fsencode(first) + b"\n")
+                tracks = [os.path.join(link, t) for t in (first, second)]
+                self.assertEqual(run(lambda j: playlist.append(j, path, tracks)), (1, 1))
+                copy = os.path.join(self.root, "Clé", name, "Musique")
+                shutil.copytree(self.music, copy)
+                copied = entries(os.path.join(copy, name))
+                self.assertEqual(len(copied), 2)
+                for entry in copied:
+                    self.assertTrue(os.path.isfile(os.path.join(copy, entry)), entry)
+                self.assertEqual(copied, [first, second])
+
     def test_append_symlink(self):
         """Le raccourci et la liste doivent continuer à désigner le même medley."""
         target = os.path.join(self.music, "mix.m3u")

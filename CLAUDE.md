@@ -651,6 +651,9 @@ fenêtre de recherche dans le contenu.
   dans le dossier de `original.target`. Remplacer cette cible, sinon le lien devient une copie et
   la liste d’origine ne reçoit rien. Garder la vérification sur le chemin choisi pour détecter un
   lien redirigé pendant l’ajout (`test_append_symlink`).
+  Si le dossier de la liste est lui-même atteint par un lien, ramener les morceaux sous ce même
+  préfixe au dossier réel avant le calcul relatif. Sinon l’ajout écrit `../Favoris/Album/…` au lieu
+  de `Album/…` et la copie sur clé perd ces morceaux (`test_append_through_folder_symlink_stays_portable`).
   Testé : `test_playlist`, `liste_de_lecture` d'ui_smoke.
 - Fenêtre de progression : `ProgressWindow._fit` recalcule la hauteur quand le nombre d'opérations
   change ou à la réouverture (GTK garde la taille d'une fenêtre masquée).
