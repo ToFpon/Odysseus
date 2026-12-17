@@ -779,6 +779,11 @@ fenêtre de recherche dans le contenu.
   en reste. Métadonnées lues dans un fil (EXIF maison pour JPEG / TIFF / RAW, ffprobe pour l'audio /
   la vidéo) ; une balise n'est proposée que si TOUS les éléments l'ont. `batchrename.apply` : chaînes
   dans le bon ordre, permutations par un nom caché, `_rename_new` (jamais d'écrasement).
+  Échange de dossiers et renommage de leur contenu dans le même lot : `follow_children` suit
+  chaque déplacement réel, y compris vers le nom temporaire et au retour. Actualiser les chemins
+  encore à traiter et les destinations déjà enregistrées pour Ctrl+Z. Rejouer seulement A → B et
+  B → A à la fin confond les homonymes (`test_undo_folder_swap_with_renamed_child`,
+  `test_folder_swap_with_nested_swap`).
   Si une permutation échoue, seuls les éléments de `staged` sont sous un nom temporaire. Rétablir
   leur nom dans le dossier courant, car le lot a pu renommer le parent et un autre dossier peut
   déjà occuper son ancien chemin. Si le nom est pris, signaler le chemin caché dans l’erreur

@@ -257,6 +257,19 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
     def stop():
         return not staged and cancelled is not None and cancelled()
 
+    def follow_children(src, dst):
+        # Suivre chaque déplacement réel, même temporaire. Lors d’un échange A ↔ B,
+        # le nom A désigne deux dossiers différents au cours de l’opération.
+        prefix = src.rstrip("/") + "/"
+        target = dst.rstrip("/") + "/"
+        for other in todo:
+            for i in (0, 1):
+                if other[i].startswith(prefix):
+                    other[i] = target + other[i][len(prefix):]
+        for i, (old, new) in enumerate(done):
+            if new.startswith(prefix):
+                done[i] = (old, target + new[len(prefix):])
+
     def rename_one(t) -> bool:
         src, dst = t
         try:
@@ -275,18 +288,13 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
                 initial = os.path.join(os.path.dirname(src), os.path.basename(origin[id(t)]))
                 try:
                     fileops._rename_new(src, initial)
+                    follow_children(src, initial)
                 except OSError:
                     msg += "\n" + tr("Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} ».").format(src)
             errors.append((origin[id(t)], msg))
             return False
+        follow_children(src, dst)
         done.append((origin[id(t)], dst))
-        # un dossier renommé : les éléments qui restent à renommer DEDANS ont changé de chemin (audit 2026 :
-        # dossier « Photos » + ses photos sélectionnés ensemble → photos « introuvables »)
-        prefix = src.rstrip("/") + "/"
-        for other in todo:
-            for i in (0, 1):
-                if other[i].startswith(prefix):
-                    other[i] = dst.rstrip("/") + "/" + other[i][len(prefix):]
         if progress:
             progress(len(done) + len(errors), total)
         return True
@@ -315,16 +323,10 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
             todo.remove(t)
             errors.append((origin[id(t)], e.strerror or str(e)))
             continue
+        follow_children(t[0], tmp)
         t[0] = tmp
         staged.add(id(t))
-    # chemins d'arrivée tels qu'ils sont À LA FIN (un dossier parent renommé après eux) : l'annulation s'en sert
-    final = []
-    for i, (old, new) in enumerate(done):
-        for old2, new2 in done[i + 1:]:
-            if new.startswith(old2.rstrip("/") + "/"):
-                new = new2.rstrip("/") + "/" + new[len(old2.rstrip("/")) + 1:]
-        final.append((old, new))
-    return final, errors
+    return done, errors
 
 
 # ----------------------------------------------------------------------
