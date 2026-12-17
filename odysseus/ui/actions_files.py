@@ -856,12 +856,21 @@ class FileActions:
     def _follow_moves(self, res: fileops.Result):
         if res.moved and starred.available():
             starred.moved(list(res.moved))          # comme Nautilus : l'étoile suit l'élément
-        for src, dst in res.moved:
-            # partage réseau : pas de stat par élément sur le fil principal (300 photos = 300 allers-retours) ;
-            # follow_move ne fait rien pour un fichier, on le laisse en juger
-            if fsinfo.is_network(dst) or "://" in dst or os.path.isdir(dst):
-                for p in self.all_panes():
-                    p.follow_move(src, dst)
+        # Chaque destination est finale. Chercher une seule fois depuis le dossier
+        # affiché, puis ses parents, sinon un échange A ↔ B fait suivre les deux noms.
+        moves = {src.rstrip("/"): dst for src, dst in res.moved}
+        for pane in self.all_panes():
+            if pane.mode != "fs" or not pane.location:
+                continue
+            src = pane.location.rstrip("/")
+            while src:
+                if src in moves:
+                    dst = moves[src]
+                    # Aucun stat sur un partage réseau depuis le fil principal.
+                    if fsinfo.is_network(dst) or "://" in dst or os.path.isdir(dst):
+                        pane.follow_move(src, dst)
+                    break
+                src = os.path.dirname(src).rstrip("/")
 
     def _update_searches(self, res=None, gone=(), moved=()):
         """Résultats de recherche de toutes les fenêtres : ce qui vient d'être jeté / supprimé / déplacé."""

@@ -784,6 +784,10 @@ fenêtre de recherche dans le contenu.
   encore à traiter et les destinations déjà enregistrées pour Ctrl+Z. Rejouer seulement A → B et
   B → A à la fin confond les homonymes (`test_undo_folder_swap_with_renamed_child`,
   `test_folder_swap_with_nested_swap`).
+  Côté onglets, `_follow_moves` recherche le dossier affiché puis ses parents dans les sources du
+  lot et suit uniquement la première correspondance. Appliquer les destinations l’une après l’autre
+  faisait aboutir les deux onglets dans le même dossier lors d’un échange A ↔ B, y compris à
+  l’annulation (étape `onglets_permutation` de ui_smoke).
   Si une permutation échoue, seuls les éléments de `staged` sont sous un nom temporaire. Rétablir
   leur nom dans le dossier courant, car le lot a pu renommer le parent et un autre dossier peut
   déjà occuper son ancien chemin. Si le nom est pris, signaler le chemin caché dans l’erreur
