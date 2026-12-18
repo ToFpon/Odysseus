@@ -179,6 +179,10 @@ si pris entre-temps) ; `os.replace` seulement pour un remplacement voulu (choix 
 modifié sur place). Boucles de reprise bornées (vfat : lexists dit libre, le noyau dit pris).
 Testé par `ConcurrentTest` / `ConcurrentArchiveTest` : barrière après la vérification « libre »
 (avant : contenus mélangés, premier fichier écrasé, sources de déplacement supprimées).
+Renommer un élément (`fileops.rename`) : le renommage final passe par `_rename_new`, jamais `os.rename`, qui
+écrasait un nom apparu depuis les vérifications (lien vers la source compris). Garanti là où `RENAME_NOREPLACE`
+marche ; FAT / FUSE / NFS : seule la vérification juste avant reste (`test_rename_new_fallback_refuses_existing_name`).
+Un nom qui désigne déjà la source (lien vers elle) est donc refusé aussi. Voir `test_rename_does_not_overwrite_new_name`.
 Découpage interne (`tools.split_file`) : vérifier tous les noms avant de commencer, y compris
 le volume suivant (sinon `find_volumes` le recolle) et le .sha256 demandé. Création exclusive
 si un nom est pris entre-temps. Pour une taille exacte, regarder la fin du flux avant d’ouvrir

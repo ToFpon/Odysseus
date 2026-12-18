@@ -1274,7 +1274,11 @@ def rename(path: str, new_name: str) -> str:
         return target
     if os.path.lexists(target) and os.path.realpath(target) != os.path.realpath(path):
         raise ToolError(tr("« {0} » existe déjà").format(new_name))
-    os.rename(path, target)
+    # le nom a pu être pris depuis les vérifications ci-dessus : _rename_new ne l'écrase jamais
+    try:
+        _rename_new(path, target)
+    except FileExistsError:
+        raise ToolError(tr("« {0} » existe déjà").format(new_name)) from None
     return target
 
 
