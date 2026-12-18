@@ -101,7 +101,7 @@ def wait_jobs(timeout=20):
 
 
 # Les « Gtk-CRITICAL » (widget ajouté deux fois…) ne lèvent pas d'exception Python : on relit
-# notre propre sortie d'erreur pour les compter comme des échecs.
+# notre propre sortie d'erreur pour les compter comme des échecs, avec ou sans domaine.
 CRITICALS = []
 _err_r, _err_w = os.pipe()
 _err_orig = os.dup(2)
@@ -112,7 +112,7 @@ def _tee_stderr():
     with os.fdopen(_err_r, "rb", 0) as f:
         for line in iter(f.readline, b""):
             os.write(_err_orig, line)
-            if b"-CRITICAL **" in line:
+            if b"-CRITICAL **" in line or b": CRITICAL **" in line:
                 CRITICALS.append(line.decode("utf-8", "replace").strip())
 
 
@@ -4064,9 +4064,11 @@ def volume_occupe(win):
     own_questions(op, win)
     replies = []
     op.connect("reply", lambda o, r: replies.append((r, o.get_choice())))
+    # Pas de PID simulé. PyGObject traduit None en liste vide dans le rappel,
+    # tandis que passer [] à emit déclenche un diagnostic critique à chaque envoi.
     for _ in range(2):            # GIO réémet pour mettre la liste à jour : un seul dialogue
         op.emit("show-processes", "Le volume est occupé\nUne ou plusieurs applications utilisent actuellement le volume.",
-                [], ["Démonter tout de même", "Annuler"])
+                None, ["Démonter tout de même", "Annuler"])
     yield pump(0.5)
     new = [w for w in Gtk.Window.list_toplevels() if w not in before and w.get_visible()]
     ours = [w for w in new if isinstance(w, Adw.MessageDialog)]
@@ -4081,7 +4083,7 @@ def volume_occupe(win):
         check(replies == [(Gio.MountOperationResult.HANDLED, 0)], f"volume occupé : « Démonter tout de même » rendu à GIO ({replies})")
     op2 = Gtk.MountOperation.new(win)
     own_questions(op2, win)
-    op2.emit("show-processes", "Occupé\n…", [], ["Démonter tout de même", "Annuler"])
+    op2.emit("show-processes", "Occupé\n…", None, ["Démonter tout de même", "Annuler"])
     yield pump(0.3)
     op2.emit("aborted")
     yield pump(0.3)
