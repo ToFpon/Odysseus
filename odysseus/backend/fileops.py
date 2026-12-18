@@ -1231,11 +1231,17 @@ def make_file(folder: str, name: str, template: str = "") -> str:
     path = os.path.join(folder, name)
     if os.path.lexists(path):
         raise ToolError(tr("« {0} » existe déjà").format(name))
-    if template:
-        shutil.copyfile(template, path)
-    else:
-        with open(path, "x"):
-            pass
+    # création exclusive : un nom (ou un lien) apparu depuis la vérification ci-dessus n'est jamais écrit à travers ;
+    # shutil.copyfile ouvrait la destination en « wb » et suivait le lien
+    try:
+        if template:
+            with open(template, "rb") as src, open(path, "xb") as dst:
+                shutil.copyfileobj(src, dst)
+        else:
+            with open(path, "x"):
+                pass
+    except FileExistsError:
+        raise ToolError(tr("« {0} » existe déjà").format(name)) from None
     return path
 
 
