@@ -96,6 +96,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.8" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Narrow window: the sidebar folds away sooner, so the window buttons are no longer pushed off the right edge</li>
+          <li>Languages: Odysseus now uses the first translated language in your LANGUAGE list before falling back to English</li>
+          <li>European Portuguese: terminology review (thanks to Laurentino)</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.7" date="2026-12-18">
       <description>
         <ul>
