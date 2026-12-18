@@ -160,7 +160,7 @@ odysseus --search-content FOLDER
 
 ### Languages
 
-French (source), English, German, Brazilian Portuguese and European Portuguese. The language follows the system (`LANGUAGE`) or can be forced in Preferences.
+French (source), English, German, Brazilian Portuguese and European Portuguese. Odysseus uses the first supported language in `LANGUAGE`. You can also choose a language in Preferences.
 
 ### Architecture
 
@@ -325,7 +325,7 @@ odysseus --search-content DOSSIER
 
 ### Langues
 
-Français (langue source), anglais, allemand et portugais du Brésil. La langue suit le système (`LANGUAGE`) ou se choisit dans les Préférences.
+Français (langue source), anglais, allemand, portugais du Brésil et portugais du Portugal. Odysseus utilise la première langue disponible dans la liste `LANGUAGE`. Vous pouvez aussi choisir la langue dans les Préférences.
 
 ### Architecture
 
