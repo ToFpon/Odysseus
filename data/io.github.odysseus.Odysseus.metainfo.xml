@@ -96,6 +96,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.7" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Thumbnails: a photo replaced less than a second later no longer keeps its old preview</li>
+          <li>Thumbnails: in a large folder, the preview comes back when scrolling back to a photo already seen, instead of staying on the file type icon</li>
+          <li>Thumbnails: zooming while loading no longer makes a photo's preview disappear</li>
+          <li>Thumbnails: a link that changes target while being read no longer keeps the old document's preview</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.6" date="2026-12-18">
       <description>
         <ul>

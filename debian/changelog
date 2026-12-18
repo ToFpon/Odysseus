@@ -1,3 +1,17 @@
+odysseus (2.7.7~noble1) noble; urgency=medium
+
+  * Miniatures : une photo remplacée moins d'une seconde après ne garde
+    plus son ancien aperçu.
+  * Miniatures : dans un grand dossier, l'aperçu revient en remontant
+    vers une photo déjà vue, au lieu de rester sur l'icône du type.
+  * Miniatures : un zoom pendant le chargement ne fait plus disparaître
+    l'aperçu d'une photo.
+  * Miniatures : un lien qui change de cible pendant la lecture ne garde
+    plus l'aperçu de l'ancien document.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Fri, 18 Dec 2026 10:40:54 +0000
+
 odysseus (2.7.6~noble1) noble; urgency=medium
 
   * Miniatures des documents Office et LibreOffice (.docx, .pptx, .xlsx,
