@@ -3472,6 +3472,34 @@ def f9_vue_par_dossier(win):
 
 
 @step
+def fenetre_etroite(win):
+    """Les boutons de fenêtre doivent rester à portée avec la barre latérale."""
+    old_size = win.get_default_size()
+    visible = win.split.get_show_sidebar()
+    try:
+        for shown in (True, False):
+            win.split.set_show_sidebar(shown)
+            yield pump(0.4)
+            win.set_default_size(700, old_size[1])
+            yield pump(0.6)
+            check(win.toast_overlay.get_width() <= win.get_width(),
+                  f"fenêtre étroite : contenu dans la fenêtre ({win.toast_overlay.get_width()} / {win.get_width()})")
+            check(win.split.get_collapsed() and not win.split.get_show_sidebar(),
+                  "fenêtre étroite : barre repliée")
+            if not shown:
+                win.activate_action("win.toggle-sidebar", None)
+                yield pump(0.4)
+                check(win.split.get_show_sidebar(), "fenêtre étroite : Ctrl+F9 ouvre la barre en superposition")
+            win.set_default_size(*old_size)
+            yield pump(0.6)
+            check(not win.split.get_collapsed() and win.split.get_show_sidebar() == shown,
+                  f"fenêtre agrandie : visibilité restaurée ({shown})")
+    finally:
+        win.set_default_size(*old_size)
+        win.split.set_show_sidebar(visible)
+
+
+@step
 def favoris(win):
     """Favoris comme Nautilus 46 : étoile en fin de ligne, « Marquer comme favori » / « Démarquer »,
     page « Favoris » sous Récents, l'étoile suit un renommage ; désactivable sans redémarrer."""

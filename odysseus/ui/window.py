@@ -73,7 +73,8 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
     def _build(self):
         self.toast_overlay = Adw.ToastOverlay()
         self.split = Adw.OverlaySplitView(sidebar_width_fraction=0.18, min_sidebar_width=200,
-                                          max_sidebar_width=280, show_sidebar=settings["sidebar_visible"])
+                                          max_sidebar_width=280, pin_sidebar=True,
+                                          show_sidebar=settings["sidebar_visible"])
         self.split.set_sidebar(self._build_sidebar())
         self.split.set_content(self._build_content())
         self.toast_overlay.set_child(self.split)
@@ -83,8 +84,10 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         gs = Gtk.Settings.get_default()
         self._gtk_settings_ids = [gs.connect("notify::gtk-font-name", lambda *_: self.fit_sidebar()),
                                   gs.connect("notify::gtk-xft-dpi", lambda *_: self.fit_sidebar())]
-        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 640sp"))
+        # Laisser la place à la barre latérale et aux boutons de fenêtre (environ 810 sp ensemble).
+        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 840sp"))
         bp.add_setter(self.split, "collapsed", True)
+        self.split.connect("notify::collapsed", self._sidebar_collapsed)
         self.add_breakpoint(bp)
 
     def _build_sidebar(self):
@@ -492,6 +495,14 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
                 if page is not None:
                     page._fill()
 
+    def _sidebar_collapsed(self, split, _prop):
+        # En mode étroit, le panneau superposé est temporaire, y compris à la fermeture.
+        if split.get_collapsed():
+            self._wide_sidebar = split.get_show_sidebar()
+            split.set_show_sidebar(False)
+        else:
+            split.set_show_sidebar(self._wide_sidebar)
+
     def fit_sidebar(self):
         """Barre latérale assez large pour ses emplacements fixes dans la langue choisie
         (« Autres emplacements » en français…), sans dépasser SIDEBAR_MAX."""
@@ -688,7 +699,8 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             settings.data["window_width"], settings.data["window_height"] = w, h
             if self.get_visible():          # (pas l'hôte caché des Propriétés, jamais maximisé)
                 settings.data["window_maximized"] = self.is_maximized() or self.is_fullscreen()
-            settings.data["sidebar_visible"] = self.split.get_show_sidebar()
+            settings.data["sidebar_visible"] = (self._wide_sidebar if self.split.get_collapsed()
+                                                else self.split.get_show_sidebar())
             settings.data["dual_panel"] = bool(ws and ws.dual)
         settings.save()
         app = self.get_application()
