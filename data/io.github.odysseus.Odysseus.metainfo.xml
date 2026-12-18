@@ -96,6 +96,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.9" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Secure delete: a symbolic link is removed without emptying the file it points to</li>
+          <li>Extraction with "Overwrite": the old file is replaced in one step, never removed first</li>
+          <li>Annotate: a write error (full disk…) no longer damages or deletes the original image</li>
+          <li>Rename and New document: a name taken in the meantime is never overwritten</li>
+          <li>Deleting from a .tar opened through a link changes the real archive and keeps the link</li>
+          <li>Thanks to Laurentino, with Claude and Codex, for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.8" date="2026-12-18">
       <description>
         <ul>

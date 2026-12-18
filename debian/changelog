@@ -1,3 +1,19 @@
+odysseus (2.7.9~noble1) noble; urgency=medium
+
+  * Effacement sécurisé : un lien symbolique est retiré sans vider le
+    fichier qu'il désigne.
+  * Extraction en mode « Remplacer » : l'ancien fichier est remplacé
+    d'un coup, jamais supprimé d'abord.
+  * Annoter : une erreur d'écriture (disque plein…) n'abîme plus et ne
+    supprime plus l'image d'origine.
+  * Renommer et « Nouveau document » : un nom pris entre-temps n'est
+    jamais écrasé.
+  * Suppression dans un .tar ouvert par un lien : la vraie archive est
+    modifiée, le lien reste un lien.
+  * Merci à Laurentino, avec Claude et Codex, pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Fri, 18 Dec 2026 21:26:10 +0000
+
 odysseus (2.7.8~noble1) noble; urgency=medium
 
   * Fenêtre étroite : la barre latérale se replie plus tôt, les boutons
