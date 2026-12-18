@@ -14,6 +14,8 @@ import os
 import cairo
 from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk, Pango
 
+from ..backend import images
+from ..backend.engine import Original, ToolError
 from ..i18n import tr
 from .common import AlertDialog, alert, choose_save, focus_later, toast
 
@@ -139,6 +141,10 @@ class AnnotateWindow(Adw.Window):
         self.scale = 1.0
         self.ox = self.oy = 0.0
         self.dirty = False
+        try:
+            self._original = Original.read(path)     # revérifié à chaque enregistrement sur place
+        except OSError:
+            self._original = None
         try:
             pb = GdkPixbuf.Pixbuf.new_from_file(path)
             pb = pb.apply_embedded_orientation() or pb
@@ -394,21 +400,29 @@ class AnnotateWindow(Adw.Window):
     def save(self, path: str):
         surf = self.render()
         ext = os.path.splitext(path)[1].lower()
-        try:
+        fmt = {".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".bmp": "bmp", ".tif": "tiff",
+               ".tiff": "tiff"}.get(ext)
+        if ext != ".png" and fmt is None:
+            self.save_as()
+            return
+
+        def write(tmp):             # jamais sous le vrai nom : une erreur à mi-chemin abîmait ou supprimait l'image
             if ext == ".png":
-                surf.write_to_png(path)
+                surf.write_to_png(tmp)
+                return
+            pb = Gdk.pixbuf_get_from_surface(surf, 0, 0, self.img_w, self.img_h)
+            if fmt == "jpeg":
+                pb.savev(tmp, "jpeg", ["quality"], ["92"])
             else:
-                pb = Gdk.pixbuf_get_from_surface(surf, 0, 0, self.img_w, self.img_h)
-                fmt = {".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".bmp": "bmp", ".tif": "tiff",
-                       ".tiff": "tiff"}.get(ext)
-                if fmt is None:
-                    self.save_as()
-                    return
-                if fmt == "jpeg":
-                    pb.savev(path, "jpeg", ["quality"], ["92"])
-                else:
-                    pb.savev(path, fmt, [], [])
-        except (GLib.Error, OSError) as e:
+                pb.savev(tmp, fmt, [], [])
+        in_place = path == self.path
+        try:
+            # sur place : l'image relevée à l'ouverture ; « Enregistrer sous » un nom existant : celle de ce moment
+            original = self._original if in_place else (Original.read(path) if os.path.lexists(path) else None)
+            images.write_safely(path, write, original)
+            if in_place:
+                self._original = Original.read(path)
+        except (GLib.Error, OSError, ToolError) as e:
             alert(self, tr("Enregistrement impossible"), getattr(e, "message", None) or str(e))
             return
         self.dirty = False

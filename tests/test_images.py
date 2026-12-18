@@ -26,6 +26,77 @@ def size(path):
     return int(w), int(h), fmt
 
 
+class WriteSafelySafetyTest(unittest.TestCase):
+    """Annoter : l'image n'est jamais écrite sous son vrai nom (erreur à mi-chemin = original abîmé ou supprimé)."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.img = os.path.join(self.d, "photo.png")
+        self.put(self.img, "original")
+
+    def put(self, path, text):
+        with open(path, "w") as f:
+            f.write(text)
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def leftovers(self):
+        return [n for n in os.listdir(self.d) if n.startswith(".odysseus")]
+
+    def test_write_safely_failure_and_concurrent_save(self):
+        """Écriture interrompue, ou image modifiée entre-temps : l'original reste, rien de caché ; avec un lien,
+        la cible est remplacée et le lien reste un lien."""
+        from odysseus.backend.engine import Original
+
+        def disk_full(tmp):
+            self.put(tmp, "moitié")
+            raise OSError(28, "No space left on device")
+
+        def other_program(tmp):
+            self.put(tmp, "annotée")
+            self.put(self.img, "sauvegarde d'un autre programme")
+        for name, write, kept in (("écriture interrompue", disk_full, "original"),
+                                  ("modifiée entre-temps", other_program, "sauvegarde d'un autre programme")):
+            with self.subTest(name):
+                self.put(self.img, "original")
+                with self.assertRaises(OSError):
+                    images.write_safely(self.img, write, Original.read(self.img))
+                self.assertEqual(self.read(self.img), kept)
+                self.assertEqual(self.leftovers(), [])
+        sub = os.path.join(self.d, "vrai")
+        os.makedirs(sub)
+        target = os.path.join(sub, "vraie.png")
+        self.put(target, "original")
+        link = os.path.join(self.d, "lien.png")
+        os.symlink(target, link)
+        images.write_safely(link, lambda tmp: self.put(tmp, "annotée"), Original.read(link))
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(self.read(target), "annotée")
+        self.assertEqual(os.listdir(sub), ["vraie.png"])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_write_safely_new_name_never_overwritten(self):
+        """Sans original (nouveau nom) : posé s'il est libre ; pris entre-temps, refusé et laissé tel quel."""
+        from odysseus.backend.engine import ToolError
+        new = os.path.join(self.d, "photo-annoté.png")
+        images.write_safely(new, lambda tmp: self.put(tmp, "annotée"))
+        self.assertEqual(self.read(new), "annotée")
+        self.assertEqual(self.read(self.img), "original")
+        taken = os.path.join(self.d, "pris.png")
+
+        def appears(tmp):
+            self.put(tmp, "annotée")
+            self.put(taken, "apparu entre-temps")
+        with self.assertRaises(ToolError) as ctx:
+            images.write_safely(taken, appears)
+        self.assertIn("pris.png", str(ctx.exception))
+        self.assertEqual(self.read(taken), "apparu entre-temps")
+        self.assertEqual(self.leftovers(), [])
+
+
 @unittest.skipUnless(images.tool() and shutil.which("identify"), "ImageMagick absent")
 class ImagesTest(unittest.TestCase):
     def setUp(self):

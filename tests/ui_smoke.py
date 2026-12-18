@@ -1763,6 +1763,69 @@ def outils(win):
     win.activate_action("win.shortcuts", None)
     yield pump(0.3)
 @step
+def annoter_ecriture_interrompue(win):
+    """Annoter : une vraie erreur d'écriture à l'enregistrement laisse l'image d'origine intacte (PNG et JPEG),
+    sans fichier caché ; sans erreur, l'enregistrement remplace bien l'image."""
+    import json
+    from gi.repository import GdkPixbuf
+    base = tempfile.mkdtemp(dir=D, prefix="annoter ")
+    for name, fmt in (("a.png", "png"), ("b.jpg", "jpeg")):
+        data = GLib.Bytes.new(os.urandom(500 * 500 * 4))        # bruit : le fichier dépasse la limite posée plus bas
+        GdkPixbuf.Pixbuf.new_from_bytes(data, GdkPixbuf.Colorspace.RGB, True, 8, 500, 500, 2000).savev(
+            os.path.join(base, name), fmt, [], [])
+    # RLIMIT_FSIZE vaut pour tout le processus, fils compris : le scénario tourne dans un processus à part qui
+    # pose la limite lui-même (jamais preexec_fn : interblocage possible dans un parent à plusieurs fils)
+    child = """
+import json, os, resource, signal, sys
+sys.path.insert(0, sys.argv[1])
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw
+Adw.init()
+from odysseus.ui import annotate
+alerts = []
+annotate.alert = lambda w, title, msg="": alerts.append(title)
+annotate.toast = lambda *a, **k: None
+out = {}
+for name in sys.argv[3:]:
+    path = os.path.join(sys.argv[2], name)
+    alerts.clear()
+    with open(path, "rb") as f:
+        original = f.read()
+    w = annotate.AnnotateWindow(None, path)
+    w.dirty = True
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (len(original) // 2, hard))
+    w.save(path)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    got = {"alerts": len(alerts), "dirty": w.dirty, "left": sorted(os.listdir(sys.argv[2]))}
+    try:
+        with open(path, "rb") as f:
+            got["intact"] = f.read() == original
+    except OSError:
+        got["intact"] = False
+    w.save(path)
+    got["saved_later"] = not w.dirty
+    out[name] = got
+print(json.dumps(out))
+"""
+    r = subprocess.run([sys.executable, "-c", child, ROOT, base, "a.png", "b.jpg"], capture_output=True, text=True,
+                       timeout=60)
+    try:
+        res = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        res = {}
+        check(False, f"annoter : le processus d'essai a répondu ({r.returncode}) {r.stderr[-300:]}")
+    for name, got in res.items():
+        check(got["intact"], f"annoter : {name} intact après l'erreur d'écriture")
+        check(got["alerts"] == 1 and got["dirty"], f"annoter : {name} erreur signalée, reste à enregistrer")
+        check(not [n for n in got["left"] if n.startswith(".odysseus")], f"annoter : aucun fichier caché ({got['left']})")
+        check(got["saved_later"], f"annoter : {name} enregistré une fois l'erreur passée")
+        check(GdkPixbuf.Pixbuf.new_from_file(os.path.join(base, name)).get_width() == 500,
+              f"annoter : {name} lisible après l'enregistrement")
+@step
 def telechargement_change_de_type(win):
     """Firefox : « x.zip » vide d'abord, puis « x.zip.part » renommé par-dessus. La ligne doit
     prendre le type (et l'icône) du vrai fichier, pas rester « fichier vide »."""
