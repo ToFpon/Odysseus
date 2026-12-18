@@ -707,6 +707,17 @@ class PoolTest(unittest.TestCase):
 
 
 class MiscTest(unittest.TestCase):
+    def test_system_language_preferences(self):
+        from unittest.mock import patch
+        from odysseus.i18n import system_language
+
+        for languages, expected in (("es_ES:pt_PT:pt", "pt_PT"), ("es:fr_FR:en", "fr"),
+                                    ("it:pt_BR.UTF-8:pt_PT", "pt"), ("de:pt_PT", "de"),
+                                    ("es:it", "en"), ("", "de")):
+            env = {"LANGUAGE": languages, "LC_MESSAGES": "de_DE.UTF-8", "LANG": "fr_FR.UTF-8"}
+            with self.subTest(languages=languages), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(system_language(), expected)
+
     def test_no_idle_grab_focus(self):
         """idle_add(x.grab_focus) boucle sans fin (grab_focus renvoie True) : common.focus_later."""
         import re

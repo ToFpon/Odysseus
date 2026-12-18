@@ -100,6 +100,9 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   Portugais du Portugal (`pt_PT.po`, pull request ToFpon/Odysseus#61 de lauren7ino, crédité aussi) : choisi pour un
   système en pt_PT (`i18n.system_language` essaie la variante avant la langue), pt_BR / pt gardent `pt.po` ;
   vocabulaire de GNOME pt_PT (Lixo, Mudar o nome, ficheiro). Compléter aussi `pt_PT.po` à chaque nouveau texte.
+  En mode système, parcourir toute la liste `LANGUAGE` dans l’ordre avant le repli anglais.
+  Par exemple, `es_ES:pt_PT:pt` choisit le portugais du Portugal. Une liste sans traduction
+  disponible garde le repli anglais même si `LANG` est français (`MiscTest.test_system_language_preferences`).
   Textes faciles à traduire (issue ToFpon/Odysseus#62 du même traducteur) : jamais de pluriel « (s) », toujours
   `ntr()` ; jamais de morceau de phrase recollé (`job.title + tr(" a échoué")`) mais une phrase entière à gabarit
   (`tr("{0} a échoué")`) ; mot court ou accord figé (« Vitesse », « Moyen », « (pivotée) ») : commentaire

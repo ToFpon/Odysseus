@@ -21,6 +21,8 @@ LOCALE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 def system_language() -> str:
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         value = os.environ.get(var, "")
+        # LANGUAGE peut proposer plusieurs langues par ordre de préférence.
+        has_language = False
         for part in value.split(":"):
             code, _, region = part.split(".")[0].partition("_")
             code = code.lower()
@@ -29,7 +31,9 @@ def system_language() -> str:
             if code in SUPPORTED:
                 return code
             if code and code not in ("c", "posix"):
-                return "en"
+                has_language = True
+        if has_language:
+            break
     return "en"
 
 
