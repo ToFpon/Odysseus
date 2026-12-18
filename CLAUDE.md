@@ -85,6 +85,11 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   de Tof, remercier sur la PR. Tri : perte / écrasement de données possible, même rare → on prend si la correction
   reste raisonnable ; simple gêne → si c'est petit ; correction lourde pour un cas quasi impossible → refusée
   poliment, signalée à Tof (comme « nom de 255 octets + (copie) »).
+- Ajouts « externes » (règle de Tof, décembre 2026 : Odysseus a déjà assez d'options et de choses qui gravitent
+  autour, éviter l'usine à gaz) : on accepte ce qui AMÉLIORE une fonction déjà présente avec les outils du système
+  (ex. ToFpon/Odysseus#63 : miniatures par les `.thumbnailer` installés, comme Nautilus) ; on refuse poliment ce qui
+  ferait dépendre Odysseus d'un service ou d'un logiciel tiers à suivre en continu (ex. ToFpon/Odysseus#64 :
+  emblèmes Git / Dropbox, refusés). Règle aussi écrite dans le README (« Contributing » / « Contribuer »).
 - Chaque fonctionnalité issue d'une extension est déclarée dans `odysseus/features.py` et doit rester
   désactivable sans redémarrage (`features.enabled(id)` au moment de l'usage, pas à l'import).
 - Tout texte visible passe par `tr()` / `ntr()` (jamais `_`). Après modification :

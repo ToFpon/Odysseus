@@ -176,6 +176,14 @@ xvfb-run -a python3 tests/ui_smoke.py       # interface
 xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/ui_mouse.py   # real clicks (xdotool)
 ```
 
+### Contributing
+
+Bug reports, translations and pull requests are welcome. One rule for new features: improvements to something
+Odysseus already does, using what the system provides (for example thumbnails from the installed thumbnailers,
+like Nautilus), are welcome. Features that would make Odysseus depend on an outside service or third-party
+program it has to keep track of (sync clients, version control status…) will be politely declined: Odysseus
+already has plenty of options, and it should stay simple.
+
 ### License
 
 GPL-3.0-or-later.
@@ -332,6 +340,14 @@ python3 -m unittest discover -s tests       # moteur, opérations destructrices,
 xvfb-run -a python3 tests/ui_smoke.py       # interface
 xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/ui_mouse.py   # vrais clics (xdotool)
 ```
+
+### Contribuer
+
+Les signalements de bugs, les traductions et les pull requests sont les bienvenus. Une règle pour les nouvelles
+fonctions : ce qui améliore une fonction déjà présente avec ce que fournit le système (par exemple les miniatures
+par les générateurs installés, comme Nautilus) est bienvenu. Ce qui ferait dépendre Odysseus d'un service ou d'un
+logiciel tiers à suivre en continu (clients de synchronisation, état d'un gestionnaire de versions…) sera refusé
+poliment : Odysseus a déjà beaucoup d'options et doit rester simple.
 
 ### Licence
 
