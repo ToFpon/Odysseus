@@ -596,11 +596,11 @@ msgstr "O nome não pode conter “/”"
 
 #: odysseus/backend/fileops.py:186 odysseus/ui/actions_files.py:1641 odysseus/ui/actions_files.py:1694
 msgid "Déplacement"
-msgstr "Movimentação"
+msgstr "A mover"
 
 #: odysseus/backend/fileops.py:186
 msgid "Copie"
-msgstr "Cópia"
+msgstr "A copiar"
 
 #: odysseus/backend/fileops.py:1147
 msgid "Vidage de la corbeille…"
@@ -622,11 +622,11 @@ msgstr "“{0}” não é um nome válido"
 
 #: odysseus/backend/fileops.py:187
 msgid "{verb} de « {name} » — {done} sur {total}"
-msgstr "{verb} de “{name}” — {done} de {total}"
+msgstr "{verb} “{name}” — {done} de {total}"
 
 #: odysseus/backend/fileops.py:249
 msgid "plus de 4 Go : trop gros pour une clé FAT32 (exFAT ou NTFS le permettent)"
-msgstr "mais de 4 GB: demasiado grande para uma unidade flash FAT32 (o exFAT ou o NTFS permitem-no)"
+msgstr "mais de 4 GB: demasiado grande para uma unidade flash formatada em FAT32 (use exFAT ou NTFS)"
 
 #: odysseus/backend/fileops.py:1193 odysseus/backend/fileops.py:1165
 msgid "n'est plus dans la corbeille"
@@ -634,7 +634,7 @@ msgstr "já não está no lixo"
 
 #: odysseus/backend/fileops.py:1286
 msgid "Lien vers {0}"
-msgstr "Atalho para {0}"
+msgstr "Ligação simbólica para {0}"
 
 #: odysseus/backend/fileops.py:1300
 msgid "{0} élément mis à la corbeille"
@@ -693,8 +693,8 @@ msgstr[1] "Mudado o nome de {0} itens"
 #: odysseus/backend/fileops.py:1323
 msgid "{0} lien créé"
 msgid_plural "{0} liens créés"
-msgstr[0] "{0} atalho criado"
-msgstr[1] "{0} atalhos criados"
+msgstr[0] "{0} ligação simbólica criada"
+msgstr[1] "{0} ligações simbólicas criadas"
 
 #: odysseus/backend/fileops.py:190
 msgid " · fichier {0} sur {1}"
@@ -894,7 +894,7 @@ msgstr "Descodificador HEIC em falta. Instale-o com:\n{0}"
 
 #: odysseus/backend/keep.py:75 odysseus/backend/tags.py:465
 msgid "Ce fichier a plusieurs liens durs : le modifier les séparerait"
-msgstr "Este ficheiro tem várias ligações rígidas: se o modificar, separá-las-á"
+msgstr "Este ficheiro tem várias ligações rígidas: modificá-lo vai separá-las"
 
 #: odysseus/backend/media.py:213
 msgid "Aucune piste audio n'a pu être extraite"
@@ -1050,7 +1050,7 @@ msgstr "Pasta pessoal"
 
 #: odysseus/backend/scanner.py:504
 msgid "Lien (brisé)"
-msgstr "Atalho (inválido)"
+msgstr "Ligação simbólica (inválida)"
 
 #: odysseus/backend/search.py:260
 msgid "encodage non UTF-8, fichier laissé intact"
@@ -1242,7 +1242,7 @@ msgstr "Painel duplo"
 
 #: odysseus/features.py:45
 msgid "Deux emplacements côte à côte, copie et déplacement d'un panneau à l'autre"
-msgstr "Duas localizações lado a lado, com cópia e movimentação de um painel para o outro"
+msgstr "Duas localizações lado a lado, para copiar e mover de um painel para o outro"
 
 #: odysseus/features.py:47
 msgid "Vue en colonnes"
@@ -1250,7 +1250,7 @@ msgstr "Vista em colunas"
 
 #: odysseus/features.py:48
 msgid "Colonnes enchaînées à la manière du Finder pour descendre rapidement dans l'arborescence"
-msgstr "Colunas encadeadas à maneira do Finder para descer rapidamente na árvore de pastas"
+msgstr "Colunas encadeadas ao estilo do Finder para descer rapidamente na árvore de pastas"
 
 #: odysseus/features.py:50 odysseus/ui/dialogs.py:394
 msgid "Panneau d'aperçu"
@@ -1362,7 +1362,7 @@ msgstr "Janela de progresso"
 
 #: odysseus/features.py:95
 msgid "Une fenêtre suit les copies et déplacements longs ; les opérations courtes restent discrètes"
-msgstr "Uma janela acompanha cópias e movimentações demoradas; as operações curtas ficam discretas"
+msgstr "Uma janela acompanha as operações de copiar e mover ficheiros quando são demoradas; as operações curtas ficam discretas"
 
 #: odysseus/features.py:97
 msgid "Compresser un PDF"
@@ -1614,7 +1614,7 @@ msgstr "Escolher os ficheiros a comprimir"
 
 #: odysseus/ui/actions_archives.py:319 odysseus/ui/archive_window.py:503
 msgid "Fichier volumineux : utilisez « Extraire »"
-msgstr "Ficheiro volumoso: use “Extrair”"
+msgstr "Ficheiro grande: use “Extrair”"
 
 #: odysseus/ui/actions_archives.py:349
 msgid "Ajouter à l'archive"
@@ -1798,7 +1798,7 @@ msgstr "Concluído (código {0}). Prima Enter para fechar."
 
 #: odysseus/ui/actions_files.py:525
 msgid "Impossible d’utiliser ce lien car il ne pointe sur rien."
-msgstr "Este atalho não pode ser utilizado porque não possui destino."
+msgstr "Esta ligação simbólica não pode ser usada porque não tem destino."
 
 #: odysseus/ui/actions_files.py:777 odysseus/ui/archive_dialogs.py:324
 msgid "Ignorer"
@@ -1818,7 +1818,7 @@ msgstr "Novo documento"
 
 #: odysseus/ui/actions_files.py:1259
 msgid "Création de liens"
-msgstr "Criação de atalhos"
+msgstr "Criação de ligações simbólicas"
 
 #: odysseus/ui/actions_files.py:1297
 msgid "Impossible de déplacer le fichier vers la corbeille, voulez-vous le supprimer immédiatement ?"
@@ -1938,7 +1938,7 @@ msgstr "Impossível abrir"
 
 #: odysseus/ui/actions_files.py:524
 msgid "Impossible d’utiliser ce lien car sa cible « {0} » n’existe pas."
-msgstr "Este atalho não pode ser utilizado porque o seu destino “{0}” não existe."
+msgstr "Esta ligação simbólica não pode ser usada porque o seu destino “{0}” não existe."
 
 #: odysseus/ui/actions_files.py:592
 msgid "« {0} » est démarqué"
@@ -1998,7 +1998,7 @@ msgstr "Desfazer a mudança de nome"
 
 #: odysseus/ui/actions_files.py:1517
 msgid "Annuler le déplacement"
-msgstr "Desfazer a movimentação"
+msgstr "Desfazer mover"
 
 #: odysseus/ui/actions_files.py:1518
 msgid "Annuler la modification des étiquettes"
@@ -2010,7 +2010,7 @@ msgstr "Desfazer a alteração dos metadados"
 
 #: odysseus/ui/actions_files.py:1520
 msgid "Annuler la mise à la corbeille"
-msgstr "Desfazer a movimentação para o lixo"
+msgstr "Desfazer mover para o lixo"
 
 #: odysseus/ui/actions_files.py:1520
 msgid "Annuler la copie"
@@ -2038,7 +2038,7 @@ msgstr "Impossível iniciar o Moly"
 
 #: odysseus/ui/actions_files.py:527
 msgid "Le lien « {0} » est cassé. Voulez-vous le mettre à la corbeille ?"
-msgstr "O atalho “{0}” está inválido. Deseja movê-lo para o lixo?"
+msgstr "A ligação simbólica “{0}” está inválida. Deseja movê-la para o lixo?"
 
 #: odysseus/ui/actions_files.py:627
 msgid "{0} élément coupé"
@@ -2066,7 +2066,7 @@ msgstr[1] "Cópia de {0} itens"
 
 #: odysseus/ui/actions_files.py:1033
 msgid "Utiliser le titre : « {0} »"
-msgstr "Utilizar o título: “{0}”"
+msgstr "Usar o título: “{0}”"
 
 #: odysseus/ui/actions_files.py:1072 odysseus/ui/actions_files.py:1059
 msgid "Renommage impossible"
@@ -2094,7 +2094,7 @@ msgstr "Refazer a mudança de nome"
 
 #: odysseus/ui/actions_files.py:1512
 msgid "Rétablir le déplacement"
-msgstr "Refazer a movimentação"
+msgstr "Refazer mover"
 
 #: odysseus/ui/actions_files.py:1513
 msgid "Rétablir la modification des étiquettes"
@@ -2106,7 +2106,7 @@ msgstr "Refazer a alteração dos metadados"
 
 #: odysseus/ui/actions_files.py:1515
 msgid "Rétablir la mise à la corbeille"
-msgstr "Refazer a movimentação para o lixo"
+msgstr "Refazer mover para o lixo"
 
 #: odysseus/ui/actions_files.py:1515
 msgid "Rétablir la copie"
@@ -2156,7 +2156,7 @@ msgstr "Mudança de nome desfeita"
 
 #: odysseus/ui/actions_files.py:1785 odysseus/ui/actions_files.py:1839
 msgid "Annulation du déplacement"
-msgstr "A desfazer a movimentação"
+msgstr "A desfazer a operação de mover"
 
 #: odysseus/ui/actions_files.py:2033
 msgid "Impossible de lancer {0}"
@@ -2243,8 +2243,8 @@ msgstr "“{0}” precisa de: {1}.\nInstale-o com:\n{2}"
 #: odysseus/ui/actions_tools.py:217
 msgid "{0} fichier a été modifié sans pouvoir être gardé pour Ctrl+Z (trop volumineux, sur un autre disque que le dossier personnel)."
 msgid_plural "{0} fichiers ont été modifiés sans pouvoir être gardés pour Ctrl+Z (trop volumineux, sur un autre disque que le dossier personnel)."
-msgstr[0] "Foi alterado {0} ficheiro sem que fosse possível guardá-lo para Ctrl+Z (demasiado volumoso, noutro disco que não o da pasta pessoal)."
-msgstr[1] "Foram alterados {0} ficheiros sem que fosse possível guardá-los para Ctrl+Z (demasiado volumosos, noutro disco que não o da pasta pessoal)."
+msgstr[0] "{0} ficheiro foi alterado, mas não foi possível guardar uma cópia para desfazer a alteração com Ctrl+Z (demasiado grande ou noutro disco que não o da pasta pessoal)."
+msgstr[1] "{0} ficheiros foram alterados, mas não foi possível guardar cópias para desfazer as alterações com Ctrl+Z (demasiado grandes ou noutro disco que não o da pasta pessoal)."
 
 #: odysseus/ui/actions_tools.py:332
 msgid "{0} morceau ajouté à {1}"
@@ -3022,7 +3022,7 @@ msgstr "Comparar com a soma de verificação publicada"
 
 #: odysseus/ui/checksum_window.py:59
 msgid "Copiez l'empreinte indiquée sur le site où vous avez téléchargé ce fichier, puis collez-la ci-dessous : le verdict s'affiche tout seul."
-msgstr "Copie a soma de verificação indicada na página web de onde transferiu este ficheiro e cole-a abaixo: o veredicto aparece automaticamente."
+msgstr "Copie a soma de verificação indicada na página web de onde transferiu este ficheiro e cole-a abaixo: o resultado aparece automaticamente."
 
 #: odysseus/ui/checksum_window.py:61
 msgid "Collez ici l'empreinte du site de téléchargement"
@@ -3376,7 +3376,7 @@ msgstr "Escuro"
 
 #: odysseus/ui/dialogs.py:193
 msgid "Prend effet au prochain démarrage d'Odysseus"
-msgstr "Entra em vigor no próximo arranque do Odysseus"
+msgstr "Tem efeito no próximo arranque do Odysseus"
 
 #: odysseus/ui/dialogs.py:197
 msgid "Redémarrez Odysseus pour changer de langue"
@@ -3460,7 +3460,7 @@ msgstr "Comportamento"
 
 #: odysseus/ui/dialogs.py:239
 msgid "Confirmer la mise à la corbeille"
-msgstr "Confirmar a movimentação para o lixo"
+msgstr "Confirmar mover para o lixo"
 
 #: odysseus/ui/dialogs.py:240
 msgid "Confirmer la suppression définitive"
@@ -3696,7 +3696,7 @@ msgstr "Ctrl+M"
 
 #: odysseus/ui/dialogs.py:399 odysseus/ui/menus.py:187
 msgid "Créer un lien"
-msgstr "Criar atalho"
+msgstr "Criar ligação simbólica"
 
 #: odysseus/ui/dialogs.py:400
 msgid "Ctrl+Z"
@@ -3772,7 +3772,7 @@ msgstr "Procurar no conteúdo dos ficheiros"
 
 #: odysseus/ui/dialogs.py:473
 msgid "Toujours utiliser pour ce type de fichiers"
-msgstr "Utilizar sempre para este tipo de ficheiro"
+msgstr "Usar sempre para este tipo de ficheiro"
 
 #: odysseus/ui/dialogs.py:141
 msgid "Aucun dossier choisi"
@@ -3982,7 +3982,7 @@ msgstr "Ao lado de cada imagem"
 
 #: odysseus/ui/image_dialog.py:149
 msgid "Les images changent de format : les originaux iront à la corbeille une fois les nouvelles images enregistrées."
-msgstr "As imagens mudam de formato: os originais irão para o lixo depois de as novas imagens serem gravadas."
+msgstr "As imagens mudam de formato: os originais vão para o lixo depois de as novas imagens serem gravadas."
 
 #: odysseus/ui/image_dialog.py:86
 msgid " (redimensionnée)"
@@ -4042,7 +4042,7 @@ msgstr "Nenhuma tarefa"
 
 #: odysseus/ui/jobs.py:172
 msgid "Les copies, déplacements, extractions et conversions apparaîtront ici."
-msgstr "As cópias, movimentações, extrações e conversões aparecerão aqui."
+msgstr "Aqui vão aparecer as tarefas de copiar, mover, extrair e converter."
 
 #: odysseus/ui/jobs.py:222
 msgid "Opérations sur les fichiers"
@@ -5002,7 +5002,7 @@ msgstr "Tamanho dos ficheiros"
 
 #: odysseus/ui/preview.py:336
 msgid "Lien vers"
-msgstr "Atalho para"
+msgstr "Ligação simbólica para"
 
 #: odysseus/ui/preview.py:420 odysseus/ui/search_dialog.py:142
 msgid "Aperçu"
@@ -5154,7 +5154,7 @@ msgstr "Remover ícone personalizado"
 
 #: odysseus/ui/properties.py:198
 msgid "Cible du lien"
-msgstr "Destino do atalho"
+msgstr "Destino da ligação simbólica"
 
 #: odysseus/ui/properties.py:466 odysseus/ui/properties.py:542
 msgid "Autres"
@@ -5174,7 +5174,7 @@ msgstr "Item não encontrado"
 
 #: odysseus/ui/properties.py:201
 msgid "Ouvrir la cible du lien"
-msgstr "Abrir destino do atalho"
+msgstr "Abrir destino da ligação simbólica"
 
 #: odysseus/ui/properties.py:220 odysseus/ui/views.py:45 odysseus/ui/views.py:52 odysseus/ui/views.py:554
 msgid "Dernière modification"
@@ -5186,7 +5186,7 @@ msgstr "{0}, {1}"
 
 #: odysseus/ui/properties.py:412
 msgid "C'est un lien : ses droits sont ceux de sa cible ; ouvrez les propriétés de la cible pour les modifier."
-msgstr "É um atalho: as suas permissões são as do destino; abra as propriedades do destino para as alterar."
+msgstr "É uma ligação simbólica: as suas permissões são as do destino; abra as propriedades do destino para as alterar."
 
 #: odysseus/ui/properties.py:480
 msgid "Changer les permissions des fichiers _inclus…"
@@ -5723,7 +5723,7 @@ msgid "Taille d'icône"
 msgstr "Tamanho dos ícones"
 
 msgid "Le lien « {0} » est cassé."
-msgstr "O atalho “{0}” está inválido."
+msgstr "A ligação simbólica “{0}” está inválida."
 
 msgid "Pour partager des dossiers, votre compte doit faire partie du groupe « sambashare ». Tapez dans un terminal :\n\n{0}\n\npuis fermez la session et reconnectez-vous."
 msgstr "Para partilhar pastas, a sua conta tem de fazer parte do grupo “sambashare”. Escreva num terminal:\n\n{0}\n\ndepois termine a sessão e inicie-a novamente."
