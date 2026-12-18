@@ -524,6 +524,9 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   Miniatures en vol : au remplacement d'une image, le modèle peut réutiliser le même Rec et le PNG
   freedesktop garde son nom. Distinguer chemin, date, taille et type dans la file et le cache mémoire,
   ignorer les retours périmés (échec et retrait compris). Voir `tests/test_thumbnails.py`.
+  Zoom pendant la lecture : deux tailles de la même photo peuvent répondre dans les deux ordres.
+  Un échec vérifie la texture disponible à la livraison et un succès efface `thumb_fail`, sinon
+  le résultat valide reste invisible. Voir `ThumbnailTest.test_zoom_success_survives_other_size_failure`.
   Cache disque : deux sauvegardes dans la même seconde peuvent avoir des dates distinctes dans le
   modèle. Garder `Thumb::MTime` entier (freedesktop) et ajouter `Odysseus::MTime` avec la précision
   du modèle. En son absence (Nautilus, anciens PNG), conserver le contrôle à la seconde. Dans

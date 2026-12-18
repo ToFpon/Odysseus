@@ -261,10 +261,13 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
             return
         if rec.get("thumb_pending") == cls:
             rec.set("thumb_pending", None)
+        # Après un zoom, une autre taille a pu réussir depuis le départ du travail.
         if not result:
-            if tex is None:
+            if texture((rec.get("thumb"), version)) is None:
                 rec.set("thumb_fail", True)
             return
+        if rec.get("thumb_fail"):
+            rec.set("thumb_fail", None)
         png_path, new_tex = result
         _remember((png_path, version), new_tex)
         rec.set("thumb", png_path)

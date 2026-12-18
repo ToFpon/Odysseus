@@ -103,3 +103,23 @@ class ThumbnailTest(unittest.TestCase):
                 self.pool.submit.call_args.args[2]((png, second))
                 self.assertIs(display(), second)
                 self.assertEqual(self.pool.submit.call_count, 2)
+
+    def test_zoom_success_survives_other_size_failure(self):
+        # Le zoom change avant la première réponse. Les deux tailles peuvent finir
+        # dans n'importe quel ordre pour la même version de la photo.
+        for failure_first in (True, False):
+            with self.subTest(failure_first=failure_first):
+                self.pool.reset_mock()
+                rec = photo(10)
+                small = self.request(rec)[2]
+                icons.request_thumbnail(rec, 256, self.model)
+                large = self.pool.submit.call_args.args[2]
+                latest = object()
+                if failure_first:
+                    small(None)
+                large(("/cache/large/photo.png", latest))
+                if not failure_first:
+                    small(None)
+                self.assertIs(icons.request_thumbnail(rec, 256, self.model), latest)
+                self.assertIs(icons.request_thumbnail(rec, 96, self.model), latest)
+                self.assertEqual(self.pool.submit.call_count, 2)
