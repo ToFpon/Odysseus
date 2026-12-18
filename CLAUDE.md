@@ -600,8 +600,11 @@ sans réponse) → `MountUnmountFlags.FORCE`, sinon GVfs voit nos accès en atte
 quand même ? » en boucle. Questions de GIO pendant le démontage (« Le volume est occupé », show-processes /
 ask-question) : notre dialogue (`sidebar.own_questions`), celui de Gtk.MountOperation tronquait « Démonter
 tout d… » ; choix de GVfs tels quels (0 = démonter tout de même), un seul dialogue (GIO réémet), une seule
-réponse, fermé sur « aborted ». PyGObject écrit « Stack overflow protection. Can't copy array element » en
-recevant la liste de GPid du signal : bénin, la liste n'est pas utilisée. Testé : `volume_occupe` d'ui_smoke.
+réponse, fermé sur « aborted ». Dans `ui_smoke.volume_occupe`, passer `None` pour simuler l'absence de PID.
+Avec `emit("show-processes", …, [], …)`, PyGObject 3.48.2 et 3.50.0 signalent « Stack overflow protection »
+à chacune des trois émissions Python. C'est le contrôle de taille des éléments du GArray à la conversion
+en GIArgument (pas une récursion). Avec un GArray natif de GPid, les PID arrivent bien. Le test doit aussi
+relever les diagnostics sans domaine (`: CRITICAL **`), en plus des `Gtk-CRITICAL`.
 Testé : `partage_gele` d'ui_smoke (image FAT montée par fusefat, processus gelé par SIGSTOP, caches vidés,
 déclarée réseau ; garde-fou qui dégèle à 8 s). Restent hors de notre main : Propriétés / opérations
 lancées sur le partage mort (gestes explicites), et le moniteur de volumes de GIO lui-même.
