@@ -1238,3 +1238,8 @@ fenêtre de recherche dans le contenu.
   réseau `fsinfo.is_network`), résultats écrits dans `~/.cache/thumbnails` et échecs dans `fail/odysseus-1.0`
   sans empoisonner `fail/` si un fichier change en cours de lecture ou si `bwrap` est indisponible
   (`tests/test_system_thumbnails.py`).
+  Après lecture par `_office_or_system`, recontrôler le chemin demandé avec `_local_regular_target(path)`.
+  Un lien (ou un dossier parent lié) peut viser un autre document alors que la première cible est
+  intacte. La clé du cache dépend du chemin demandé et la date à la seconde peut être identique.
+  Si la cible change, abandonner le résultat sans écrire de miniature ni marquer un échec
+  (`SystemThumbnailsTest.test_thumbnail_link_retargeted_during_read`).
