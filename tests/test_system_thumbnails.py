@@ -263,6 +263,44 @@ class SystemThumbnailsTest(unittest.TestCase):
         os.mkfifo(fifo)
         self.assertIsNone(thumbnails.generate(fifo, "application/vnd.oasis.opendocument.text", 12345.0, 256))
 
+    def test_same_second_rewrite_refreshes_thumbnail(self):
+        path = os.path.join(self.d, "photo.png")
+        first, second = 1700000000.25, 1700000000.75
+        with open(path, "wb") as fh:
+            fh.write(_png_bytes(300, 100))
+        os.utime(path, (first, first))
+        png = thumbnails.generate(path, "image/png", os.path.getmtime(path), 256)
+        self.assertIsNotNone(png)
+        self.assertEqual(thumbnails.lookup(path, first, 256), png)
+
+        with open(path, "wb") as fh:
+            fh.write(_png_bytes(100, 300))
+        os.utime(path, (second, second))
+        self.assertIsNone(thumbnails.lookup(path, os.path.getmtime(path), 256))
+        self.assertEqual(thumbnails.generate(path, "image/png", second, 256), png)
+        pb = GdkPixbuf.Pixbuf.new_from_file(thumbnails.lookup(path, second, 256))
+        self.assertLess(pb.get_width(), pb.get_height())
+        self.assertEqual(pb.get_option("tEXt::Thumb::MTime"), str(int(second)))
+
+        # Une miniature freedesktop sans date fine reste partageable avec Nautilus.
+        pb.savev(png, "png", ["tEXt::Thumb::MTime"], [str(int(second))])
+        self.assertEqual(thumbnails.lookup(path, second, 256), png)
+        self.assertIsNone(thumbnails.lookup(path, second + 1, 256))
+
+    def test_same_second_rewrite_clears_failure(self):
+        path = os.path.join(self.d, "en_cours.odt")
+        first, second = 1700000000.25, 1700000000.75
+        with open(path, "wb") as fh:
+            fh.write(b"tronque")
+        os.utime(path, (first, first))
+        with mock.patch.object(thumbnails, "_external_thumbnailer", return_value=None):
+            self.assertIsNone(thumbnails.generate(path, "application/vnd.oasis.opendocument.text", first, 256))
+        self.assertTrue(thumbnails.failed(path, first))
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("Thumbnails/thumbnail.png", _png_bytes(300, 200))
+        os.utime(path, (second, second))
+        self.assertFalse(thumbnails.failed(path, os.path.getmtime(path)))
+
     def test_thumbnail_link_retargeted_during_read(self):
         # Deux documents de même date : le cache ne peut pas les départager par le mtime.
         link = os.path.join(self.d, "courant.odt")
