@@ -354,6 +354,60 @@ class DestructiveTest(unittest.TestCase):
         self.assertEqual(open(b).read(), "deux")
         self.assertEqual(open(a).read(), "un")
 
+    def test_rename_does_not_overwrite_new_name(self):
+        """Un nom apparu après la vérification n'est jamais écrasé (fichier, ou lien vers la source)."""
+        real_lexists, real_listdir = os.path.lexists, os.listdir
+        for case in ("fichier apparu", "lien vers la source apparu"):
+            with self.subTest(case):
+                folder = os.path.join(self.d, "renommer " + case)
+                a, b = os.path.join(folder, "a.txt"), os.path.join(folder, "b.txt")
+                write(a, "contenu de a")
+
+                def appear():
+                    if case == "fichier apparu":
+                        write(b, "apparu entre-temps")
+                    else:
+                        os.symlink(a, b)
+
+                def lexists(p):
+                    out = real_lexists(p)  # « libre » ici…
+                    if p == b and not real_lexists(b):
+                        appear()           # … puis le nom est pris, avant le renommage
+                    return out
+
+                def listdir(p="."):
+                    out = real_listdir(p)  # le nom est libre dans cette liste
+                    if case != "fichier apparu" and p == folder and not real_lexists(b):
+                        appear()
+                    return out
+                with mock.patch("os.path.lexists", lexists), mock.patch("os.listdir", listdir):
+                    with self.assertRaises(fileops.ToolError) as ctx:
+                        fileops.rename(a, "b.txt")
+                self.assertIn("b.txt", str(ctx.exception))
+                self.assertEqual(sorted(os.listdir(folder)), ["a.txt", "b.txt"])  # rien d'autre créé
+                with open(a) as fh:
+                    self.assertEqual(fh.read(), "contenu de a")
+                if case == "fichier apparu":
+                    with open(b) as fh:
+                        self.assertEqual(fh.read(), "apparu entre-temps")
+                else:
+                    self.assertEqual(os.readlink(b), a)  # le lien est resté un lien
+
+    def test_rename_new_fallback_refuses_existing_name(self):
+        """Là où renameat2 n'existe pas (FAT, FUSE…), `_rename_new` vérifie le nom juste avant de renommer."""
+        a, b = os.path.join(self.d, "a.txt"), os.path.join(self.d, "b.txt")
+        write(a, "contenu de a")
+        write(b, "contenu de b")
+        with mock.patch.object(fileops, "_rename2", return_value=False):
+            with self.assertRaises(FileExistsError):
+                fileops._rename_new(a, b)
+            with open(a) as fh:
+                self.assertEqual(fh.read(), "contenu de a")
+            with open(b) as fh:
+                self.assertEqual(fh.read(), "contenu de b")
+            fileops._rename_new(a, os.path.join(self.d, "c.txt"))  # nom libre : renommé
+        self.assertEqual(sorted(n for n in os.listdir(self.d) if n.endswith(".txt")), ["b.txt", "c.txt"])
+
     def test_make_folder_and_file_on_existing_refuse(self):
         write(os.path.join(self.d, "pris.txt"), "contenu")
         with self.assertRaises(Exception):
