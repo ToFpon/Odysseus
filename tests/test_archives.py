@@ -3,6 +3,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -433,6 +434,52 @@ class BackendTest(unittest.TestCase):
         pw = tools.generate_password(20)
         self.assertEqual(len(pw), 20)
         self.assertEqual(tools.parse_size("4,7g"), int(4.7 * 1024 ** 3))
+
+    def test_secure_delete_keeps_link_target(self):
+        """Un lien symbolique choisi directement est supprimé seul : la cible garde contenu et droits."""
+        target = os.path.join(self.root, "cible", "precieux.txt")
+        os.makedirs(os.path.dirname(target))
+        with open(target, "w") as fh:
+            fh.write("contenu précieux é à ü\n" * 50)
+        os.chmod(target, 0o640)
+        with open(target, "rb") as fh:
+            before = fh.read()
+        link_dir = os.path.join(self.root, "liens")
+        os.makedirs(link_dir)
+        link = os.path.join(link_dir, "lien")
+        os.symlink(target, link)
+        run(lambda j: tools.secure_delete(j, [link], passes=2))
+        self.assertFalse(os.path.lexists(link))
+        with open(target, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(os.stat(target).st_mode & 0o777, 0o640)
+        self.assertEqual(os.listdir(os.path.dirname(target)), ["precieux.txt"])  # rien d'autre créé
+        self.assertEqual(os.listdir(link_dir), [])
+
+    def test_secure_delete_keeps_target_of_link_swapped_in(self):
+        """Un fichier remplacé par un lien après le listage n'est pas suivi : la cible n'est pas écrasée."""
+        target = os.path.join(self.root, "precieux.txt")
+        with open(target, "w") as fh:
+            fh.write("contenu précieux é à ü\n" * 50)
+        with open(target, "rb") as fh:
+            before = fh.read()
+        victim = os.path.join(self.root, "victime.txt")
+        with open(victim, "w") as fh:
+            fh.write("à effacer\n")
+        real_iter = tools.iter_files
+
+        def swap_after_listing(paths):
+            out = real_iter(paths)  # le fichier est encore un vrai fichier ici…
+            os.remove(victim)
+            os.symlink(target, victim)  # … puis un lien vers la cible prend sa place
+            return out
+
+        with mock.patch.object(tools, "iter_files", swap_after_listing):
+            run(lambda j: tools.secure_delete(j, [victim], passes=2))
+        self.assertFalse(os.path.lexists(victim))
+        with open(target, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(sorted(os.listdir(self.root)), ["precieux.txt", "projet"])
 
     def test_mounted_disks(self):
         from odysseus.backend import devices
