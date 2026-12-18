@@ -295,7 +295,9 @@ def _fresh(png: str, mtime: float) -> bool:
             return False
         pb = GdkPixbuf.Pixbuf.new_from_file(png)
         m = pb.get_option("tEXt::Thumb::MTime")
-        return m is None or int(m) == int(mtime)
+        precise = pb.get_option("tEXt::Odysseus::MTime")
+        return ((m is None or int(m) == int(mtime))
+                and (precise is None or float(precise) == mtime))
     except Exception:  # noqa: BLE001
         return False
 
@@ -305,7 +307,7 @@ def failed(path: str, mtime: float) -> bool:
     p = os.path.join(FAIL_DIR, _md5(path) + ".png")
     try:
         with open(p, "rb") as fh:
-            return fh.read().decode("ascii", "ignore").strip() == str(int(mtime))
+            return fh.read().decode("ascii", "ignore").strip() == str(float(mtime))
     except OSError:
         return False
 
@@ -315,7 +317,7 @@ def _mark_failed(path: str, mtime: float):
     try:
         os.makedirs(FAIL_DIR, exist_ok=True)
         with open(os.path.join(FAIL_DIR, _md5(path) + ".png"), "w") as fh:
-            fh.write(str(int(mtime)))
+            fh.write(str(float(mtime)))
     except OSError:
         pass
 
@@ -339,8 +341,9 @@ def _save(pb: GdkPixbuf.Pixbuf, path: str, mtime: float, cls: str) -> str:
     target = os.path.join(folder, _md5(path) + ".png")
     fd, tmp = tempfile.mkstemp(dir=folder, suffix=".png")
     os.close(fd)
-    pb.savev(tmp, "png", ["tEXt::Thumb::URI", "tEXt::Thumb::MTime", "tEXt::Software"],
-             [uri_for(path), str(int(mtime)), "Odysseus"])
+    # Thumb::MTime reste en secondes entières pour Nautilus. Garder aussi la date du modèle.
+    pb.savev(tmp, "png", ["tEXt::Thumb::URI", "tEXt::Thumb::MTime", "tEXt::Software", "tEXt::Odysseus::MTime"],
+             [uri_for(path), str(int(mtime)), "Odysseus", str(float(mtime))])
     os.replace(tmp, target)
     return target
 

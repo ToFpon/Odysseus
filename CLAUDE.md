@@ -520,6 +520,11 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   Miniatures en vol : au remplacement d'une image, le modèle peut réutiliser le même Rec et le PNG
   freedesktop garde son nom. Distinguer chemin, date, taille et type dans la file et le cache mémoire,
   ignorer les retours périmés (échec et retrait compris). Voir `tests/test_thumbnails.py`.
+  Cache disque : deux sauvegardes dans la même seconde peuvent avoir des dates distinctes dans le
+  modèle. Garder `Thumb::MTime` entier (freedesktop) et ajouter `Odysseus::MTime` avec la précision
+  du modèle. En son absence (Nautilus, anciens PNG), conserver le contrôle à la seconde. Dans
+  `fail/odysseus-1.0`, garder aussi la fraction pour pouvoir réessayer après une écriture rapide.
+  Voir les tests `same_second` de `tests/test_system_thumbnails.py`.
   Colonnes : Ctrl+H
   sur une colonne > 2000 éléments perdait la sélection (`MillerColumn._on_reset`), clic droit par `index_of`
   (un Entry par ligne sinon). `Pane.scroll_to` résolu au moment de l'idle. Colonnes facultatives masquées
