@@ -517,6 +517,10 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   ne fait que `notify_rec` et un retri regroupé 250 ms plus tard (`_resort_arrived`) : 1,4 s. Miniatures : taille
   demandée en pixels RÉELS (× échelle, HiDPI), classe retenue (`thumb_cls`) et redemandée si la grille grandit
   (`thumbnails.lookup(smaller=False)` d'abord), une seule demande en cours (`thumb_pending`).
+  `thumb_pending` est réservé aux travaux en cours. Si le PNG trouvé est plus petit que demandé,
+  `thumb_fallback` évite une boucle de demandes tant que sa texture est en mémoire. Après éviction
+  (défilement dans un grand dossier), relire le PNG même si sa classe diffère de la demande.
+  Voir `ThumbnailTest.test_reload_after_eviction_when_cache_returns_another_size`.
   Miniatures en vol : au remplacement d'une image, le modèle peut réutiliser le même Rec et le PNG
   freedesktop garde son nom. Distinguer chemin, date, taille et type dans la file et le cache mémoire,
   ignorer les retours périmés (échec et retrait compris). Voir `tests/test_thumbnails.py`.
