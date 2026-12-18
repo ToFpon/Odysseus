@@ -871,6 +871,9 @@ fenêtre de recherche dans le contenu.
 - Propriétés d'un dossier : icône personnalisée comme Nautilus 46 (crayon → Gtk.FileDialog d'images,
   croix → retirée avec « Annuler »), dans metadata::custom-icon (`folder_colors.set_custom_icon` /
   `reset_icon` / `restore_icon`, repli JSON si GVfs n'écrit pas) : Nautilus la voit aussi.
+  Dans `ui_smoke.icone_personnalisee`, reprendre le PNG créé par Cairo et vérifier que le
+  `Gio.FileIcon` de la fenêtre vise le bon fichier et que GDK le décode. L’ancien PNG en hexadécimal
+  était illisible (IDAT) mais les contrôles de la métadonnée et de la croix passaient quand même.
 - Propriétés = disposition de Nautilus 46 (`ui/properties.py`, Adw.NavigationView), fenêtre NON modale comme
   Nautilus (plusieurs à la fois, comparer une archive et l'original ; testé par de vrais clics), à la hauteur
   du contenu (`FittedPage` : Adw.PreferencesPage ne transmet pas sa hauteur ; défilement au-delà de 85 %

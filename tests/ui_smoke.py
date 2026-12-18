@@ -3196,9 +3196,7 @@ def icone_personnalisee(win):
     os.makedirs(os.path.join(base, "Boulot"))
     img = os.path.join(base, "logo.png")
     Gtk.IconTheme.get_for_display(win.get_display())          # (thème chargé)
-    with open(img, "wb") as f:
-        f.write(bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-                              "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"))
+    shutil.copyfile(os.path.join(D, "image.png"), img)  # PNG créé par Cairo au démarrage
     target = os.path.join(base, "Boulot")
     d = PropertiesDialog(win, [target])
     d.present(win)
@@ -3209,6 +3207,13 @@ def icone_personnalisee(win):
     yield pump(0.2)
     check(folder_colors.read(target).get("icon_uri", "").endswith("logo.png") and d.icon_reset.get_visible(),
           "icône personnalisée posée, croix affichée")
+    icon = d.hero_img.get_gicon()
+    try:
+        readable = (isinstance(icon, Gio.FileIcon) and icon.get_file().equal(Gio.File.new_for_path(img))
+                    and Gdk.Texture.new_from_file(icon.get_file()) is not None)
+    except GLib.Error:
+        readable = False
+    check(readable, "propriétés : l’icône du dossier pointe vers le PNG choisi et GDK peut le lire")
     d._reset_icon(d.recs[0])
     yield pump(0.2)
     check(not folder_colors.read(target) and not d.icon_reset.get_visible(), "croix : icône personnalisée retirée")
