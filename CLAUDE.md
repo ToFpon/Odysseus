@@ -177,6 +177,9 @@ renommages par `_rename_new` (renameat2 `RENAME_NOREPLACE`) ; sorties nouvelles 
 compris via un nom temporaire, PDF, extraction, volumes) posées par `fileops.place_new` (« nom (2) »
 si pris entre-temps) ; `os.replace` seulement pour un remplacement voulu (choix « Remplacer », PDF
 modifié sur place). Boucles de reprise bornées (vfat : lexists dit libre, le noyau dit pris).
+Nouveau document (`fileops.make_file`) : le modèle est copié par `open(chemin, "xb")`, jamais `shutil.copyfile`
+(ouverture en « wb » : un nom ou un lien apparu depuis la vérification était écrasé ou écrit à travers ;
+`DestructiveTest.test_new_document_from_template_keeps_existing`).
 Testé par `ConcurrentTest` / `ConcurrentArchiveTest` : barrière après la vérification « libre »
 (avant : contenus mélangés, premier fichier écrasé, sources de déplacement supprimées).
 Renommer un élément (`fileops.rename`) : le renommage final passe par `_rename_new`, jamais `os.rename`, qui

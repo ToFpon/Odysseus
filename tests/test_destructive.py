@@ -416,6 +416,45 @@ class DestructiveTest(unittest.TestCase):
             fileops.make_folder(self.d, "pris.txt")
         self.assertEqual(open(os.path.join(self.d, "pris.txt")).read(), "contenu")
 
+    def test_new_document_from_template_keeps_existing(self):
+        """Nom pris après la vérification « libre » : le modèle n'est jamais copié par-dessus ni à travers un lien."""
+        template = os.path.join(self.d, "modele.txt")
+        write(template, "contenu du modèle")
+        precious = os.path.join(self.d, "ailleurs", "precieux.txt")
+        write(precious, "à ne pas toucher")
+        broken = os.path.join(self.d, "ailleurs", "cree-a-travers-le-lien.txt")
+        real_lexists = os.path.lexists
+        cases = {"fichier apparu": lambda p: write(p, "apparu entre-temps"),
+                 "lien vers un fichier": lambda p: os.symlink(precious, p),
+                 "lien cassé": lambda p: os.symlink(broken, p)}
+        for case, appear in cases.items():
+            for source in (template, ""):  # avec modèle, et document vide
+                with self.subTest(case, modele=bool(source)):
+                    folder = os.path.join(self.d, f"nouveau {case} {bool(source)}")
+                    os.makedirs(folder)
+                    path = os.path.join(folder, "rapport.txt")
+
+                    def lexists(p):
+                        out = real_lexists(p)  # « libre » ici…
+                        if p == path and not out:
+                            appear(path)       # … puis le nom est pris, avant la création
+                        return out
+                    with mock.patch("os.path.lexists", lexists):
+                        with self.assertRaises(fileops.ToolError) as ctx:
+                            fileops.make_file(folder, "rapport.txt", source)
+                    self.assertIn("rapport.txt", str(ctx.exception))
+                    self.assertEqual(os.listdir(folder), ["rapport.txt"])  # rien d'autre créé
+                    if case == "fichier apparu":
+                        with open(path) as fh:
+                            self.assertEqual(fh.read(), "apparu entre-temps")
+                    else:
+                        self.assertTrue(os.path.islink(path))  # le lien est resté un lien
+                    with open(precious) as fh:
+                        self.assertEqual(fh.read(), "à ne pas toucher")
+                    self.assertFalse(real_lexists(broken))
+                    with open(template) as fh:
+                        self.assertEqual(fh.read(), "contenu du modèle")
+
     def test_merge_reports_only_what_it_created(self):
         """Fusion : l'annulation ne doit viser que ce qui a été ajouté, pas le dossier existant."""
         write(os.path.join(self.dst, "sub", "garde.txt"), "à garder")
