@@ -263,6 +263,35 @@ class SystemThumbnailsTest(unittest.TestCase):
         os.mkfifo(fifo)
         self.assertIsNone(thumbnails.generate(fifo, "application/vnd.oasis.opendocument.text", 12345.0, 256))
 
+    def test_thumbnail_link_retargeted_during_read(self):
+        # Deux documents de même date : le cache ne peut pas les départager par le mtime.
+        link = os.path.join(self.d, "courant.odt")
+        first = os.path.join(self.d, "premier.odt")
+        second = os.path.join(self.d, "second.odt")
+        ctype = "application/vnd.oasis.opendocument.text"
+        mtime = 1700000000
+        for path, width in ((first, 300), (second, 100)):
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("Thumbnails/thumbnail.png", _png_bytes(width, 200))
+            os.utime(path, (mtime, mtime))
+        os.symlink(first, link)
+        os.symlink(second, link + ".new")
+        read = thumbnails._office_or_system
+
+        def switch_target(*args):
+            result = read(*args)
+            os.replace(link + ".new", link)
+            return result
+
+        with mock.patch.object(thumbnails, "_office_or_system", side_effect=switch_target):
+            self.assertIsNone(thumbnails.generate(link, ctype, mtime, 256))
+        self.assertIsNone(thumbnails.lookup(link, mtime, 256))
+        self.assertFalse(thumbnails.failed(link, mtime))
+        png = thumbnails.generate(link, ctype, mtime, 256)
+        self.assertIsNotNone(png)
+        pb = GdkPixbuf.Pixbuf.new_from_file(png)
+        self.assertLess(pb.get_width(), pb.get_height())
+
     def test_file_changing_mid_generation_or_missing_bwrap_spares_fail_cache(self):
         # 1. Fichier en cours d'écriture : un échec transitoire ne doit pas bloquer fail/ pour la même seconde.
         changing = os.path.join(self.d, "en_cours.odt")

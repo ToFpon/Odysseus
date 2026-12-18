@@ -383,9 +383,9 @@ def generate(path: str, ctype: str, mtime: float, pixels: int) -> Optional[str]:
                 if checked is None:
                     _mark_failed(path, eff_mtime)
                     return None
-                real, before = checked
+                real, _ = checked
                 pb = _office_or_system(real, os.path.basename(path), ctype, target_px)
-                if _regular_stamp(real) != before:
+                if _local_regular_target(path) != checked:
                     return None
         elif ctype.startswith(VIDEO_TYPES):
             pb = _video(path, target_px)
@@ -397,9 +397,9 @@ def generate(path: str, ctype: str, mtime: float, pixels: int) -> Optional[str]:
             checked = _local_regular_target(path)
             if checked is None:
                 return None
-            real, before = checked
+            real, _ = checked
             pb = _office_or_system(real, os.path.basename(path), ctype, target_px)
-            if _regular_stamp(real) != before:
+            if _local_regular_target(path) != checked:
                 return None
         if pb is None:
             _mark_failed(path, eff_mtime)
