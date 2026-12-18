@@ -328,8 +328,8 @@ class DirModel(GObject.Object, Gio.ListModel):
                     o.ctype, o.is_link, o.hidden = n.ctype, n.is_link, n.hidden
                     o.size, o.mtime, o.mode, o.uid, o.gid = n.size, n.mtime, n.mode, n.uid, n.gid
                     if content and o.extra:
-                        for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fail", "duration", "count", "meta",
-                                  "count_pending", "duration_pending"):
+                        for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fallback", "thumb_fail",
+                                  "duration", "count", "meta", "count_pending", "duration_pending"):
                             o.extra.pop(k, None)
                     touched.append(o)
                 o.stat_ok = True
@@ -720,8 +720,8 @@ class DirModel(GObject.Object, Gio.ListModel):
         old.size, old.mtime, old.mode, old.uid, old.gid = new.size, new.mtime, new.mode, new.uid, new.gid
         old.stat_ok = True
         if old.extra:
-            for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fail", "duration", "count", "meta",
-                      "count_pending", "duration_pending"):
+            for k in ("thumb", "thumb_cls", "thumb_pending", "thumb_fallback", "thumb_fail",
+                      "duration", "count", "meta", "count_pending", "duration_pending"):
                 old.extra.pop(k, None)
 
     def connect_once_ready(self, cb):

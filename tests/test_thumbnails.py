@@ -76,3 +76,30 @@ class ThumbnailTest(unittest.TestCase):
         self.request(rec)[2]((self.png, latest))
         old_done((self.png, object()))
         self.assertIs(icons.request_thumbnail(rec, 96, self.model), latest)
+
+    def test_reload_after_eviction_when_cache_returns_another_size(self):
+        # Une seule place simule le défilement d'un album plus grand que le cache.
+        for pixels, folder in ((96, "large"), (256, "normal")):
+            with self.subTest(pixels=pixels, folder=folder), patch.object(icons, "TEXTURE_CACHE", 1):
+                self.pool.reset_mock()
+                rec = photo(10)
+                png = f"/cache/{folder}/photo.png"
+
+                def display():
+                    return icons.request_thumbnail(rec, pixels, self.model)
+
+                self.assertIsNone(display())
+                first = object()
+                self.pool.submit.call_args.args[2]((png, first))
+                self.assertIs(display(), first)
+                self.assertIs(display(), first)
+                self.pool.submit.assert_called_once()  # pas de boucle sur la petite miniature
+
+                icons._remember(("autre photo",), object())
+                self.assertIsNone(display())
+                self.assertIsNone(display())
+                self.assertEqual(self.pool.submit.call_count, 2)  # une seule relecture
+                second = object()
+                self.pool.submit.call_args.args[2]((png, second))
+                self.assertIs(display(), second)
+                self.assertEqual(self.pool.submit.call_count, 2)

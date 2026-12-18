@@ -234,7 +234,7 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
     tex = texture((png, version)) if png else None
     if tex is not None and _CLASSES.index(rec.get("thumb_cls") or "normal") >= _CLASSES.index(cls):
         return tex
-    if rec.get("thumb_pending") == cls:
+    if rec.get("thumb_pending") == cls or (tex is not None and rec.get("thumb_fallback") == cls):
         return tex
     path, mtime, _, ctype = version
     key = ("thumb", path, cls, version)
@@ -268,12 +268,14 @@ def request_thumbnail(rec: Rec, pixels: int, model) -> Optional[Gdk.Texture]:
         png_path, new_tex = result
         _remember((png_path, version), new_tex)
         rec.set("thumb", png_path)
-        # classe RÉELLE du fichier trouvé : une plus petite sera redemandée au prochain affichage
-        # seulement si elle a pu être faite depuis (sinon : thumb_pending évite la boucle)
         got = os.path.basename(os.path.dirname(png_path))
         rec.set("thumb_cls", got if got in _CLASSES else cls)
-        if got != cls:
-            rec.set("thumb_pending", cls)
+        # Une taille de secours évite les demandes en boucle tant que sa texture est
+        # en mémoire. Après éviction, il faut pouvoir relire le PNG.
+        if got in _CLASSES and _CLASSES.index(got) < _CLASSES.index(cls):
+            rec.set("thumb_fallback", cls)
+        elif rec.get("thumb_fallback"):
+            rec.set("thumb_fallback", None)
         model.notify_rec(rec)
 
     def dropped():
