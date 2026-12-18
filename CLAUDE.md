@@ -1224,3 +1224,12 @@ fenêtre de recherche dans le contenu.
   `.odp`, `.ods`, `.odg`…) extraites par `office_metadata` (pages / diapositives / feuilles, titre,
   auteur, sujet) avec décompression bornée (`_CappedReader`) et rejet des déclarations `<!ENTITY` contre
   les bombes ZIP / XML (`tests/test_preview_docs.py`).
+- Miniatures des documents OOXML / ODF et entrées `/usr/share/thumbnailers` (`backend/thumbnails.py`,
+  `ui/icons.py`, `ui/preview.py`) : extraction prioritaire de la miniature intégrée (`Thumbnails/thumbnail.png`,
+  `docProps/thumbnail.*`, `mergedimage.png`) avec taille décompressée et dimensions en pixels plafonnées
+  contre les bombes ZIP / PNG, puis exécution des `.thumbnailer` système isolés dans `bwrap` comme
+  `libgnome-desktop` (`--unshare-all` sans réseau, `--clearenv`, système en lecture seule, seul le fichier
+  cible monté en `--ro-bind` dans `/tmp`, délai de 15 s, jamais sur le fil principal ni sur un montage
+  réseau `fsinfo.is_network`), résultats écrits dans `~/.cache/thumbnails` et échecs dans `fail/odysseus-1.0`
+  sans empoisonner `fail/` si un fichier change en cours de lecture ou si `bwrap` est indisponible
+  (`tests/test_system_thumbnails.py`).
