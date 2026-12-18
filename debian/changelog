@@ -1,3 +1,15 @@
+odysseus (2.7.6~noble1) noble; urgency=medium
+
+  * Miniatures des documents Office et LibreOffice (.docx, .pptx, .xlsx,
+    .odt, .ods…) dans la grille et le panneau d'aperçu, lues directement
+    dans le fichier.
+  * Autres formats (.epub, .cbz, photos RAW…) : miniatures fabriquées par
+    les générateurs installés sur le système, isolés comme dans Nautilus
+    (sans réseau ni accès au dossier personnel).
+  * Merci à Boccolarg pour cette contribution.
+
+ -- Tof <nourpon@gmail.com>  Fri, 18 Dec 2026 05:51:01 +0000
+
 odysseus (2.7.5~noble1) noble; urgency=medium
 
   * Traduction en portugais du Portugal, choisie d'office sur un système

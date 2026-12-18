@@ -96,6 +96,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.6" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Thumbnails for Office and LibreOffice documents (.docx, .pptx, .xlsx, .odt, .ods…) in the grid and the preview panel, read straight from the file</li>
+          <li>Other formats (.epub, .cbz, RAW photos…): thumbnails made by the thumbnailers installed on the system, sandboxed like in Nautilus (no network, no access to the home folder)</li>
+          <li>Thanks to Boccolarg for this contribution</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.5" date="2026-12-17">
       <description>
         <ul>
