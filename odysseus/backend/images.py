@@ -13,13 +13,14 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
 from .. import features
 from ..i18n import tr
 from . import fileops, keep
-from .engine import Cancelled, Job, Original, ToolError
+from .engine import Cancelled, Job, Original, ToolError, normal_mode
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
 OUTPUT_FORMATS = [("jpg", "JPEG"), ("png", "PNG"), ("webp", "WebP"), ("tiff", "TIFF"), ("bmp", "BMP"),
@@ -48,6 +49,36 @@ def is_image(name: str) -> bool:
 def source_format(name: str) -> str:
     """Format d'écriture « naturel » d'une image source (« » pour HEIC / AVIF, non écrits)."""
     return READABLE.get(ext_of(name), "")
+
+
+def write_safely(path: str, write: Callable[[str], None], original: Optional[Original] = None) -> str:
+    """Écrit une image par `write(copie)` sous un nom caché à côté de `path` (cible réelle d'un lien), puis la
+    pose d'un coup : l'original reste intact si l'écriture échoue. `original` : relevé à l'ouverture de l'image
+    (ou juste avant de remplacer un nom choisi), revérifié avant l'échange. Sans lui, le nom doit être libre.
+    Renvoie le chemin écrit."""
+    target = original.target if original else path
+    folder = os.path.dirname(target) or "."
+    tmp = fileops._tmp_name(folder, "image") + os.path.splitext(target)[1].lower()
+    try:
+        write(tmp)
+        normal_mode(tmp, like=target)                    # droits de l'image remplacée, comme keep.rewrite
+        keep._fsync(tmp)
+        if original:
+            original.check(path)
+            os.replace(tmp, target)
+        else:
+            try:
+                fileops._rename_new(tmp, target)
+            except FileExistsError:
+                raise ToolError(tr("« {0} » existe déjà").format(os.path.basename(path))) from None
+        fileops._fsync_dir(folder)
+        return target
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 @dataclass

@@ -1070,6 +1070,11 @@ fenêtre de recherche dans le contenu.
   (Gtk.ShortcutController LOCAL + PropagationPhase.CAPTURE) — curseur dans « Épaisseur », la SpinButton prenait Ctrl+Z
   et le dessin n'était pas annulé ; le canevas prend le focus quand on dessine. Fermeture : une seule question
   (`_close_asked`), fenêtre détruite en idle après elle (« A window is shown after it has been destroyed » vu une fois).
+  Enregistrement : jamais sous le vrai nom (PNG tronqué, JPEG supprimé par gdk-pixbuf si l'écriture échoue en route) :
+  `images.write_safely` (copie cachée à côté de la cible réelle, droits de l'original, fsync, `Original` relevé à
+  l'ouverture et revérifié, `os.replace`) ; « Enregistrer sous » un nom libre : `_rename_new`, jamais d'écrasement.
+  Testé : `WriteSafelySafetyTest`, étape `annoter_ecriture_interrompue` d'ui_smoke (vraie erreur d'écriture,
+  `RLIMIT_FSIZE`, dans un processus à part).
 - Ne jamais rebrancher une vue sur son modèle PENDANT un signal items-changed (GtkListItemManager
   est en plein traitement) : `Pane._on_items_changed` passe par `idle_add`.
 - Panneau retiré (sortie du double panneau, onglet fermé) : `Pane.retire()` (réglages, presse-papiers,
