@@ -1401,16 +1401,19 @@ def _tar_delete(job: Job, archive: str, paths: list[str]):
     le fichier sur place, une coupure (disque plein, annulation) laisserait une archive à moitié écrite."""
     from .fileops import _fsync_dir, _tmp_name
     original = Original.read(archive)
-    folder = os.path.dirname(os.path.abspath(archive))
+    # archive ouverte par un lien : la copie de travail se pose à côté de la VRAIE archive, qui seule est
+    # remplacée (os.replace sur le lien le transformait en copie et laissait l'archive d'origine inchangée)
+    real = original.target
+    folder = os.path.dirname(real)
     tmp = _tmp_name(folder, "archive") + ".tar"
     try:
-        shutil.copy2(archive, tmp)
+        shutil.copy2(real, tmp)
         job.run_tool(["tar", "--delete", "--no-wildcards", "-f", tmp, "--"] + list(paths), label=tr("Suppression"))
         with open(tmp, "rb") as fh:
             os.fsync(fh.fileno())
         original.check(archive)
         job.check_cancel()
-        os.replace(tmp, archive)
+        os.replace(tmp, real)
         _fsync_dir(folder)
     finally:
         if os.path.lexists(tmp):

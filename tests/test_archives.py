@@ -816,6 +816,23 @@ class DotTarDeleteTest(unittest.TestCase):
         self.assertIn("./b.txt", left)              # « *.txt » est un nom, pas un joker
         self.assertEqual(sorted(os.listdir(self.root)), ["src", "x.tar"])     # aucune copie laissée
 
+    def test_symlinked_archive_stays_link(self):
+        """Archive ouverte par un lien (dotfiles, dossier synchronisé) : la vraie archive est modifiée, le lien reste."""
+        os.chmod(self.tar, 0o640)
+        link_dir = os.path.join(self.root, "liens")
+        os.makedirs(link_dir)
+        link = os.path.join(link_dir, "x.tar")
+        os.symlink(self.tar, link)
+        run(lambda j: archive.delete_from_archive(j, link, ["./a.txt"]))
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(os.readlink(link), self.tar)
+        left = self.names()                          # la vraie archive, lue sans passer par le lien
+        self.assertNotIn("./a.txt", left)
+        self.assertIn("./b.txt", left)
+        self.assertEqual(os.stat(self.tar).st_mode & 0o777, 0o640)
+        self.assertEqual(os.listdir(link_dir), ["x.tar"])                       # aucune copie laissée
+        self.assertEqual(sorted(os.listdir(self.root)), ["liens", "src", "x.tar"])
+
     def test_delete_concurrent_update(self):
         """Un ajout extérieur pendant la suppression ne doit pas disparaître avec la copie de travail."""
         import subprocess

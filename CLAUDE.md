@@ -267,6 +267,8 @@ des noms en `./` : GNU `tar --delete --no-wildcards` (noms exacts, dossier avec 
 cachée posée à côté. Dans `_tar_delete`, relever `engine.Original` avant la copie, puis après fsync
 revérifier l’archive et l’annulation juste avant `os.replace`. Le verrou interne ne couvre pas un
 ajout extérieur par `tar -rf` (`DotTarDeleteTest`).
+Archive ouverte par un lien symbolique : copie de travail dans le dossier de `original.target`, et remplacer
+cette cible, jamais le lien (devenu copie, il laissait l'archive d'origine inchangée ; `test_symlinked_archive_stays_link`).
 Tous formats : l'archive est relue après, un
 élément resté → erreur « Non supprimé de l'archive : … » au lieu d'un succès (`DotTarDeleteTest`).
 Sorties qui n'écrasent jamais : `archive.free_output` (« nom (2) », premier volume `.001` compris ;
