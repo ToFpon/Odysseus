@@ -855,6 +855,11 @@ def _rename_new(src: str, dst: str):
     rn(src, dst)
 
 
+def _swap_into(src: str, dst: str):
+    from .fileops import _swap_into as swap
+    swap(src, dst)
+
+
 def _unique_path(path: str) -> str:
     """« projet (2) », « notes (2).txt »… comme partout ailleurs (et comme Nautilus)."""
     if not os.path.lexists(path):
@@ -1021,7 +1026,8 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
                     job.extract_skipped = True
                     return parent
                 elif o.overwrite == "overwrite" and not os.path.isdir(final):
-                    os.remove(final)
+                    _swap_into(src, final)           # remplacement d'un coup : l'ancien n'est jamais retiré d'abord
+                    return final if os.path.isdir(final) else parent
                 elif o.overwrite == "rename_existing":
                     _place(final, _unique_path(final))
                 else:
@@ -1067,7 +1073,8 @@ def _extract_selected(job: Job, archive: str, det, o: ExtractOptions) -> str:
                     job.extract_skipped = True
                     continue
                 elif o.overwrite == "overwrite" and not os.path.isdir(final):
-                    os.remove(final)
+                    _swap_into(src, final)           # remplacement d'un coup : l'ancien n'est jamais retiré d'abord
+                    continue
                 elif o.overwrite == "rename_existing":
                     _place(final, _unique_path(final))
                 else:
