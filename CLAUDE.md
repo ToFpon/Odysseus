@@ -67,6 +67,10 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   Ce PC montre aussi le réseau découvert et la barre « Se connecter à un serveur » (`other_locations.
   connect_bar` / `discover_network`, partagés). Largeur de la barre latérale : assez pour lire en entier
   les emplacements fixes dans la langue et la police courantes (`MainWindow.fit_sidebar`, suivi en direct).
+  Fenêtre étroite : replier la barre à 840 sp (à 700 px, les contrôles de fenêtre débordaient à droite,
+  avertissement « AdwToastOverlay exceeds OdysseusWindow width »). Avec `pin_sidebar`, le passage en
+  superposition ne force pas la réouverture au retour. `_sidebar_collapsed` retient le choix en mode
+  large, y compris si on ferme la fenêtre étroite. Ctrl+F9 reste disponible. Test `fenetre_etroite`.
   Signets (`~/.config/gtk-3.0/bookmarks`, partagé avec Nautilus et Thunar) vers un dossier déjà affiché
   dans les emplacements : masqués comme dans Nautilus (Thunar y met Documents, Images…), jamais retirés
   du fichier. Lecture tolérante pour la barre latérale. Avant toute modification, utiliser
