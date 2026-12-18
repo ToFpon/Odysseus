@@ -197,6 +197,10 @@ Compression avec suppression : `_delete_sources_after` relève les sorties avant
 et revérifie leur état et l’annulation avant de retirer les sources. Utiliser les chemins renvoyés par
 `split_file` ou la série native 7-Zip depuis le .001, car le nom sans suffixe peut ne pas exister.
 Voir `AuditArchiveTest.test_compress_rechecks_output_before_deleting_sources`.
+Suppression sécurisée (`tools.secure_delete`) : ouvrir chaque fichier par `os.open(..., O_NOFOLLOW)`, jamais
+par `open()`. Un lien choisi tel quel, ou apparu depuis le listage, faisait vider sa cible. `ELOOP` →
+seul le lien est retiré. Voir `BackendTest.test_secure_delete_keeps_link_target` et
+`test_secure_delete_keeps_target_of_link_swapped_in`.
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),

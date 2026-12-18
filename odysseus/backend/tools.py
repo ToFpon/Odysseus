@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -293,13 +294,21 @@ def verify_hash_file(job: Job, checksum_file: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool = True) -> int:
-    """Écrase le contenu (aléatoire, puis zéros), renomme puis supprime."""
+    """Écrase le contenu (aléatoire, puis zéros), renomme puis supprime. Ne suit jamais un lien symbolique."""
     files = iter_files(paths)
     total = sum(os.path.getsize(f) for f in files) * max(1, passes) or 1
     done = 0
     for f in files:
         size = os.path.getsize(f)
-        with open(f, "r+b", buffering=0) as fh:
+        # O_NOFOLLOW : un lien (choisi tel quel ou apparu depuis le listage) ne doit pas faire écraser sa cible
+        try:
+            fd = os.open(f, os.O_RDWR | os.O_NOFOLLOW)
+        except OSError as e:
+            if e.errno != errno.ELOOP:
+                raise
+            _rename_and_remove(f)  # seul le lien disparaît, la cible reste intacte
+            continue
+        with os.fdopen(fd, "r+b", buffering=0) as fh:
             for p in range(passes):
                 fh.seek(0)
                 remaining = size
