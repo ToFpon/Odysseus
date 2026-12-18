@@ -1157,3 +1157,69 @@ class AskConflictExtractTest(unittest.TestCase):
         self.assertEqual(self.read("lot/note.txt"), "nouvelle note")
         self.assertTrue(os.path.isfile(os.path.join(self.dest, "lot", "projet", "b.txt")))
         self.assertNotIn("lot (2)", os.listdir(self.dest))
+
+
+class OverwriteExtractTest(unittest.TestCase):
+    """« Remplacer » à l'extraction : l'ancien fichier n'est retiré qu'une fois le nouveau en place (échange d'un
+    coup, comme la question « Remplacer ? »), dans le dossier intelligent comme pour une sélection."""
+
+    def setUp(self):
+        import zipfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.arc = os.path.join(self.d, "lot.zip")
+        with zipfile.ZipFile(self.arc, "w") as z:
+            z.writestr("note.txt", "nouvelle note")
+        self.final = os.path.join(self.d, "note.txt")
+        for n, text in (("note.txt", "ancienne note"), ("autre.txt", "à moi")):
+            with open(os.path.join(self.d, n), "w") as f:
+                f.write(text)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read(self, name):
+        with open(os.path.join(self.d, name)) as f:
+            return f.read()
+
+    def extract(self, mode):
+        """Les deux chemins : dossier intelligent (un seul élément à la racine) et éléments choisis."""
+        if mode == "smart":
+            o = archive.ExtractOptions(subfolder="smart", overwrite="overwrite")
+        else:
+            o = archive.ExtractOptions(dest=self.d, subfolder="never", overwrite="overwrite", files=["note.txt"])
+        return Job("x", lambda j: archive.extract(j, self.arc, o)).run_sync()
+
+    def test_overwrite_extract_never_removes_first(self):
+        """Échec au moment de poser le nouveau fichier : l'ancien est resté, rien de caché n'est laissé."""
+        from unittest import mock
+        real_replace = os.replace
+
+        def replace(src, dst, *a, **k):
+            if dst == self.final:
+                raise OSError("échec simulé à la pose")
+            return real_replace(src, dst, *a, **k)
+
+        def place(src, dst):
+            raise OSError("échec simulé à la pose")
+        for mode in ("smart", "selected"):
+            with self.subTest(mode):
+                with mock.patch("os.replace", replace), mock.patch.object(archive, "_place", place):
+                    j = self.extract(mode)
+                self.assertEqual(j.state, "failed")
+                self.assertTrue(os.path.exists(self.final), "l'ancien fichier a été retiré avant la pose du nouveau")
+                self.assertEqual(self.read("note.txt"), "ancienne note")
+                self.assertEqual(self.read("autre.txt"), "à moi")
+                self.assertFalse([n for n in os.listdir(self.d) if n.startswith(".odysseus")])
+
+    def test_overwrite_extract_replaces_file(self):
+        """Sans échec : le nouveau contenu est en place, ni « nom (2) » ni rien d'autre de changé."""
+        for mode in ("smart", "selected"):
+            with self.subTest(mode):
+                with open(self.final, "w") as f:
+                    f.write("ancienne note")
+                j = self.extract(mode)
+                self.assertEqual(j.state, "done", j.error)
+                self.assertEqual(self.read("note.txt"), "nouvelle note")
+                self.assertEqual(sorted(os.listdir(self.d)), ["autre.txt", "lot.zip", "note.txt"])
+                self.assertEqual(self.read("autre.txt"), "à moi")
