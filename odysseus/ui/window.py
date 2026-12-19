@@ -59,6 +59,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         nav = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         nav.connect("event", self._on_mouse_nav)
         self.add_controller(nav)
+        self._swallow_right = False
         # touches qui ont un sens dans un champ de saisie : rendues au texte (voir _TEXT_KEYS)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._on_digit_row)
@@ -1074,6 +1075,18 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
                                                             Gdk.EventType.BUTTON_RELEASE):
             return False
         button = event.get_button()
+        if button == 3 and "Wayland" in self.get_display().__gtype__.name:
+            # Droit appuyé alors que le gauche est tenu : sous Wayland (pas sous X11), un menu ouvert à cet
+            # instant reste bloqué. L'appui gauche est annulé, et ce clic droit (appui et relâchement)
+            # n'atteint aucun widget.
+            if event.get_event_type() == Gdk.EventType.BUTTON_PRESS:
+                self._swallow_right = bool(event.get_modifier_state() & Gdk.ModifierType.BUTTON1_MASK)
+                if self._swallow_right:
+                    self._release_pointer_grab()
+                    return True
+            elif self._swallow_right:
+                self._swallow_right = False
+                return True
         if button not in (8, 9):
             return False
         if event.get_event_type() == Gdk.EventType.BUTTON_PRESS:

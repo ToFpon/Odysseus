@@ -1259,6 +1259,11 @@ fenêtre de recherche dans le contenu.
   fenêtre est rendue insensible puis sensible (GTK fait alors le ménage complet), puis navigation en
   `idle_add`. Événements lus par `Gtk.EventControllerLegacy` + `get_current_event()` (le paramètre
   `event` vaut None en Python). Test avec de vrais clics : `tests/ui_mouse.py` (xdotool).
+- Deux boutons de la souris appuyés ensemble (gauche tenu, puis droit) : sous Wayland (Mutter), un menu
+  ouvert pendant que le gauche est tenu reste bloqué (Échap et clics sans effet), dans Fichiers aussi.
+  `MainWindow._on_mouse_nav` (moteur Wayland seulement) annule l'appui gauche (`_release_pointer_grab`)
+  et avale l'appui droit et son relâchement ; le relâchement gauche reste transmis (l'avaler casse le
+  clic gauche suivant). Pas reproductible sous X11, donc pas de test xdotool. Voir `MainWindow._on_mouse_nav`.
 - Terminal (`ui/actions_files.py`, `find_terminal` / `terminal_open_argv` / `terminal_command`) :
   priorité au réglage d'Odysseus, puis à celui du bureau actif selon `XDG_CURRENT_DESKTOP` (GSettings
   sous GNOME / Zorin / Cinnamon / MATE, `kdeglobals` sous KDE Plasma), puis `$TERMINAL`, avant
