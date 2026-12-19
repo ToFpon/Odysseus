@@ -1032,8 +1032,12 @@ fenêtre de recherche dans le contenu.
   fenêtre de 900 px). `ListView._compute_fit` garde au nom `_name_min` (marque « copié » 3 + 10 px, icône, 200 px de
   texte) : Emplacement rétrécit d'abord (140 px au moins, largeur posée par nous jamais prise pour un réglage de
   l'utilisateur : `_loc_auto`), puis les colonnes facultatives s'effacent (`FIT_DROP_ORDER`), et reviennent quand la
-  place revient. Dossiers ordinaires : inchangés (une colonne cochée ne disparaît pas sans prévenir). Testé : fin de
-  `favoris` d'ui_smoke (900 et 700 px, échoue sur l'ancien code).
+  place revient. Testé : fin de `favoris` d'ui_smoke (900 et 700 px,
+  échoue sur l'ancien code). Autres dossiers : voir la note suivante.
+- Colonne Nom dans les dossiers ordinaires : elle rétrécit la première, mais garde 90 px de texte en plus de l'icône
+  et des marges ; en dessous, la liste défile horizontalement sans masquer les autres colonnes. Le plancher est posé
+  à chaque remplissage de cellule pour suivre aussi le zoom sans reconstruire la vue. Voir `nom_garde_sa_largeur`
+  d'ui_smoke.
 - Vue propre à chaque dossier (réglage `folder_view`, COUPÉ par défaut, Préférences → Affichage des dossiers ; même
   issue) : `backend/folder_view.py`, views.json (liste / grille seulement, 2000 dossiers au plus, écriture sûre, aucun
   appel système sur le dossier). Activé : changer de vue l'enregistre pour CE dossier sans toucher à la vue par défaut

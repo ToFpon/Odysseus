@@ -3697,6 +3697,57 @@ def favoris(win):
 
 
 @step
+def nom_garde_sa_largeur(win):
+    """Dossier ordinaire : Nom rétrécit jusqu'à un plancher, puis la liste défile sans masquer de colonne."""
+    p = win.pane
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+    p.set_view_mode("list", save=False)
+    yield Wait(5, until=lambda: p.list_view.get_width() > 0)
+    old_size = win.get_default_size()
+    old_cols = list(p.list_view.columns)
+
+    def name_title_width():
+        stack = [p.list_view.view]
+        while stack:
+            w = stack.pop(0)
+            if type(w).__name__ == "GtkColumnViewTitle":
+                return w.get_width()
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+        return 0
+
+    def settled(seen):
+        # mise en page finie : la même mesure à deux relevés de suite
+        seen.append((win.get_width(), p.list_view.get_width(), name_title_width()))
+        return len(seen) > 1 and seen[-1] == seen[-2]
+
+    widths, layouts = {}, []
+    for width in (900, 700, 500):
+        win.set_default_size(width, old_size[1])
+        yield Wait(5, until=lambda w=width: win.get_width() <= w)
+        yield Wait(5, until=lambda seen=[]: settled(seen))
+        check(win.get_width() <= width,
+              f"liste étroite : fenêtre de {width} px atteinte ({win.get_width()} px)")
+        widths[width] = name_title_width()
+        layouts.append(list(p.list_view.columns))
+    check(min(widths.values()) >= 145 and widths[900] >= 160,
+          f"Nom garde son plancher en rétrécissant ({widths})")
+    check(all(cols == old_cols for cols in layouts), f"liste étroite : aucune colonne masquée ({layouts})")
+    adj = p.list_view.get_hadjustment()
+    check(adj.get_upper() > adj.get_page_size(),
+          f"liste étroite défilable ({adj.get_upper():.0f} > {adj.get_page_size():.0f})")
+    win.set_default_size(*old_size)
+    yield Wait(5, until=lambda: win.get_width() >= old_size[0] - 2)
+    yield Wait(5, until=lambda seen=[]: settled(seen))
+    check(list(p.list_view.columns) == old_cols and name_title_width() > widths[500],
+          f"fenêtre rendue : colonnes revenues, Nom plus large qu'au plancher "
+          f"({name_title_width()} > {widths[500]})")
+
+
+@step
 def proprietes_cote_a_cote(win):
     """Propriétés pas modales, comme Nautilus 46 : celles d'un second élément s'ouvrent à côté
     (retour d'un utilisateur : comparer une archive et son original, comme dans Dolphin)."""
