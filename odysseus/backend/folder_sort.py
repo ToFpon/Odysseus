@@ -83,6 +83,14 @@ def _write_gvfs(path: str, by: str, reverse: bool) -> bool:
         return False
 
 
+def _io(fn, place: str, *args, default=None):
+    """Lecture / écriture des métadonnées GVfs : bornée à 0,3 s sur un partage réseau (appelée depuis le fil
+    principal ; un serveur gelé y bloquait la fenêtre). Sans réponse : `default`, le choix va au fichier de repli."""
+    if fsinfo.is_network(place):
+        return fsinfo.bounded(fn, place, *args, default=default)
+    return fn(place, *args)
+
+
 def get(place: str) -> Optional[tuple[str, bool]]:
     """Tri enregistré pour cet emplacement (clé, inverse), ou None : tri par défaut."""
     if place in _session:
@@ -108,11 +116,11 @@ def save(place: str, key: str, reverse: bool):
         _session[place] = (key, reverse)
     else:
         fb = _fb()
-        if key in TO_NAUTILUS and _write_gvfs(place, TO_NAUTILUS[key], reverse):
+        if key in TO_NAUTILUS and _io(_write_gvfs, place, TO_NAUTILUS[key], reverse, default=False):
             if fb.pop(place, None) is not None:
                 _fb_save()
         else:
-            fb[place] = {"key": key, "reverse": reverse, "base": _read_gvfs(place)[0]}
+            fb[place] = {"key": key, "reverse": reverse, "base": _io(_read_gvfs, place, default=(None, None))[0]}
             _fb_save()
     for cb in list(listeners):
         cb(place, key, reverse)
