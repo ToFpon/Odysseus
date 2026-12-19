@@ -108,7 +108,9 @@ class ColumnChooser(DialogWindow):
             return
         self.order[i], self.order[j] = self.order[j], self.order[i]
         self._apply()
-        self._fill()
+        # appelé depuis le menu « ⋯ » de la ligne, encore ouvert : la reconstruire tout de suite retirait le
+        # menu affiché (GDK_IS_SURFACE) ; après sa fermeture, comme pour un dépôt
+        GLib.idle_add(lambda: (self._fill(), False)[1])
 
     def _dropped(self, value, target: str, y: float, row) -> bool:
         key = value if isinstance(value, str) else None
