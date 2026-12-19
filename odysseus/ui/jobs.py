@@ -200,6 +200,8 @@ class JobsDialog(DialogWindow):
 def finished_toast(widget: Gtk.Widget, job: Job, success: str, folder: Optional[str] = None,
                    on_error: Optional[Callable[[Job], None]] = None):
     if job.state == "done":
+        if not success:             # rien à dire (l'appelant montre son propre bilan) : jamais de toast vide
+            return
         if folder:
             toast(widget, success, tr("Ouvrir"), lambda: open_folder(widget, folder), timeout=6)
         else:
