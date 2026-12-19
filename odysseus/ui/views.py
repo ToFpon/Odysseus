@@ -75,9 +75,10 @@ SORT_TO_COLUMN = {c[4]: c[0] for c in COLUMNS if c[4]}
 # Pages avec la colonne « Emplacement » (Favoris, Recherche, Corbeille) : ses 240 px s'ajoutaient aux
 # colonnes fixes, le nom ne recevait que le reste (56 px dans une fenêtre de 900 px, issue #50).
 # Le nom garde au moins NAME_TEXT_MIN de texte ; d'abord Emplacement rétrécit, puis les colonnes
-# facultatives s'effacent dans cet ordre. Les dossiers ordinaires ne sont pas concernés.
+# facultatives s'effacent dans cet ordre. Les autres dossiers gardent seulement NAME_TEXT_FLOOR (_fill_name).
 LOCATION_MODES = ("search", "trash", "starred")
 NAME_TEXT_MIN = 200
+NAME_TEXT_FLOOR = 90
 LOCATION_MIN = 140
 FIT_DROP_ORDER = ["perms", "owner", "type", "duration", "date", "size"]
 
@@ -479,11 +480,11 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
             self._narrow = level
             GLib.idle_add(self._idle_columns)
 
-    def _name_min(self) -> int:
+    def _name_min(self, text: int = NAME_TEXT_MIN) -> int:
         """Largeur minimale de la colonne Nom : marque « copié » (3 + 10), icône (+ 10), texte, marges."""
         size, _compact = self.pane.list_zoom
         mark = 13 if features.enabled("copy_mark") else 0
-        return mark + size + 10 + NAME_TEXT_MIN + 24
+        return mark + size + 10 + text + 24
 
     def _compute_fit(self, width: int) -> tuple:
         """Sur une page à Emplacement : ce qu'il faut rétrécir ou retirer pour que le nom reste lisible."""
@@ -721,6 +722,8 @@ class ListView(Gtk.ScrolledWindow, _CellMixin):
         self._fill_name(box, entry.rec)
 
     def _fill_name(self, box, rec: Rec):
+        # La cellule impose le plancher de la colonne ; sinon Nom est seul à rétrécir jusqu'à disparaître.
+        box.set_size_request(self._name_min(NAME_TEXT_FLOOR), -1)
         mark = box.get_first_child()
         img = mark.get_next_sibling()
         label = img.get_next_sibling()
