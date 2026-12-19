@@ -96,6 +96,14 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.8.0" date="2026-12-19">
+      <description>
+        <ul>
+          <li>List view: in a narrow window, the Name column keeps a readable width; the list scrolls sideways instead of squeezing names to nothing</li>
+          <li>Thanks to Laurentino, with Claude and Codex, for this contribution</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.7.10" date="2026-12-19">
       <description>
         <ul>
