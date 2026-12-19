@@ -587,7 +587,7 @@ class Pane(Gtk.Box):
             self._open_dir(loc, push, select)
             return True
         if kind == "file":
-            if features.enabled("archives") and formats.looks_like_archive(os.path.basename(loc)):
+            if features.available("archives") and formats.looks_like_archive(os.path.basename(loc)):
                 self.open_archive(loc, push=push)
             else:
                 self._open_dir(os.path.dirname(loc), push, [os.path.basename(loc)])
@@ -595,7 +595,7 @@ class Pane(Gtk.Box):
         # chemin à l'intérieur d'une archive : /chemin/archive.7z/dossier
         probe = loc
         while probe and probe != "/":
-            if os.path.isfile(probe) and formats.is_archive(probe) and features.enabled("archives"):
+            if os.path.isfile(probe) and formats.is_archive(probe) and features.available("archives"):
                 self.open_archive(probe, loc[len(probe):].strip("/"), push=push)
                 return True
             probe = os.path.dirname(probe)

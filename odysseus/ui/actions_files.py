@@ -453,7 +453,7 @@ class FileActions:
         for r in sel:
             if r.is_dir:
                 continue
-            if p.mode in ("archive", "trash") or (r.path and features.enabled("archives")
+            if p.mode in ("archive", "trash") or (r.path and features.available("archives")
                                                   and formats.looks_like_archive(r.name)):
                 self._on_activated(p, r)
             else:
@@ -499,7 +499,7 @@ class FileActions:
         if rec.is_broken_link:
             self.report_broken_link(rec)
             return
-        if features.enabled("archives") and formats.looks_like_archive(rec.name):
+        if features.available("archives") and formats.looks_like_archive(rec.name):
             self.browse_archive_path(path, pane)
             return
         if launches_directly(rec):
