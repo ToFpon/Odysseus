@@ -1,3 +1,19 @@
+odysseus (2.7.10~noble1) noble; urgency=medium
+
+  * Archives : sans 7-Zip, une archive s'ouvre comme un fichier ordinaire.
+  * Corbeille et emplacements réseau : une relecture sans changement garde
+    les lignes et les miniatures.
+  * Colonnes visibles : déplacer une colonne par son menu ne provoque plus
+    d'avertissement de GTK.
+  * Annuler une opération pendant sa question « Remplacer ? » l'arrête
+    tout de suite.
+  * Plus de notification vide après la compression d'un PDF.
+  * Partage réseau gelé : enregistrer le tri ou les colonnes d'un dossier
+    ne fige plus la fenêtre.
+  * Merci à Laurentino, avec Claude et Codex, pour ces signalements.
+
+ -- Tof <nourpon@gmail.com>  Sat, 19 Dec 2026 00:48:18 +0000
+
 odysseus (2.7.9~noble1) noble; urgency=medium
 
   * Effacement sécurisé : un lien symbolique est retiré sans vider le
