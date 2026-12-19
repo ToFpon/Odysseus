@@ -592,8 +592,9 @@ class DirModel(GObject.Object, Gio.ListModel):
     def _reloaded(self, gen, recs, seq=None):
         # deux relectures superposées : celle qui finit la dernière n'est pas forcément la plus récente
         if gen == self._gen and (seq is None or seq == self._quiet_seq):
-            self.all = scanner.sort_recs(recs, self.sort_key, self.sort_reverse, self.folders_first)
-            self._publish(keep_selection=True)
+            # comme un dossier local : objets inchangés gardés (miniatures, valeurs calculées), seule la plage
+            # qui diffère est signalée ; rien du tout si rien n'a changé (avant : toute la liste refaite)
+            self._merge(recs)
             self.emit("state", "ready")
         return False
 
