@@ -741,15 +741,32 @@ class FileActions:
         done = threading.Event()
         answer = {"v": ("cancel", False)}
 
+        shown = {}
+
         def show():
+            if done.is_set():                   # tâche annulée avant même l'affichage
+                return False
             reply = lambda choice, all_: (answer.__setitem__("v", (choice, all_)), done.set())
             if parent is None:
-                self._conflict_dialog(c, reply)
+                shown["d"] = self._conflict_dialog(c, reply)
             else:
-                self._conflict_dialog(c, reply, parent)
+                shown["d"] = self._conflict_dialog(c, reply, parent)
             return False
+
+        def close():
+            d = shown.get("d")
+            if d is not None:
+                d.close()                       # réponse « cancel » : la fenêtre de progression se remontre
+            return False
+        # la tâche qui pose la question (ce fil) : annulée pendant que la boîte est ouverte (Quitter…),
+        # elle se termine tout de suite au lieu d'attendre une réponse
+        job = next((j for j in list(manager.running) if j._thread is threading.current_thread()), None)
         GLib.idle_add(show)
-        done.wait()
+        while not done.wait(0.25):
+            if job is not None and job.cancelled:
+                done.set()
+                GLib.idle_add(close)
+                return ("cancel", False)
         return answer["v"]
 
     def _conflict_dialog(self, c: fileops.Conflict, reply, parent=None):
@@ -791,6 +808,7 @@ class FileActions:
             reply(r, check.get_active())
         d.connect("response", answered)
         d.present(parent if parent is not None and parent.get_visible() else self)
+        return d
 
     def _watch_progress(self, job: Job):
         job.file_operation = True
