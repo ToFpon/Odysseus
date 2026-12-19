@@ -663,6 +663,11 @@ def partage_gele(win):
         timed("signets relus", win.sidebar._fill_bookmarks)
         timed("tri / colonnes du dossier", lambda: (folder_sort.get(os.path.join(nas, "froid")),
                                                     folder_columns.get(os.path.join(nas, "froid"))))
+        # écritures aussi (issue ToFpon/Odysseus#83) : le geste rend la main, le choix va au fichier de repli
+        timed("tri du dossier enregistré", lambda: folder_sort.save(os.path.join(nas, "froid"), "size", True))
+        timed("colonnes du dossier enregistrées",
+              lambda: folder_columns.save(os.path.join(nas, "froid"), ["size", "date"], ["size", "date", "type"]))
+        timed("colonnes du dossier retirées", lambda: folder_columns.clear(os.path.join(nas, "froid")))
         timed("glisser au-dessus (déplacer ou copier)",
               lambda: p._decide_action(None, os.path.join(nas, "docs"), [os.path.join(D, "fichier 1.txt")]))
         timed("ouvrir un dossier du partage", lambda: p.open(os.path.join(nas, "froid")))
@@ -3403,6 +3408,15 @@ def corbeille_colonnes(win):
     names = [r.name for r in p.model.items if r.name in ("ancienne.png", "recente.txt")]
     check(p.model.sort_key == "date" and p.model.sort_reverse and names == ["recente.txt", "ancienne.png"],
           f"les derniers mis à la corbeille d'abord ({names})")
+    # relecture silencieuse sans changement (issue ToFpon/Odysseus#83) : mêmes objets, aucun signal
+    before = list(p.model.all)
+    signals = []
+    hid = p.model.connect("items-changed", lambda _m, a, r, ad: signals.append((a, r, ad)))
+    p.model.reload_quiet()
+    yield pump(1.2)
+    p.model.disconnect(hid)
+    check(not signals and len(p.model.all) == len(before) and all(x is y for x, y in zip(p.model.all, before)),
+          f"corbeille relue sans changement : lignes gardées, aucun signal ({signals})")
     p.open(D)
     yield Wait(5, until=lambda: not p.model.loading)
     check(p.list_view.columns.get("date") is None or
@@ -3804,6 +3818,146 @@ def selecteur_colonnes(win):
     yield Wait(5, until=lambda: not p.model.loading)
     shutil.rmtree(sub)
     shutil.rmtree(other)
+
+
+@step
+def points_faibles_83(win):
+    """Issue ToFpon/Odysseus#83 : archives sans 7-Zip traitées comme des fichiers ordinaires ; « Déplacer vers le
+    bas » par le menu du sélecteur de colonnes sans avertissement critique ; tâche annulée pendant sa question
+    « Remplacer ? » terminée tout de suite ; pas de toast vide après la compression d'un PDF."""
+    from odysseus import features
+    from odysseus.ui.archive_window import ArchiveWindow
+    from odysseus.ui.column_chooser import ColumnChooser
+    from odysseus.ui.pdf_dialogs import CompressDialog
+    app = win.get_application()
+    p = win.pane
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+    archive_windows = lambda: [w for w in app.get_windows() if isinstance(w, ArchiveWindow)]  # noqa: E731
+    for w in archive_windows():
+        w.close()
+    yield pump(0.3)
+    # 1. 7-Zip absent : interrupteur « Archives » actif, mais l'archive reste un fichier ordinaire
+    real_present = features.present
+    opened = []
+    features.present = lambda name: name not in ("7zz", "7z", "7za") and real_present(name)
+    import odysseus.ui.actions_files as af
+    real_default = af.open_with_default
+    af.open_with_default = lambda _w, path: opened.append(path)
+    try:
+        rec = [r for r in p.model.items if r.name == "paquet.zip"][0]
+        win._on_activated(p, rec)
+        yield pump(0.4)
+        check(not archive_windows() and opened == [os.path.join(D, "paquet.zip")],
+              f"sans 7-Zip : double-clic sur l'archive = fichier ordinaire ({opened})")
+        p.model.select_names(["paquet.zip"])
+        win.open_selected()
+        yield pump(0.4)
+        check(not archive_windows(), "sans 7-Zip : « Ouvrir » sur la sélection n'ouvre pas de fenêtre d'archive")
+        p.open(os.path.join(D, "paquet.zip"))
+        yield pump(0.4)
+        check(p.mode != "archive", f"sans 7-Zip : chemin d'archive saisi, pas de mode archive ({p.mode})")
+    finally:
+        features.present, af.open_with_default = real_present, real_default
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+    # 3. « Déplacer vers le bas » choisi dans le menu « ⋯ » d'une ligne (pas d'appel direct)
+    p.set_view_mode("list")
+    dlg = ColumnChooser(win, p)
+    dlg.present(win)
+    yield pump(0.4)
+    crit = len(CRITICALS)
+    order = list(dlg.order)
+    row = dlg.list.get_row_at_index(1)
+    button = None
+    stack = [row]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, Gtk.MenuButton):
+            button = w
+            break
+        c = w.get_first_child()
+        while c is not None:
+            stack.append(c)
+            c = c.get_next_sibling()
+    check(button is not None, "sélecteur de colonnes : bouton « ⋯ » de la ligne trouvé")
+    if button is not None:
+        button.popup()
+        yield pump(0.4)
+        entries = []
+        stack = [button.get_popover()]
+        while stack:
+            w = stack.pop()
+            if w.get_css_name() == "modelbutton":
+                entries.append(w)
+            c = w.get_last_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_prev_sibling()
+        down = [e for e in entries if e.get_sensitive()]
+        if len(entries) >= 2:
+            entries[1].activate()
+        yield pump(0.6)
+        check(len(entries) >= 2 and dlg.order[:2] == [order[1], order[0]],
+              f"« Déplacer vers le bas » par le menu : ordre suivi ({dlg.order[:2]}, {len(down)} entrées actives)")
+        check(len(CRITICALS) == crit, f"« Déplacer vers le bas » par le menu : aucun avertissement critique ({CRITICALS[crit:]})")
+    dlg.close()
+    yield pump(0.3)
+    # 4. annulée pendant la question « Remplacer ? » : la tâche se termine sans attendre la réponse
+    src_dir = tempfile.mkdtemp(dir=D, prefix="src83 ")
+    dst_dir = tempfile.mkdtemp(dir=D, prefix="dst83 ")
+    for d_ in (src_dir, dst_dir):
+        with open(os.path.join(d_, "meme.txt"), "w") as fh:
+            fh.write(d_)
+    asked = []
+    real_dialog = win._conflict_dialog
+
+    def spy(c, reply, parent=None):
+        d = real_dialog(c, reply, parent)
+        asked.append(d)
+        return d
+    win._conflict_dialog = spy
+    try:
+        win.run_transfer([os.path.join(src_dir, "meme.txt")], dst_dir)
+        yield Wait(5, until=lambda: asked)
+        job = manager.running[0] if manager.running else None
+        check(job is not None and asked, "question « Remplacer ? » posée")
+        if job is not None:
+            job.cancel()
+            yield Wait(3, until=lambda: job.state != "running")
+            check(job.state == "cancelled" and not (job._thread and job._thread.is_alive()),
+                  f"annulée pendant la question : terminée sans attendre la réponse ({job.state})")
+            yield pump(0.4)
+            check(not any(d is not None and d.get_visible() for d in asked), "annulée pendant la question : la boîte se ferme")
+        with open(os.path.join(dst_dir, "meme.txt")) as fh:
+            check(fh.read() == dst_dir, "annulée : le fichier de destination est intact")
+    finally:
+        win._conflict_dialog = real_dialog
+    yield wait_jobs()
+    shutil.rmtree(src_dir)
+    shutil.rmtree(dst_dir)
+    # 5. compression d'un PDF : l'alerte « Compression terminée », jamais un toast au titre vide
+    titles = []
+    real_add = win.toast_overlay.add_toast
+    win.toast_overlay.add_toast = lambda t: (titles.append(t.get_title()), real_add(t))
+    import odysseus.ui.pdf_dialogs as pdd
+    real_alert = pdd.alert
+    alerts = []
+    pdd.alert = lambda _w, heading, *_a, **_k: alerts.append(heading)
+    work = tempfile.mkdtemp(dir=D, prefix="pdf83 ")
+    shutil.copy(os.path.join(D, "doc.pdf"), work)
+    try:
+        dlg = CompressDialog(win, [os.path.join(work, "doc.pdf")])
+        dlg.action.emit("clicked")
+        yield pump(0.3)
+        yield wait_jobs()
+        yield pump(0.5)
+        check("" not in titles, f"compression d'un PDF : aucun toast vide ({titles}, alertes {alerts})")
+        dlg.dialog.close()
+    finally:
+        win.toast_overlay.add_toast = real_add
+        pdd.alert = real_alert
+    shutil.rmtree(work)
 
 
 @step

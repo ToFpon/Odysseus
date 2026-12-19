@@ -50,6 +50,9 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   dans le même instant (la réponse arrive avant la fermeture) puis souvent recachée aussitôt (fusion rapide).
   `ProgressWindow.question_closed` la remontre après `RESHOW_AFTER_QUESTION_MS` (600 ms), si l'opération tourne
   encore ; testé dans `dialogues_fenetres` d'ui_smoke.
+  Question « Remplacer ? » (`_ask_conflict`, posée depuis le fil de la tâche) : attente par tranches de 0,25 s ; la
+  tâche annulée pendant que la boîte est ouverte (Quitter annule tout) rend « cancel » tout de suite et la boîte est
+  fermée (avant : tâche « en cours » jusqu'à la réponse). Issue ToFpon/Odysseus#83, étape `points_faibles_83`.
   Question de conflit : nom du dossier, pas le chemin complet (comme Nautilus).
   Boîte « Renommer » / « Nouveau dossier » (`ask_name`) : largeur d'après le nom (`name_dialog_width`, 420 à
   760 px) — Adw.MessageDialog seul faisait ~370 px, un nom long était coupé (remarque d'un utilisateur ; Nautilus
@@ -586,6 +589,11 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   lui-même suivait → relecture discrète (`_flush_changes`) et `_merge` reprend `hidden` ; `_merge` ne reprenait
   propriétaire / groupe / lien que si taille, date, droits ou type changeaient → comparés aussi, miniatures jetées
   seulement si le CONTENU change ; « .hidden » lu UNE fois par lot de changements (`rec_for_path(path, hidden)`).
+- Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
+  comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
+  liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).
+- Toast de fin (`jobs.finished_toast`) : réussite sans texte = pas de toast (l'appelant montre son bilan : alerte
+  « Compression terminée ») ; avant, un toast au titre vide. Même issue.
 - LAISSÉS (mineurs) : coins arrondis des miniatures (Gtk.Image : sans effet visible en paysage), hauteur de
   l'aperçu figée à l'ouverture, `force_redraw` sur minuteur, `refresh_rows` sur tous les Entry créés.
 
@@ -630,6 +638,10 @@ relever les diagnostics sans domaine (`: CRITICAL **`), en plus des `Gtk-CRITICA
 Testé : `partage_gele` d'ui_smoke (image FAT montée par fusefat, processus gelé par SIGSTOP, caches vidés,
 déclarée réseau ; garde-fou qui dégèle à 8 s). Restent hors de notre main : Propriétés / opérations
 lancées sur le partage mort (gestes explicites), et le moniteur de volumes de GIO lui-même.
+Écritures du tri / des colonnes d'un dossier (`folder_sort.save`, `folder_columns.save` / `clear`) : sur un partage
+réseau, métadonnées GVfs écrites par `_io` (`fsinfo.bounded`, comme les lectures) ; sans réponse, le choix va au
+fichier de repli (sort.json / columns.json). Avant : fenêtre figée tant que le serveur gelé ne répondait pas
+(issue ToFpon/Odysseus#83, testé dans `partage_gele`).
 
 `tests/ui_smoke.py` pilote l'interface par des générateurs exécutés dans la vraie boucle GLib
 (une boucle imbriquée dans un timeout ne traite pas les sources idle).
@@ -1003,6 +1015,9 @@ fenêtre de recherche dans le contenu.
   `views.column_sequence` (Compressé / Ratio des archives après Taille). En-tête glissé (ColumnView
   reorderable) : ordre enregistré (`ListView._save_column_order`, les colonnes cachées gardent leur place).
   Testé : `selecteur_colonnes` d'ui_smoke (aussi sous GVfs).
+  « Déplacer vers le haut / bas » vient du menu « ⋯ » DE LA LIGNE : la liste est refaite en idle (`_move`, comme
+  `_dropped`), sinon le menu encore ouvert était retiré (`GDK_IS_SURFACE`, issue ToFpon/Odysseus#83 ; vrai menu activé
+  dans `points_faibles_83`).
 - Tri propre à chaque dossier comme Nautilus 46 (`backend/folder_sort.py`) : mêmes métadonnées GVfs
   (`metadata::nautilus-icon-view-sort-by` = name / size / type / date_modified, `-sort-reversed` =
   "true" / "false") ; nos autres tris (durée, droits…) dans `sort.json` avec la valeur de Nautilus du
@@ -1152,6 +1167,8 @@ fenêtre de recherche dans le contenu.
   (`engine.rar_codec`). Sans lui : message avec `sudo apt install 7zip-rar` (`raise_for_7z`),
   composant « RAR » (`lib:7zip-rar`), Recommends du paquet, suggéré par install.sh. Les extensions de
   Tof passaient par `unrar`.
+  Ouvrir une archive (double-clic, « Ouvrir », chemin saisi) : `features.available("archives")`, jamais `enabled` —
+  interrupteur actif mais 7-Zip absent, l'archive reste un fichier ordinaire (issue ToFpon/Odysseus#83).
 - Ghostscript `pdfimage24` : `-sCompression=JPEG` en majuscules.
 - `view-column-symbolic` n'existe pas dans Adwaita : `icons.first_icon` avec repli.
 - Partage réseau (fonctionnalité `samba_share`, comme nautilus-share) : `backend/usershare.py` (`net usershare`
