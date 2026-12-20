@@ -318,6 +318,10 @@ class DirModel(GObject.Object, Gio.ListModel):
         merged, touched = [], []
         for n in recs:
             o = old_by.get(rec_ident(n))
+            if o is not None and n.uri and not _same_gio_info(o, n):
+                # Même identifiant, mais autre nom, origine ou cible : reprendre la ligne
+                # du relevé avec sa clé de tri neuve et sans le filtre de l'ancien nom.
+                o = None
             if o is not None and o.is_dir == n.is_dir:
                 content = (o.size, o.mtime, o.ctype) != (n.size, n.mtime, n.ctype)
                 # propriétaire, groupe, droits, lien, « .hidden » : changés seuls, ils étaient ignorés (colonnes,
@@ -804,6 +808,17 @@ class DirModel(GObject.Object, Gio.ListModel):
             return
         self._copy_stat(old, new)
         self.notify_rec(old)
+
+
+def _same_gio_info(old: Rec, new: Rec) -> bool:
+    """Informations de rec_from_info absentes du relevé local. Ignorer les caches ajoutés par la vue."""
+    if old.uri != new.uri or old.name != new.name:
+        return False
+    for key in ("orig_path", "location", "deletion_date", "trashed", "target_uri", "mountable"):
+        if old.get(key) != new.get(key):
+            return False
+    a, b = old.get("gicon"), new.get("gicon")
+    return a is b or (a is not None and b is not None and a.equal(b))
 
 
 def rec_ident(r: Rec):

@@ -4646,6 +4646,44 @@ def audit_decembre(win):
 
 
 @step
+def relecture_gio(win):
+    """Même URI, autres informations fournies par GIO, sans serveur ni démon de corbeille."""
+    from odysseus.backend.scanner import rec_from_info
+    from odysseus.ui.model import DirModel
+
+    def ligne(nom, origine=None):
+        info = Gio.FileInfo()
+        info.set_name("id-42")
+        info.set_display_name(nom)
+        info.set_file_type(Gio.FileType.REGULAR)
+        info.set_icon(Gio.ThemedIcon.new("text-x-generic"))
+        if origine:
+            info.set_attribute_byte_string("trash::orig-path", origine)
+        parent = Gio.File.new_for_uri("trash:///" if origine else "google-drive://test/")
+        return rec_from_info(info, parent)
+
+    m = DirModel()
+    m.selection = Gtk.MultiSelection.new(m)
+    m._reloaded(m._gen, [ligne("Ancien")])
+    m.selection.select_item(0, True)
+    m.set_filter("ancien")
+    m._reloaded(m._gen, [ligne("Nouveau")])
+    check(not m.items, "GIO : le filtre oublie l’ancien nom à URI constante")
+    m.set_filter("nouveau")
+    check([r.name for r in m.items] == ["Nouveau"], "GIO : le nouveau nom est trouvable sans F5")
+    m.set_filter("")
+    m._reloaded(m._gen, [ligne("note", "/a/note")])
+    m.selection.select_item(0, True)
+    m._reloaded(m._gen, [ligne("note", "/b/note")])
+    check([r.get("orig_path") for r in m.selected_recs()] == ["/b/note"],
+          "corbeille : même URI et même nom, origine à jour dans la sélection")
+    avant = m.items[0]
+    m._reloaded(m._gen, [ligne("note", "/b/note")])
+    check(m.items[0] is avant, "GIO : icône équivalente, ligne inchangée conservée")
+    yield pump(0.01)
+
+
+@step
 def relecture_codex(win):
     """Relecture de Codex (décembre 2026) : demande de relecture pendant une autre, « .hidden » modifié par un
     autre programme, propriétaire changé seul."""
