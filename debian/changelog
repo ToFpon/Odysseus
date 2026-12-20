@@ -1,3 +1,14 @@
+odysseus (2.9.2~noble1) noble; urgency=medium
+
+  * Vue en colonnes : le filtre par nom, les changements faits par d'autres
+    programmes et F5 gardent la sélection en cours ; le dernier dossier
+    restant n'est plus ouvert tout seul.
+  * Liste et grille : F5 garde la sélection faite pendant la relecture et
+    ne sélectionne plus deux éléments distants de même nom.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Sun, 20 Dec 2026 21:28:34 +0000
+
 odysseus (2.9.1~noble1) noble; urgency=medium
 
   * Vue en colonnes : Ctrl+H garde le dossier ouvert et la sélection ;

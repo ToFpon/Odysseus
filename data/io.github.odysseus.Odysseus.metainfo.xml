@@ -96,6 +96,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.2" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Column view: filtering by name, changes made by other programs and F5 keep the current selection; the last remaining folder is no longer opened on its own</li>
+          <li>List and grid views: F5 keeps the selection made during the reload and no longer selects two remote items with the same name</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.1" date="2026-12-20">
       <description>
         <ul>
