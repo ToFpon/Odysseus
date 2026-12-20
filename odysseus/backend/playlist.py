@@ -77,6 +77,10 @@ def _entry(track: str, folder: str) -> str:
     « # » (« #1 Hit.mp3 ») serait lu comme un commentaire, une espace de tête retirée par les lecteurs :
     « ./ » devant (comme Ithaca)."""
     rel = os.path.relpath(track, folder)
+    if "\r" in rel or "\n" in rel:
+        # Un chemin brut sur plusieurs lignes donnerait plusieurs morceaux.
+        from gi.repository import Gio
+        return Gio.File.new_for_path(track).get_uri()
     return "./" + rel if rel[:1] in ("#", " ", "\t") else rel
 
 
@@ -84,7 +88,7 @@ def _extinf(track: str) -> str:
     """#EXTINF:secondes,Artiste - Titre (ffprobe) ; sinon -1 et le nom du fichier."""
     stem = os.path.splitext(os.path.basename(track))[0]
     if not shutil.which("ffprobe"):
-        return f"#EXTINF:-1,{stem}"
+        return "#EXTINF:-1," + stem.replace("\r", " ").replace("\n", " ")
     info = media.probe(track)
     tags: dict = {}
     for src in [info.get("format", {})] + list(info.get("streams", [])):

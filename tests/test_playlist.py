@@ -54,6 +54,22 @@ class PlaylistTest(unittest.TestCase):
             text = fh.read()
         self.assertTrue(text.startswith("#EXTM3U\n#EXTINF:-1,1 - Un\nAlbum A/1 - Un.flac\n"), text)
 
+    def test_line_breaks_stay_in_one_entry(self):
+        from gi.repository import Gio
+        song = os.path.join(self.music, "Face A\nSuite.mp3")
+        other = os.path.join(self.music, "CD\r2", "Bonus.flac")
+        touch(song)
+        touch(other)
+        mix = os.path.join(self.music, "Mix.m3u")
+        run(lambda j: playlist.create(j, [song], mix))
+        simple = os.path.join(self.music, "Simple.m3u")
+        touch(simple, b"Intro.mp3\r\n")
+        run(lambda j: playlist.append(j, simple, [other]))
+        for path, track, prefix in ((mix, song, []), (simple, other, ["Intro.mp3"])):
+            with self.subTest(path=path):
+                self.assertEqual(entries(path), prefix + [Gio.File.new_for_path(track).get_uri()])
+                self.assertEqual(run(lambda j: playlist.append(j, path, [track])), (0, 1))
+
     def test_never_overwrites(self):
         b = os.path.join(self.music, "Album B")
         target = os.path.join(self.music, "B.m3u")
