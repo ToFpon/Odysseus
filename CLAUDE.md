@@ -785,6 +785,10 @@ fenêtre de recherche dans le contenu.
   au dernier texte traité (`_searched_text`) avant d’ouvrir la sélection. Filtrer immédiatement en local,
   relancer et attendre les résultats en récursif, ignorer le signal tardif pour la même saisie.
   Test `recherche_entree_immediate` (« Photo » puis « Photos »).
+  En décochant « Sous-dossiers », retirer les résultats récursifs avant la relecture asynchrone du dossier.
+  À l’arrivée des lignes locales, choisir le meilleur résultat du filtre courant dans la branche `_to_top`
+  de `Pane._on_state` pour respecter les restaurations de sélection et de défilement. Voir
+  `recherche_retour_local` dans ui_smoke (Photo imbriqué, Photos local).
   Le champ commun appartient au panneau où il a été ouvert (`_search_pane`). Changer de panneau ou
   d'onglet, même vers le même dossier, ferme le champ, retire le filtre de départ et annule le délai
   de 350 ms sans déplacer le focus. Une recherche récursive déjà lancée garde ses résultats.

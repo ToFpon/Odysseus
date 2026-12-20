@@ -1446,6 +1446,32 @@ def recherche_changement_vue(win):
 
 
 @step
+def recherche_retour_local(win):
+    """Décocher Sous-dossiers retire aussitôt les résultats imbriqués puis sélectionne le meilleur local."""
+    root = tempfile.mkdtemp(dir=D, prefix="retour local ")
+    os.makedirs(os.path.join(root, "ailleurs", "Photo"))
+    os.mkdir(os.path.join(root, "Photos"))
+    p = win.pane
+    p.open(root)
+    yield Wait(5, until=lambda: not p.model.loading)
+    win.recursive_btn.set_active(True)
+    win.search_bar.set_search_mode(True)
+    win.search_entry.set_text("Photo")
+    yield Wait(5, until=lambda: [r.name for r in p.selected_recs()] == ["Photo"])
+    check([r.name for r in p.selected_recs()] == ["Photo"], "recherche récursive : Photo imbriqué")
+    win.recursive_btn.set_active(False)
+    check("Photo" not in [r.name for r in p.selected_recs()], "retour local : Photo imbriqué écarté immédiatement")
+    yield Wait(5, until=lambda: not p.model.loading)
+    check([r.name for r in p.selected_recs()] == ["Photos"], "retour local : Photos sélectionné après lecture")
+    win.search_entry.emit("activate")
+    yield pump(0.5)
+    check(p.location == os.path.join(root, "Photos"), "une seule Entrée ouvre Photos")
+    win.search_bar.set_search_mode(False)
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def recherche_entree_immediate(win):
     """La dernière lettre change le meilleur résultat avant le signal différé de Gtk.SearchEntry."""
     root = tempfile.mkdtemp(dir=D, prefix="saisie ")
