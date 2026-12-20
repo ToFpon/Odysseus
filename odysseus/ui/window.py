@@ -175,6 +175,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         # recherche
         self.search_bar = Gtk.SearchBar(show_close_button=True)
         sbox = Gtk.Box(spacing=8)
+        self._searched_text = ""
         self.search_entry = Gtk.SearchEntry(placeholder_text=tr("Rechercher dans ce dossier…"), hexpand=True)
         sbox.append(self.search_entry)
         # case à cocher (plus lisible qu'un bouton bascule : on voit d'un coup d'œil si elle est cochée)
@@ -620,9 +621,12 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
     def _on_search_changed(self, entry):
         if not self.search_bar.get_search_mode():
             return
+        if getattr(self, "_search_id", 0):
+            GLib.source_remove(self._search_id)
+            self._search_id = 0
+        if entry.get_text() == self._searched_text:
+            return  # Entrée a déjà traité la saisie avant le signal différé de GTK.
         if self.recursive_btn.get_active():
-            if getattr(self, "_search_id", 0):
-                GLib.source_remove(self._search_id)
             self._search_id = GLib.timeout_add(350, self._run_search)
         else:
             self._run_search()
@@ -634,6 +638,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         p = self.pane
         if p is not None:
             text = self.search_entry.get_text()
+            self._searched_text = text
             if text.strip() and getattr(self, "_search_origin", None) is None:
                 # dossier où la recherche a commencé : en ouvrir un autre la termine (comme Nautilus)
                 self._search_origin = p.search_root if p.mode == "search" else p.location
@@ -661,13 +666,16 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
     def _on_search_activate(self, *_):
         """Entrée dans le champ de recherche : ouvre le résultat sélectionné (le meilleur, d'office),
         comme Nautilus. Recherche dans les sous-dossiers pas encore lancée : on la lance d'abord."""
-        if getattr(self, "_search_id", 0):
+        # Gtk.SearchEntry peut ne pas avoir encore émis search-changed, même sans minuteur.
+        pending = getattr(self, "_search_id", 0) or self.search_entry.get_text() != self._searched_text
+        if pending:
             self._run_search(force=True)
-            return
+            if self.recursive_btn.get_active():
+                return
         p = self.pane
         if p is not None and self.search_entry.get_text().strip() and p.selected_recs():
             self.open_selected()
-        else:
+        elif not pending:
             self._run_search(force=True)
 
     def _on_search_mode(self, bar, *_):
@@ -680,6 +688,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         self._search_origin = None
         p = getattr(self, "_search_pane", None)
         self._search_pane = None
+        self._searched_text = ""
         self.search_entry.set_text("")
         if p is None or getattr(p, "_retired", False):
             return

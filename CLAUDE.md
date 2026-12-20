@@ -781,6 +781,10 @@ fenêtre de recherche dans le contenu.
   identique, puis qui commence par le texte, puis le plus court), Entrée dans le champ l'ouvre
   (`_on_search_activate`) ; ouvrir un autre dossier que celui de départ (`_search_origin`) ferme la
   recherche, sinon le filtre restait posé sur le nouveau dossier.
+  `Gtk.SearchEntry` retarde `search-changed`. Même sans minuteur de 350 ms, Entrée doit comparer la saisie
+  au dernier texte traité (`_searched_text`) avant d’ouvrir la sélection. Filtrer immédiatement en local,
+  relancer et attendre les résultats en récursif, ignorer le signal tardif pour la même saisie.
+  Test `recherche_entree_immediate` (« Photo » puis « Photos »).
   Le champ commun appartient au panneau où il a été ouvert (`_search_pane`). Changer de panneau ou
   d'onglet, même vers le même dossier, ferme le champ, retire le filtre de départ et annule le délai
   de 350 ms sans déplacer le focus. Une recherche récursive déjà lancée garde ses résultats.
