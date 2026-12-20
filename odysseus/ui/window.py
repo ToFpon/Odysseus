@@ -387,9 +387,10 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         origin = getattr(self, "_search_origin", None)
         if origin is not None and pane.mode != "search" and pane.location != origin \
                 and self.search_bar.get_search_mode():
-            # un résultat (ou un autre dossier) ouvert : la recherche est finie, comme dans Nautilus ;
-            # sinon le filtre restait posé sur le nouveau dossier (« include » seul dans /usr)
-            self.search_bar.set_search_mode(False)
+            if self.search_entry.get_text().strip() or self._searched_text.strip():
+                self.search_bar.set_search_mode(False)
+            else:
+                self._search_origin = pane.location  # champ encore vide, la saisie commencera ici
         archive_root = pane.archive_path if pane.mode == "archive" else ""
         loc = pane.location if pane.mode not in ("archive", "search") else pane.location_text()
         self.pathbar.set_location(loc, pane.location_text() if pane.mode != "trash" else TRASH_URI, archive_root)
@@ -639,9 +640,6 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         if p is not None:
             text = self.search_entry.get_text()
             self._searched_text = text
-            if text.strip() and getattr(self, "_search_origin", None) is None:
-                # dossier où la recherche a commencé : en ouvrir un autre la termine (comme Nautilus)
-                self._search_origin = p.search_root if p.mode == "search" else p.location
             if self.recursive_btn.get_active() and p.mode in ("fs", "search"):
                 if text.strip():
                     p.start_search(text, recursive=True)
@@ -693,7 +691,11 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
 
     def _on_search_mode(self, bar, *_):
         if bar.get_search_mode():
-            self._search_pane = self.pane
+            # La navigation peut précéder search-changed et le délai des sous-dossiers.
+            p = self.pane
+            self._search_pane = p
+            if p is not None:
+                self._search_origin = p.search_root if p.mode == "search" else p.location
             return
         if getattr(self, "_search_id", 0):
             GLib.source_remove(self._search_id)

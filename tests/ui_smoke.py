@@ -1506,6 +1506,45 @@ def recherche_fleche_immediate(win):
 
 
 @step
+def recherche_navigation_immediate(win):
+    """Une saisie en attente ne doit jamais filtrer le dossier ouvert entre-temps."""
+    root = tempfile.mkdtemp(dir=D, prefix="navigation ")
+    dest = os.path.join(root, "autre")
+    os.mkdir(dest)
+    for name in ("Photo", "Musique"):
+        os.mkdir(os.path.join(dest, name))
+    p = win.pane
+    win.recursive_btn.set_active(False)
+    win.search_bar.set_search_mode(True)
+    p.open(dest)
+    yield Wait(5, until=lambda: not p.model.loading)
+    check(win.search_bar.get_search_mode(), "champ encore vide conservé en changeant de dossier")
+    win.search_entry.set_text("Musique")
+    yield Wait(3, until=lambda: [r.name for r in p.model.items] == ["Musique"])
+    check([r.name for r in p.model.items] == ["Musique"], "la nouvelle saisie filtre le dossier courant")
+    win.search_bar.set_search_mode(False)
+    for recursive in (False, True):
+        p.open(root)
+        yield Wait(5, until=lambda: not p.model.loading)
+        win.recursive_btn.set_active(recursive)
+        win.search_bar.set_search_mode(True)
+        win.search_entry.set_text("Photo")
+        if recursive:
+            yield Wait(3, until=lambda: bool(getattr(win, "_search_id", 0)))
+            check(bool(getattr(win, "_search_id", 0)), "délai actif avant de changer de dossier")
+        p.open(dest)
+        yield Wait(5, until=lambda: not p.model.loading)
+        yield pump(0.7)
+        check(not win.search_bar.get_search_mode() and p.mode == "fs" and p.location == dest
+              and {r.name for r in p.model.items} == {"Photo", "Musique"},
+              f"changement de dossier avant la recherche : tous les éléments visibles (récursif={recursive})")
+        win.search_bar.set_search_mode(False)
+    win.recursive_btn.set_active(False)
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def recherche_entree_immediate(win):
     """La dernière lettre change le meilleur résultat avant le signal différé de Gtk.SearchEntry."""
     root = tempfile.mkdtemp(dir=D, prefix="saisie ")

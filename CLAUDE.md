@@ -789,6 +789,9 @@ fenêtre de recherche dans le contenu.
   À l’arrivée des lignes locales, choisir le meilleur résultat du filtre courant dans la branche `_to_top`
   de `Pane._on_state` pour respecter les restaurations de sélection et de défilement. Voir
   `recherche_retour_local` dans ui_smoke (Photo imbriqué, Photos local).
+  Mémoriser `_search_origin` dès l’ouverture du champ. Tant que le champ est vide, il peut suivre
+  la navigation. Dès la saisie, changer de dossier doit fermer la recherche, même avant le signal
+  différé de GTK ou pendant le délai de 350 ms (`recherche_navigation_immediate` dans ui_smoke).
   Le champ commun appartient au panneau où il a été ouvert (`_search_pane`). Changer de panneau ou
   d'onglet, même vers le même dossier, ferme le champ, retire le filtre de départ et annule le délai
   de 350 ms sans déplacer le focus. Une recherche récursive déjà lancée garde ses résultats.
