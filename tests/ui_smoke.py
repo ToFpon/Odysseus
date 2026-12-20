@@ -5170,6 +5170,42 @@ def colonnes_filtre_selection(win):
 
 
 @step
+def colonnes_surveillance_parent(win):
+    """Un lot de changements dans un parent ne doit pas rouvrir le dossier déjà affiché."""
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=TMP)
+    dossier = os.path.join(base, "Photos", "Vacances")
+    os.makedirs(dossier)
+    for name in ("a.jpg", "b.jpg"):
+        open(os.path.join(dossier, name), "w").close()
+    w = MainWindow(win.get_application(), dossier)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        col = p.miller.active_column
+        parent = p.miller.columns[-3]
+        w.activate_action("win.select-all", None)
+        check(len(p.selected_recs()) == 2, "colonnes : deux photos sélectionnées avant le lot")
+        # Encadrer Photos dans le tri pour inclure sa ligne dans la plage republiée.
+        for name in ("Albums", "Musique", "Vidéos"):
+            os.mkdir(os.path.join(base, name))
+        yield Wait(5, until=lambda: len(parent.model.items) == 4)
+        check(len(parent.model.items) == 4, "colonnes : les trois dossiers voisins apparaissent")
+        check(p.location == dossier and p.miller.active_column is col
+              and [r.name for r in p.selected_recs()] == ["a.jpg", "b.jpg"],
+              "colonnes : la surveillance du parent conserve Vacances et la sélection")
+        parent.select_name("Musique")
+        check(p.location == os.path.join(base, "Musique") and p.miller.active_column is parent,
+              "colonnes : choisir un autre dossier du parent ouvre bien Musique")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def colonnes_selection_multiple(win):
     """Vue en colonnes : sélection multiple dans la colonne active (Ctrl+A, tout désélectionner, inverser,
     clic droit sur une sélection multiple conservée vs sur un autre élément réduit à lui seul, la colonne

@@ -409,9 +409,15 @@ class MillerView(Gtk.ScrolledWindow):
             recs = []
         elif isinstance(recs, Rec):
             recs = [recs]
+        rec = recs[0] if len(recs) == 1 else None
+        if rec is not None and rec.is_dir:
+            # La surveillance peut resélectionner le dossier déjà affiché à droite.
+            # Le rouvrir supprimerait les colonnes suivantes et leur sélection.
+            nxt = self.columns.index(column) + 1
+            if nxt < len(self.columns) and self.columns[nxt].path == rec.path:
+                return
         self._truncate_after(column)
         self.set_focused(column, notify=False)
-        rec = recs[0] if len(recs) == 1 else None
         if rec is not None and rec.is_dir and rec.path:
             self._append(rec.path)
             self._queue_scroll_end()

@@ -1370,3 +1370,7 @@ fenêtre de recherche dans le contenu.
   Le filtre par nom utilise la même restauration silencieuse (`MillerView._refilter`). Si une sélection
   multiple se réduit à un dossier seul dans la dernière colonne, le désélectionner pour que le prochain
   clic puisse l’ouvrir. La saisie seule ne doit pas changer de dossier (`colonnes_filtre_selection`).
+  Lors d’une mise à jour groupée dans un dossier parent, `DirModel._publish_diff` peut rétablir la
+  sélection du dossier déjà affiché à droite. Dans `MillerView.column_selected`, vérifier le chemin
+  de la colonne suivante avant de tronquer la chaîne, sinon la surveillance fait remonter l’utilisateur
+  et perdre sa sélection. Test `colonnes_surveillance_parent` d’ui_smoke.
