@@ -545,13 +545,11 @@ class Pane(Gtk.Box):
             self.start_search(self.search_query, recursive=True)
         elif self.mode == "starred":
             self._load_starred(keep=[r.path for r in self.selected_recs() if r.path])
+        elif self.miller is not None and self.view_mode == "columns" and self.mode == "fs":
+            self.miller.refresh()
         else:
-            sel = [r.name for r in self.selected_recs()]
-            self._select_after = sel
-            if self.miller is not None and self.view_mode == "columns" and self.mode == "fs":
-                self.miller.refresh()
-            else:
-                self.model.load(self.location)
+            self._select_after = [r.name for r in self.selected_recs()]
+            self.model.load(self.location)
 
     def open(self, location: str, push: bool = True, select: Optional[list] = None) -> bool:
         """Ouvre un emplacement : dossier, URI GIO, archive, ou fichier (son dossier, fichier sélectionné)."""

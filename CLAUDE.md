@@ -1378,3 +1378,7 @@ fenêtre de recherche dans le contenu.
   pour les lots et par `_remove_rec` pour les départs isolés. Dans les deux cas, les colonnes utilisent
   `MillerColumn.preserve_selection` comme pour le filtrage. Un dossier resté seul doit attendre le clic,
   un fichier reste sélectionné et l’indicateur suit. Voir `colonnes_deplacement_selection` d’ui_smoke.
+  F5 en colonnes : chaque modèle relit son propre chemin avec `keep_selection=True`. Reprendre les
+  éléments encore présents lors de la publication, sous `selection_update`. Ne pas figer le choix du
+  parent au départ dans `_pending_select` ni celui de la colonne dans le panneau masqué : une sélection
+  faite pendant la lecture doit rester prioritaire (`colonnes_actualisation` d’ui_smoke).
