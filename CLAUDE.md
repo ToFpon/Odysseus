@@ -1363,3 +1363,7 @@ fenêtre de recherche dans le contenu.
   vide = désélectionner, clic droit sur une sélection multiple conservé) ; une colonne enfant ne s'ouvre que
   lorsqu'un seul dossier est sélectionné ; `Ctrl+A`, `Ctrl+Maj+A` et l'inversion agissent sur la colonne active
   (`colonnes_selection_multiple` d'ui_smoke, `columns_multi_select_steps` d'ui_mouse).
+  Ctrl+H republie les lignes de chaque colonne. Garder la restauration des sélections silencieuse
+  (`_quiet`) pendant cette opération, sinon un parent reprend le focus et tronque les colonnes à droite.
+  Signaler ensuite la sélection active, car les fichiers redevenus cachés en sortent.
+  Test `colonnes_fichiers_caches` d'ui_smoke.
