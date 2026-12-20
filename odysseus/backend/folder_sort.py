@@ -102,13 +102,16 @@ def get(place: str) -> Optional[tuple[str, bool]]:
         by, rev = fsinfo.bounded(_read_gvfs, place, default=(None, None))
     else:
         by, rev = _read_gvfs(place)
+    reversed_now = rev == "true"
     own = _fb().get(place)
-    if isinstance(own, dict) and own.get("base") == by and "key" in own:
+    # Les anciens sort.json ne mémorisaient que la colonne de Nautilus.
+    if (isinstance(own, dict) and own.get("base") == by and "key" in own
+            and own.get("base_reverse", reversed_now) == reversed_now):
         return own["key"], bool(own["reverse"])
     key = FROM_NAUTILUS.get(by or "")
     if key is None:
         return None          # rien, ou un tri de Nautilus inconnu ici (étoiles, date d'accès…)
-    return key, rev == "true"
+    return key, reversed_now
 
 
 def save(place: str, key: str, reverse: bool):
@@ -120,7 +123,8 @@ def save(place: str, key: str, reverse: bool):
             if fb.pop(place, None) is not None:
                 _fb_save()
         else:
-            fb[place] = {"key": key, "reverse": reverse, "base": _io(_read_gvfs, place, default=(None, None))[0]}
+            by, rev = _io(_read_gvfs, place, default=(None, None))
+            fb[place] = {"key": key, "reverse": reverse, "base": by, "base_reverse": rev == "true"}
             _fb_save()
     for cb in list(listeners):
         cb(place, key, reverse)

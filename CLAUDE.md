@@ -1025,6 +1025,9 @@ fenêtre de recherche dans le contenu.
   (`metadata::nautilus-icon-view-sort-by` = name / size / type / date_modified, `-sort-reversed` =
   "true" / "false") ; nos autres tris (durée, droits…) dans `sort.json` avec la valeur de Nautilus du
   moment (s'il la change, il gagne) — jamais dans son attribut, sa vue en liste resterait sans tri.
+  Comparer aussi le sens du tri de Nautilus (`base_reverse`) même si la colonne reste identique.
+  Sans ce champ (ancien fichier), comparer seulement la colonne jusqu’au prochain enregistrement.
+  Voir `FolderSortTest.test_nautilus_reverses_same_column`.
   Distant / corbeille / archive : session seulement. `Pane.sort_place` / `place_sort` /
   `_take_place_sort` (avant le chargement) ; un choix (menu, en-tête, menu du fond « Trier ») ne vaut que
   pour ce dossier, les panneaux qui l'affichent suivent (`folder_sort.listeners`). `settings` sort_key /
