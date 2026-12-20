@@ -1,3 +1,12 @@
+odysseus (2.9.1~noble1) noble; urgency=medium
+
+  * Vue en colonnes : Ctrl+H garde le dossier ouvert et la sélection ;
+    avant, après une sélection multiple, la vue remontait au dossier
+    parent et Ctrl+A visait ses éléments.
+  * Merci à Codex pour cette contribution.
+
+ -- Tof <nourpon@gmail.com>  Sun, 20 Dec 2026 18:21:09 +0000
+
 odysseus (2.9.0~noble1) noble; urgency=medium
 
   * Vue en colonnes : sélection multiple comme en liste et en grille

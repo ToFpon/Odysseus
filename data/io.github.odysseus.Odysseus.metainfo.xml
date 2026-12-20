@@ -96,6 +96,14 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.1" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Column view: Ctrl+H keeps the open folder and the selection; after a multiple selection, the view used to jump to the parent folder and Ctrl+A targeted its items</li>
+          <li>Thanks to Codex for this contribution</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.0" date="2026-12-20">
       <description>
         <ul>
