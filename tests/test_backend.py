@@ -1143,6 +1143,21 @@ class FolderSortTest(unittest.TestCase):
         self.fs.save("/a", "name", True)             # retour à un tri connu : sort.json nettoyé
         self.assertNotIn("/a", self.fs._fb())
 
+    def test_nautilus_reverses_same_column(self):
+        for before, after in (("false", "true"), ("true", "false"), ("true", None)):
+            with self.subTest(before=before, after=after):
+                self.meta["/a"] = ("size", before)
+                self.fs.save("/a", "duration", False)
+                self.fs._fallback = None             # relire sort.json comme au prochain lancement
+                self.assertEqual(self.fs.get("/a"), ("duration", False))
+                self.meta["/a"] = ("size", after)   # seule la direction a changé dans Nautilus
+                self.assertEqual(self.fs.get("/a"), ("size", after == "true"))
+
+    def test_legacy_sort_without_base_direction(self):
+        self.meta["/a"] = ("size", "true")
+        self.fs._fb()["/a"] = {"key": "owner", "reverse": False, "base": "size"}
+        self.assertEqual(self.fs.get("/a"), ("owner", False))
+
     def test_without_gvfs_and_remote(self):
         self.gvfs = False
         self.fs.save("/a", "size", False)
