@@ -7,6 +7,7 @@ de taille : la chaîne défile horizontalement et la dernière colonne reste vis
 
 from __future__ import annotations
 
+import contextlib
 import os
 from typing import TYPE_CHECKING, Optional
 
@@ -40,6 +41,7 @@ class MillerColumn(Gtk.Box):
         self.model.sort_reverse = False
         self.selection = Selection(self.model)
         self.model.selection = self.selection
+        self.model.selection_update = self.preserve_selection
         self.selection.connect("selection-changed", self._on_selected)
         self._pending_select: Optional[str] = None
         self._quiet = False
@@ -68,6 +70,27 @@ class MillerColumn(Gtk.Box):
         self.model.connect("state", self._on_state)
         self.model.connect("reset", self._on_reset)
         self.model.load(path)
+
+    @contextlib.contextmanager
+    def preserve_selection(self, notify=True):
+        """Une sélection restaurée par le modèle n’est pas un choix de navigation."""
+        # Avant items_changed, le modèle peut déjà avoir rétréci. get_selection()
+        # limiterait alors les anciennes positions à la nouvelle longueur.
+        before = self.selection.bits.get_size()
+        quiet, self._quiet = self._quiet, True
+        try:
+            yield
+            # Un dossier resté seul doit encore pouvoir s’ouvrir au prochain clic.
+            if before > 1 and self.selection.bits.get_size() == 1 \
+                    and self.view.columns and self is self.view.columns[-1]:
+                rec = self.selected_rec()
+                if rec is not None and rec.is_dir:
+                    self.selection.unselect_all()
+        finally:
+            self._quiet = quiet
+        if notify and before != self.selection.bits.get_size() and self.view.active_column is self \
+                and self.view.pane.active_view is self.view:
+            self.view.pane._on_selection()
 
     def _on_reset(self, _m):
         """Liste republiée (Ctrl+H) : au-delà de 2000 éléments elle est vidée puis remplie, et la
@@ -381,20 +404,8 @@ class MillerView(Gtk.ScrolledWindow):
 
     def _refilter(self, update):
         for c in self.columns:
-            # Le modèle restaure les sélections visibles. Une restauration dans un parent
-            # ne doit ni reprendre le focus ni supprimer les colonnes à sa droite.
-            multiple = c is self.columns[-1] and c.selection.get_selection().get_size() > 1
-            c._quiet = True
-            try:
+            with c.preserve_selection(notify=False):
                 update(c)
-                # Si le filtre ne laisse sélectionné qu’un dossier sans colonne enfant,
-                # le prochain clic doit encore pouvoir le sélectionner et l’ouvrir.
-                if multiple and c.selection.get_selection().get_size() == 1:
-                    rec = c.selected_rec()
-                    if rec is not None and rec.is_dir:
-                        c.selection.unselect_all()
-            finally:
-                c._quiet = False
         if self.pane.active_view is self:
             self.pane._update_floating()
             self.pane.emit("selection-changed")
