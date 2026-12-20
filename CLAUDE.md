@@ -1382,3 +1382,7 @@ fenêtre de recherche dans le contenu.
   éléments encore présents lors de la publication, sous `selection_update`. Ne pas figer le choix du
   parent au départ dans `_pending_select` ni celui de la colonne dans le panneau masqué : une sélection
   faite pendant la lecture doit rester prioritaire (`colonnes_actualisation` d’ui_smoke).
+  F5 en liste et grille : utiliser aussi `keep_selection=True`. Mémoriser les noms affichés avant
+  la lecture rétablissait une sélection abandonnée et sélectionnait tous les homonymes GIO. Garder
+  la génération de cette lecture uniquement pour défiler vers la première ligne encore sélectionnée.
+  Test `actualisation_selection` d’ui_smoke avec deux URI distinctes affichées « Photo.jpg ».
