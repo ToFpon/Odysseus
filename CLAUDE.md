@@ -713,8 +713,11 @@ fenêtre de recherche dans le contenu.
   recherche. `collect` : ordre de la sélection, dossiers en ordre naturel (`collate_key`), sous-dossiers après
   les fichiers, cachés ignorés, liens de dossiers non suivis, sans doublon. Écriture : UTF-8 (surrogateescape
   pour les noms non UTF-8), `#EXTM3U` + `#EXTINF:durée,Artiste - Titre` (ffprobe ; sinon -1 et le nom), chemins
-  RELATIFS au dossier de la liste (« ../ » compris). Ajout : lignes existantes gardées telles quelles (absolus,
-  file://, flux), doublons reconnus par chemin réel, liste sans #EXTM3U complétée en chemins simples ; copie
+  RELATIFS au dossier de la liste (« ../ » compris). Exception pour CR ou LF dans le chemin relatif :
+  écrire une URI file:// absolue (moins portable, mais une seule entrée), reconnue par `_resolve` au prochain
+  ajout. Nettoyer aussi le titre sans ffprobe (`PlaylistTest.test_line_breaks_stay_in_one_entry`).
+  Ajout : lignes existantes gardées telles quelles (absolus, file://, flux),
+  doublons reconnus par chemin réel, liste sans #EXTM3U complétée en chemins simples ; copie
   cachée + fsync + `os.replace`. Listes importées : ignorer le BOM UTF-8 en tête pour reconnaître le premier
   morceau, le conserver sur disque. Lire avec `newline=""` pour garder les fins de ligne et les reprendre
   à l’ajout (LF si absentes ou mélangées). Création et ajout : vérifier l’annulation après le fsync
