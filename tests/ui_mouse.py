@@ -686,6 +686,7 @@ def steps(win):
     yield from star_steps(win)
     yield from properties_steps(win)
     yield from archive_window_steps(win)
+    yield from columns_middle_click_steps(win)
 
 
 def properties_steps(win):
@@ -830,6 +831,52 @@ def archive_window_steps(win):
     check(os.path.exists(os.path.join(other, "lisezmoi.txt")),
           f"vrai glisser vers un dossier du panneau de droite ({os.listdir(other)})")
     aw.close()
+    yield
+
+
+def columns_middle_click_steps(win):
+    """Vue en colonnes : vrais clics du milieu (bouton 2) sur un fichier, un dossier de la colonne active
+    et un dossier non sélectionné d'une colonne parente."""
+    p = win.pane
+    base = os.path.join(D, "col-souris", "alpha", "beta")
+    cible = os.path.join(base, "cible")
+    voisin = os.path.join(D, "col-souris", "voisin")
+    os.makedirs(cible, exist_ok=True)
+    os.makedirs(voisin, exist_ok=True)
+    open(os.path.join(base, "note.txt"), "w").close()
+    p.open(base)
+    yield
+    yield
+    win.activate_action("win.view-mode", GLib.Variant.new_string("columns"))
+    yield
+    yield
+    nx, ny = label_point(win, p, "note.txt")
+    xdo("mousemove", nx, ny, "click", 1)
+    yield
+    before = win.tab_view.get_n_pages()
+    xdo("mousemove", nx, ny, "click", 2)
+    yield
+    check(win.tab_view.get_n_pages() == before,
+          f"colonnes : clic du milieu sur un fichier ignoré ({win.tab_view.get_n_pages()})")
+    cx, cy = label_point(win, p, "cible")
+    xdo("mousemove", cx, cy, "click", 2)
+    yield
+    check(win.tab_view.get_n_pages() == before + 1 and win.pane is p and p.location == base
+          and [r.name for r in p.selected_recs()] == ["note.txt"],
+          "colonnes : clic du milieu sur un dossier → nouvel onglet sans quitter la sélection courante")
+    vx, vy = label_point(win, p, "voisin")
+    xdo("mousemove", vx, vy, "click", 2)
+    yield
+    check(win.tab_view.get_n_pages() == before + 2 and win.pane is p and p.location == base
+          and [r.name for r in p.selected_recs()] == ["note.txt"],
+          "colonnes : clic du milieu dans une colonne parente → nouvel onglet sans tronquer la chaîne")
+    locs = [win.tab_view.get_nth_page(i).get_child().active.location
+            for i in range(before, win.tab_view.get_n_pages())]
+    check(locs == [cible, voisin], f"colonnes : emplacements des onglets ouverts au clic du milieu ({locs})")
+    while win.tab_view.get_n_pages() > before:
+        win.tab_view.close_page(win.tab_view.get_nth_page(win.tab_view.get_n_pages() - 1))
+    yield
+    win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
     yield
 
 

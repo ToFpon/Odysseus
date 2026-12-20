@@ -121,6 +121,11 @@ class MillerColumn(Gtk.Box):
         g.connect("pressed", pressed)
         box.add_controller(g)
 
+        # clic du milieu : ouvrir un dossier dans un nouvel onglet, comme dans la liste et la grille
+        mid = Gtk.GestureClick(button=2)
+        mid.connect("pressed", self._on_middle_pressed)
+        box.add_controller(mid)
+
     def _bind(self, _f, li):
         entry = li.get_item()
         box = li.get_child()
@@ -179,6 +184,12 @@ class MillerColumn(Gtk.Box):
             return self.view.focus_previous(self)
         return False
 
+    def _on_middle_pressed(self, gesture, _n, _x, _y):
+        rec = getattr(gesture.get_widget(), "_rec", None)
+        if rec is not None and rec.is_dir:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.view.pane.emit("open-in-tab", rec)
+
     def _on_bg_menu(self, gesture, n, x, y):
         self.selection.unselect_all()
         self.view.set_focused(self)
@@ -214,6 +225,9 @@ class MillerView(Gtk.ScrolledWindow):
         self.columns: list[MillerColumn] = []
         self.focused: Optional[MillerColumn] = None
         self.root = ""
+        self._pending_scroll = False
+        self.connect("map", self._on_map)
+        self.get_hadjustment().connect("changed", self._on_hadj_changed)
 
     # -- chaîne --------------------------------------------------------------
     def open(self, path: str):
@@ -242,7 +256,7 @@ class MillerView(Gtk.ScrolledWindow):
             if i + 1 < len(chain):
                 col.select_name(os.path.basename(chain[i + 1].rstrip("/")), quiet=True)
         self.set_focused(self.columns[-1])
-        GLib.idle_add(self._scroll_end)
+        self._queue_scroll_end()
 
     def _append(self, path: str) -> MillerColumn:
         col = MillerColumn(self, path)
@@ -266,16 +280,35 @@ class MillerView(Gtk.ScrolledWindow):
         for w in children[pos + 1:]:
             self.chain.remove(w)
 
+    def _queue_scroll_end(self):
+        # Un onglet ouvert en arrière-plan (clic du milieu) n'est pas encore affiché (upper == 0) :
+        # attendre qu'il soit projeté et mesuré pour faire défiler jusqu'à la dernière colonne.
+        self._pending_scroll = True
+        GLib.idle_add(self._scroll_end)
+
+    def _on_map(self, *_):
+        if self._pending_scroll:
+            GLib.idle_add(self._scroll_end)
+
+    def _on_hadj_changed(self, adj):
+        if self._pending_scroll and self.get_mapped() and adj.get_upper() > 0:
+            GLib.idle_add(self._scroll_end)
+
     def _scroll_end(self):
         if self.get_root() is None:
+            self._pending_scroll = False
             return False
         adj = self.get_hadjustment()
+        if not self.get_mapped() or (self.columns and adj.get_upper() <= 0):
+            return False
+        self._pending_scroll = False
         adj.set_value(adj.get_upper())
         return False
 
     def stop(self):
         """Colonnes retirées : leurs dossiers cessent d'être surveillés (sinon chaque saut par la barre
         latérale laissait des moniteurs inotify vivants, retenus par leur propre rappel)."""
+        self._pending_scroll = False
         for c in self.columns:
             c.model.cancel()
         self.columns.clear()
@@ -301,7 +334,7 @@ class MillerView(Gtk.ScrolledWindow):
         self.set_focused(column)
         if rec is not None and rec.is_dir and rec.path:
             self._append(rec.path)
-            GLib.idle_add(self._scroll_end)
+            self._queue_scroll_end()
             self.pane.columns_location(rec.path)
         else:
             self.pane.columns_location(column.path)
