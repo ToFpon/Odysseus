@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
-from . import fsinfo
+from . import fsinfo, scanner
 from ..settings import CONFIG_DIR
 
 SORT_BY = "metadata::nautilus-icon-view-sort-by"
@@ -105,9 +105,9 @@ def get(place: str) -> Optional[tuple[str, bool]]:
     reversed_now = rev == "true"
     own = _fb().get(place)
     # Les anciens sort.json ne mémorisaient que la colonne de Nautilus.
-    if (isinstance(own, dict) and own.get("base") == by and "key" in own
-            and own.get("base_reverse", reversed_now) == reversed_now):
-        return own["key"], bool(own["reverse"])
+    if (isinstance(own, dict) and own.get("base") == by and own.get("base_reverse", reversed_now) is reversed_now
+            and own.get("key") in scanner.SORT_KEYS and isinstance(own.get("reverse"), bool)):
+        return own["key"], own["reverse"]
     key = FROM_NAUTILUS.get(by or "")
     if key is None:
         return None          # rien, ou un tri de Nautilus inconnu ici (étoiles, date d'accès…)

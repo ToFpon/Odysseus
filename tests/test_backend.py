@@ -1158,6 +1158,20 @@ class FolderSortTest(unittest.TestCase):
         self.fs._fb()["/a"] = {"key": "owner", "reverse": False, "base": "size"}
         self.assertEqual(self.fs.get("/a"), ("owner", False))
 
+    def test_invalid_folder_sort(self):
+        import json
+        self.meta["/a"] = ("size", "true")
+        valid = {"key": "owner", "reverse": False, "base": None}
+        for entry in ({"key": "duration"}, {"key": [], "reverse": False},
+                      {"key": "inconnu", "reverse": True}, {"key": "duration", "reverse": "false"}):
+            with self.subTest(entry=entry):
+                with open(self.fs.FALLBACK, "w", encoding="utf-8") as fh:
+                    json.dump({"/a": dict(entry, base="size"), "/b": entry, "/c": valid}, fh)
+                self.fs._fallback = None
+                self.assertEqual(self.fs.get("/a"), ("size", True))  # tri de Nautilus
+                self.assertIsNone(self.fs.get("/b"))                 # préférences
+                self.assertEqual(self.fs.get("/c"), ("owner", False))
+
     def test_without_gvfs_and_remote(self):
         self.gvfs = False
         self.fs.save("/a", "size", False)

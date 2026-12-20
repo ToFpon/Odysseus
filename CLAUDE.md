@@ -1028,6 +1028,9 @@ fenêtre de recherche dans le contenu.
   Comparer aussi le sens du tri de Nautilus (`base_reverse`) même si la colonne reste identique.
   Sans ce champ (ancien fichier), comparer seulement la colonne jusqu’au prochain enregistrement.
   Voir `FolderSortTest.test_nautilus_reverses_same_column`.
+  Un sort.json lisible peut contenir un tri incomplet (sans `reverse`, ouverture du dossier interrompue).
+  Vérifier la clé et le booléen par dossier, sinon reprendre le tri de Nautilus ou les préférences
+  sans écarter les autres entrées. Test `FolderSortTest.test_invalid_folder_sort`.
   Distant / corbeille / archive : session seulement. `Pane.sort_place` / `place_sort` /
   `_take_place_sort` (avant le chargement) ; un choix (menu, en-tête, menu du fond « Trier ») ne vaut que
   pour ce dossier, les panneaux qui l'affichent suivent (`folder_sort.listeners`). `settings` sort_key /
