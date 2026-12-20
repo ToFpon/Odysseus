@@ -617,6 +617,9 @@ class Pane(Gtk.Box):
         if push and (self.mode != "fs" or self.location != path):
             self._push()
         self._leave_special()
+        if self.mode == "search":
+            # Pendant la lecture du dossier, aucun résultat imbriqué ne doit rester activable.
+            self.model.clear()
         self.mode = "fs"
         self.location = path
         self._select_after = select
@@ -894,8 +897,6 @@ class Pane(Gtk.Box):
         if not recursive or self.mode not in ("fs", "search") or is_uri(self.location if self.mode == "fs"
                                                                          else self.search_root):
             if self.mode == "search":
-                # Pendant la relecture, Entrée ne doit plus pouvoir ouvrir un résultat imbriqué.
-                self.model.clear()
                 self.open(self.search_root, push=False)
             self.set_filter(query)
             return

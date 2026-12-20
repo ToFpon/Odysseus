@@ -785,7 +785,9 @@ fenêtre de recherche dans le contenu.
   au dernier texte traité (`_searched_text`) avant d’ouvrir la sélection. Filtrer immédiatement en local,
   relancer et attendre les résultats en récursif, ignorer le signal tardif pour la même saisie.
   Test `recherche_entree_immediate` (« Photo » puis « Photos »).
-  En décochant « Sous-dossiers », retirer les résultats récursifs avant la relecture asynchrone du dossier.
+  Au retour d’une recherche récursive, retirer les résultats dans `Pane._open_dir` après la sauvegarde
+  de l’historique et avant la lecture asynchrone. Cela couvre aussi bien « Sous-dossiers » décoché que
+  le champ effacé ou la barre fermée (`recherche_effacement` dans ui_smoke).
   À l’arrivée des lignes locales, choisir le meilleur résultat du filtre courant dans la branche `_to_top`
   de `Pane._on_state` pour respecter les restaurations de sélection et de défilement. Voir
   `recherche_retour_local` dans ui_smoke (Photo imbriqué, Photos local).
