@@ -1414,6 +1414,38 @@ def quitter_double_panneau_focus(win):
 
 
 @step
+def recherche_changement_vue(win):
+    """Le texte du champ et les fichiers visibles doivent rester cohérents à travers F9."""
+    base = tempfile.mkdtemp(dir=D, prefix="filtre ")
+    for name in ("note.txt", "photo.jpg"):
+        open(os.path.join(base, name), "w").close()
+    p = win.pane
+    p.open(base)
+    yield Wait(5, until=lambda: not p.model.loading)
+    win.recursive_btn.set_active(False)
+    win.search_bar.set_search_mode(True)
+    win.search_entry.set_text("note")
+    yield Wait(5, until=lambda: p.model.filter_text == "note")
+    win.columns_btn.set_active(True)
+    col = p.miller.active_column
+    yield Wait(5, until=lambda: not col.model.loading)
+    check([r.name for r in col.model.items] == ["note.txt"], "liste → colonnes : filtre conservé")
+    win.search_entry.set_text("photo")
+    yield Wait(5, until=lambda: col.model.filter_text == "photo")
+    win.columns_btn.set_active(False)
+    yield Wait(5, until=lambda: not p.model.loading)
+    check([r.name for r in p.model.items] == ["photo.jpg"], "colonnes → liste : filtre modifié repris")
+    win.columns_btn.set_active(True)
+    yield Wait(5, until=lambda: not p.miller.active_column.model.loading)
+    win.search_bar.set_search_mode(False)
+    win.columns_btn.set_active(False)
+    yield Wait(5, until=lambda: not p.model.loading)
+    check(len(p.model.items) == 2, "recherche fermée en colonnes : aucun filtre invisible au retour")
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def recherche_entree_immediate(win):
     """La dernière lettre change le meilleur résultat avant le signal différé de Gtk.SearchEntry."""
     root = tempfile.mkdtemp(dir=D, prefix="saisie ")

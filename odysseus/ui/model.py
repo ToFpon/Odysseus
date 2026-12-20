@@ -481,13 +481,14 @@ class DirModel(GObject.Object, Gio.ListModel):
         self.all = scanner.sort_recs(self.all, self.sort_key, self.sort_reverse, self.folders_first)
         self._publish(keep_selection=True)
 
-    def set_filter(self, text: str):
+    def set_filter(self, text: str, *, publish: bool = True):
         text = fold(text.strip())
         if text == self.filter_text:
             return
         self.filter_text = text
         self._filter_words = query_words(text)
-        self._publish(keep_selection=True)
+        if publish:
+            self._publish(keep_selection=True)
 
     def set_show_hidden(self, value: bool):
         if value != self.show_hidden:

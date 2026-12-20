@@ -878,6 +878,9 @@ class Pane(Gtk.Box):
     # ------------------------------------------------------------------
     def set_filter(self, text: str):
         if self.view_mode == "columns" and self.miller is not None and self.mode == "fs":
+            # La liste et la grille seront rechargées à la sortie des colonnes.
+            # Garder leur filtre à jour sans reparcourir les lignes de l’ancien dossier.
+            self.model.set_filter(text, publish=False)
             col = self.miller.active_column
             for c in self.miller.columns:
                 c.model.set_filter(text if c is col else "")
@@ -1014,6 +1017,8 @@ class Pane(Gtk.Box):
             self.miller.stop()                     # plus de surveillance des dossiers des colonnes
         if mode == "columns":
             self._ensure_miller().open(self.location)
+            if self.model.filter_text:
+                self.set_filter(self.model.filter_text)
         elif self.mode == "fs" and (leaving_columns or self.model.location != self.location or self.model.static
                                     or (not self.model.all and not self.model.loading)):
             # en quittant les colonnes : le modèle n'a pas suivi leurs dossiers (seul son nom changeait),
