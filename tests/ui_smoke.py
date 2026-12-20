@@ -1414,6 +1414,36 @@ def quitter_double_panneau_focus(win):
 
 
 @step
+def recherche_entree_immediate(win):
+    """La dernière lettre change le meilleur résultat avant le signal différé de Gtk.SearchEntry."""
+    root = tempfile.mkdtemp(dir=D, prefix="saisie ")
+    for name in ("Photo", "Photos"):
+        os.mkdir(os.path.join(root, name))
+    p = win.pane
+    for recursive in (False, True):
+        p.open(root)
+        yield Wait(5, until=lambda: not p.model.loading)
+        win.recursive_btn.set_active(recursive)
+        win.search_bar.set_search_mode(True)
+        win.search_entry.set_text("Photo")
+        yield Wait(5, until=lambda: [r.name for r in p.selected_recs()] == ["Photo"])
+        check([r.name for r in p.selected_recs()] == ["Photo"], "recherche initiale sur Photo")
+        win.search_entry.insert_text("s", 5)
+        win.search_entry.emit("activate")
+        if recursive:
+            yield Wait(5, until=lambda: [r.name for r in p.selected_recs()] == ["Photos"])
+            yield pump(0.7)  # laisser passer aussi le signal différé et les 350 ms
+            check(p.mode == "search" and [r.name for r in p.selected_recs()] == ["Photos"],
+                  "Entrée immédiate : relance la recherche récursive sans ouvrir Photo")
+            win.search_entry.emit("activate")
+        yield pump(0.5)
+        check(p.location == os.path.join(root, "Photos"), f"Entrée ouvre Photos ({p.location})")
+        win.search_bar.set_search_mode(False)
+    win.recursive_btn.set_active(False)
+    yield pump(0.2)
+
+
+@step
 def recherche_comme_nautilus(win):
     """Signalé par un utilisateur : taper « u » dans / doit sélectionner usr (le meilleur résultat),
     Entrée l'ouvre, et la recherche se termine (avant : le filtre « u » restait sur /usr, où seul
