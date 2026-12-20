@@ -158,9 +158,10 @@ class DirModel(GObject.Object, Gio.ListModel):
         self._cancel = threading.Event()
         self._stop_monitor()
 
-    def load(self, location: str):
+    def load(self, location: str, *, keep_selection: bool = False):
         """Charge un dossier (chemin local ou URI GIO) dans un fil d'exécution."""
         self.cancel()
+        self._keep_selection = keep_selection
         self.static = False
         self.location = location
         self.error = None
@@ -231,11 +232,14 @@ class DirModel(GObject.Object, Gio.ListModel):
         if error:
             self.error, self.error_code = error
             self.all = []
-            self._publish(keep_selection=False)
+        else:
+            self.all = scanner.sort_recs(recs, self.sort_key, self.sort_reverse, self.folders_first)
+        # Reprendre la sélection au moment de publier, pas celle du début de la lecture.
+        with self.selection_update() if self._keep_selection else contextlib.nullcontext():
+            self._publish(keep_selection=self._keep_selection)
+        if error:
             self.emit("state", "error")
             return False
-        self.all = scanner.sort_recs(recs, self.sort_key, self.sort_reverse, self.folders_first)
-        self._publish(keep_selection=False)
         self.emit("state", "ready")
         if self._monitor_after_load and self._monitor is None:
             self._start_monitor(self.location)

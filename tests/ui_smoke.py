@@ -5253,6 +5253,54 @@ def colonnes_deplacement_selection(win):
 
 
 @step
+def colonnes_actualisation(win):
+    """F5 garde la sélection courante de la colonne, y compris si elle change pendant la lecture."""
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=TMP)
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        open(os.path.join(base, name), "w").close()
+    w = MainWindow(win.get_application(), base)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        col = p.miller.active_column
+        col.model.select_names(["a.jpg", "c.jpg"])
+        w.activate_action("win.refresh", None)
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        check([r.name for r in p.selected_recs()] == ["a.jpg", "c.jpg"],
+              "colonnes : F5 conserve les deux photos sélectionnées")
+        check(p.miller.active_column is col and all(c.selected_rec() for c in p.miller.columns[:-1]),
+              "colonnes : F5 conserve la colonne active et le chemin")
+        w.activate_action("win.refresh", None)
+        col.select_name("b.jpg")
+        yield Wait(5, until=lambda: not col.model.loading)
+        check([r.name for r in p.selected_recs()] == ["b.jpg"] and "b.jpg" in p.floating.get_text(),
+              "colonnes : le choix effectué pendant la lecture reste prioritaire")
+        os.rename(os.path.join(base, "b.jpg"), os.path.join(base, "autre.jpg"))
+        w.activate_action("win.refresh", None)
+        yield Wait(5, until=lambda: not col.model.loading)
+        check(not p.selected_recs() and not p.floating.get_visible(),
+              "colonnes : après F5 la photo disparue ne reste pas dans l’indicateur")
+        for name in ("Photos", "Musique"):
+            os.mkdir(os.path.join(base, name))
+        w.activate_action("win.refresh", None)
+        yield Wait(5, until=lambda: not col.model.loading)
+        col.select_name("Photos")
+        w.activate_action("win.refresh", None)
+        col.select_name("Musique")
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        check([r.name for r in col.selected_recs()] == ["Musique"]
+              and p.miller.columns[-1].path == os.path.join(base, "Musique"),
+              "colonnes : F5 ne rétablit pas Photos après avoir choisi Musique")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def colonnes_selection_multiple(win):
     """Vue en colonnes : sélection multiple dans la colonne active (Ctrl+A, tout désélectionner, inverser,
     clic droit sur une sélection multiple conservée vs sur un autre élément réduit à lui seul, la colonne

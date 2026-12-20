@@ -389,11 +389,9 @@ class MillerView(Gtk.ScrolledWindow):
         self.columns.clear()
 
     def refresh(self):
-        # F5 : chaque colonne garde le dossier ouvert à sa droite sélectionné (les éléments sont neufs)
-        for i, c in enumerate(self.columns):
-            c.model.load(c.path)
-            if i + 1 < len(self.columns):
-                c._pending_select = os.path.basename(self.columns[i + 1].path.rstrip("/"))
+        # Une sélection mémorisée ici écraserait un choix fait pendant la lecture.
+        for c in self.columns:
+            c.model.load(c.path, keep_selection=True)
 
     def set_filter(self, text: str):
         active = self.active_column
