@@ -805,6 +805,9 @@ fenêtre de recherche dans le contenu.
   puis les flèches y naviguent. En colonnes, vérifier les résultats dans le modèle de la colonne active
   comme pour le filtre et le focus. `Pane.model` peut encore contenir les lignes de l’ancienne vue
   (étape `recherche_fleches_colonnes` de ui_smoke).
+  Avant de quitter le champ, ↑ et ↓ traitent la saisie en attente comme Entrée (`_flush_search`).
+  Sans résultat, garder le focus dans le champ, y compris pendant la recherche récursive.
+  Test `recherche_fleche_immediate` dans ui_smoke.
   F9 reprend le filtre local dans la colonne active. En colonnes, garder le filtre de `Pane.model`
   synchronisé, même à la fermeture de la recherche, sans republier les anciennes lignes. Elles sont
   relues à la sortie des colonnes. Sinon le filtre revient alors que le champ est fermé

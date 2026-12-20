@@ -1472,6 +1472,40 @@ def recherche_retour_local(win):
 
 
 @step
+def recherche_fleche_immediate(win):
+    """La flèche suit la dernière lettre saisie, même avant le signal différé de Gtk.SearchEntry."""
+    root = tempfile.mkdtemp(dir=D, prefix="flèche ")
+    for name in ("Photo", "Photos"):
+        os.mkdir(os.path.join(root, name))
+    p = win.pane
+    for recursive in (False, True):
+        p.open(root)
+        yield Wait(5, until=lambda: not p.model.loading)
+        win.recursive_btn.set_active(recursive)
+        win.search_bar.set_search_mode(True)
+        win.search_entry.grab_focus()
+        win.search_entry.set_text("Photo")
+        yield Wait(5, until=lambda: [r.name for r in p.selected_recs()] == ["Photo"])
+        check([r.name for r in p.selected_recs()] == ["Photo"], "avant la flèche : Photo sélectionné")
+        win.search_entry.insert_text("s", 5)
+        handled = win._on_search_key(None, Gdk.KEY_Down, 0, 0)
+        if recursive:
+            focus = win.get_focus()
+            check(handled and not p.selected_recs() and focus is not None and focus.is_ancestor(win.search_entry),
+                  "↓ attend les nouveaux résultats récursifs dans le champ")
+            yield Wait(5, until=lambda: [r.name for r in p.selected_recs()] == ["Photos"])
+            handled = win._on_search_key(None, Gdk.KEY_Up, 0, 0)
+        focus = win.get_focus()
+        check(handled and focus is not None and focus.is_ancestor(p.active_view)
+              and [r.name for r in p.selected_recs()] == ["Photos"],
+              "la flèche rejoint Photos et non Photo")
+        win.search_bar.set_search_mode(False)
+    win.recursive_btn.set_active(False)
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def recherche_entree_immediate(win):
     """La dernière lettre change le meilleur résultat avant le signal différé de Gtk.SearchEntry."""
     root = tempfile.mkdtemp(dir=D, prefix="saisie ")
