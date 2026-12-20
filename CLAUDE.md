@@ -801,6 +801,10 @@ fenêtre de recherche dans le contenu.
   puis les flèches y naviguent. En colonnes, vérifier les résultats dans le modèle de la colonne active
   comme pour le filtre et le focus. `Pane.model` peut encore contenir les lignes de l’ancienne vue
   (étape `recherche_fleches_colonnes` de ui_smoke).
+  F9 reprend le filtre local dans la colonne active. En colonnes, garder le filtre de `Pane.model`
+  synchronisé, même à la fermeture de la recherche, sans republier les anciennes lignes. Elles sont
+  relues à la sortie des colonnes. Sinon le filtre revient alors que le champ est fermé
+  (`recherche_changement_vue` de ui_smoke).
 - Taper pour aller au fichier (réglage `type_ahead`, coupé par défaut : sinon taper lance la recherche
   comme Nautilus, `search_bar.set_key_capture_widget`) : `MainWindow._on_type_ahead`, en capture avant les
   raccourcis (Retour arrière ne fait pas « Précédent »), seulement si le focus est dans la vue du panneau ;
