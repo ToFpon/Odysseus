@@ -1356,4 +1356,8 @@ fenêtre de recherche dans le contenu.
   active ou parente, lien vers un dossier compris) → signal `open-in-tab` comme dans la liste et la grille, sans
   modifier la chaîne ni la sélection courantes ; un onglet en colonnes ouvert en arrière-plan diffère son
   défilement horizontal (`_pending_scroll`) jusqu'à son premier affichage (`colonnes_clic_milieu` d'ui_smoke,
-  `columns_middle_click_steps` d'ui_mouse).
+  `columns_middle_click_steps` d'ui_mouse). Sélection multiple dans chaque colonne par `Selection` (ensemble de
+  bits, réduction différée au simple clic pour que le double-clic ouvre toute la sélection, clic gauche dans le
+  vide = désélectionner, clic droit sur une sélection multiple conservé) ; une colonne enfant ne s'ouvre que
+  lorsqu'un seul dossier est sélectionné ; `Ctrl+A`, `Ctrl+Maj+A` et l'inversion agissent sur la colonne active
+  (`colonnes_selection_multiple` d'ui_smoke, `columns_multi_select_steps` d'ui_mouse).
