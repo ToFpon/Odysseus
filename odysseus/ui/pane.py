@@ -894,6 +894,8 @@ class Pane(Gtk.Box):
         if not recursive or self.mode not in ("fs", "search") or is_uri(self.location if self.mode == "fs"
                                                                          else self.search_root):
             if self.mode == "search":
+                # Pendant la relecture, Entrée ne doit plus pouvoir ouvrir un résultat imbriqué.
+                self.model.clear()
                 self.open(self.search_root, push=False)
             self.set_filter(query)
             return
@@ -1153,7 +1155,11 @@ class Pane(Gtk.Box):
             self._restore_scroll(self._scroll_after)
             self._scroll_after = None
         elif getattr(self, "_to_top", False) and state == "ready":
-            self._scroll_top()
+            if self.mode == "fs" and self.view_mode != "columns" and self.model.filter_text:
+                # Retour de recherche récursive : le filtre a précédé la lecture du dossier.
+                self.select_best(self.model.filter_text)
+            else:
+                self._scroll_top()
         if state == "ready":
             self._to_top = False
             if self.mode == "remote" and fsinfo.is_gio_only_uri(self.location):
