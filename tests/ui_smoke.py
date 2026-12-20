@@ -4971,6 +4971,119 @@ def colonnes_clic_milieu(win):
         shutil.rmtree(base, ignore_errors=True)
 
 
+@step
+def colonnes_selection_multiple(win):
+    """Vue en colonnes : sélection multiple dans la colonne active (Ctrl+A, tout désélectionner, inverser,
+    clic droit sur une sélection multiple conservée vs sur un autre élément réduit à lui seul, la colonne
+    enfant ne s'ouvre que pour un seul dossier choisi, et ← / → mettent à jour la sélection du panneau)."""
+    from odysseus.ui.window import MainWindow
+    base = os.path.join(TMP, "col-multi")
+    sub_a = os.path.join(base, "alpha")
+    sub_b = os.path.join(base, "bravo")
+    os.makedirs(sub_a, exist_ok=True)
+    os.makedirs(sub_b, exist_ok=True)
+    open(os.path.join(sub_a, "dedans.txt"), "w").close()
+    for n in ("f1.txt", "f2.txt", "f3.txt"):
+        open(os.path.join(base, n), "w").close()
+
+    def cell_gesture(col, name, button):
+        stack = [col.list]
+        while stack:
+            w = stack.pop()
+            rec = getattr(w, "_rec", None)
+            if rec is not None and rec.name == name and w.get_mapped():
+                ctls = w.observe_controllers()
+                for i in range(ctls.get_n_items()):
+                    ctl = ctls.get_item(i)
+                    if isinstance(ctl, Gtk.GestureClick) and ctl.get_button() == button:
+                        return ctl
+                return None
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+        return None
+
+    w2 = MainWindow(win.get_application(), base)
+    w2.present()
+    yield pump(0.4)
+    try:
+        p = w2.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: (p.miller is not None and p.miller.columns
+                                     and all(not c.model.loading for c in p.miller.columns)
+                                     and len(p.miller.columns[-1].model.items) == 5))
+        yield pump(0.2)
+        col = p.miller.columns[-1]
+        base_cols = len(p.miller.columns)
+
+        # Un seul dossier choisi → sa colonne s'ouvre à droite ; Ctrl+A → toute la colonne active,
+        # la colonne enfant se referme et les colonnes parentes gardent leur propre choix.
+        col.select_name("alpha")
+        yield Wait(5, until=lambda: len(p.miller.columns) == base_cols + 1 and not p.miller.columns[-1].model.loading)
+        check(p.location == sub_a and len(p.miller.columns) == base_cols + 1,
+              "colonnes : un seul dossier choisi ouvre sa colonne à droite")
+
+        w2.activate_action("win.select-all", None)
+        yield pump(0.2)
+        names = [r.name for r in p.selected_recs()]
+        anc_ok = all(c.selected_rec() is not None for c in p.miller.columns[:-1])
+        check(names == ["alpha", "bravo", "f1.txt", "f2.txt", "f3.txt"]
+              and len(p.miller.columns) == base_cols and p.location == base and anc_ok,
+              f"colonnes : Ctrl+A sélectionne toute la colonne active et referme la colonne enfant ({names})")
+
+        # Inverser et tout désélectionner agissent sur la colonne active.
+        col.model.select_names(["alpha", "f2.txt"])
+        yield pump(0.1)
+        w2.activate_action("win.invert-selection", None)
+        yield pump(0.1)
+        inv = [r.name for r in p.selected_recs()]
+        check(inv == ["bravo", "f1.txt", "f3.txt"], f"colonnes : inverser la sélection ({inv})")
+
+        w2.activate_action("win.unselect-all", None)
+        yield pump(0.1)
+        check(not p.selected_recs(), f"colonnes : tout désélectionner ({p.selected_recs()})")
+
+        # Clic droit sur un élément déjà dans la sélection multiple : toute la sélection est gardée ;
+        # clic droit sur un élément hors sélection : réduit à lui seul.
+        col.model.select_names(["f1.txt", "f2.txt"])
+        yield pump(0.2)
+        g2 = cell_gesture(col, "f2.txt", 3)
+        if g2 is not None:
+            g2.emit("pressed", 1, 4.0, 4.0)
+        yield pump(0.2)
+        grp_act = w2.lookup_action("new-folder-with-selection")
+        check([r.name for r in p.selected_recs()] == ["f1.txt", "f2.txt"]
+              and grp_act is not None and grp_act.get_enabled(),
+              f"colonnes : clic droit dans la sélection multiple la conserve ({[r.name for r in p.selected_recs()]})")
+        if getattr(p, "_ctx_popover", None) is not None:
+            p._ctx_popover.popdown()
+        g3 = cell_gesture(col, "f3.txt", 3)
+        if g3 is not None:
+            g3.emit("pressed", 1, 4.0, 4.0)
+        yield pump(0.2)
+        check([r.name for r in p.selected_recs()] == ["f3.txt"],
+              f"colonnes : clic droit hors sélection réduit à l'élément cliqué ({[r.name for r in p.selected_recs()]})")
+        if getattr(p, "_ctx_popover", None) is not None:
+            p._ctx_popover.popdown()
+
+        # ← / → entre colonnes met à jour la sélection du panneau et la barre d'état.
+        col.select_name("alpha")
+        yield Wait(5, until=lambda: len(p.miller.columns) == base_cols + 1 and not p.miller.columns[-1].model.loading)
+        p.miller.focus_next(col)
+        yield pump(0.2)
+        in_child = [r.name for r in p.selected_recs()]
+        p.miller.focus_previous(p.miller.columns[-1])
+        yield pump(0.2)
+        in_parent = [r.name for r in p.selected_recs()]
+        check(in_child == ["dedans.txt"] and in_parent == ["alpha"] and "alpha" in p.floating.get_text(),
+              f"colonnes : → puis ← mettent à jour la sélection active ({in_child} → {in_parent})")
+    finally:
+        w2.close()
+        yield pump(0.3)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")

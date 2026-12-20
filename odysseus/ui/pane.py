@@ -1581,19 +1581,30 @@ class Pane(Gtk.Box):
             return False
         GLib.idle_add(go)
 
+    def _active_selection(self):
+        if self.view_mode == "columns" and self.miller is not None and self.mode == "fs":
+            col = self.miller.active_column
+            return (col.selection, len(col.model.items)) if col is not None else (None, 0)
+        return self.selection, len(self.model.items)
+
     def select_all(self):
-        if self.view_mode != "columns":
-            self.selection.select_all()
+        sel, _n = self._active_selection()
+        if sel is not None:
+            sel.select_all()
 
     def unselect_all(self):
-        self.selection.unselect_all()
+        sel, _n = self._active_selection()
+        if sel is not None:
+            sel.unselect_all()
 
     def invert_selection(self):
-        bits = self.selection.get_selection()
-        n = len(self.model.items)
+        sel, n = self._active_selection()
+        if sel is None:
+            return
+        bits = sel.get_selection()
         inv = Gtk.Bitset.new_range(0, n) if n else Gtk.Bitset.new_empty()
         inv.difference(bits)
-        self.selection.set_selection(inv, Gtk.Bitset.new_range(0, n) if n else Gtk.Bitset.new_empty())
+        sel.set_selection(inv, Gtk.Bitset.new_range(0, n) if n else Gtk.Bitset.new_empty())
 
     def focus_view(self):
         if self.get_root() is not None:      # panneau peut-être fermé depuis

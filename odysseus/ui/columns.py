@@ -15,7 +15,7 @@ from gi.repository import Gdk, GLib, Graphene, Gtk, Pango
 from ..backend.scanner import Rec
 from . import clipboard, icons
 from .common import shown
-from .model import DirModel
+from .model import DirModel, Selection
 
 if TYPE_CHECKING:
     from .pane import Pane
@@ -38,7 +38,8 @@ class MillerColumn(Gtk.Box):
         self.model = DirModel()
         self.model.sort_key = "name"
         self.model.sort_reverse = False
-        self.selection = Gtk.SingleSelection(model=self.model, autoselect=False, can_unselect=True)
+        self.selection = Selection(self.model)
+        self.model.selection = self.selection
         self.selection.connect("selection-changed", self._on_selected)
         self._pending_select: Optional[str] = None
         self._quiet = False
@@ -48,6 +49,11 @@ class MillerColumn(Gtk.Box):
         f.connect("unbind", lambda _f, li: self._untrack(li.get_child()))
         self.list = Gtk.ListView(model=self.selection, factory=f, css_classes=["navigation-sidebar", "miller-list"])
         self.list.connect("activate", self._on_activate)
+        click = Gtk.GestureClick(button=1, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        click.connect("pressed", self._on_click_pressed)
+        click.connect("released", self._on_click_released)
+        click.connect("cancel", lambda *_: self._on_click_released())
+        self.list.add_controller(click)
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._on_key)
         self.list.add_controller(keys)
@@ -64,10 +70,10 @@ class MillerColumn(Gtk.Box):
         self.model.load(path)
 
     def _on_reset(self, _m):
-        """Liste republiée (Ctrl+H) : au-delà de 2000 éléments elle est vidée puis remplie, et le
-        Gtk.SingleSelection perd l'élément choisi alors que la colonne suivante reste affichée —
-        clic droit / sélection sur une colonne « vide ». On resélectionne celui qu'elle montre."""
-        if self.selected_rec() is not None:
+        """Liste republiée (Ctrl+H) : au-delà de 2000 éléments elle est vidée puis remplie, et la
+        sélection perd l'élément choisi alors que la colonne suivante reste affichée — clic droit /
+        sélection sur une colonne « vide ». On resélectionne celui qu'elle montre."""
+        if self.selected_recs():
             return
         cols = self.view.columns
         i = cols.index(self) if self in cols else -1
@@ -85,12 +91,16 @@ class MillerColumn(Gtk.Box):
             self._pending_select = name
             return
         self._quiet = quiet
-        self.selection.set_selected(i)
+        self.selection.select_item(i, True)
         self._quiet = False
         self.list.scroll_to(i, Gtk.ListScrollFlags.NONE, None)
 
+    def selected_recs(self) -> list[Rec]:
+        return self.model.selected_recs()
+
     def selected_rec(self) -> Optional[Rec]:
-        return self.model.rec_at(self.selection.get_selected())
+        recs = self.model.selected_recs()
+        return recs[0] if len(recs) == 1 else None
 
     # -- cellules ----------------------------------------------------------
     def _setup(self, _f, li):
@@ -107,14 +117,14 @@ class MillerColumn(Gtk.Box):
         # voir views._cell_pos) : retrouvés depuis le geste et l'élément affiché
         def pressed(gesture, n, x, y):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.selection.cancel_pending()
             box = gesture.get_widget()
             rec = getattr(box, "_rec", None)
-            model = self.selection.get_model()
             # index_of : parcourir get_item créait un Entry par ligne jusqu'à la cible
             # (100 000 objets au bas d'une grosse colonne)
-            pos = model.index_of(rec) if rec is not None and hasattr(model, "index_of") else -1
-            if pos >= 0:
-                self.selection.set_selected(pos)
+            pos = self.model.index_of(rec) if rec is not None else -1
+            if pos >= 0 and not self.selection.is_selected(pos):
+                self.selection.select_item(pos, True)
             self.view.set_focused(self)
             ok, pt = box.compute_point(self.view.pane, Graphene.Point().init(x, y))
             self.view.pane.emit("context-menu", pt.x if ok else x, pt.y if ok else y, True)
@@ -168,20 +178,63 @@ class MillerColumn(Gtk.Box):
         _CellMixin._apply_copy_mark(mark, rec)
 
     # -- événements --------------------------------------------------------
+    def _on_click_pressed(self, gesture, n_press, x, y):
+        mods = gesture.get_current_event_state() & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+        self.selection.clicking = not mods
+        if n_press == 1:
+            self.selection.activated = False
+        if not mods and n_press == 1:
+            w = self.list.pick(x, y, Gtk.PickFlags.DEFAULT)
+            while w is not None and w is not self.list:
+                if getattr(w, "_rec", None) is not None or w.get_css_name() in ("row", "child"):
+                    return
+                w = w.get_parent()
+            self._unselect_empty()
+
+    def _unselect_empty(self):
+        had = bool(self.selected_recs())
+        self.selection.unselect_all()
+        if not had:
+            self.view._truncate_after(self)
+            self.view.set_focused(self)
+            self.view.pane.columns_location(self.path)
+
+    def _on_click_released(self, *_):
+        def done():
+            self.selection.clicking = False
+            delay = Gtk.Settings.get_default().get_property("gtk-double-click-time")
+            self.selection.finish_click(delay)
+            return False
+        GLib.idle_add(done)
+
     def _on_selected(self, *_):
         if not self._quiet:
-            self.view.column_selected(self, self.selected_rec())
+            self.view.column_selected(self, self.selected_recs())
 
     def _on_activate(self, _lv, pos):
         rec = self.model.rec_at(pos)
-        if rec is not None and not rec.is_dir:
-            self.view.pane.emit("activated", rec)
+        if rec is None:
+            return
+        if rec.is_dir:
+            self.selection.cancel_pending()
+            if len(self.selected_recs()) != 1 or not self.selection.is_selected(pos):
+                self.selection.select_item(pos, True)
+            return
+        self.selection.cancel_pending()
+        self.selection.activated = True
+        self.view.pane.emit("activated", rec)
 
     def _on_key(self, _c, keyval, _code, state):
         if keyval in (Gdk.KEY_Right, Gdk.KEY_KP_Right):
             return self.view.focus_next(self)
         if keyval in (Gdk.KEY_Left, Gdk.KEY_KP_Left):
             return self.view.focus_previous(self)
+        if (keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down)
+                and not (state & Gdk.ModifierType.CONTROL_MASK)
+                and not self.selected_recs() and self.model.get_n_items()):
+            self.selection.select_item(0, True)
+            self.list.scroll_to(0, Gtk.ListScrollFlags.FOCUS, None)
+            return True
         return False
 
     def _on_middle_pressed(self, gesture, _n, _x, _y):
@@ -191,8 +244,7 @@ class MillerColumn(Gtk.Box):
             self.view.pane.emit("open-in-tab", rec)
 
     def _on_bg_menu(self, gesture, n, x, y):
-        self.selection.unselect_all()
-        self.view.set_focused(self)
+        self._unselect_empty()
         ok, pt = self.list.compute_point(self.view.pane, Graphene.Point().init(x, y))
         self.view.pane.emit("context-menu", pt.x if ok else x, pt.y if ok else y, False)
 
@@ -329,9 +381,14 @@ class MillerView(Gtk.ScrolledWindow):
             c.model.refresh_rows()
 
     # -- sélection ------------------------------------------------------------
-    def column_selected(self, column: MillerColumn, rec: Optional[Rec]):
+    def column_selected(self, column: MillerColumn, recs):
+        if recs is None:
+            recs = []
+        elif isinstance(recs, Rec):
+            recs = [recs]
         self._truncate_after(column)
-        self.set_focused(column)
+        self.set_focused(column, notify=False)
+        rec = recs[0] if len(recs) == 1 else None
         if rec is not None and rec.is_dir and rec.path:
             self._append(rec.path)
             self._queue_scroll_end()
@@ -341,21 +398,25 @@ class MillerView(Gtk.ScrolledWindow):
         self.pane._update_floating()
         self.pane.emit("selection-changed")
 
-    def set_focused(self, column: MillerColumn):
+    def set_focused(self, column: MillerColumn, notify: bool = True):
         if self.focused is column:
             return
         if self.focused is not None:
             self.focused.remove_css_class("focused")
         self.focused = column
         column.add_css_class("focused")
+        if notify:
+            self.pane._update_floating()
+            self.pane.emit("selection-changed")
 
     def focus_next(self, column: MillerColumn) -> bool:
         idx = self.columns.index(column)
         if idx + 1 < len(self.columns):
             nxt = self.columns[idx + 1]
             nxt.list.grab_focus()
-            if nxt.selection.get_selected() == Gtk.INVALID_LIST_POSITION and nxt.model.get_n_items():
-                nxt.selection.set_selected(0)
+            if not nxt.selected_recs() and nxt.model.get_n_items():
+                nxt.selection.select_item(0, True)
+                nxt.list.scroll_to(0, Gtk.ListScrollFlags.FOCUS, None)
             return True
         return False
 
@@ -373,12 +434,7 @@ class MillerView(Gtk.ScrolledWindow):
     def selected_recs(self) -> list[Rec]:
         """La sélection est celle de la colonne active (celle qui a le focus)."""
         col = self.active_column
-        if col is None:
-            return []
-        r = col.selected_rec()
-        if r is None and col is not self.columns[0]:
-            return []
-        return [r] if r is not None else []
+        return col.selected_recs() if col is not None else []
 
     def current_dir(self) -> str:
         col = self.active_column

@@ -687,6 +687,7 @@ def steps(win):
     yield from properties_steps(win)
     yield from archive_window_steps(win)
     yield from columns_middle_click_steps(win)
+    yield from columns_multi_select_steps(win)
 
 
 def properties_steps(win):
@@ -876,6 +877,60 @@ def columns_middle_click_steps(win):
     while win.tab_view.get_n_pages() > before:
         win.tab_view.close_page(win.tab_view.get_nth_page(win.tab_view.get_n_pages() - 1))
     yield
+    win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
+    yield
+
+
+def columns_multi_select_steps(win):
+    """Vue en colonnes : vrais clics Ctrl / Maj, Ctrl+A, double-clic ouvrant toute la sélection en un
+    seul lecteur, clic simple réduisant à l'élément cliqué, et clic dans le vide désélectionnant."""
+    p = win.pane
+    p.open(os.path.join(D, "videos"))
+    yield
+    yield
+    win.activate_action("win.view-mode", GLib.Variant.new_string("columns"))
+    yield
+    yield
+    x1, y1 = label_point(win, p, "Clip (1).mp4")
+    x3, y3 = label_point(win, p, "Clip (3).mp4")
+    xdo("mousemove", x1, y1, "click", 1)
+    yield
+    xdo("mousemove", x3, y3, "keydown", "ctrl", "click", 1, "keyup", "ctrl")
+    yield
+    ctrl_sel = [r.name for r in p.selected_recs()]
+    check(ctrl_sel == ["Clip (1).mp4", "Clip (3).mp4"],
+          f"colonnes : Ctrl+clic sélectionne plusieurs éléments ({ctrl_sel})")
+    xdo("mousemove", x1, y1, "click", 1)
+    yield
+    yield
+    xdo("mousemove", x3, y3, "keydown", "shift", "click", 1, "keyup", "shift")
+    yield
+    shift_sel = [r.name for r in p.selected_recs()]
+    check(shift_sel == ["Clip (1).mp4", "Clip (2).mp4", "Clip (3).mp4"],
+          f"colonnes : Maj+clic sélectionne la plage ({shift_sel})")
+    xdo("key", "ctrl+a")
+    yield
+    check(len(p.selected_recs()) == 4,
+          f"colonnes : Ctrl+A au clavier sélectionne toute la colonne ({[r.name for r in p.selected_recs()]})")
+    open(PLAYER_LOG, "w").close()
+    xdo("mousemove", x3, y3, "click", "--repeat", "2", "--delay", "80", 1)
+    yield
+    yield
+    yield
+    runs = open(PLAYER_LOG).read().splitlines()
+    check(runs == ["Clip (1).mp4|Clip (2).mp4|Clip (3).mp4|Clip (4).mp4|"] and len(p.selected_recs()) == 4,
+          f"colonnes : double-clic dans une sélection multiple ouvre tout en un seul lecteur ({runs})")
+    xdo("mousemove", x3, y3, "click", 1)
+    yield
+    yield
+    check([r.name for r in p.selected_recs()] == ["Clip (3).mp4"],
+          f"colonnes : simple clic dans une sélection multiple réduit à lui seul ({[r.name for r in p.selected_recs()]})")
+    col = p.miller.active_column
+    ex, ey = screen_point(win, col.list, col.list.get_width() // 2, col.list.get_height() - 30)
+    xdo("mousemove", ex, ey, "click", 1)
+    yield
+    check(not p.selected_recs(),
+          f"colonnes : clic dans le vide, plus rien de sélectionné ({[r.name for r in p.selected_recs()]})")
     win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
     yield
 
