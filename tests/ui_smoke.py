@@ -4734,6 +4734,104 @@ def relecture_codex(win):
     yield Wait(5, until=lambda: not p.model.loading)
 
 
+@step
+def colonnes_clic_milieu(win):
+    """Vue en colonnes : le clic du milieu sur un dossier (colonne active ou colonne parente, lien vers un
+    dossier compris) l'ouvre dans un nouvel onglet en arrière-plan sans modifier la chaîne ni la sélection
+    courantes ; un fichier ou un lien cassé est ignoré, et l'onglet ouvert en arrière-plan défile bien jusqu'à
+    sa dernière colonne quand on l'affiche."""
+    from odysseus.ui.window import MainWindow
+    base = os.path.join(TMP, "col-milieu")
+    here = os.path.join(base, "a", "b", "c")
+    cible = os.path.join(here, "cible")
+    voisin = os.path.join(base, "a", "voisin")
+    os.makedirs(cible, exist_ok=True)
+    os.makedirs(voisin, exist_ok=True)
+    open(os.path.join(here, "note.txt"), "w").close()
+    lien_dir = os.path.join(here, "lien-dossier")
+    lien_casse = os.path.join(here, "lien-casse")
+    os.symlink("cible", lien_dir)
+    os.symlink("absent", lien_casse)
+
+    def cell_gesture(col, name):
+        stack = [col.list]
+        while stack:
+            w = stack.pop()
+            rec = getattr(w, "_rec", None)
+            if rec is not None and rec.name == name and w.get_mapped():
+                ctls = w.observe_controllers()
+                for i in range(ctls.get_n_items()):
+                    ctl = ctls.get_item(i)
+                    if isinstance(ctl, Gtk.GestureClick) and ctl.get_button() == 2:
+                        return ctl
+                return None
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+        return None
+
+    app = win.get_application()
+    w2 = MainWindow(app, here)
+    w2.set_default_size(860, 600)
+    w2.present()
+    yield pump(0.4)
+    try:
+        p = w2.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: (p.miller is not None and len(p.miller.columns) == 4
+                                     and all(not c.model.loading for c in p.miller.columns)
+                                     and len(p.miller.columns[-1].model.items) == 4))
+        yield pump(0.3)
+        last_col = p.miller.columns[-1]
+        anc_col = next(c for c in p.miller.columns if c.path == os.path.join(base, "a"))
+        last_col.select_name("note.txt")
+        yield pump(0.1)
+
+        g_file = cell_gesture(last_col, "note.txt")
+        check(g_file is not None, "colonnes : geste de clic du milieu présent sur les lignes")
+        if g_file is not None:
+            g_file.emit("pressed", 1, 4.0, 4.0)
+            g_broken = cell_gesture(last_col, "lien-casse")
+            if g_broken is not None:
+                g_broken.emit("pressed", 1, 4.0, 4.0)
+            yield pump(0.2)
+            check(w2.tab_view.get_n_pages() == 1,
+                  f"colonnes : clic du milieu sur un fichier ou lien cassé ignoré ({w2.tab_view.get_n_pages()})")
+
+            g_cible = cell_gesture(last_col, "cible")
+            g_link = cell_gesture(last_col, "lien-dossier")
+            g_anc = cell_gesture(anc_col, "voisin")
+            for g in (g_cible, g_link, g_anc):
+                if g is not None:
+                    g.emit("pressed", 1, 4.0, 4.0)
+            yield pump(0.3)
+            check(w2.tab_view.get_n_pages() == 4,
+                  f"colonnes : trois dossiers ouverts en onglets ({w2.tab_view.get_n_pages()})")
+            check(w2.pane is p and p.location == here and len(p.miller.columns) == 4
+                  and [r.name for r in p.selected_recs()] == ["note.txt"],
+                  "colonnes : l'onglet actif garde son dossier, sa chaîne et sa sélection")
+            locs = [w2.tab_view.get_nth_page(i).get_child().active.location for i in range(1, w2.tab_view.get_n_pages())]
+            modes = [w2.tab_view.get_nth_page(i).get_child().active.view_mode for i in range(1, w2.tab_view.get_n_pages())]
+            check(locs == [cible, lien_dir, voisin] and all(m == "columns" for m in modes),
+                  f"colonnes : onglets d'arrière-plan sur les bons dossiers en colonnes ({locs}, {modes})")
+
+            # En passant sur l'onglet créé en arrière-plan (4 colonnes > largeur), la dernière colonne est visible.
+            tp1 = w2.tab_view.get_nth_page(1)
+            w2.tab_view.set_selected_page(tp1)
+            yield pump(0.4)
+            m1 = tp1.get_child().active.miller
+            adj = m1.get_hadjustment()
+            check(adj.get_upper() > adj.get_page_size()
+                  and adj.get_value() >= adj.get_upper() - adj.get_page_size() - 1,
+                  f"colonnes : onglet d'arrière-plan défilé jusqu'à la dernière colonne "
+                  f"({adj.get_value():.0f} / {adj.get_upper() - adj.get_page_size():.0f})")
+    finally:
+        w2.close()
+        yield pump(0.3)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")

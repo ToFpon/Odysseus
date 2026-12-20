@@ -1329,3 +1329,8 @@ fenêtre de recherche dans le contenu.
   intacte. La clé du cache dépend du chemin demandé et la date à la seconde peut être identique.
   Si la cible change, abandonner le résultat sans écrire de miniature ni marquer un échec
   (`SystemThumbnailsTest.test_thumbnail_link_retargeted_during_read`).
+- Vue en colonnes (`ui/columns.py`) : clic du milieu (`Gtk.GestureClick(button=2)`) sur un dossier (colonne
+  active ou parente, lien vers un dossier compris) → signal `open-in-tab` comme dans la liste et la grille, sans
+  modifier la chaîne ni la sélection courantes ; un onglet en colonnes ouvert en arrière-plan diffère son
+  défilement horizontal (`_pending_scroll`) jusqu'à son premier affichage (`colonnes_clic_milieu` d'ui_smoke,
+  `columns_middle_click_steps` d'ui_mouse).
