@@ -592,6 +592,9 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
 - Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
   comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
   liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).
+  Une URI stable ne garantit ni le nom affiché (Drive), ni l’origine en corbeille, ni la cible d’un raccourci.
+  Si ces informations changent, reprendre le nouveau Rec (clé de tri et filtre compris). Comparer les icônes
+  avec Gio.Icon.equal pour garder les lignes inchangées. Test `relecture_gio` sans serveur.
 - Toast de fin (`jobs.finished_toast`) : réussite sans texte = pas de toast (l'appelant montre son bilan : alerte
   « Compression terminée ») ; avant, un toast au titre vide. Même issue.
 - LAISSÉS (mineurs) : coins arrondis des miniatures (Gtk.Image : sans effet visible en paysage), hauteur de
