@@ -884,9 +884,7 @@ class Pane(Gtk.Box):
             # La liste et la grille seront rechargées à la sortie des colonnes.
             # Garder leur filtre à jour sans reparcourir les lignes de l’ancien dossier.
             self.model.set_filter(text, publish=False)
-            col = self.miller.active_column
-            for c in self.miller.columns:
-                c.model.set_filter(text if c is col else "")
+            self.miller.set_filter(text)
             return
         self.model.set_filter(text)
         self._update_state()

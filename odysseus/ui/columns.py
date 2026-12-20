@@ -372,16 +372,31 @@ class MillerView(Gtk.ScrolledWindow):
             if i + 1 < len(self.columns):
                 c._pending_select = os.path.basename(self.columns[i + 1].path.rstrip("/"))
 
+    def set_filter(self, text: str):
+        active = self.active_column
+        self._refilter(lambda c: c.model.set_filter(text if c is active else ""))
+
     def set_show_hidden(self, value: bool):
+        self._refilter(lambda c: c.model.set_show_hidden(value))
+
+    def _refilter(self, update):
         for c in self.columns:
             # Le modèle restaure les sélections visibles. Une restauration dans un parent
             # ne doit ni reprendre le focus ni supprimer les colonnes à sa droite.
+            multiple = c is self.columns[-1] and c.selection.get_selection().get_size() > 1
             c._quiet = True
             try:
-                c.model.set_show_hidden(value)
+                update(c)
+                # Si le filtre ne laisse sélectionné qu’un dossier sans colonne enfant,
+                # le prochain clic doit encore pouvoir le sélectionner et l’ouvrir.
+                if multiple and c.selection.get_selection().get_size() == 1:
+                    rec = c.selected_rec()
+                    if rec is not None and rec.is_dir:
+                        c.selection.unselect_all()
             finally:
                 c._quiet = False
         if self.pane.active_view is self:
+            self.pane._update_floating()
             self.pane.emit("selection-changed")
 
     def refresh_rows(self):
