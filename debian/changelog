@@ -1,3 +1,22 @@
+odysseus (2.8.1~noble1) noble; urgency=medium
+
+  * Wayland : un clic droit pendant que le bouton gauche est tenu ne
+    laisse plus un menu bloqué.
+  * Recherche : Entrée juste après la dernière lettre ouvre le résultat
+    de ce qui a vraiment été tapé.
+  * Renommage multiple : Entrée juste après la frappe applique le dernier
+    texte et tient compte de ses conflits.
+  * Google Drive, corbeille : un élément renommé ou une nouvelle origine
+    s'affiche sans F5.
+  * Tri par dossier : une inversion du tri dans Nautilus est suivie, et un
+    sort.json abîmé n'empêche plus d'ouvrir un dossier.
+  * Listes de lecture : un nom avec un saut de ligne reste une seule
+    entrée, et une liste rangée dans un sous-dossier atteint par un lien
+    reste utilisable une fois copiée.
+  * Merci à Laurentino et à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Sun, 20 Dec 2026 12:21:32 +0000
+
 odysseus (2.8.0~noble1) noble; urgency=medium
 
   * Vue en liste : dans une fenêtre étroite, la colonne Nom garde une
