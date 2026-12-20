@@ -5206,6 +5206,53 @@ def colonnes_surveillance_parent(win):
 
 
 @step
+def colonnes_deplacement_selection(win):
+    """Un déplacement externe peut ne laisser qu'un dossier dans la sélection multiple."""
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=TMP)
+    dest = tempfile.mkdtemp(dir=TMP)
+    for name in ("Albums", "Musique", "Photos", "Vidéos"):
+        os.mkdir(os.path.join(base, name))
+    w = MainWindow(win.get_application(), base)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        col = p.miller.active_column
+        w.activate_action("win.select-all", None)
+        check(len(p.selected_recs()) == 4, "colonnes : quatre dossiers sélectionnés")
+        for name in ("Albums", "Musique", "Vidéos"):
+            os.rename(os.path.join(base, name), os.path.join(dest, name))
+        yield Wait(5, until=lambda: len(col.model.items) == 1)
+        check([r.name for r in col.model.items] == ["Photos"] and p.location == base
+              and p.miller.columns[-1] is col and not p.selected_recs(),
+              "colonnes : le déplacement groupé ne doit pas ouvrir Photos")
+        os.rename(os.path.join(dest, "Albums"), os.path.join(base, "Albums"))
+        yield Wait(5, until=lambda: len(col.model.items) == 2)
+        w.activate_action("win.select-all", None)
+        check(len(p.selected_recs()) == 2, "colonnes : deux dossiers sélectionnés après le retour d’Albums")
+        os.rename(os.path.join(base, "Albums"), os.path.join(dest, "Albums"))
+        yield Wait(5, until=lambda: len(col.model.items) == 1)
+        check(p.location == base and not p.selected_recs() and not p.floating.get_visible(),
+              "colonnes : un départ isolé libère aussi la sélection et son indicateur")
+        for name in ("a.jpg", "b.jpg"):
+            open(os.path.join(base, name), "w").close()
+        yield Wait(5, until=lambda: len(col.model.items) == 3)
+        col.model.select_names(["a.jpg", "b.jpg"])
+        os.rename(os.path.join(base, "a.jpg"), os.path.join(dest, "a.jpg"))
+        yield Wait(5, until=lambda: len(col.model.items) == 2)
+        check([r.name for r in p.selected_recs()] == ["b.jpg"] and "b.jpg" in p.floating.get_text(),
+              "colonnes : la photo restante garde sa sélection et son indicateur")
+        col.select_name("Photos")
+        check(p.location == os.path.join(base, "Photos"), "colonnes : Photos reste accessible au clic")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def colonnes_selection_multiple(win):
     """Vue en colonnes : sélection multiple dans la colonne active (Ctrl+A, tout désélectionner, inverser,
     clic droit sur une sélection multiple conservée vs sur un autre élément réduit à lui seul, la colonne

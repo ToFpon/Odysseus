@@ -1374,3 +1374,7 @@ fenêtre de recherche dans le contenu.
   sélection du dossier déjà affiché à droite. Dans `MillerView.column_selected`, vérifier le chemin
   de la colonne suivante avant de tronquer la chaîne, sinon la surveillance fait remonter l’utilisateur
   et perdre sa sélection. Test `colonnes_surveillance_parent` d’ui_smoke.
+  Quand des éléments sélectionnés quittent le dossier, la surveillance passe par `_publish_diff`
+  pour les lots et par `_remove_rec` pour les départs isolés. Dans les deux cas, les colonnes utilisent
+  `MillerColumn.preserve_selection` comme pour le filtrage. Un dossier resté seul doit attendre le clic,
+  un fichier reste sélectionné et l’indicateur suit. Voir `colonnes_deplacement_selection` d’ui_smoke.

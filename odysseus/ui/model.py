@@ -88,6 +88,8 @@ class DirModel(GObject.Object, Gio.ListModel):
         self.sort_reverse = settings["sort_reverse"]
         self.folders_first = settings["folders_first"]
         self.selection: Optional[Gtk.MultiSelection] = None
+        # En colonnes, restaurer la sélection après surveillance ne doit pas ouvrir un dossier.
+        self.selection_update = contextlib.nullcontext
         self.error: Optional[str] = None
         self.error_code = None
         self.loading = False
@@ -362,10 +364,11 @@ class DirModel(GObject.Object, Gio.ListModel):
         self._index = None
         removed, added = len(old_items) - a - b, len(items) - a - b
         if removed or added:
-            self.items_changed(a, removed, added)
-            if sel:
-                wanted = {rec_ident(r) for r in sel}
-                self.select_recs([r for r in items if rec_ident(r) in wanted])
+            with self.selection_update():
+                self.items_changed(a, removed, added)
+                if sel:
+                    wanted = {rec_ident(r) for r in sel}
+                    self.select_recs([r for r in items if rec_ident(r) in wanted])
 
     def set_static(self, location: str, recs: list[Rec]):
         """Contenu fourni de l'extérieur : archive, résultats de recherche."""
@@ -682,7 +685,8 @@ class DirModel(GObject.Object, Gio.ListModel):
             if old is not None and new is not None:
                 self._update_rec(old, new)
             elif old is not None:
-                self._remove_rec(old)
+                with self.selection_update():
+                    self._remove_rec(old)
                 del by_name[name]
             elif new is not None:
                 self._insert_rec(new)
