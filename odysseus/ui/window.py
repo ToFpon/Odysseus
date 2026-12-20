@@ -652,9 +652,17 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
                 p.select_best(text)
         return False
 
+    def _flush_search(self) -> bool:
+        # Gtk.SearchEntry peut ne pas avoir encore émis search-changed, même sans minuteur.
+        if getattr(self, "_search_id", 0) or self.search_entry.get_text() != self._searched_text:
+            self._run_search(force=True)
+            return True
+        return False
+
     def _on_search_key(self, _c, keyval, _code, state):
         if keyval not in (Gdk.KEY_Down, Gdk.KEY_Up, Gdk.KEY_KP_Down, Gdk.KEY_KP_Up):
             return False
+        self._flush_search()
         p = self.pane
         if p is None:
             return False
@@ -665,7 +673,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
                 p.focus_view()
             return True  # sans résultat, ne pas laisser GTK déplacer le focus vers la barre d’outils
         if not p.model.items:
-            return False
+            return True  # garder le focus dans le champ, notamment pendant la recherche récursive
         if not p.selected_recs():
             p.select_best(self.search_entry.get_text()) if self.search_entry.get_text().strip() else None
         p.focus_view()
@@ -674,12 +682,9 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
     def _on_search_activate(self, *_):
         """Entrée dans le champ de recherche : ouvre le résultat sélectionné (le meilleur, d'office),
         comme Nautilus. Recherche dans les sous-dossiers pas encore lancée : on la lance d'abord."""
-        # Gtk.SearchEntry peut ne pas avoir encore émis search-changed, même sans minuteur.
-        pending = getattr(self, "_search_id", 0) or self.search_entry.get_text() != self._searched_text
-        if pending:
-            self._run_search(force=True)
-            if self.recursive_btn.get_active():
-                return
+        pending = self._flush_search()
+        if pending and self.recursive_btn.get_active():
+            return
         p = self.pane
         if p is not None and self.search_entry.get_text().strip() and p.selected_recs():
             self.open_selected()
