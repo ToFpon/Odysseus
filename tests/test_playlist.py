@@ -147,6 +147,26 @@ class PlaylistTest(unittest.TestCase):
                     self.assertTrue(os.path.isfile(os.path.join(copy, entry)), entry)
                 self.assertEqual(copied, [first, second])
 
+    def test_append_in_subfolder_through_symlink(self):
+        """Les listes et les albums sont dans deux branches du même raccourci."""
+        link = os.path.join(self.root, "Favoris")
+        os.symlink(self.music, link)
+        os.symlink("Album B", os.path.join(self.music, "Sélection"))
+        lists = os.path.join("Listes", "Trajets")
+        song = os.path.join("Sélection", "01 - Café.mp3")
+        track = os.path.join(link, song)
+        for name, header in (("Mix.m3u", b"#EXTM3U\n"), ("Simple.m3u", b"Intro.mp3\n")):
+            with self.subTest(name=name):
+                path = os.path.join(link, lists, name)
+                touch(path, header)
+                self.assertEqual(run(lambda j: playlist.append(j, path, [track])), (1, 0))
+                copy = os.path.join(self.root, "Clé", name, "Musique")
+                shutil.copytree(self.music, copy, symlinks=True)
+                entry = entries(os.path.join(copy, lists, name))[-1]
+                self.assertTrue(os.path.samefile(os.path.join(copy, lists, entry), os.path.join(copy, song)))
+                self.assertEqual(entry, "../../" + song)
+                self.assertEqual(run(lambda j: playlist.append(j, path, [track])), (0, 1))
+
     def test_append_symlink(self):
         """Le raccourci et la liste doivent continuer à désigner le même medley."""
         target = os.path.join(self.music, "mix.m3u")

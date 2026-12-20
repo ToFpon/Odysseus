@@ -175,8 +175,14 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     # portables, sans remonter vers le raccourci. Ne pas résoudre les liens des albums.
     chosen = os.path.dirname(os.path.abspath(playlist))
     if chosen != folder and os.path.realpath(chosen) == folder:
+        # Favoris/Listes/Trajets et Favoris/Album partagent le lien Favoris.
+        # Remonter seulement les dossiers ordinaires situés sous ce lien.
+        base = folder
+        while os.path.basename(chosen) and not os.path.islink(chosen):
+            chosen = os.path.dirname(chosen)
+            base = os.path.dirname(base)
         prefix = os.path.join(chosen, "")
-        new = [os.path.join(folder, t[len(prefix):]) if t.startswith(prefix) else t for t in new]
+        new = [os.path.join(base, t[len(prefix):]) if t.startswith(prefix) else t for t in new]
     if not body.strip():
         old = old.rstrip() + "#EXTM3U" + eol
         lines = _lines(job, new, folder)
