@@ -96,6 +96,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.0" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Column view: multiple selection as in list and grid views (Ctrl+click, Shift+click, Ctrl+A, invert selection); double-click opens the whole selection, right-click keeps it</li>
+          <li>Column view: middle-clicking a folder opens it in a new tab</li>
+          <li>Search: arrow keys follow the last letter typed, Enter opens the right result when back in the folder, and subfolder results disappear as soon as the search is cleared or closed</li>
+          <li>Search: changing folder while typing, or switching view, no longer leaves a hidden filter</li>
+          <li>Thanks to Boccolarg and Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.8.1" date="2026-12-20">
       <description>
         <ul>

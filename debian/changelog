@@ -1,3 +1,19 @@
+odysseus (2.9.0~noble1) noble; urgency=medium
+
+  * Vue en colonnes : sélection multiple comme en liste et en grille
+    (Ctrl+clic, Maj+clic, Ctrl+A, inverser la sélection) ; un double-clic
+    ouvre toute la sélection, un clic droit la garde.
+  * Vue en colonnes : un clic du milieu sur un dossier l'ouvre dans un
+    nouvel onglet.
+  * Recherche : les flèches suivent la dernière lettre tapée, Entrée
+    ouvre le bon résultat en revenant au dossier, et les résultats des
+    sous-dossiers disparaissent dès qu'on efface ou ferme la recherche.
+  * Recherche : changer de dossier pendant la saisie ne laisse plus de
+    filtre caché, ni en changeant de vue.
+  * Merci à Boccolarg et à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Sun, 20 Dec 2026 17:44:58 +0000
+
 odysseus (2.8.1~noble1) noble; urgency=medium
 
   * Wayland : un clic droit pendant que le bouton gauche est tenu ne
