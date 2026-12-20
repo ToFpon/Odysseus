@@ -1545,6 +1545,35 @@ def recherche_navigation_immediate(win):
 
 
 @step
+def recherche_effacement(win):
+    """Les résultats imbriqués ne doivent plus être sélectionnés pendant la relecture du dossier."""
+    root = tempfile.mkdtemp(dir=D, prefix="effacement ")
+    os.makedirs(os.path.join(root, "Photos", "Vacances"))
+    p = win.pane
+    p.open(root)
+    yield Wait(5, until=lambda: not p.model.loading)
+    win.recursive_btn.set_active(True)
+    for fermer in (False, True):
+        win.search_bar.set_search_mode(True)
+        win.search_entry.set_text("Vacances")
+        yield Wait(5, until=lambda: [r.name for r in p.selected_recs()] == ["Vacances"])
+        check([r.name for r in p.selected_recs()] == ["Vacances"], "résultat imbriqué sélectionné")
+        if fermer:
+            win.search_bar.set_search_mode(False)
+        else:
+            win.search_entry.set_text("")
+            win._on_search_key(None, Gdk.KEY_Down, 0, 0)
+        # Avant le prochain tour de boucle GTK, la lecture locale n'a pas encore livré ses lignes.
+        check(p.mode == "fs" and not p.selected_recs() and not p.model.items,
+              f"aucun ancien résultat accessible pendant la relecture (fermeture={fermer})")
+        yield Wait(5, until=lambda: not p.model.loading)
+        check([r.name for r in p.model.items] == ["Photos"], "seul le dossier local est affiché")
+    win.recursive_btn.set_active(False)
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def recherche_entree_immediate(win):
     """La dernière lettre change le meilleur résultat avant le signal différé de Gtk.SearchEntry."""
     root = tempfile.mkdtemp(dir=D, prefix="saisie ")
