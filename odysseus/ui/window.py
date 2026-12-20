@@ -656,7 +656,15 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         if keyval not in (Gdk.KEY_Down, Gdk.KEY_Up, Gdk.KEY_KP_Down, Gdk.KEY_KP_Up):
             return False
         p = self.pane
-        if p is None or not p.model.items:
+        if p is None:
+            return False
+        if p.miller is not None and p.active_view is p.miller:
+            # La liste masquée peut encore contenir les lignes de l’ancien dossier.
+            col = p.miller.active_column
+            if col is not None and col.model.items:
+                p.focus_view()
+            return True  # sans résultat, ne pas laisser GTK déplacer le focus vers la barre d’outils
+        if not p.model.items:
             return False
         if not p.selected_recs():
             p.select_best(self.search_entry.get_text()) if self.search_entry.get_text().strip() else None

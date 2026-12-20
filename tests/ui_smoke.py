@@ -4795,6 +4795,53 @@ def relecture_codex(win):
 
 
 @step
+def recherche_fleches_colonnes(win):
+    """Les flèches doivent suivre le contenu filtré de la colonne, même après une liste vide."""
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=TMP)
+    empty = os.path.join(base, "vide")
+    os.mkdir(empty)
+    open(os.path.join(base, "note.txt"), "w").close()
+    w = MainWindow(win.get_application(), empty)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        p.set_view_mode("columns", save=False)
+        p.open(base)
+        col = p.miller.focused
+        yield Wait(5, until=lambda: not col.model.loading)
+        w.recursive_btn.set_active(False)
+        w.search_bar.set_search_mode(True)
+        w.search_entry.grab_focus()
+        w.search_entry.set_text("note")
+        yield Wait(5, until=lambda: [r.name for r in col.model.items] == ["note.txt"])
+        handled = w._on_search_key(None, Gdk.KEY_Down, 0, 0)
+        yield pump(0.1)
+        focus = w.get_focus()
+        check(handled and focus is not None and (focus is col.list or focus.is_ancestor(col.list)),
+              "recherche : ↓ rejoint le résultat dans la colonne après une liste vide")
+        w.search_bar.set_search_mode(False)
+        p.set_view_mode("list", save=False)
+        yield Wait(5, until=lambda: bool(p.model.items))
+        p.set_view_mode("columns", save=False)
+        col = p.miller.focused
+        yield Wait(5, until=lambda: bool(col.model.items))
+        w.search_bar.set_search_mode(True)
+        w.search_entry.grab_focus()
+        w.search_entry.set_text("introuvable")
+        yield Wait(5, until=lambda: not col.model.items)
+        handled = w._on_search_key(None, Gdk.KEY_Up, 0, 0)
+        yield pump(0.1)
+        focus = w.get_focus()
+        check(handled and focus is not None and focus.is_ancestor(w.search_entry),
+              "recherche : ↑ reste dans le champ quand la colonne filtrée est vide")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def colonnes_clic_milieu(win):
     """Vue en colonnes : le clic du milieu sur un dossier (colonne active ou colonne parente, lien vers un
     dossier compris) l'ouvre dans un nouvel onglet en arrière-plan sans modifier la chaîne ni la sélection

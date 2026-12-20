@@ -366,9 +366,13 @@ class MillerView(Gtk.ScrolledWindow):
             return True
         return False
 
+    @property
+    def active_column(self) -> Optional[MillerColumn]:
+        return self.focused or (self.columns[-1] if self.columns else None)
+
     def selected_recs(self) -> list[Rec]:
         """La sélection est celle de la colonne active (celle qui a le focus)."""
-        col = self.focused or (self.columns[-1] if self.columns else None)
+        col = self.active_column
         if col is None:
             return []
         r = col.selected_rec()
@@ -377,10 +381,10 @@ class MillerView(Gtk.ScrolledWindow):
         return [r] if r is not None else []
 
     def current_dir(self) -> str:
-        col = self.focused or (self.columns[-1] if self.columns else None)
+        col = self.active_column
         return col.path if col else ""
 
     def focus(self):
-        col = self.focused or (self.columns[-1] if self.columns else None)
+        col = self.active_column
         if col:
             col.list.grab_focus()
