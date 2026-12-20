@@ -732,6 +732,9 @@ fenêtre de recherche dans le contenu.
   Si le dossier de la liste est lui-même atteint par un lien, ramener les morceaux sous ce même
   préfixe au dossier réel avant le calcul relatif. Sinon l’ajout écrit `../Favoris/Album/…` au lieu
   de `Album/…` et la copie sur clé perd ces morceaux (`test_append_through_folder_symlink_stays_portable`).
+  Si la liste est dans Favoris/Listes/Trajets et la musique dans Favoris/Album, remonter jusqu’au lien
+  Favoris pour remplacer le préfixe commun. Garder les liens propres aux albums et calculer les chemins
+  relatifs depuis le vrai dossier de la liste (`test_append_in_subfolder_through_symlink`).
   Testé : `test_playlist`, `liste_de_lecture` d'ui_smoke.
 - Fenêtre de progression : `ProgressWindow._fit` recalcule la hauteur quand le nombre d'opérations
   change ou à la réouverture (GTK garde la taille d'une fenêtre masquée).
