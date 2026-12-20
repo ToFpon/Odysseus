@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import contextlib
 import os
+import weakref
 from typing import TYPE_CHECKING, Optional
 
-from gi.repository import Gdk, GLib, Graphene, Gtk, Pango
+from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, Pango
 
 from ..backend.scanner import Rec
 from . import clipboard, icons
-from .common import shown
+from .common import SpringLoad, drop_locations, same_or_descendant, shown
 from .model import DirModel, Selection
+from .views import DRAG_PATHS
 
 if TYPE_CHECKING:
     from .pane import Pane
@@ -45,6 +47,7 @@ class MillerColumn(Gtk.Box):
         self.selection.connect("selection-changed", self._on_selected)
         self._pending_select: Optional[str] = None
         self._quiet = False
+        self._springs: weakref.WeakSet = weakref.WeakSet()
         f = Gtk.SignalListItemFactory()
         f.connect("setup", self._setup)
         f.connect("bind", self._bind)
@@ -67,6 +70,7 @@ class MillerColumn(Gtk.Box):
         self.list.add_controller(focus)
         sw = Gtk.ScrolledWindow(child=self.list, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.append(sw)
+        self._setup_column_drop()
         self.model.connect("state", self._on_state)
         self.model.connect("reset", self._on_reset)
         self.model.load(path)
@@ -159,6 +163,14 @@ class MillerColumn(Gtk.Box):
         mid.connect("pressed", self._on_middle_pressed)
         box.add_controller(mid)
 
+        drag = Gtk.DragSource(actions=Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK,
+                              propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        drag.connect("prepare", self._on_drag_prepare)
+        drag.connect("drag-begin", self._on_drag_begin)
+        drag.connect("drag-end", self._on_drag_end)
+        box.add_controller(drag)
+        self._attach_row_drop(box)
+
     def _bind(self, _f, li):
         entry = li.get_item()
         box = li.get_child()
@@ -175,6 +187,8 @@ class MillerColumn(Gtk.Box):
         if old is not None:
             old.disconnect(box._hid)
         box._entry = None
+        box._rec = None
+        box.remove_css_class("drop-row")
 
     def _fill(self, box, rec: Rec):
         mark = box.get_first_child()
@@ -271,6 +285,201 @@ class MillerColumn(Gtk.Box):
         ok, pt = self.list.compute_point(self.view.pane, Graphene.Point().init(x, y))
         self.view.pane.emit("context-menu", pt.x if ok else x, pt.y if ok else y, False)
 
+    # -- glisser-déposer ---------------------------------------------------
+    def cancel_drops(self):
+        self.remove_css_class("drop-hover")
+        for s in list(self._springs):
+            s.cancel()
+
+    def _column_drop_action(self, drop: Optional[Gdk.Drop]) -> Gdk.DragAction:
+        if self.view.pane.mode != "fs" or not self.path:
+            return Gdk.DragAction(0)
+        return self.view.pane.preferred_action(drop, Rec(os.path.basename(self.path) or "/", self.path, True))
+
+    def _over_folder_row(self, x: float, y: float) -> bool:
+        w = self.pick(x, y, Gtk.PickFlags.DEFAULT)
+        while w is not None and w is not self:
+            rec = getattr(w, "_rec", None)
+            if rec is not None:
+                return self._row_drop_target(rec) is not None
+            w = w.get_parent()
+        return False
+
+    def _setup_column_drop(self):
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK)
+
+        def hover(t, x, y):
+            if self._over_folder_row(x, y):
+                self.remove_css_class("drop-hover")
+                return Gdk.DragAction(0)
+            act = self._column_drop_action(t.get_current_drop())
+            if act:
+                self.add_css_class("drop-hover")
+                self.view.pane.remove_css_class("drop-hover")
+            else:
+                self.remove_css_class("drop-hover")
+            return act
+        drop.connect("enter", hover)
+        drop.connect("motion", hover)
+        drop.connect("leave", lambda *_: self.remove_css_class("drop-hover"))
+
+        def on_drop(t, value, _x, _y):
+            self.remove_css_class("drop-hover")
+            paths = drop_locations(value)
+            if not paths or self.view.pane.mode != "fs" or not self.path:
+                return False
+            cur = t.get_current_drop()
+            acts = int(cur.get_actions()) if cur is not None else 0
+            if acts != int(Gdk.DragAction.LINK):
+                if any(same_or_descendant(p, self.path) for p in paths):
+                    return False
+                if all(os.path.dirname(p.rstrip("/")) == self.path.rstrip("/") for p in paths):
+                    return False
+            self.view.pane.handle_drop(paths, self.path, cur)
+            return True
+        drop.connect("drop", on_drop)
+        self.add_controller(drop)
+
+    def _on_drag_prepare(self, source, _x, _y):
+        if self.view.pane.mode != "fs":
+            return None
+        self.selection.cancel_pending()
+        self.selection.clicking = False
+        rec = getattr(source.get_widget(), "_rec", None)
+        pos = self.model.index_of(rec) if rec is not None else -1
+        if pos < 0 or rec is None:
+            return None
+        if self.selection.is_selected(pos):
+            self.view.set_focused(self)
+            recs = self.selected_recs()
+        else:
+            # Glisser depuis une colonne parente : garder sa sélection pour ne pas fermer les colonnes à
+            # droite où l'on s'apprête peut-être à déposer ; un dossier non sélectionné de la dernière
+            # colonne n'ouvre pas non plus sa sous-colonne au simple début du glisser.
+            if self.view.columns and self is self.view.columns[-1]:
+                if rec.is_dir:
+                    if self.selected_recs():
+                        self.selection.unselect_all()
+                    self.view.set_focused(self)
+                else:
+                    self.selection.select_item(pos, True)
+            recs = [rec]
+        paths = [r.path for r in recs if r.path]
+        if not paths:
+            return None
+        source._paths = paths
+        source._icon_rec = recs[0]
+        DRAG_PATHS[:] = paths
+        return Gdk.ContentProvider.new_for_value(
+            Gdk.FileList.new_from_list([Gio.File.new_for_path(p) for p in paths]))
+
+    def _on_drag_begin(self, source, drag_obj):
+        paths = getattr(source, "_paths", ())
+        rec = getattr(source, "_icon_rec", None)
+        icon = Gtk.DragIcon.get_for_drag(drag_obj)
+        dbox = Gtk.Box(spacing=6, css_classes=["drag-icon"])
+        img = Gtk.Image(pixel_size=32)
+        img.set_from_gicon(icons.gicon_for(rec) if rec is not None else Gio.ThemedIcon.new("text-x-generic"))
+        dbox.append(img)
+        if len(paths) > 1:
+            dbox.append(Gtk.Label(label=str(len(paths)), css_classes=["drag-count"]))
+        icon.set_child(dbox)
+
+    def _on_drag_end(self, source, *_):
+        source._paths = ()
+        source._icon_rec = None
+        DRAG_PATHS.clear()
+        self.view.pane.clear_drop_highlight()
+
+    def _row_drop_target(self, rec: Optional[Rec]) -> Optional[str]:
+        if rec is None or not rec.is_dir or not rec.path or self.view.pane.mode != "fs":
+            return None
+        return rec.path
+
+    def _on_row_drop_accept(self, target, _drop) -> bool:
+        return bool(self._row_drop_target(getattr(target.get_widget(), "_rec", None)))
+
+    def _on_row_spring(self, target):
+        if self not in self.view.columns or self.view.pane.mode != "fs" or self.view.pane.view_mode != "columns":
+            return
+        drop = target.get_current_drop()
+        if drop is None:
+            return
+        w = target.get_widget()
+        rec = getattr(w, "_rec", None) if w is not None else None
+        dest = self._row_drop_target(rec)
+        if not dest or dest != target._spring_path:
+            return
+        if not self.view.pane.preferred_action(drop, rec):
+            return
+        idx = self.view.columns.index(self)
+        if idx + 1 < len(self.view.columns) and self.view.columns[idx + 1].path == dest:
+            return
+        w.remove_css_class("drop-row")
+        target._spring_path = None
+        self.select_name(rec.name, quiet=False)
+
+    def _on_row_drop_enter(self, target, x, y):
+        w = target.get_widget()
+        rec = getattr(w, "_rec", None)
+        dest = self._row_drop_target(rec)
+        act = self.view.pane.preferred_action(target.get_current_drop(), rec) if dest else Gdk.DragAction(0)
+        self.remove_css_class("drop-hover")
+        self.view.pane.remove_css_class("drop-hover")
+        if act and dest:
+            w.add_css_class("drop-row")
+            if dest != target._spring_path:
+                target._spring_path = dest
+                target._spring.enter(x, y)
+        else:
+            w.remove_css_class("drop-row")
+            target._spring.leave()
+            target._spring_path = None
+        return act
+
+    def _on_row_drop_motion(self, target, x, y):
+        act = self._on_row_drop_enter(target, x, y)
+        if act:
+            target._spring.motion(x, y)
+        return act
+
+    def _on_row_drop_leave(self, target):
+        w = target.get_widget()
+        if w is not None:
+            w.remove_css_class("drop-row")
+        target._spring.leave()
+        target._spring_path = None
+
+    def _on_row_drop(self, target, value, _x, _y) -> bool:
+        self._on_row_drop_leave(target)
+        rec = getattr(target.get_widget(), "_rec", None)
+        dest = self._row_drop_target(rec)
+        paths = drop_locations(value)
+        if not dest or not paths:
+            return False
+        cur = target.get_current_drop()
+        acts = int(cur.get_actions()) if cur is not None else 0
+        if acts != int(Gdk.DragAction.LINK):
+            if any(same_or_descendant(p, dest) for p in paths):
+                return False
+            if all(os.path.dirname(p.rstrip("/")) == dest.rstrip("/") for p in paths):
+                return False
+        self.view.pane.handle_drop(paths, dest, cur)
+        return True
+
+    def _attach_row_drop(self, box):
+        """Déposer sur un dossier d'une colonne, ou l'ouvrir à droite après HOVER_TIMEOUT (SpringLoad)."""
+        t = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        t._spring = SpringLoad(t, lambda _r=weakref.ref(t): self._on_row_spring(_r()) if _r() is not None else None)
+        t._spring_path = None
+        self._springs.add(t._spring)
+        t.connect("accept", self._on_row_drop_accept)
+        t.connect("enter", self._on_row_drop_enter)
+        t.connect("motion", self._on_row_drop_motion)
+        t.connect("leave", self._on_row_drop_leave)
+        t.connect("drop", self._on_row_drop)
+        box.add_controller(t)
+
 
 def _resize_handle(column: MillerColumn) -> Gtk.Widget:
     handle = Gtk.Box(css_classes=["miller-resize-handle"], width_request=5)
@@ -344,6 +553,7 @@ class MillerView(Gtk.ScrolledWindow):
     def _truncate_after(self, column: MillerColumn):
         idx = self.columns.index(column)
         for c in self.columns[idx + 1:]:
+            c.cancel_drops()
             c.model.cancel()
         del self.columns[idx + 1:]
         children = []
@@ -385,8 +595,13 @@ class MillerView(Gtk.ScrolledWindow):
         latérale laissait des moniteurs inotify vivants, retenus par leur propre rappel)."""
         self._pending_scroll = False
         for c in self.columns:
+            c.cancel_drops()
             c.model.cancel()
         self.columns.clear()
+
+    def clear_drop_highlight(self):
+        for c in self.columns:
+            c.remove_css_class("drop-hover")
 
     def refresh(self):
         # Une sélection mémorisée ici écraserait un choix fait pendant la lecture.

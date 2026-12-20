@@ -1382,6 +1382,11 @@ fenêtre de recherche dans le contenu.
   éléments encore présents lors de la publication, sous `selection_update`. Ne pas figer le choix du
   parent au départ dans `_pending_select` ni celui de la colonne dans le panneau masqué : une sélection
   faite pendant la lecture doit rester prioritaire (`colonnes_actualisation` d’ui_smoke).
+  Glisser-déposer en colonnes : `Gtk.DragSource` et `Gtk.DropTarget` + `common.SpringLoad` (`dnd_hover_open`)
+  sur chaque ligne de dossier (sans capturer la cellule ni le `Gtk.ListItem`) et `Gtk.DropTarget` sur chaque
+  `MillerColumn` (`.miller-column.drop-hover`) ; glisser un élément non sélectionné depuis une colonne parente
+  garde sa sélection pour ne pas refermer les colonnes à droite, et un dossier ne peut être déposé ni sur
+  lui-même ni dans une de ses sous-colonnes (`colonnes_glisser_deposer` d'ui_smoke, `columns_dnd_steps` d'ui_mouse).
   F5 en liste et grille : utiliser aussi `keep_selection=True`. Mémoriser les noms affichés avant
   la lecture rétablissait une sélection abandonnée et sélectionnait tous les homonymes GIO. Garder
   la génération de cette lecture uniquement pour défiler vers la première ligne encore sélectionnée.
