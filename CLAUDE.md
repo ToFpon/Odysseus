@@ -798,7 +798,9 @@ fenêtre de recherche dans le contenu.
 - Bouton « Dossier parent » (↑, `win.up`, Alt+↑) après Précédent / Suivant, comme Nemo (demande d'un utilisateur) :
   réglage `up_button` (actif par défaut, Préférences → Général → Apparence, suivi en direct). Testé : `navigation`.
 - Recherche : ↓ / ↑ dans le champ passe le focus à la liste sur le meilleur résultat (`MainWindow._on_search_key`),
-  puis les flèches y naviguent.
+  puis les flèches y naviguent. En colonnes, vérifier les résultats dans le modèle de la colonne active
+  comme pour le filtre et le focus. `Pane.model` peut encore contenir les lignes de l’ancienne vue
+  (étape `recherche_fleches_colonnes` de ui_smoke).
 - Taper pour aller au fichier (réglage `type_ahead`, coupé par défaut : sinon taper lance la recherche
   comme Nautilus, `search_bar.set_key_capture_widget`) : `MainWindow._on_type_ahead`, en capture avant les
   raccourcis (Retour arrière ne fait pas « Précédent »), seulement si le focus est dans la vue du panneau ;
