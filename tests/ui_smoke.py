@@ -5100,6 +5100,43 @@ def colonnes_clic_milieu(win):
 
 
 @step
+def colonnes_fichiers_caches(win):
+    """Ctrl+H ne doit pas interpréter la restauration des sélections parentes comme une navigation."""
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=TMP)
+    dossier = os.path.join(base, "Photos", "Vacances")
+    os.makedirs(dossier)
+    for name in ("a.jpg", "b.jpg", ".cache"):
+        open(os.path.join(dossier, name), "w").close()
+    w = MainWindow(win.get_application(), dossier)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        col = p.miller.active_column
+        w.activate_action("win.select-all", None)
+        check(len(p.selected_recs()) == 2, "colonnes : deux photos sélectionnées")
+        for visible in (True, False):
+            w.activate_action("win.show-hidden", None)
+            yield pump(0.3)
+            check(p.location == dossier and p.miller.active_column is col
+                  and [r.name for r in p.selected_recs()] == ["a.jpg", "b.jpg"]
+                  and (".cache" in [r.name for r in col.model.items]) == visible,
+                  f"Ctrl+H conserve le dossier, la colonne active et les deux photos (cachés={visible})")
+            if visible:
+                w.activate_action("win.select-all", None)
+                check({r.name for r in p.selected_recs()} == {"a.jpg", "b.jpg", ".cache"},
+                      "colonnes : Ctrl+A inclut le fichier caché visible")
+        check(all(c.selected_rec() is not None for c in p.miller.columns[:-1]),
+              "colonnes : les dossiers parents restent sélectionnés")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def colonnes_selection_multiple(win):
     """Vue en colonnes : sélection multiple dans la colonne active (Ctrl+A, tout désélectionner, inverser,
     clic droit sur une sélection multiple conservée vs sur un autre élément réduit à lui seul, la colonne

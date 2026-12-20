@@ -374,7 +374,15 @@ class MillerView(Gtk.ScrolledWindow):
 
     def set_show_hidden(self, value: bool):
         for c in self.columns:
-            c.model.set_show_hidden(value)
+            # Le modèle restaure les sélections visibles. Une restauration dans un parent
+            # ne doit ni reprendre le focus ni supprimer les colonnes à sa droite.
+            c._quiet = True
+            try:
+                c.model.set_show_hidden(value)
+            finally:
+                c._quiet = False
+        if self.pane.active_view is self:
+            self.pane.emit("selection-changed")
 
     def refresh_rows(self):
         for c in self.columns:
