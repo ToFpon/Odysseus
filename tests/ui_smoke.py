@@ -5137,6 +5137,39 @@ def colonnes_fichiers_caches(win):
 
 
 @step
+def colonnes_filtre_selection(win):
+    """Filtrer une sélection multiple ne doit pas ouvrir le seul dossier restant."""
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=TMP)
+    for name in ("Photos", "Musique"):
+        os.mkdir(os.path.join(base, name))
+    w = MainWindow(win.get_application(), base)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: all(not c.model.loading for c in p.miller.columns))
+        col = p.miller.active_column
+        w.activate_action("win.select-all", None)
+        check(len(p.selected_recs()) == 2, "colonnes : deux dossiers sélectionnés")
+        w.recursive_btn.set_active(False)
+        w.search_bar.set_search_mode(True)
+        w.search_entry.set_text("phot")
+        yield pump(0.5)
+        check(w.search_bar.get_search_mode() and p.location == base
+              and [r.name for r in col.model.items] == ["Photos"],
+              "colonnes : le filtre reste actif sans entrer dans Photos")
+        col.select_name("Photos")
+        yield pump(0.3)
+        check(p.location == os.path.join(base, "Photos") and not w.search_bar.get_search_mode(),
+              "colonnes : choisir Photos ouvre le dossier et termine la recherche")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def colonnes_selection_multiple(win):
     """Vue en colonnes : sélection multiple dans la colonne active (Ctrl+A, tout désélectionner, inverser,
     clic droit sur une sélection multiple conservée vs sur un autre élément réduit à lui seul, la colonne

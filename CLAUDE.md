@@ -1367,3 +1367,6 @@ fenêtre de recherche dans le contenu.
   (`_quiet`) pendant cette opération, sinon un parent reprend le focus et tronque les colonnes à droite.
   Signaler ensuite la sélection active, car les fichiers redevenus cachés en sortent.
   Test `colonnes_fichiers_caches` d'ui_smoke.
+  Le filtre par nom utilise la même restauration silencieuse (`MillerView._refilter`). Si une sélection
+  multiple se réduit à un dossier seul dans la dernière colonne, le désélectionner pour que le prochain
+  clic puisse l’ouvrir. La saisie seule ne doit pas changer de dossier (`colonnes_filtre_selection`).
