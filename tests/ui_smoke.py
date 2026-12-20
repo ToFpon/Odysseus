@@ -4866,6 +4866,61 @@ def audit_decembre(win):
 
 
 @step
+def actualisation_selection(win):
+    """F5 suit la sélection courante par identité, même avec deux noms affichés identiques."""
+    from unittest.mock import patch
+    from odysseus.backend import scanner
+    from odysseus.ui.window import MainWindow
+
+    def scan(parent, cancel):
+        lignes = []
+        for ident in ("id-1", "id-2", "id-3"):
+            info = Gio.FileInfo()
+            info.set_name(ident)
+            info.set_display_name("Photo.jpg" if ident != "id-3" else "Autre.jpg")
+            info.set_file_type(Gio.FileType.REGULAR)
+            info.set_icon(Gio.ThemedIcon.new("text-x-generic"))
+            lignes.append(scanner.rec_from_info(info, parent))
+        return lignes
+
+    base = tempfile.mkdtemp(dir=TMP)
+    for name in ("a.jpg", "b.jpg"):
+        open(os.path.join(base, name), "w").close()
+    w = MainWindow(win.get_application(), base)
+    w.present()
+    yield pump(0.4)
+    try:
+        p = w.pane
+        for mode in ("list", "grid"):
+            p.set_view_mode(mode, save=False)
+            p.model.select_names(["a.jpg"])
+            w.activate_action("win.refresh", None)
+            p.model.select_names(["b.jpg"])
+            yield Wait(5, until=lambda: not p.model.loading)
+            check([r.name for r in p.selected_recs()] == ["b.jpg"], f"{mode} : F5 respecte le dernier choix")
+            w.activate_action("win.refresh", None)
+            p.unselect_all()
+            yield Wait(5, until=lambda: not p.model.loading)
+            check(not p.selected_recs(), f"{mode} : F5 respecte la désélection")
+
+        with patch.object(scanner, "scan_gio", scan):
+            p.open("google-drive://test/")
+            yield Wait(5, until=lambda: not p.model.loading)
+            cible = [r for r in p.model.items if r.uri.endswith("/id-2")]
+            check(len(cible) == 1, "GIO : cible présente parmi les homonymes")
+            p.model.select_recs(cible)
+            check([r.uri for r in p.selected_recs()] == ["google-drive://test/id-2"],
+                  "GIO : seule la deuxième photo est sélectionnée avant F5")
+            w.activate_action("win.refresh", None)
+            yield Wait(5, until=lambda: not p.model.loading)
+            check([r.uri for r in p.selected_recs()] == ["google-drive://test/id-2"],
+                  "GIO : F5 ne sélectionne pas l’autre Photo.jpg")
+    finally:
+        w.close()
+        yield pump(0.3)
+
+
+@step
 def relecture_gio(win):
     """Même URI, autres informations fournies par GIO, sans serveur ni démon de corbeille."""
     from odysseus.backend.scanner import rec_from_info

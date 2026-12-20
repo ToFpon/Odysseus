@@ -113,6 +113,7 @@ class Pane(Gtk.Box):
         self._search_cancel: Optional[threading.Event] = None
         self._select_after: Optional[list] = None
         self._load_token = 0
+        self._refresh_gen = None
 
         self.model = DirModel()
         self.selection = Selection(self.model)
@@ -548,8 +549,11 @@ class Pane(Gtk.Box):
         elif self.miller is not None and self.view_mode == "columns" and self.mode == "fs":
             self.miller.refresh()
         else:
-            self._select_after = [r.name for r in self.selected_recs()]
-            self.model.load(self.location)
+            # F5 : suivre les chemins ou URI encore sélectionnés à la fin de la lecture.
+            # Deux lignes GIO peuvent avoir le même nom affiché.
+            self._select_after = None
+            self.model.load(self.location, keep_selection=True)
+            self._refresh_gen = self.model._gen
 
     def open(self, location: str, push: bool = True, select: Optional[list] = None) -> bool:
         """Ouvre un emplacement : dossier, URI GIO, archive, ou fichier (son dossier, fichier sélectionné)."""
@@ -1131,6 +1135,8 @@ class Pane(Gtk.Box):
                 self.spinner.start()
             return
         self.spinner.stop()
+        refreshed = self._refresh_gen == self.model._gen
+        self._refresh_gen = None
         if state == "error":
             if self.model.error_code == Gio.IOErrorEnum.NOT_MOUNTED and self.mode == "remote":
                 win = self.get_root()
@@ -1151,6 +1157,8 @@ class Pane(Gtk.Box):
         elif self._scroll_after is not None:
             self._restore_scroll(self._scroll_after)
             self._scroll_after = None
+        elif refreshed and not self.selection.bits.is_empty():
+            self.scroll_to(self.selection.bits.get_minimum())
         elif getattr(self, "_to_top", False) and state == "ready":
             if self.mode == "fs" and self.view_mode != "columns" and self.model.filter_text:
                 # Retour de recherche récursive : le filtre a précédé la lecture du dossier.
