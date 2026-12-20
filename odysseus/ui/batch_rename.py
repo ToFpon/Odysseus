@@ -377,6 +377,10 @@ class BatchRenameDialog(Adw.Window):
             adj.clamp_page(rect.get_y(), rect.get_y() + rect.get_height())
 
     def _apply(self):
+        # Entrée ou clic avant les 60 ms de l’aperçu : vérifier la dernière saisie.
+        if self._update_id:
+            GLib.source_remove(self._update_id)
+            self._update_timeout()
         if not self.rename_button.get_sensitive():
             return
         pairs = [(it.path, self.new_names[it.path]) for it in self.order if self.new_names[it.path] != it.name]

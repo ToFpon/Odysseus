@@ -2740,6 +2740,36 @@ def renommage_multiple(win):
 
 
 @step
+def renommage_validation_immediate(win):
+    """Entrée avant le prochain aperçu doit valider la saisie courante, conflits compris."""
+    from odysseus.backend.batchrename import Item
+    from odysseus.ui.batch_rename import BatchRenameDialog
+    base = os.path.join(D, "validation rapide")
+    os.mkdir(base)
+    a, b, taken = [os.path.join(base, name) for name in ("IMG1", "IMG2", "Photo1")]
+    for path in (a, b, taken):
+        open(path, "w").close()
+    for text in ("Photos", "Photo"):
+        calls = []
+        d = BatchRenameDialog(win, [Item(a), Item(b)], calls.append)
+        d.present()
+        d.replace_mode.set_active(True)
+        d.find_entry.set_text("IMG")
+        d.replace_entry.set_text("Phot")
+        yield pump(0.2)
+        d.replace_entry.set_text(text)
+        d.replace_entry.emit("activate")   # même tour de boucle, avant le délai de 60 ms
+        if text == "Photos":
+            check(calls == [[(a, "Photos1"), (b, "Photos2")]], "Entrée immédiate : dernier texte pris en compte")
+        else:
+            check(not calls and d.conflict_box.get_visible() and not d.rename_button.get_sensitive(),
+                  "Entrée immédiate : conflit avec Photo1 détecté avant validation")
+        if d.get_visible():
+            d.close()
+        yield pump(0.1)
+
+
+@step
 def outils_image(win):
     """Outils image : menu sur des images, redimensionner + convertir en une fois, originaux intacts."""
     import shutil as _sh

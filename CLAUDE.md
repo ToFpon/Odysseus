@@ -857,6 +857,9 @@ fenêtre de recherche dans le contenu.
   en reste. Métadonnées lues dans un fil (EXIF maison pour JPEG / TIFF / RAW, ffprobe pour l'audio /
   la vidéo) ; une balise n'est proposée que si TOUS les éléments l'ont. `batchrename.apply` : chaînes
   dans le bon ordre, permutations par un nom caché, `_rename_new` (jamais d'écrasement).
+  Dans `BatchRenameDialog._apply`, exécuter l’aperçu en attente AVANT de vérifier le bouton.
+  Sinon Entrée dans les 60 ms suivant la frappe applique les noms précédents et ignore les nouveaux
+  conflits (étape `renommage_validation_immediate` de ui_smoke).
   Échange de dossiers et renommage de leur contenu dans le même lot : `follow_children` suit
   chaque déplacement réel, y compris vers le nom temporaire et au retour. Actualiser les chemins
   encore à traiter et les destinations déjà enregistrées pour Ctrl+Z. Rejouer seulement A → B et
