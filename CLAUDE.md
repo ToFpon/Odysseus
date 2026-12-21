@@ -308,6 +308,14 @@ Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, r
 inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
+Modifier une archive par 7-Zip (ajout, suppression, renommage, nouveau dossier, mise à jour) : TOUJOURS par `_edit`.
+7-Zip écrit une nouvelle archive et la renomme par-dessus : ouverte par un lien, le lien devenait une copie et la
+vraie archive restait telle quelle ; une archive 0600 devenait 0644 (umask + chmod). Vrai nom sans extension : point
+final, sinon 7-Zip crée « nom.zip » à côté. Ajout à une archive protégée : `_check_password` d'abord — sans mot de
+passe le fichier était rangé EN CLAIR, avec un mot de passe mal tapé il était chiffré avec la faute de frappe ;
+`PasswordRequired` → la fenêtre le demande et recommence. Fichier illisible à l'ajout : erreur, plus un faux succès.
+Voir `test_edit_through_link_and_keep_mode`, `test_add_to_protected_archive`.
+
 tar.* (`build_tar_create`, `create`) : un nom qui commence par « - » passe par `--add-file=` — sinon c'est une OPTION
 de tar : « -v » absent de l'archive puis effacé par « supprimer après », `--checkpoint-action=exec=…` exécuté.
 stderr de tar vidé en continu (`_drain`) : au-delà de 64 Ko d'avertissements, tar et nous nous attendions à vie.
@@ -976,6 +984,10 @@ fenêtre de recherche dans le contenu.
   HEIC / AVIF en lecture seule, et le décodeur HEIC (`libheif-plugin-libde265`) n'est que suggéré par
   libheif → Recommends du paquet, composant `lib:heif-libde265` (features.LIBS), message clair sinon.
   Testé par `tests/test_images.py` et ui_smoke.
+  Plusieurs pages ou images (`images.several`, d'après l'en-tête : TIFF numérisé, WebP / GIF / PNG animé) : même
+  format → toutes les pages traitées (`[0-99999]`, `-coalesce` pour les animations) ; « Remplacer » vers un autre
+  format, ou un PNG animé → refusé, l'original reste. « [0] » ne gardait que la première page, le reste perdu sans
+  annulation. Annoter une telle image → « Enregistrer sous ». Voir `MultiPageTest`.
 - Propriétés d'un dossier : icône personnalisée comme Nautilus 46 (crayon → Gtk.FileDialog d'images,
   croix → retirée avec « Annuler »), dans metadata::custom-icon (`folder_colors.set_custom_icon` /
   `reset_icon` / `restore_icon`, repli JSON si GVfs n'écrit pas) : Nautilus la voit aussi.

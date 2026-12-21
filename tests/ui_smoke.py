@@ -1964,6 +1964,19 @@ def annoter_ecriture_interrompue(win):
     import json
     from gi.repository import GdkPixbuf
     base = tempfile.mkdtemp(dir=D, prefix="annoter ")
+    if shutil.which("convert"):
+        from odysseus.ui.annotate import AnnotateWindow
+        scan = os.path.join(base, "scan.tif")
+        subprocess.run(["convert", "-size", "40x40", "xc:red", "xc:blue", scan], check=True)
+        with open(scan, "rb") as f:
+            before = f.read()
+        w, asked = AnnotateWindow(None, scan), []
+        w.save_as = lambda: asked.append(True)
+        w.save(scan)
+        with open(scan, "rb") as f:
+            check(asked and f.read() == before, "annoter un TIFF de plusieurs pages : « Enregistrer sous », rien de perdu")
+        w.destroy()
+        os.remove(scan)
     for name, fmt in (("a.png", "png"), ("b.jpg", "jpeg")):
         data = GLib.Bytes.new(os.urandom(500 * 500 * 4))        # bruit : le fichier dépasse la limite posée plus bas
         GdkPixbuf.Pixbuf.new_from_bytes(data, GdkPixbuf.Colorspace.RGB, True, 8, 500, 500, 2000).savev(

@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Callable, Optional
 
 from . import formats
-from ..i18n import tr
+from ..i18n import ntr, tr
 from .engine import (Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
                      normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
@@ -648,7 +648,10 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             from .fileops import _tmp_name, split_ext
             target = _tmp_name(os.path.dirname(os.path.abspath(out)), "archive") + split_ext(out)[1]
         try:
-            text = job.run_tool(build_7z_create(sources, target, o), label=tr("Compression"))
+            if not fresh and os.path.exists(target):        # mise à jour voulue d'une archive existante
+                text = _edit(job, target, lambda real: build_7z_create(sources, real, o)[1:], tr("Compression"))
+            else:
+                text = job.run_tool(build_7z_create(sources, target, o), label=tr("Compression"))
             if fresh:
                 from .fileops import place_new
                 out = place_new(target, out)
@@ -1360,6 +1363,41 @@ def _stage_tree(src: str, dst: str):
         except OSError:
             shutil.copy2(src, dst)
 
+
+
+def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cwd: Optional[str] = None) -> str:
+    """Modification par 7-Zip, qui écrit une NOUVELLE archive puis la renomme par-dessus l'ancienne :
+    - ouverte par un lien, c'est la vraie archive qu'on lui donne (sinon le lien devenait une copie modifiée et la
+      vraie archive restait telle quelle) ;
+    - droits d'origine gardés, dès l'écriture (umask) : une archive privée devenait lisible par tous.
+    command(chemin réel) rend les arguments ; un « -t » y est ajouté si le vrai nom n'a pas la même extension."""
+    real = os.path.realpath(archive)
+    mode = stat.S_IMODE(os.stat(real).st_mode)
+    # nom sans extension : 7-Zip en ajouterait une (« sauvegarde.zip », nouvelle archive) ; un point final l'évite
+    argv = [_7z()] + command(real if "." in os.path.basename(real) else real + ".")
+    ext = formats.split_archive_name(os.path.basename(archive))[1]
+    if formats.split_archive_name(os.path.basename(real))[1] != ext and not any(a.startswith("-t") for a in argv[:3]):
+        argv.insert(2, "-t" + ext)
+    try:
+        return job.run_tool(argv, cwd=cwd, label=label, umask=0o777 & ~mode)
+    finally:
+        if stat.S_IMODE(os.stat(real).st_mode) != mode:
+            os.chmod(real, mode)
+
+
+def _check_password(job: Job, archive: str, password: str):
+    """Archive protégée : le mot de passe doit être le sien. Sans lui, 7-Zip range les nouveaux fichiers EN CLAIR à
+    côté des autres ; avec un autre, il les chiffre avec celui-là, sans rien dire."""
+    locked = [e for e in list_archive(archive, password or None).entries if e.encrypted and not e.is_dir]
+    if not locked:
+        return
+    if not password:
+        raise PasswordRequired(tr("Mot de passe requis"))
+    smallest = min(locked, key=lambda e: e.size or 0)
+    job.run_tool([_7z(), "t"] + _pw_args(password) + ["-sccUTF-8", "-spd", "--", os.path.realpath(archive),
+                                                      smallest.path], label=tr("Ajout"))
+
+
 @_one_at_a_time
 def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = "",
                    password: str = "", encrypt_names: bool = False) -> None:
@@ -1371,6 +1409,7 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
         # deux « notes.txt » venus de dossiers différents : l'archive ne peut en garder qu'un — et la préparation
         # écrivait le second PAR-DESSUS le premier, chez l'utilisateur (audit 2026)
         raise ToolError(tr("Plusieurs éléments portent le même nom : {0}").format(", ".join(twice)))
+    _check_password(job, archive, password)
     extra = []
     if password:
         extra.append("-p" + password)
@@ -1380,21 +1419,29 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
     if not inner_dir:
         # -snl : liens stockés comme liens, comme à la création — suivis, un « up -> .. » rangeait le dossier
         # parent (l'archive comprise) des dizaines de fois (audit 2026)
-        argv = [_7z(), "a"] + extra + ["-sccUTF-8", "-snl"] + SEVENZ_PROGRESS + ["--", archive] + \
-            [os.path.abspath(f).rstrip("/") for f in files]
-        job.run_tool(argv, label=tr("Ajout"))
+        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl"] + SEVENZ_PROGRESS +
+                     ["--", real] + [os.path.abspath(f).rstrip("/") for f in files], tr("Ajout"))
+        _report_unreadable(text)
         return
     # 7-Zip n'a pas d'option « ajouter dans un sous-dossier » : on prépare l'arborescence, à côté de l'archive
     # (même disque : liens durs, rien n'est copié ; jamais dans /tmp, parfois en mémoire)
-    with tempfile.TemporaryDirectory(prefix=".odysseus-stage-", dir=os.path.dirname(os.path.abspath(archive))) as tmp:
+    with tempfile.TemporaryDirectory(prefix=".odysseus-stage-", dir=os.path.dirname(os.path.realpath(archive))) as tmp:
         stage = os.path.join(tmp, inner_dir)
         os.makedirs(stage, exist_ok=True)
         for f in files:
             _stage_tree(os.path.abspath(f.rstrip("/")), os.path.join(stage, os.path.basename(f.rstrip("/"))))
         top = inner_dir.split("/", 1)[0]
-        argv = [_7z(), "a"] + extra + ["-sccUTF-8", "-snl"] + SEVENZ_PROGRESS + \
-            ["--", os.path.abspath(archive), top]
-        job.run_tool(argv, cwd=tmp, label=tr("Ajout"))
+        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl"] + SEVENZ_PROGRESS +
+                     ["--", real, top], tr("Ajout"), cwd=tmp)
+        _report_unreadable(text)
+
+
+def _report_unreadable(text: str):
+    """7-Zip saute un fichier illisible avec un simple avertissement : l'ajout était annoncé réussi."""
+    left = unreadable_from_7z(text)
+    if left:
+        raise ToolError(ntr("{0} fichier n'a pas pu être lu", "{0} fichiers n'ont pas pu être lus", len(left)).format(
+            len(left)) + " : " + ", ".join(os.path.basename(p) for p, _why in left[:10]), text)
 
 
 @_one_at_a_time
@@ -1405,9 +1452,8 @@ def delete_from_archive(job: Job, archive: str, paths: list[str], password: str 
         _tar_delete(job, archive, paths)
     else:
         # -spd : noms exacts (supprimer le fichier « *.txt » supprimait aussi tous les .txt)
-        argv = [_7z(), "d"] + _pw_update(password) + ["-sccUTF-8", "-spd"] + SEVENZ_PROGRESS + \
-            ["--", archive] + list(paths)
-        job.run_tool(argv, label=tr("Suppression"))
+        _edit(job, archive, lambda real: ["d"] + _pw_update(password) + ["-sccUTF-8", "-spd"] + SEVENZ_PROGRESS +
+              ["--", real] + list(paths), tr("Suppression"))
     # 7-Zip peut répondre « OK » sans rien avoir supprimé : on relit l'archive plutôt qu'annoncer un succès
     try:
         left = list_archive(archive, password or None)
@@ -1454,9 +1500,8 @@ def _tar_delete(job: Job, archive: str, paths: list[str]):
 def rename_in_archive(job: Job, archive: str, old: str, new: str, password: str = "") -> None:
     if not formats.is_modifiable(archive):
         raise ToolError(tr("Ce format ne peut pas être modifié"))
-    argv = [_7z(), "rn"] + _pw_update(password) + ["-sccUTF-8", "-spd"] + SEVENZ_PROGRESS + \
-        ["--", archive, old, new]
-    job.run_tool(argv, label=tr("Renommage"))
+    _edit(job, archive, lambda real: ["rn"] + _pw_update(password) + ["-sccUTF-8", "-spd"] + SEVENZ_PROGRESS +
+          ["--", real, old, new], tr("Renommage"))
 
 
 @_one_at_a_time
@@ -1464,9 +1509,8 @@ def new_folder_in_archive(job: Job, archive: str, inner_path: str, password: str
     with tempfile.TemporaryDirectory(prefix="odysseus-") as tmp:
         os.makedirs(os.path.join(tmp, inner_path.strip("/")))
         top = inner_path.strip("/").split("/", 1)[0]
-        argv = [_7z(), "a"] + (["-p" + password] if password else []) + SEVENZ_PROGRESS + \
-            ["--", os.path.abspath(archive), top]
-        job.run_tool(argv, cwd=tmp, label=tr("Nouveau dossier"))
+        _edit(job, archive, lambda real: ["a"] + _pw_update(password) + SEVENZ_PROGRESS + ["--", real, top],
+              tr("Nouveau dossier"), cwd=tmp)
 
 
 def convert(job: Job, archive: str, out: str, o: CreateOptions, password: str = "") -> str:

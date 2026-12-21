@@ -249,9 +249,9 @@ class Job:
         return p
 
     def run_tool(self, argv: list[str], weight: tuple[float, float] = (0.0, 1.0),
-                 cwd: Optional[str] = None, label: str = "") -> str:
-        """Lance un outil 7-Zip et suit son pourcentage (sortie -bsp1)."""
-        p = self.popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd)
+                 cwd: Optional[str] = None, label: str = "", **kw) -> str:
+        """Lance un outil 7-Zip et suit son pourcentage (sortie -bsp1). kw : pour Popen (umask…)."""
+        p = self.popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd, **kw)
         start, span = weight
         buf = b""
         output = []
