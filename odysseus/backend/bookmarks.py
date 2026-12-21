@@ -159,3 +159,27 @@ def move(target: str, index: int, path: str = BOOKMARKS_FILE):
     items = [b for b in items if not _same(b, uri)]
     items.insert(max(0, min(index, len(items))), cur[0])
     _save(items, path, original)
+
+
+def moved(pairs: list[tuple[str, str]], path: Optional[str] = None):
+    """Dossiers renommés ou déplacés : leurs signets, et ceux de leur contenu, les suivent (place et nom choisi
+    gardés). Avant, le signet visait l'ancien nom et disparaissait de la barre latérale."""
+    from .folder_prefs import _moves, _new_path
+    path = path or BOOKMARKS_FILE
+    moves = _moves(pairs)
+    if not moves:
+        return
+    items, original = _for_update(path)
+    out, changed = [], []
+    for b in items:
+        old = b.path.rstrip("/") if b.path else ""
+        new = _new_path(old, moves)
+        if new != old:
+            b = Bookmark(to_uri(new), b.label)
+            changed.append(b)
+        out.append(b)
+    if not changed:
+        return
+    # fusion : le dossier d'arrivée avait déjà son signet
+    kept = {b.path.rstrip("/") for b in out if b.path and not any(b is c for c in changed)}
+    _save([b for b in out if not any(b is c for c in changed) or b.path not in kept], path, original)

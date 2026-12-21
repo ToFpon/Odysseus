@@ -26,6 +26,81 @@ def size(path):
     return int(w), int(h), fmt
 
 
+def frames(path):
+    return subprocess.run(["identify", "-format", "%wx%h ", path], capture_output=True, text=True).stdout.split()
+
+
+@unittest.skipUnless(images.tool(), "ImageMagick absent")
+class MultiPageTest(unittest.TestCase):
+    """Document numérisé (TIFF de plusieurs pages), WebP animé : « Remplacer l'original » ne gardait que la
+    PREMIÈRE page, le reste perdu sans annulation possible."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def make(self, name, *args):
+        path = os.path.join(self.d, name)
+        subprocess.run(["convert", *args, "-size", "60x40", "xc:red", "xc:green", "xc:blue", path], check=True)
+        return path
+
+    def go(self, path, **o):
+        return run(lambda j: images.process(j, [path], images.Options(replace=True, **o)))
+
+    def test_all_pages_kept(self):
+        for name in ("scan.tif", "50%d scan.tiff", "anim.webp", "anim.gif"):
+            args = [] if "scan" in name else ["-delay", "20"]
+            path = os.path.join(self.d, name)
+            os.rename(self.make("x" + os.path.splitext(name)[1], *args), path)
+            self.go(path, rotate=90)
+            copy = os.path.join(self.d, "vu" + os.path.splitext(name)[1])
+            os.rename(path, copy)
+            self.assertEqual(frames(copy), ["40x60"] * 3, name)
+            if args:
+                gif = os.path.join(self.d, "vu2.gif")
+                subprocess.run(["convert", copy, gif], check=True)
+                delays = subprocess.run(["identify", "-format", "%T ", gif], capture_output=True, text=True).stdout
+                self.assertEqual(delays.split(), ["20"] * 3, name)
+
+    def test_conversion_would_lose_pages(self):
+        for name in ("scan.tif", "anim.webp", "anim.gif"):
+            path = self.make(name)
+            with open(path, "rb") as f:
+                before = f.read()
+            job = Job("t", lambda j: images.process(j, [path], images.Options(replace=True, fmt="png"))).run_sync()
+            self.assertEqual(job.state, "failed", name)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), before)
+            self.assertEqual(os.listdir(self.d), [name])
+            run(lambda j: images.process(j, [path], images.Options(fmt="png")))      # une copie : permis
+            for n in os.listdir(self.d):
+                os.remove(os.path.join(self.d, n))
+
+    def test_animated_png(self):
+        import struct
+        import zlib
+        path = os.path.join(self.d, "anim.png")
+        subprocess.run(["convert", "-size", "4x4", "xc:red", path], check=True)
+        with open(path, "rb") as f:
+            data = f.read()
+        body = b"acTL" + struct.pack(">II", 1, 0)
+        data = data[:33] + struct.pack(">I", 8) + body + struct.pack(">I", zlib.crc32(body)) + data[33:]
+        with open(path, "wb") as f:
+            f.write(data)
+        job = Job("t", lambda j: images.process(j, [path], images.Options(replace=True, rotate=90))).run_sync()
+        self.assertEqual(job.state, "failed")
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), data)
+
+    def test_several_on_broken_files(self):
+        for data in (b"", b"II*\0", b"II*\0\xff\xff\xff\xff", b"MM\0*\0\0\0\x08\xff\xff",
+                     b"RIFF", b"\x89PNG\r\n\x1a\n\0\0"):
+            path = os.path.join(self.d, "casse.bin")
+            with open(path, "wb") as f:
+                f.write(data)
+            self.assertFalse(images.several(path), data)
+
+
 class WriteSafelySafetyTest(unittest.TestCase):
     """Annoter : l'image n'est jamais écrite sous son vrai nom (erreur à mi-chemin = original abîmé ou supprimé)."""
 

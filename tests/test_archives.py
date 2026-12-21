@@ -1,5 +1,6 @@
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -321,7 +322,6 @@ class BackendTest(unittest.TestCase):
 
     def test_smart_folder_permissions(self):
         """Extraction intelligente à plusieurs éléments : dossier en droits ordinaires (pas 0700)."""
-        import stat
         from odysseus.backend.engine import UMASK
         arc = os.path.join(self.root, "deux.zip")
         run(lambda j: archive.create(j, [os.path.join(self.src, "lisez-moi.txt"),
@@ -383,6 +383,65 @@ class BackendTest(unittest.TestCase):
         with open(path, "wb") as f:
             f.write(hashlib.sha256(b"bon").hexdigest().encode() + b"  caf\xe9.txt\n")
         self.assertEqual([r["status"] for r in run(lambda j: tools.verify_hash_file(j, path))], ["ok"])
+
+    def _seven(self, *args):
+        import subprocess as sp
+        return sp.run(["7z", *args], stdin=sp.DEVNULL, capture_output=True, text=True, timeout=30).stdout
+
+    def test_edit_through_link_and_keep_mode(self):
+        """Archive ouverte par un lien : 7-Zip remplaçait le LIEN par une copie, la vraie archive restait telle
+        quelle. Et une archive privée (0600) devenait lisible par tous à la première modification."""
+        real_dir, link_dir = os.path.join(self.root, "vrai"), os.path.join(self.root, "liens")
+        os.makedirs(real_dir)
+        os.makedirs(link_dir)
+        a, b = os.path.join(self.root, "a.txt"), os.path.join(self.root, "b.txt")
+        for f in (a, b):
+            with open(f, "w") as fh:
+                fh.write(f)
+        for ext, real_name in (("7z", "x.7z"), ("zip", "x.zip"), ("tar", "x.tar"), ("zip", "sauvegarde")):
+            real, link = os.path.join(real_dir, real_name), os.path.join(link_dir, "lien." + ext)
+            self._seven("a", "-t" + ext, real + "." + ext, a)
+            os.rename(real + "." + ext, real)
+            os.chmod(real, 0o600)
+            os.symlink(real, link)
+            run(lambda j: archive.add_to_archive(j, link, [b]))
+            run(lambda j: archive.add_to_archive(j, link, [b], "sous"))
+            run(lambda j: archive.new_folder_in_archive(j, link, "neuf"))
+            run(lambda j: archive.rename_in_archive(j, link, "a.txt", "z.txt"))
+            run(lambda j: archive.delete_from_archive(j, link, ["b.txt"]))
+            self.assertTrue(os.path.islink(link), real_name)
+            self.assertEqual(sorted(e.path for e in archive.list_archive(link).entries if not e.is_dir),
+                             ["sous/b.txt", "z.txt"], real_name)
+            self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o600, real_name)
+            self.assertEqual(os.listdir(link_dir), [os.path.basename(link)])
+            self.assertEqual(os.listdir(real_dir), [real_name])
+            run(lambda j: archive.create(j, [a], link, archive.CreateOptions(fmt=ext, update_mode="add")))
+            self.assertTrue(os.path.islink(link), real_name)
+            self.assertIn("a.txt", [e.path for e in archive.list_archive(link).entries])
+            self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o600, real_name)
+            os.remove(link)
+            os.remove(real)
+
+    def test_add_to_protected_archive(self):
+        """Sans mot de passe, le fichier ajouté à une archive protégée y était rangé EN CLAIR, sans rien dire ;
+        avec un mot de passe mal tapé, il n'était lisible qu'avec la faute de frappe."""
+        a, b = os.path.join(self.root, "a.txt"), os.path.join(self.root, "b.txt")
+        for f in (a, b):
+            with open(f, "w") as fh:
+                fh.write(f)
+        for ext in ("7z", "zip"):
+            arc = os.path.join(self.root, "coffre." + ext)
+            self._seven("a", "-pmdp", arc, a)
+            with open(arc, "rb") as fh:
+                before = fh.read()
+            for bad in ("", "faux"):
+                job = Job("t", lambda j: archive.add_to_archive(j, arc, [b], "", bad)).run_sync()
+                self.assertEqual((job.state, job.needs_password), ("failed", True), (ext, bad))
+                with open(arc, "rb") as fh:
+                    self.assertEqual(fh.read(), before)
+            run(lambda j: archive.add_to_archive(j, arc, [b], "", "mdp"))
+            self.assertEqual([(e.path, e.encrypted) for e in archive.list_archive(arc, "mdp").entries],
+                             [("a.txt", True), ("b.txt", True)])
 
     def test_tar_names_starting_with_dash(self):
         """« -v » était pris pour une OPTION de tar : absent de l'archive et pourtant supprimé ensuite ;

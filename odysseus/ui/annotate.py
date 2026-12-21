@@ -405,6 +405,10 @@ class AnnotateWindow(Adw.Window):
         if ext != ".png" and fmt is None:
             self.save_as()
             return
+        if images.several(path):           # TIFF numérisé, WebP animé : une seule page aurait été réécrite
+            toast(self, f"{os.path.basename(path)} : {images.several_text()}")
+            self.save_as()
+            return
 
         def write(tmp):             # jamais sous le vrai nom : une erreur à mi-chemin abîmait ou supprimait l'image
             if ext == ".png":

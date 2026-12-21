@@ -5764,3 +5764,6 @@ msgid "… et {0} autre"
 msgid_plural "… et {0} autres"
 msgstr[0] "… e mais {0}"
 msgstr[1] "… e mais {0}"
+
+msgid "plusieurs pages ou images, seule la première serait gardée. L'original est laissé tel quel."
+msgstr "várias páginas ou imagens, só a primeira seria mantida. O original fica tal como está."

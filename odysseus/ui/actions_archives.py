@@ -353,7 +353,15 @@ class ArchiveActions:
             return
         arch, inner, pw = pane.archive_path, pane.inner, pane.password
 
+        def retry(pw2):                         # archive protégée, mot de passe pas encore donné (ou faux)
+            pane.password = session_passwords[arch] = pw2
+            manager.submit(tr("Ajout dans {0}").format(os.path.basename(arch)),
+                           lambda j: archive.add_to_archive(j, arch, paths, inner, pw2), done)
+
         def done(job):
+            if job.needs_password:
+                self._handle_job_error(job, arch, retry)
+                return
             finished_toast(self, job, ntr("{0} élément ajouté", "{0} éléments ajoutés", len(paths)).format(len(paths)))
             if job.state == "done":
                 pane.refresh()

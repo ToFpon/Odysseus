@@ -84,6 +84,8 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   `_rename_new` si le fichier manquait. Sinon, une sauvegarde de Nautilus ou Thunar peut disparaître.
   Le contrôle et le remplacement restent distincts. Voir `MiscTest.test_bookmarks_concurrent_save` et
   `test_bookmarks_private_temp`.
+  Dossier renommé ou déplacé : ses signets le suivent (`bookmarks.moved`, appelé par `folder_prefs.follow`), comme
+  dans Nautilus ; avant, le signet disparaissait. Voir `test_bookmarks_follow_moved_folder`.
   Si `bookmarks` est un lien symbolique (dotfiles), écrire le temporaire à côté de `original.target`,
   conserver les droits de la cible et remplacer celle-ci après `original.check(path)` sur le chemin
   initial. Un lien cassé reste protégé par `_rename_new`. Voir `MiscTest.test_bookmarks_symlink`.
@@ -307,6 +309,14 @@ Inventorier les sources sans suivre les liens avant compression et comparer apr�
 Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, revérifier chaque entrée
 inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
+
+Modifier une archive par 7-Zip (ajout, suppression, renommage, nouveau dossier, mise à jour) : TOUJOURS par `_edit`.
+7-Zip écrit une nouvelle archive et la renomme par-dessus : ouverte par un lien, le lien devenait une copie et la
+vraie archive restait telle quelle ; une archive 0600 devenait 0644 (umask + chmod). Vrai nom sans extension : point
+final, sinon 7-Zip crée « nom.zip » à côté. Ajout à une archive protégée : `_check_password` d'abord — sans mot de
+passe le fichier était rangé EN CLAIR, avec un mot de passe mal tapé il était chiffré avec la faute de frappe ;
+`PasswordRequired` → la fenêtre le demande et recommence. Fichier illisible à l'ajout : erreur, plus un faux succès.
+Voir `test_edit_through_link_and_keep_mode`, `test_add_to_protected_archive`.
 
 tar.* (`build_tar_create`, `create`) : un nom qui commence par « - » passe par `--add-file=` — sinon c'est une OPTION
 de tar : « -v » absent de l'archive puis effacé par « supprimer après », `--checkpoint-action=exec=…` exécuté.
@@ -976,6 +986,10 @@ fenêtre de recherche dans le contenu.
   HEIC / AVIF en lecture seule, et le décodeur HEIC (`libheif-plugin-libde265`) n'est que suggéré par
   libheif → Recommends du paquet, composant `lib:heif-libde265` (features.LIBS), message clair sinon.
   Testé par `tests/test_images.py` et ui_smoke.
+  Plusieurs pages ou images (`images.several`, d'après l'en-tête : TIFF numérisé, WebP / GIF / PNG animé) : même
+  format → toutes les pages traitées (`[0-99999]`, `-coalesce` pour les animations) ; « Remplacer » vers un autre
+  format, ou un PNG animé → refusé, l'original reste. « [0] » ne gardait que la première page, le reste perdu sans
+  annulation. Annoter une telle image → « Enregistrer sous ». Voir `MultiPageTest`.
 - Propriétés d'un dossier : icône personnalisée comme Nautilus 46 (crayon → Gtk.FileDialog d'images,
   croix → retirée avec « Annuler »), dans metadata::custom-icon (`folder_colors.set_custom_icon` /
   `reset_icon` / `restore_icon`, repli JSON si GVfs n'écrit pas) : Nautilus la voit aussi.

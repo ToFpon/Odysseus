@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from gi.repository import Gio, GLib
+from gi.repository import GdkPixbuf, Gio, GLib
 
 from .. import features
 from ..i18n import tr
@@ -107,13 +108,49 @@ def output_name(src: str, o: Options) -> str:
     return stem + ("" if o.replace else o.suffix) + ext
 
 
+def several(path: str) -> bool:
+    """L'image a-t-elle plusieurs pages ou images (TIFF numérisé, WebP / GIF / PNG animé) ? D'après l'en-tête."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(32)
+            if head[:4] == b"RIFF" and head[8:16] == b"WEBPVP8X":
+                return len(head) > 20 and bool(head[20] & 2)
+            if head[:4] in (b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"):
+                end, big = "<" if head[:1] == b"I" else ">", b"+" in head[:4]
+                (offset,) = struct.unpack_from(end + ("Q" if big else "I"), head, 8 if big else 4)
+                f.seek(offset)
+                (n,) = struct.unpack(end + ("Q" if big else "H"), f.read(8 if big else 2))
+                f.seek(n * (20 if big else 12), os.SEEK_CUR)
+                return any(f.read(8 if big else 4))              # adresse de la page suivante
+            if head[:8] == b"\x89PNG\r\n\x1a\n":
+                f.seek(8)
+                while len(chunk := f.read(8)) == 8 and chunk[4:] != b"IDAT":
+                    if chunk[4:] == b"acTL":
+                        return True
+                    f.seek(struct.unpack(">I", chunk[:4])[0] + 4, os.SEEK_CUR)
+                return False
+        if head[:4] == b"GIF8":
+            return not GdkPixbuf.PixbufAnimation.new_from_file(path).is_static_image()
+    except (OSError, struct.error, OverflowError, ValueError, GLib.Error):
+        pass
+    return False
+
+
+def several_text() -> str:
+    # Traducteurs : précédé du nom de l'image et de « : »
+    return tr("plusieurs pages ou images, seule la première serait gardée. L'original est laissé tel quel.")
+
+
 def command(src: str, out: str, o: Options) -> list[str]:
     """Ligne d'ImageMagick. L'entrée prend un sélecteur d'images explicite (« [0] ») : sinon des
     crochets dans le nom (« photo [1].jpg ») seraient lus comme tels. Le chemin est absolu : un
     « x:y.png » relatif serait lu comme le format « x »."""
     fmt = output_format(src, o)
-    animated = fmt == "gif" and ext_of(src) == "gif"
-    cmd = [tool(), os.path.abspath(src) + ("[0-99999]" if animated else "[0]")]
+    same = fmt == source_format(src)
+    animated = same and (fmt == "gif" or (fmt == "webp" and several(src)))
+    # TIFF : TOUTES les pages (document numérisé) ; « [0] » n'en gardait qu'une, l'original étant remplacé
+    every = animated or (same and fmt == "tiff")
+    cmd = [tool(), os.path.abspath(src) + ("[0-99999]" if every else "[0]")]
     if animated:
         cmd.append("-coalesce")
     cmd.append("-auto-orient")               # photos de téléphone : pixels remis droits d'abord
@@ -127,7 +164,7 @@ def command(src: str, out: str, o: Options) -> list[str]:
         cmd += ["-background", "white", "-alpha", "remove", "-alpha", "off"]
     if fmt in LOSSY:
         cmd += ["-quality", str(max(1, min(100, o.quality)))]
-    if animated:
+    if animated and fmt == "gif":
         cmd += ["-layers", "optimize"]
     cmd.append(f"{CODER[fmt]}:{out}")
     return cmd
@@ -152,6 +189,9 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
             original = Original.read(requested) if o.replace else None
             if original:
                 src = original.target
+                fmt = output_format(src, o)
+                if (fmt != source_format(src) or fmt == "png") and several(src):
+                    raise OSError(0, several_text())
             folder = o.dest_dir if (o.dest_dir and not o.replace) else os.path.dirname(src)
             name = output_name(src, o)
             dst = os.path.join(folder, name)
