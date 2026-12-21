@@ -688,6 +688,7 @@ def steps(win):
     yield from archive_window_steps(win)
     yield from columns_middle_click_steps(win)
     yield from columns_multi_select_steps(win)
+    yield from columns_dnd_steps(win)
 
 
 def properties_steps(win):
@@ -931,6 +932,94 @@ def columns_multi_select_steps(win):
     yield
     check(not p.selected_recs(),
           f"colonnes : clic dans le vide, plus rien de sélectionné ({[r.name for r in p.selected_recs()]})")
+    win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
+    yield
+
+
+def columns_dnd_steps(win):
+    """Vue en colonnes : vrais glisser-déposer (xdotool) sur un dossier, d'une colonne à l'autre dans les
+    deux sens, et ouverture automatique au survol (SpringLoad, réglage dnd_hover_open)."""
+    from odysseus.settings import settings as _settings
+    p = win.pane
+    root = os.path.join(D, "col-dnd")
+    alpha = os.path.join(root, "alpha")
+    cible = os.path.join(alpha, "cible")
+    voisin = os.path.join(root, "voisin")
+    os.makedirs(cible, exist_ok=True)
+    os.makedirs(voisin, exist_ok=True)
+    open(os.path.join(root, "amont.txt"), "w").close()
+    for i in range(1, 6):
+        open(os.path.join(alpha, f"a{i}.txt"), "w").close()
+    p.open(alpha)
+    yield
+    yield
+    win.activate_action("win.view-mode", GLib.Variant.new_string("columns"))
+    yield
+    yield
+
+    # 1. Glisser un fichier sur un dossier de la colonne active sans s'attarder : déplacé sans l'ouvrir.
+    drag(label_point(win, p, "a1.txt"), label_point(win, p, "cible"))
+    for _ in range(5):
+        yield
+    check(os.path.exists(os.path.join(cible, "a1.txt")) and p.location == alpha,
+          f"colonnes : glisser sur un dossier sans s'attarder ({p.location})")
+
+    # 2. Glisser de la colonne enfant vers le fond de la colonne parente.
+    col_parent = p.miller.columns[-2]
+    drag(label_point(win, p, "a2.txt"),
+         screen_point(win, col_parent.list, col_parent.list.get_width() // 2, col_parent.list.get_height() // 2))
+    for _ in range(5):
+        yield
+    check(os.path.exists(os.path.join(root, "a2.txt")),
+          f"colonnes : glisser vers la colonne parente ({os.listdir(root)})")
+
+    # 3. Glisser un fichier non sélectionné de la colonne parente vers la colonne enfant déjà ouverte.
+    col_alpha = p.miller.columns[-1]
+    drag(label_point(win, col_parent, "amont.txt"),
+         screen_point(win, col_alpha.list, col_alpha.list.get_width() // 2, col_alpha.list.get_height() // 2))
+    for _ in range(5):
+        yield
+    check(os.path.exists(os.path.join(alpha, "amont.txt")) and p.miller.columns[-1] is col_alpha,
+          f"colonnes : glisser depuis une colonne parente vers la colonne enfant ({os.listdir(alpha)})")
+
+    # 4. S'attarder au-dessus d'un dossier (SpringLoad) : sa colonne s'ouvre à droite et reçoit le dépôt.
+    drag_hold(label_point(win, p, "a3.txt"), label_point(win, p, "cible"), 1.2,
+              lambda: screen_point(win, p.miller.columns[-1].list,
+                                   p.miller.columns[-1].list.get_width() // 2,
+                                   p.miller.columns[-1].list.get_height() // 2))
+    for _ in range(6):
+        yield
+    check(p.location == cible and os.path.exists(os.path.join(cible, "a3.txt")),
+          f"colonnes : s'attarder sur un dossier ouvre sa colonne à droite et dépose dedans ({p.location})")
+
+    # 5. S'attarder sur un autre dossier d'une colonne parente : il remplace la chaîne à droite et reçoit le dépôt.
+    p.open(alpha)
+    yield
+    yield
+    col_parent = p.miller.columns[-2]
+    drag_hold(label_point(win, p, "a4.txt"), label_point(win, col_parent, "voisin"), 1.2,
+              lambda: screen_point(win, p.miller.columns[-1].list,
+                                   p.miller.columns[-1].list.get_width() // 2,
+                                   p.miller.columns[-1].list.get_height() // 2))
+    for _ in range(6):
+        yield
+    check(p.location == voisin and os.path.exists(os.path.join(voisin, "a4.txt")),
+          f"colonnes : s'attarder dans une colonne parente ouvre le dossier voisin ({p.location})")
+
+    # 6. Réglage dnd_hover_open coupé : le dossier survolé ne s'ouvre pas, le dépôt se fait dessus.
+    _settings["dnd_hover_open"] = False
+    p.open(alpha)
+    yield
+    yield
+    drag_hold(label_point(win, p, "a5.txt"), label_point(win, p, "cible"), 1.2,
+              lambda: label_point(win, p, "cible"))
+    for _ in range(6):
+        yield
+    _settings["dnd_hover_open"] = True
+    no_hover = (not any(x.has_css_class("drop-hover") for x in win.all_panes())
+                and not any(c.has_css_class("drop-hover") for c in p.miller.columns))
+    check(p.location == alpha and os.path.exists(os.path.join(cible, "a5.txt")) and no_hover,
+          f"colonnes : réglage coupé, pas d'ouverture au survol ni de cadre résiduel ({p.location})")
     win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
     yield
 

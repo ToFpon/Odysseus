@@ -93,7 +93,8 @@ image.thumbnail { border-radius: 4px; }
 .miller-chevron { opacity: 0.45; }
 
 /* Déposer */
-.file-pane.drop-hover { box-shadow: inset 0 0 0 3px alpha(@accent_bg_color, 0.6); }
+.file-pane.drop-hover,
+.miller-column.drop-hover { box-shadow: inset 0 0 0 3px alpha(@accent_bg_color, 0.6); }
 .drop-row { box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.8); border-radius: 6px; }
 .drag-icon { padding: 4px; }
 .drag-count {

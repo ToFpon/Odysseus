@@ -5468,6 +5468,140 @@ def colonnes_selection_multiple(win):
         shutil.rmtree(base, ignore_errors=True)
 
 
+@step
+def colonnes_glisser_deposer(win):
+    """Vue en colonnes : source de glisser sur chaque ligne (sélection multiple conservée, glisser depuis
+    une colonne parente sans refermer les colonnes à droite, dossier non sélectionné de la dernière colonne
+    laissé non sélectionné), refus des dépôts dans le même dossier ou un sous-dossier du dossier glissé, et
+    dépôt effectif sur une colonne ou une ligne de dossier avec annulation Ctrl+Z."""
+    from odysseus.ui.views import DRAG_PATHS
+    from odysseus.ui.window import MainWindow
+    base = os.path.join(TMP, "col-dnd-smoke")
+    sub_a = os.path.join(base, "alpha")
+    sub_b = os.path.join(base, "bravo")
+    sub_in = os.path.join(sub_a, "interne")
+    os.makedirs(sub_in, exist_ok=True)
+    os.makedirs(sub_b, exist_ok=True)
+    open(os.path.join(base, "amont.txt"), "w").close()
+    for n in ("f1.txt", "f2.txt"):
+        open(os.path.join(sub_a, n), "w").close()
+
+    def cell_controller(col, name, cls):
+        stack = [col.list]
+        while stack:
+            w = stack.pop()
+            rec = getattr(w, "_rec", None)
+            if rec is not None and rec.name == name and w.get_mapped():
+                ctls = w.observe_controllers()
+                for i in range(ctls.get_n_items()):
+                    ctl = ctls.get_item(i)
+                    if isinstance(ctl, cls):
+                        return ctl
+                return None
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+        return None
+
+    def col_drop_target(col):
+        ctls = col.observe_controllers()
+        for i in range(ctls.get_n_items()):
+            ctl = ctls.get_item(i)
+            if isinstance(ctl, Gtk.DropTarget):
+                return ctl
+        return None
+
+    w2 = MainWindow(win.get_application(), sub_a)
+    w2.present()
+    yield pump(0.4)
+    try:
+        p = w2.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: (p.miller is not None and len(p.miller.columns) >= 2
+                                     and all(not c.model.loading for c in p.miller.columns)
+                                     and len(p.miller.columns[-1].model.items) == 3))
+        yield pump(0.2)
+        col_parent = p.miller.columns[-2]
+        col_sub = p.miller.columns[-1]
+        cols_before = len(p.miller.columns)
+
+        # 1. Glisser un élément d'une sélection multiple garde toute la sélection.
+        col_sub.model.select_names(["f1.txt", "f2.txt"])
+        col_sub.selection.clicking = True
+        ds_f2 = cell_controller(col_sub, "f2.txt", Gtk.DragSource)
+        prov = col_sub._on_drag_prepare(ds_f2, 4.0, 4.0) if ds_f2 is not None else None
+        check(prov is not None and sorted(DRAG_PATHS) == [os.path.join(sub_a, "f1.txt"), os.path.join(sub_a, "f2.txt")]
+              and [r.name for r in col_sub.selected_recs()] == ["f1.txt", "f2.txt"],
+              f"colonnes : glisser dans une sélection multiple emporte tout ({DRAG_PATHS})")
+        if ds_f2 is not None:
+            col_sub._on_drag_end(ds_f2)
+
+        # 2. Glisser un dossier non sélectionné dans la dernière colonne n'ouvre pas sa sous-colonne et ne le
+        # laisse pas sélectionné seul sans colonne enfant.
+        ds_in = cell_controller(col_sub, "interne", Gtk.DragSource)
+        prov = col_sub._on_drag_prepare(ds_in, 4.0, 4.0) if ds_in is not None else None
+        check(prov is not None and DRAG_PATHS == [sub_in] and len(p.miller.columns) == cols_before
+              and not col_sub.selected_recs(),
+              f"colonnes : glisser un dossier non sélectionné n'ouvre pas de sous-colonne ({DRAG_PATHS})")
+        if ds_in is not None:
+            col_sub._on_drag_end(ds_in)
+
+        # 3. Glisser un fichier non sélectionné depuis une colonne parente garde la chaîne ouverte à droite.
+        ds_up = cell_controller(col_parent, "amont.txt", Gtk.DragSource)
+        prov = col_parent._on_drag_prepare(ds_up, 4.0, 4.0) if ds_up is not None else None
+        check(prov is not None and DRAG_PATHS == [os.path.join(base, "amont.txt")]
+              and len(p.miller.columns) == cols_before and p.miller.columns[-1] is col_sub
+              and [r.name for r in col_parent.selected_recs()] == ["alpha"],
+              "colonnes : glisser depuis une colonne parente garde les colonnes enfants ouvertes")
+        if ds_up is not None:
+            col_parent._on_drag_end(ds_up)
+
+        # 4. Refus de déposer un dossier dans lui-même ou dans sa propre sous-colonne, et refus du même dossier.
+        dt_sub = col_drop_target(col_sub)
+        dt_in = cell_controller(col_sub, "interne", Gtk.DropTarget)
+        dt_alpha = cell_controller(col_parent, "alpha", Gtk.DropTarget)
+        dt_bravo = cell_controller(col_parent, "bravo", Gtk.DropTarget)
+        dt_parent = col_drop_target(col_parent)
+        fl_alpha = Gdk.FileList.new_from_list([Gio.File.new_for_path(sub_a)])
+        fl_f1 = Gdk.FileList.new_from_list([Gio.File.new_for_path(os.path.join(sub_a, "f1.txt"))])
+        check(dt_sub is not None and dt_in is not None and dt_alpha is not None
+              and not dt_sub.emit("drop", fl_alpha, 4.0, 4.0)
+              and not col_sub._on_row_drop(dt_in, fl_alpha, 4.0, 4.0)
+              and not dt_sub.emit("drop", fl_f1, 4.0, 4.0)
+              and not col_parent._on_row_drop(dt_alpha, fl_f1, 4.0, 4.0),
+              "colonnes : dépôt refusé sur le même dossier, sur lui-même ou sur un sous-dossier")
+
+        # 5. Dépôt effectif sur une colonne parente et sur une ligne de dossier, puis annulation Ctrl+Z.
+        fl_both = Gdk.FileList.new_from_list([Gio.File.new_for_path(os.path.join(sub_a, "f1.txt")),
+                                              Gio.File.new_for_path(os.path.join(sub_a, "f2.txt"))])
+        ok1 = dt_parent.emit("drop", fl_both, 10.0, 10.0) if dt_parent is not None else False
+        yield wait_jobs()
+        yield Wait(5, until=lambda: os.path.exists(os.path.join(base, "f2.txt")))
+        fl_up = Gdk.FileList.new_from_list([Gio.File.new_for_path(os.path.join(base, "amont.txt"))])
+        ok2 = col_parent._on_row_drop(dt_bravo, fl_up, 4.0, 4.0) if dt_bravo is not None else False
+        yield wait_jobs()
+        yield Wait(5, until=lambda: os.path.exists(os.path.join(sub_b, "amont.txt")))
+        no_hover = (not p.has_css_class("drop-hover")
+                    and not any(c.has_css_class("drop-hover") for c in p.miller.columns))
+        check(ok1 and ok2 and os.path.exists(os.path.join(base, "f1.txt"))
+              and os.path.exists(os.path.join(sub_b, "amont.txt")) and no_hover,
+              "colonnes : dépôt vers une colonne parente et sur une ligne de dossier effectué sans cadre résiduel")
+        w2.undo()
+        yield wait_jobs()
+        w2.undo()
+        yield wait_jobs()
+        yield Wait(5, until=lambda: (os.path.exists(os.path.join(sub_a, "f1.txt"))
+                                     and os.path.exists(os.path.join(base, "amont.txt"))))
+        check(os.path.exists(os.path.join(sub_a, "f2.txt")) and os.path.exists(os.path.join(base, "amont.txt")),
+              "colonnes : double Ctrl+Z annule les deux dépôts")
+    finally:
+        DRAG_PATHS.clear()
+        w2.close()
+        yield pump(0.3)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")

@@ -753,3 +753,13 @@ def drop_locations(value) -> list[str]:
     from .clipboard import location
     return [loc for f in value.get_files() if (loc := location(f))]
 
+
+def same_or_descendant(src: str, dest: str) -> bool:
+    """dest est src lui-même ou un sous-dossier de src (impossible d'y copier ou déplacer src)."""
+    if "://" in src or "://" in dest:
+        return src.rstrip("/") == dest.rstrip("/")
+    s = src.rstrip("/") or "/"
+    d = dest.rstrip("/") or "/"
+    return d == s or d.startswith("/" if s == "/" else s + "/")
+
+

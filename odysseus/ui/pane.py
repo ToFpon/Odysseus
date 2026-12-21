@@ -20,7 +20,7 @@ from ..i18n import ntr, tr
 from ..settings import session_passwords, settings
 from . import clipboard
 from .archive_drag import DragCache
-from .common import drop_locations, focus_later, markup_safe, shown
+from .common import drop_locations, focus_later, markup_safe, same_or_descendant, shown
 from .columns import MillerView
 from .model import DirModel, Selection, fold, matches, query_words
 from .other_locations import OTHER_URI, OtherLocations
@@ -321,9 +321,29 @@ class Pane(Gtk.Box):
 
     def _setup_drop(self):
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK)
-        drop.connect("enter", lambda t, x, y: (self.add_css_class("drop-hover"),
-                                               self.preferred_action(t.get_current_drop(), None))[1])
-        drop.connect("motion", lambda t, x, y: self.preferred_action(t.get_current_drop(), None))
+
+        def over_miller_column(x: float, y: float) -> bool:
+            if self.view_mode != "columns" or self.mode != "fs":
+                return False
+            w = self.overlay.pick(x, y, Gtk.PickFlags.DEFAULT)
+            while w is not None and w is not self.overlay:
+                if w.has_css_class("miller-column"):
+                    return True
+                w = w.get_parent()
+            return False
+
+        def hover(t, x, y):
+            if over_miller_column(x, y):
+                self.remove_css_class("drop-hover")
+                return Gdk.DragAction(0)
+            act = self.preferred_action(t.get_current_drop(), None)
+            if act:
+                self.add_css_class("drop-hover")
+            else:
+                self.remove_css_class("drop-hover")
+            return act
+        drop.connect("enter", hover)
+        drop.connect("motion", hover)
         drop.connect("leave", lambda *_: self.remove_css_class("drop-hover"))
 
         def on_drop(t, value, x, y):
@@ -337,9 +357,11 @@ class Pane(Gtk.Box):
                     self.emit("files-dropped", paths, "", "archive")
                 return bool(paths)
             dest = self.drop_dir()             # smb://… ouvert par son URI : son chemin FUSE
-            if not dest:
+            cur = t.get_current_drop()
+            acts = int(cur.get_actions()) if cur is not None else 0
+            if not dest or (acts != int(Gdk.DragAction.LINK) and any(same_or_descendant(p, dest) for p in paths)):
                 return False
-            self.handle_drop(paths, dest, t.get_current_drop())
+            self.handle_drop(paths, dest, cur)
             return True
         drop.connect("drop", on_drop)
         self.overlay.add_controller(drop)
@@ -400,13 +422,16 @@ class Pane(Gtk.Box):
             return 0
         # Les drapeaux GTK ne supportent pas l'arithmétique en Python (acts - 1 vaut None) : en entier.
         acts = int(drop.get_actions()) if drop is not None else 0
+        # comme Nautilus : déplacer sur le même disque, copier ailleurs ; glisser des éléments dans
+        # leur propre dossier ou un dossier dans lui-même / un de ses sous-dossiers n'a pas de sens
+        src = DRAG_PATHS if drop is not None and drop.get_drag() is not None else []
+        if src and acts != int(Gdk.DragAction.LINK):
+            if any(same_or_descendant(p, dest) for p in src):
+                return 0
+            if all(os.path.dirname(p.rstrip("/")) == dest.rstrip("/") for p in src):
+                return 0
         if acts and not (acts & (acts - 1)):     # une seule action possible (touche enfoncée)
             return Gdk.DragAction(acts)
-        # comme Nautilus : déplacer sur le même disque, copier ailleurs ; glisser des éléments dans
-        # leur propre dossier n'a pas de sens
-        src = DRAG_PATHS if drop is not None and drop.get_drag() is not None else []
-        if src and all(os.path.dirname(p) == dest for p in src):
-            return 0
         try:
             same = _same_fs(src[0], dest) if src else True
         except OSError:
@@ -419,6 +444,8 @@ class Pane(Gtk.Box):
         root = self.get_root()
         for p in (root.all_panes() if hasattr(root, "all_panes") else [self]):
             p.remove_css_class("drop-hover")
+            if p.miller is not None:
+                p.miller.clear_drop_highlight()
 
     def _gio_drop_dest(self) -> bool:
         """Dossier Google Drive affiché : on peut y déposer (copie par GIO)."""
