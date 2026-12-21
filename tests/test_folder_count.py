@@ -57,3 +57,41 @@ class FolderCountTest(unittest.TestCase):
         current()
         old()
         self.assertEqual(self.rec.get("count"), 2)
+
+    def test_refresh_during_count(self):
+        """Une relecture du même chemin après modification exige un nouveau comptage."""
+        import threading
+        import time
+        from gi.repository import GLib
+        from odysseus.backend import scanner
+
+        path = self.rec.path
+        self.model._merge([scanner.rec_for_path(path, set())])
+        counted, release = threading.Event(), threading.Event()
+        count = scanner.count_children
+
+        def slow_count(folder, hidden):
+            n = count(folder, hidden)
+            if folder == path and n == 1:
+                counted.set()
+                release.wait(5)
+            return n
+
+        with patch.object(scanner, "count_children", slow_count):
+            try:
+                views.request_count(self.rec, self.pane)
+                self.assertTrue(counted.wait(2))
+                open(os.path.join(path, "nouveau"), "w").close()
+                # Même sur un système de fichiers dont les dates sont à la seconde.
+                stamp = self.rec.mtime + 2
+                os.utime(path, (stamp, stamp))
+                self.model._merge([scanner.rec_for_path(path, set())])
+                views.request_count(self.rec, self.pane)
+            finally:
+                release.set()
+            ctx = GLib.MainContext.default()
+            deadline = time.monotonic() + 2
+            while self.rec.get("count") is None and time.monotonic() < deadline:
+                ctx.iteration(False)
+                time.sleep(0.005)
+            self.assertEqual(self.rec.get("count"), 2)

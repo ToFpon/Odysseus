@@ -168,7 +168,10 @@ def request_count(rec: Rec, pane: "Pane"):
         # serveur mort garderait le tour et chaque lecture locale attendrait 0,3 s
         with (contextlib.nullcontext() if network else scanner.scan_slot()):
             return scanner.count_children(path, hidden)
-    pool_for(path).submit(("count", path, hidden), work, done, dropped=dropped)
+
+    # Après une relecture, ne pas rattacher la nouvelle ligne à un ancien comptage en vol.
+    key = ("count", path, hidden, rec.mtime, rec.size)
+    pool_for(path).submit(key, work, done, dropped=dropped)
 
 
 def request_duration(rec: Rec, pane: "Pane"):
