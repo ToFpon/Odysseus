@@ -616,6 +616,9 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   Colonne Durée : attendre le stat puis garder la date sans arrondi et la taille dans la clé du travail
   et dans durations.json. Une entrée sans taille est recalculée au prochain affichage. Un ancien retour
   de ffprobe ne doit pas écraser la durée du fichier remplaçant (`tests/test_duration.py`).
+  `DurationCache` est construit à l’import de media, avant la première fenêtre, même si la colonne est
+  masquée. Si durations.json contient par exemple [] ou une entrée null, ignorer la racine invalide ou
+  seulement les entrées inutilisables pour ne pas bloquer le démarrage (`DurationCacheTest`).
 - Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
   comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
   liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).

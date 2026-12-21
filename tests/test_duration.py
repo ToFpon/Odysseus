@@ -80,3 +80,45 @@ class DurationTest(unittest.TestCase):
             done(work())
             self.assertEqual(rec.get("duration"), 3)
             probe.assert_called_once_with(rec.path)
+
+
+class DurationCacheTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = os.path.join(tmp.name, "durations.json")
+
+    def load(self, raw):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(raw)
+        return media.DurationCache(self.path)
+
+    def test_bad_root(self):
+        for raw in ("[]", "null", "42", "{", "[" * 2000 + "]" * 2000):
+            with self.subTest(root=raw[:10]):
+                self.assertEqual(self.load(raw).data, {})
+
+    def test_cached_no_duration(self):
+        with patch.object(media, "probe_duration", return_value=None) as probe:
+            cache = media.DurationCache(self.path)
+            self.assertIsNone(cache.duration("muet.wav", 10, 50))
+            cache.flush()
+            self.assertIsNone(media.DurationCache(self.path).duration("muet.wav", 10, 50))
+            probe.assert_called_once()
+
+    def test_keep_valid_entries(self):
+        import json
+        import time
+
+        valid = {"a": int(time.time()), "m": 10.1, "s": 50, "d": 3}
+        entries = {"son.wav": valid, "vide": None, "ancien": dict(valid, a=0),
+                   "date": dict(valid, a="hier"), "texte": dict(valid, d="3"),
+                   "infini": dict(valid, d=float("inf")), "bool": dict(valid, d=True)}
+        cache = self.load(json.dumps(entries))
+        self.assertEqual(cache.data, {"son.wav": valid})
+        with patch.object(media, "probe_duration", return_value=7) as probe:
+            self.assertEqual(cache.duration("son.wav", 10.1, 50), 3)
+            self.assertEqual(cache.duration("texte", 10.1, 50), 7)
+            probe.assert_called_once_with("texte")
+        cache.flush()
+        self.assertEqual(set(media.DurationCache(self.path).data), {"son.wav", "texte"})
