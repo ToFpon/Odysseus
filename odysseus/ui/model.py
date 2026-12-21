@@ -500,6 +500,13 @@ class DirModel(GObject.Object, Gio.ListModel):
     def set_show_hidden(self, value: bool):
         if value != self.show_hidden:
             self.show_hidden = value
+            # Les lignes sont réutilisées, mais leur comptage dépend des cachés.
+            for r in self.all:
+                if r.is_dir and (r.get("count") is not None or r.get("count_pending")):
+                    r.extra.pop("count", None)
+                    r.extra.pop("count_pending", None)
+                    if value or not r.hidden:
+                        self.notify_rec(r)  # GTK peut garder la ligne sans la relier
             self._publish(keep_selection=True)
 
     def _publish(self, keep_selection: bool):

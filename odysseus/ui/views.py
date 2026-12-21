@@ -146,11 +146,19 @@ def cell_text(key: str, rec: Rec, pane: "Pane") -> str:
 def request_count(rec: Rec, pane: "Pane"):
     if rec.get("count_pending"):
         return
-    rec.set("count_pending", True)
-    path, hidden = rec.path, settings["show_hidden"]
+    ticket = object()
+    rec.set("count_pending", ticket)
     model = pane.model
+    path, hidden = rec.path, model.show_hidden
+
+    def dropped():
+        if rec.get("count_pending") is ticket:
+            rec.set("count_pending", False)
 
     def done(n):
+        if rec.get("count_pending") is not ticket:  # Ctrl+H ou ligne modifiée entre-temps
+            return
+        rec.set("count_pending", False)
         rec.set("count", n if n is not None else -1)
         model.value_arrived(rec, "size")
     network = fsinfo.is_network(path)
@@ -160,8 +168,7 @@ def request_count(rec: Rec, pane: "Pane"):
         # serveur mort garderait le tour et chaque lecture locale attendrait 0,3 s
         with (contextlib.nullcontext() if network else scanner.scan_slot()):
             return scanner.count_children(path, hidden)
-    pool_for(path).submit(("count", path, hidden), work, done,
-                          dropped=lambda: rec.set("count_pending", False))
+    pool_for(path).submit(("count", path, hidden), work, done, dropped=dropped)
 
 
 def request_duration(rec: Rec, pane: "Pane"):
