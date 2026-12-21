@@ -182,7 +182,9 @@ def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir:
         tmp = os.path.join(os.path.dirname(out), f".odysseus-audio-{os.urandom(4).hex()}{os.path.splitext(out)[1]}")
         duration = probe_duration(video) or 0.0
         cmd = ["ffmpeg", "-n", "-hide_banner", "-i", video, "-vn", "-progress", "pipe:1", "-nostats"]
-        if quality == "copy":
+        if quality == "copy" and fmt not in LOSSLESS:
+            # FLAC / WAV : toujours convertis (sans perte). « Copie » restée du dernier usage, ligne grisée : le
+            # FLAC échouait, le WAV recevait de l'AAC que peu de lecteurs lisent
             cmd += ["-acodec", "copy"]
         elif fmt in LOSSLESS:
             cmd += ["-acodec", codec]

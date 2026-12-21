@@ -117,7 +117,7 @@ def parse_ranges(text: str, n: int) -> list[int]:
         if s in ("z", "fin", "end", "last"):
             return n
         if s.startswith("r") and s[1:].isdigit():      # r1 = dernière page (syntaxe qpdf)
-            return n - int(s[1:]) + 1
+            s = str(n - int(s[1:]) + 1)                # « r9 » sur 3 pages : hors du document, comme « 9 »
         try:
             v = int(s)
         except ValueError:
@@ -543,14 +543,17 @@ def delete_pages(job: Job, src: str, ranges: str, dst: str) -> str:
     keep = [i for i in range(n) if i not in drop]
     if not keep:
         raise ToolError(tr("Impossible de supprimer toutes les pages"))
-    return _select(job, src, keep, dst, original)
+    return _select(job, src, keep, dst, original, whole=True)
 
 
-def _select(job: Job, src: str, idx: list[int], dst: str, original: Optional[Original] = None) -> str:
+def _select(job: Job, src: str, idx: list[int], dst: str, original: Optional[Original] = None,
+            whole: bool = False) -> str:
+    """whole : le document lui-même moins quelques pages (sommaire, titre, auteur gardés) ; sinon un nouveau PDF."""
     tmp = _tmp_near(dst, original)
     try:
         if qpdf():
-            _run(job, [qpdf(), "--empty", "--pages", src, to_qpdf_ranges(idx), "--", tmp])
+            _run(job, [qpdf(), src, "--pages", ".", to_qpdf_ranges(idx), "--", tmp] if whole else
+                 [qpdf(), "--empty", "--pages", src, to_qpdf_ranges(idx), "--", tmp])
         elif has_pypdf():
             from pypdf import PdfReader, PdfWriter
             r = PdfReader(src)

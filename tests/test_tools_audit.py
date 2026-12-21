@@ -146,6 +146,29 @@ class ToolsAuditTest(unittest.TestCase):
         self.assertEqual(playlist.append(Job("t", None), out, tracks), (0, 2))     # déjà là, pas de doublon
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg")
+    def test_extract_audio_copy_lossless(self):
+        """« Copie » retenue du dernier usage, puis FLAC / WAV : échec, ou de l'AAC dans un WAV."""
+        src = os.path.join(self.d, "v.mp4")
+        subprocess.run(["ffmpeg", "-v", "quiet", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", src], check=True)
+        for fmt, codec in (("flac", "flac"), ("wav", "pcm_s16le"), ("m4a", "aac")):
+            out, ok = run(lambda j: media.extract_audio(j, [src], fmt, "copy"))[0]
+            self.assertTrue(ok, fmt)
+            got = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+                                  out], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(got, codec)
+
+    def test_emblem_keeps_date(self):
+        """Emblème ou couleur : la date de modification du fichier passait à maintenant."""
+        from odysseus.backend import folder_colors
+        p = os.path.join(self.d, "vieille-photo.jpg")
+        with open(p, "w"):
+            pass
+        os.utime(p, ns=(10 ** 18, 10 ** 18 + 123))
+        folder_colors.toggle_emblem(p, "emblem-new")
+        self.assertEqual(os.stat(p).st_mtime_ns, 10 ** 18 + 123)
+        folder_colors.restore(p)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg")
     def test_extract_audio_non_utf8(self):
         d = os.fsencode(self.d)
         src = os.path.join(d, b"caf\xe9.mp4")

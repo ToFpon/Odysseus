@@ -189,8 +189,14 @@ class ToolActions:
                         res.created.append(out)
                     else:
                         before = backups.keep(p)
+                        # fichiers XMP posés à côté : ils perdent aussi la position, Ctrl+Z doit les rendre
+                        sides = photometa.all_sidecars(p) if opts.get("strip_gps") or opts.get("strip_all") else []
+                        sides = [(s, backups.keep(s), keep.Backups.stamp(s)) for s in sides]
                         photometa.write(p, **opts)
                         after = backups.keep(p) if before else None
+                        for s, old, stamp in sides:
+                            if old and keep.Backups.stamp(s) != stamp and (new := backups.keep(s)):
+                                res.kept.append((s, old, new, keep.Backups.stamp(s)))
                         if before and after:
                             res.kept.append((p, before, after, keep.Backups.stamp(p)))
                         else:
