@@ -597,6 +597,8 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   lui-même suivait → relecture discrète (`_flush_changes`) et `_merge` reprend `hidden` ; `_merge` ne reprenait
   propriétaire / groupe / lien que si taille, date, droits ou type changeaient → comparés aussi, miniatures jetées
   seulement si le CONTENU change ; « .hidden » lu UNE fois par lot de changements (`rec_for_path(path, hidden)`).
+  Fichier `.hidden` par GIO : normaliser CRLF et CR comme la lecture locale en mode texte, sans retirer
+  les espaces des noms (`GvfsScanTest.test_hidden_line_endings`).
 - Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
   comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
   liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).

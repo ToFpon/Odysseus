@@ -1514,6 +1514,20 @@ class GvfsScanTest(unittest.TestCase):
     (vérifié ici sur un dossier local par son URI file://, faute de partage dans le bac à sable ;
     banc d'essai SMB réel : 55 éléments en 1,5 s au lieu de 145 s derrière 30 ms de latence)."""
 
+    def test_hidden_line_endings(self):
+        """Un .hidden écrit sous Windows doit masquer les mêmes noms par GIO et en local."""
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("Photos", "été 2026", "visible.txt", "dernier"):
+                open(os.path.join(d, name), "w").close()
+            with open(os.path.join(d, ".hidden"), "wb") as fh:
+                fh.write("Photos\r\nété 2026\r\ndernier".encode())
+            ev = threading.Event()
+            local = {r.name for r in scanner.scan_local(d, ev) if r.hidden}
+            uri = Gio.File.new_for_path(d).get_uri()
+            gvfs = {r.name for r in scanner.scan_gvfs(d, uri, ev) if r.hidden}
+            self.assertEqual(local, {".hidden", "Photos", "été 2026", "dernier"})
+            self.assertEqual(gvfs, local)
+
     def test_same_as_local(self):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "sous dossier"))

@@ -446,6 +446,8 @@ def _read_hidden_gio(gfile: "Gio.File", cancellable=None) -> set:
     except GLib.Error:
         return set()
     text = bytes(data).decode("utf-8", "surrogateescape")
+    # Même traitement des fins de ligne que open() en mode texte dans read_hidden_file.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     return {line for line in text.split("\n") if line.strip()}
 
 
