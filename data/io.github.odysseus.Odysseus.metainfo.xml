@@ -96,6 +96,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.5" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Security fix, tar.gz, tar.xz… compression: a file name starting with "-" is no longer read as a tar option (the file could be missing from the archive and then deleted by "delete after compression", or a crafted name could run a command)</li>
+          <li>tar compression no longer hangs when tar prints many warnings, and an unreadable file is reported instead of making the whole archive fail, in every language</li>
+          <li>The color, emblems, icon, sort order, columns and view of a folder now follow it when it is renamed or moved, as in Nautilus</li>
+          <li>Checksum files made on Windows: the first line is no longer skipped; file names that are not UTF-8 are supported</li>
+          <li>Operations: progress is shown correctly for a file name that is not UTF-8</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.4" date="2026-12-21">
       <description>
         <ul>

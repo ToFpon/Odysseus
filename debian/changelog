@@ -1,3 +1,19 @@
+odysseus (2.9.5~noble1) noble; urgency=medium
+
+  * Compression tar.gz, tar.xz… : un nom de fichier qui commence par « - »
+    n'est plus pris pour une option de tar (fichier absent de l'archive puis
+    effacé par « supprimer après », ou commande exécutée par un nom piégé) ;
+    plus de blocage quand tar émet beaucoup d'avertissements ; un fichier
+    illisible est signalé au lieu de faire échouer l'archive, dans toutes
+    les langues.
+  * Couleur, emblèmes, icône, tri, colonnes et vue d'un dossier le suivent
+    quand il est renommé ou déplacé, comme dans Nautilus.
+  * Fichiers d'empreintes venus de Windows : la première ligne n'est plus
+    ignorée ; noms de fichiers non UTF-8 pris en charge.
+  * Opérations : la progression suit un fichier au nom non UTF-8.
+
+ -- Tof <nourpon@gmail.com>  Mon, 21 Dec 2026 21:58:02 +0000
+
 odysseus (2.9.4~noble1) noble; urgency=medium
 
   * Démarrage : un cache des durées mal formé n'empêche plus Odysseus de
