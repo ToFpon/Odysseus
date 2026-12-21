@@ -6159,4 +6159,4 @@ msgid "plusieurs pages ou images, seule la première serait gardée. L'original 
 msgstr "várias páginas ou imagens, somente a primeira seria mantida. O original foi deixado como está."
 
 msgid "Entre un fichier et sa version dans l'archive, cette mise à jour garde le plus récent : les originaux sont conservés."
-msgstr "Entre um arquivo e sua versão no pacote, esta atualização mantém o mais recente: os originais são mantidos."
+msgstr "Entre um arquivo e sua versão no arquivo compactado, esta atualização mantém o mais recente: os originais são mantidos."
