@@ -602,6 +602,9 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   seulement si le CONTENU change ; « .hidden » lu UNE fois par lot de changements (`rec_for_path(path, hidden)`).
   Fichier `.hidden` par GIO : normaliser CRLF et CR comme la lecture locale en mode texte, sans retirer
   les espaces des noms (`GvfsScanTest.test_hidden_line_endings`).
+  Ctrl+H en liste : `DirModel.set_show_hidden` réutilise les lignes, donc oublier leurs comptages avant
+  de les republier. `request_count` suit le filtre du modèle et identifie chaque demande pour ignorer
+  les retours tardifs (résultat ou abandon) de la précédente. Voir `tests/test_folder_count.py`.
 - Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
   comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
   liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).
