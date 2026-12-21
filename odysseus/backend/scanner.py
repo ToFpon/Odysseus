@@ -69,6 +69,10 @@ ATTRS = ("standard::name,standard::display-name,standard::type,standard::size,st
          "time::modified,unix::mode,unix::uid,trash::orig-path,trash::deletion-date,standard::target-uri")
 
 
+def _hidden_name(name: str) -> bool:
+    return name.startswith(".") or name.endswith("~")
+
+
 class Rec:
     """Un élément de dossier, sans aucun objet GTK."""
     __slots__ = ("name", "path", "uri", "is_dir", "is_link", "size", "mtime", "mode", "uid", "hidden",
@@ -85,7 +89,7 @@ class Rec:
         self.mode = 0
         self.uid = -1
         self.gid = -1
-        self.hidden = name.startswith(".") or name.endswith("~")
+        self.hidden = _hidden_name(name)
         self.key = None
         self.ctype = None
         self.stat_ok = False
@@ -540,27 +544,67 @@ def owner_name(uid: int) -> str:
     return n
 
 
+# Ne pas charger un gros fichier pour une simple cellule du dossier parent.
+_COUNT_HIDDEN_LIMIT = 1024 * 1024
+
+
+def _count_gvfs(uri: str, show_hidden: bool) -> int:
+    # Une seule énumération, sans requête par enfant. Le .hidden peut arriver en dernier.
+    folder = Gio.File.new_for_uri(uri)
+    attrs = "standard::name"
+    if not show_hidden:
+        attrs += ",standard::type,standard::size,standard::is-hidden,standard::is-backup"
+    en = folder.enumerate_children(attrs, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    names = []
+    has_hidden = False
+    try:
+        if show_hidden:
+            n = 0
+            while en.next_file(None) is not None:
+                n += 1
+            return n
+        while (info := en.next_file(None)) is not None:
+            name = info.get_name()
+            if name == ".hidden":
+                has_hidden = info.get_attribute_uint32("standard::type") == Gio.FileType.REGULAR
+                if has_hidden and info.get_attribute_uint64("standard::size") > _COUNT_HIDDEN_LIMIT:
+                    return -1
+            elif not (_hidden_name(name) or info.get_attribute_boolean("standard::is-hidden")
+                      or info.get_attribute_boolean("standard::is-backup")):
+                names.append(name)
+    finally:
+        en.close(None)
+    if not has_hidden:
+        return len(names)
+    hidden = _read_hidden_gio(folder.get_child(".hidden"))
+    return sum(name not in hidden for name in names)
+
+
 def count_children(path: str, show_hidden: bool) -> int:
     uri = gvfs_uri(path) if fsinfo.is_network(path) else None
     if uri:
-        # partage GVfs : une énumération GIO (noms seuls) au lieu d'un readdir FUSE qui interroge le
-        # serveur élément par élément (voir scan_gvfs)
         try:
-            en = Gio.File.new_for_uri(uri).enumerate_children("standard::name", Gio.FileQueryInfoFlags.NONE, None)
-            try:
-                n = 0
-                while (info := en.next_file(None)) is not None:
-                    if show_hidden or not info.get_name().startswith("."):
-                        n += 1
-                return n
-            finally:
-                en.close(None)
+            return _count_gvfs(uri, show_hidden)
         except GLib.Error:
             return -1
     try:
         with os.scandir(path) as it:
             if show_hidden:
                 return sum(1 for _ in it)
-            return sum(1 for e in it if not e.name.startswith("."))
+            n = 0
+            for e in it:
+                if e.name == ".hidden" and e.is_file(follow_symlinks=False):
+                    if e.stat(follow_symlinks=False).st_size > _COUNT_HIDDEN_LIMIT:
+                        return -1
+                    break
+                if not _hidden_name(e.name):
+                    n += 1
+            else:
+                return n
+        # Cas rare : recompter avec la liste, sans garder tous les noms en mémoire
+        # ni tenter d'ouvrir un .hidden dans chaque sous-dossier.
+        hidden = read_hidden_file(path)
+        with os.scandir(path) as it:
+            return sum(1 for e in it if not _hidden_name(e.name) and e.name not in hidden)
     except OSError:
         return -1

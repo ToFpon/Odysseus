@@ -123,7 +123,50 @@ class ScannerTest(unittest.TestCase):
     def test_rec_for_path_and_count(self):
         r = scanner.rec_for_path(os.path.join(self.d, "b.txt"))
         self.assertTrue(r.hidden)
-        self.assertEqual(scanner.count_children(self.d, False), 8)
+        self.assertEqual(scanner.count_children(self.d, False), 6)
+        self.assertEqual(scanner.count_children(self.d, True), 10)
+
+    def test_count_visibility(self):
+        from unittest.mock import patch
+        # Noms absents, doublons et sauvegardes déjà cachées ne se déduisent pas deux fois.
+        with open(os.path.join(self.d, ".hidden"), "wb") as f:
+            f.write(b"b.txt\r\nb.txt\r\nabsent\r\nnotes~\r\n.cache\r\n")
+        uri = Gio.File.new_for_path(self.d).get_uri()
+        for network in (False, True):
+            with self.subTest(network=network), patch.object(scanner.fsinfo, "is_network", return_value=network), \
+                    patch.object(scanner, "gvfs_uri", return_value=uri):
+                ev = threading.Event()
+                rows = scanner.scan_gvfs(self.d, uri, ev) if network else scanner.scan_local(self.d, ev)
+                self.assertEqual(scanner.count_children(self.d, False), sum(not r.hidden for r in rows))
+                self.assertEqual(scanner.count_children(self.d, True), len(rows))
+
+    def test_count_skips_unneeded_hidden_reads(self):
+        from unittest.mock import patch
+        uri = Gio.File.new_for_path(self.d).get_uri()
+
+        def check(show_hidden, expected):
+            self.assertEqual(scanner.count_children(self.d, show_hidden), expected)
+            with patch.object(scanner.fsinfo, "is_network", return_value=True), \
+                    patch.object(scanner, "gvfs_uri", return_value=uri):
+                self.assertEqual(scanner.count_children(self.d, show_hidden), expected)
+
+        path = os.path.join(self.d, ".hidden")
+        with patch.object(scanner, "read_hidden_file") as local, patch.object(scanner, "_read_hidden_gio") as gio:
+            check(True, 10)
+            os.unlink(path)
+            check(False, 7)
+            os.symlink("b.txt", path)
+            check(False, 7)
+            os.unlink(path)
+            os.mkfifo(path)
+            check(False, 7)
+            os.unlink(path)
+            with open(path, "wb") as f:
+                f.truncate(1024 * 1024 + 1)
+            check(False, -1)
+            check(True, 10)
+            local.assert_not_called()
+            gio.assert_not_called()
 
 
 class CollateKeyTest(unittest.TestCase):
