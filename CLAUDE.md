@@ -610,6 +610,9 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   Ctrl+H en liste : `DirModel.set_show_hidden` réutilise les lignes, donc oublier leurs comptages avant
   de les republier. `request_count` suit le filtre du modèle et identifie chaque demande pour ignorer
   les retours tardifs (résultat ou abandon) de la précédente. Voir `tests/test_folder_count.py`.
+  Relecture pendant un comptage : inclure mtime et taille du dossier dans la clé de `Pool.submit`.
+  Sinon le nouveau rappel reçoit le résultat du comptage déjà en cours au même chemin, même après
+  invalidation du ticket par `_merge` (`FolderCountTest.test_refresh_during_count`).
 - Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
   comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
   liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).
