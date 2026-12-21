@@ -449,7 +449,10 @@ def build_tar_create(sources: list[str], o: CreateOptions) -> tuple[list[str], l
             tar.append("--exclude=" + pat.strip())
     for s in sources:
         s = os.path.abspath(s).rstrip("/")
-        tar += ["-C", os.path.dirname(s) or "/", os.path.basename(s)]
+        # un nom qui commence par « - » serait une OPTION : « -v » absent de l'archive (puis supprimé par
+        # « supprimer après »), « --checkpoint-action=exec=… » exécuté comme commande
+        name = os.path.basename(s)
+        tar += ["-C", os.path.dirname(s) or "/", "--add-file=" + name if name.startswith("-") else name]
     return tar, _compress_cmd(stream, o.level)
 
 
@@ -606,6 +609,23 @@ def unreadable_from_tar(text: str) -> Optional[list]:
     return out
 
 
+def _drain(pipe) -> Callable[[], str]:
+    """Lit un tube dans son fil ; la fonction rendue attend la fin et donne le texte. Lu seulement à la fin, un tube
+    plein (64 Ko : des centaines de fichiers illisibles ou de prises ignorées) bloquait tar et nous avec."""
+    chunks: list = []
+
+    def read():
+        for block in iter(lambda: pipe.read1(65536), b""):
+            chunks.append(block)
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+
+    def text() -> str:
+        thread.join()
+        return b"".join(chunks).decode("utf-8", "replace")
+    return text
+
+
 def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     fmt = formats.FORMATS_BY_KEY[o.fmt]
     if not sources:
@@ -647,14 +667,17 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         if fmt.engine == "tar":
             tar_argv, comp_argv = build_tar_create(sources, o)
             with open(tmp_out, "wb") as fout:
-                tar = job.popen(tar_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                # messages en anglais (unreadable_from_tar les lit), noms en UTF-8
+                tar = job.popen(tar_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env={**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": ""})
+                tar_errors = _drain(tar.stderr)
                 comp = job.popen(comp_argv, stdin=subprocess.PIPE, stdout=fout, stderr=subprocess.PIPE)
                 try:
                     relay(job, tar.stdout, comp.stdin, int(total * 1.02) + 10240,
                           label=tr("Compression") + " ")
                 finally:
                     comp.stdin.close()
-                terr = tar.stderr.read().decode("utf-8", "replace")
+                terr = tar_errors()
                 tar.wait()
                 cerr = comp.stderr.read().decode("utf-8", "replace")
                 comp.wait()

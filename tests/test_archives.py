@@ -348,13 +348,92 @@ class BackendTest(unittest.TestCase):
             f.write("x")
         os.chmod(secret, 0)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for fmt in ("7z", "tar.gz"):
-            out = os.path.join(self.root, "illisible." + fmt)
+        # tar traduit ses messages : sur un système en français, « Cannot open » n'était pas reconnu et UN fichier
+        # illisible faisait échouer toute l'archive (sans paquet de langue installé, la 3e passe est sans effet)
+        for fmt, lang in (("7z", "C.UTF-8"), ("tar.gz", "C.UTF-8"), ("tar.gz", "fr_FR.UTF-8")):
+            out = os.path.join(self.root, f"illisible-{lang}.{fmt}")
             r = sp.run(["setpriv", "--bounding-set", "-dac_override,-dac_read_search,-fowner", sys.executable,
-                        "-c", code % (root, self.src, out, fmt)], capture_output=True, text=True)
+                        "-c", code % (root, self.src, out, fmt)], capture_output=True, text=True,
+                       env={**os.environ, "LC_ALL": lang, "LANG": lang, "LANGUAGE": lang[:2]})
             self.assertEqual(r.returncode, 0, r.stderr[-500:])
-            self.assertEqual(r.stdout.strip(), "['secret.txt']", fmt)
+            self.assertEqual(r.stdout.strip(), "['secret.txt']", (fmt, lang))
             self.assertTrue(os.path.exists(out), fmt)
+
+    def test_checksum_file_from_windows(self):
+        """Marque BOM en tête (HashCheck, Bloc-notes, PowerShell) : la PREMIÈRE ligne était ignorée sans rien dire,
+        « tous intacts » même si ce fichier-là était abîmé. Nom non UTF-8 (sha256sum) : « Absent »."""
+        import hashlib
+        d = os.path.join(self.root, "empreintes")
+        os.makedirs(d)
+        with open(os.path.join(d, "un.iso"), "wb") as f:
+            f.write(b"abime")
+        with open(os.path.join(d, "deux.iso"), "wb") as f:
+            f.write(b"bon")
+        text = f"{hashlib.sha256(b'intact').hexdigest()} *un.iso\r\n{hashlib.sha256(b'bon').hexdigest()} *deux.iso\r\n"
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            path = os.path.join(d, f"{encoding}.sha256")
+            with open(path, "w", encoding=encoding, newline="") as f:
+                f.write(text)
+            res = run(lambda j: tools.verify_hash_file(j, path))
+            self.assertEqual([(os.path.basename(r["path"]), r["status"]) for r in res],
+                             [("un.iso", "mismatch"), ("deux.iso", "ok")], encoding)
+        with open(os.path.join(d.encode(), b"caf\xe9.txt"), "wb") as f:
+            f.write(b"bon")
+        path = os.path.join(d, "latin.sha256")
+        with open(path, "wb") as f:
+            f.write(hashlib.sha256(b"bon").hexdigest().encode() + b"  caf\xe9.txt\n")
+        self.assertEqual([r["status"] for r in run(lambda j: tools.verify_hash_file(j, path))], ["ok"])
+
+    def test_tar_names_starting_with_dash(self):
+        """« -v » était pris pour une OPTION de tar : absent de l'archive et pourtant supprimé ensuite ;
+        « --checkpoint-action=exec=… » exécutait la commande écrite dans le nom du fichier."""
+        import subprocess as sp
+        d = os.path.join(self.root, "tirets")
+        os.makedirs(os.path.join(d, "-dossier"))
+        names = ["-v", "--checkpoint=1", "--checkpoint-action=exec=cd ..;touch PIRATE", "-notes.txt", "normal.txt"]
+        for n in names + ["-dossier/dedans.txt"]:
+            with open(os.path.join(d, n), "w") as f:
+                f.write(n)
+        cwd = os.getcwd()
+        os.chdir(os.path.join(self.root, "tirets"))
+        try:
+            out = run(lambda j: archive.create(j, [os.path.join(d, n) for n in names + ["-dossier"]],
+                                               os.path.join(self.root, "tirets.tar.gz"),
+                                               archive.CreateOptions(fmt="tar.gz", delete_after=True)))
+        finally:
+            os.chdir(cwd)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "PIRATE")), "commande exécutée")
+        listed = sp.run(["tar", "-tzf", out], capture_output=True, text=True).stdout.split("\n")
+        self.assertEqual(sorted(filter(None, listed)), sorted(names + ["-dossier/", "-dossier/dedans.txt"]))
+        self.assertEqual(os.listdir(d), [])
+
+    def test_tar_many_warnings_does_not_block(self):
+        """Plus de 64 Ko d'avertissements : tar attendait qu'on les lise, nous attendions tar, pour toujours."""
+        import socket
+        import threading
+        d = os.path.join(self.root, "prises")
+        os.makedirs(d)
+        with open(os.path.join(d, "ok.txt"), "w") as f:
+            f.write("ok")
+        cwd = os.getcwd()
+        os.chdir(d)                       # le chemin d'une prise est limité à 108 octets
+        try:
+            for i in range(1500):
+                with socket.socket(socket.AF_UNIX) as k:
+                    k.bind(f"prise-au-nom-assez-long-{i:05d}")
+        finally:
+            os.chdir(cwd)
+        job = Job("x", lambda j: archive.create(j, [d], os.path.join(self.root, "prises.tar.gz"),
+                                                archive.CreateOptions(fmt="tar.gz")))
+        t = threading.Thread(target=job.run_sync, daemon=True)
+        t.start()
+        t.join(20)
+        blocked = t.is_alive()
+        if blocked:
+            job.cancel()
+            t.join(5)
+        self.assertFalse(blocked, "compression bloquée")
+        self.assertEqual(job.state, "done", job.error)
 
     def test_delete_after_keeps_unreadable_files(self):
         """« Supprimer les fichiers après compression » : un fichier illisible, absent de l'archive,
