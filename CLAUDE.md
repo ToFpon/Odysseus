@@ -324,6 +324,17 @@ passe le fichier était rangé EN CLAIR, avec un mot de passe mal tapé il étai
 `PasswordRequired` → la fenêtre le demande et recommence. Fichier illisible à l'ajout : erreur, plus un faux succès.
 Voir `test_edit_through_link_and_keep_mode`, `test_add_to_protected_archive`.
 
+Extraire : dans notre dossier temporaire, un nom déjà pris vient de l'archive ELLE-MÊME ; le choix « déjà présents » n'y vaut
+pas (`_extract_raw`). Sans « Conserver l'arborescence », `a/n.txt` et `b/n.txt` : un seul restait, puis « supprimer
+l'archive » effaçait l'autre (« n_1.txt » maintenant, dossiers vides de `7z e` retirés) ; tar complété par `tar -r` : la
+dernière version vaut. Voir `test_extract_same_name_twice`, `test_extract_tar_last_version`.
+Remplacer dans les fichiers (F8) : `apply_replace` reçoit {ligne: texte montré} et refuse un fichier dont une ligne a changé
+depuis l'aperçu (lignes décalées : une autre ligne était modifiée) ; texte de remplacement = celui de l'aperçu, bouton
+grisé s'il change ; « \r » final hors du remplacement (`_subn`) ; `check_replacement` avant de lancer (une erreur dans le
+fil laissait « Recherche en cours… » pour toujours) ; `ResultItem.after` : None = recherche, "" = ligne vidée.
+Page Corbeille, supprimer définitivement : `delete` sur l'élément entier, jamais sur son contenu — GVfs le refuse, un
+dossier non vide n'était jamais supprimé (`corbeille_colonnes` d'ui_smoke, sous GVfs).
+
 tar.* (`build_tar_create`, `create`) : un nom qui commence par « - » passe par `--add-file=` — sinon c'est une OPTION
 de tar : « -v » absent de l'archive puis effacé par « supprimer après », `--checkpoint-action=exec=…` exécuté.
 stderr de tar vidé en continu (`_drain`) : au-delà de 64 Ko d'avertissements, tar et nous nous attendions à vie.

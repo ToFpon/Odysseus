@@ -269,6 +269,8 @@ def verify_hash_file(job: Job, checksum_file: str) -> list[dict]:
     for i, (name, expected, algo) in enumerate(todo):
         job.check_cancel()
         path = name if os.path.isabs(name) else os.path.join(base, name)
+        if "\\" in name and not os.path.lexists(path):      # liste faite sous Windows : « Photos\\a.jpg »
+            path = os.path.join(base, name.replace("\\", "/"))
         job.progress(i / n, name)
         if not os.path.isfile(path):
             out.append({"path": path, "algo": algo, "expected": expected, "actual": "", "status": "missing"})
