@@ -175,16 +175,26 @@ def request_count(rec: Rec, pane: "Pane"):
 
 
 def request_duration(rec: Rec, pane: "Pane"):
-    if not features.available("duration_column") or rec.get("duration_pending"):
+    # Dans un gros dossier, attendre la seconde passe (date et taille).
+    if not rec.stat_ok or not features.available("duration_column") or rec.get("duration_pending"):
         return
-    rec.set("duration_pending", True)
-    path, mtime, model = rec.path, rec.mtime, pane.model
+    ticket = object()
+    rec.set("duration_pending", ticket)
+    path, mtime, size, model = rec.path, rec.mtime, rec.size, pane.model
+
+    def dropped():
+        if rec.get("duration_pending") is ticket:
+            rec.set("duration_pending", False)
 
     def done(d):
+        if rec.get("duration_pending") is not ticket:
+            return
+        rec.set("duration_pending", False)
         rec.set("duration", d if d is not None else -1.0)
         model.value_arrived(rec, "duration")
-    pool_for(path).submit(("dur", path), lambda: media.durations.duration(path, mtime), done,
-                          dropped=lambda: rec.set("duration_pending", False))
+
+    key = ("dur", path, mtime, size)
+    pool_for(path).submit(key, lambda: media.durations.duration(path, mtime, size), done, dropped=dropped)
 
 
 class _CellMixin:

@@ -613,6 +613,9 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   Relecture pendant un comptage : inclure mtime et taille du dossier dans la clé de `Pool.submit`.
   Sinon le nouveau rappel reçoit le résultat du comptage déjà en cours au même chemin, même après
   invalidation du ticket par `_merge` (`FolderCountTest.test_refresh_during_count`).
+  Colonne Durée : attendre le stat puis garder la date sans arrondi et la taille dans la clé du travail
+  et dans durations.json. Une entrée sans taille est recalculée au prochain affichage. Un ancien retour
+  de ffprobe ne doit pas écraser la durée du fichier remplaçant (`tests/test_duration.py`).
 - Relecture discrète d'un emplacement GIO (corbeille, URI réseau, admin://) : `DirModel._reloaded` passe par `_merge`
   comme un dossier local (objets gardés, plage différente seulement, aucun signal sans changement ; avant, toute la
   liste refaite, miniatures perdues). Issue ToFpon/Odysseus#83, fin de `corbeille_colonnes` (sous GVfs).
