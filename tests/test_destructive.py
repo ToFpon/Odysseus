@@ -1426,6 +1426,29 @@ class SlowDeviceCopyTest(unittest.TestCase):
                 self.assertEqual(fh.read(), "précieux", f"gio={gio}")
             self.assertEqual(len(asked), 1, f"gio={gio}")
 
+    def test_gio_source_gone_keeps_concurrent_file(self):
+        """La source disparaît après le stat. GIO échoue avant de créer le fichier de destination."""
+        self._patch("copies_by_gio", lambda _p: True)
+        src = os.path.join(self.d, "lot")
+        os.mkdir(src)
+        with open(os.path.join(src, "a.txt"), "w") as fh:
+            fh.write("source")
+        real = fileops._Copier._gio_copy
+
+        def concurrent(copier, source, dest, overwrite=False):
+            with open(dest, "x") as fh:
+                fh.write("précieux")
+            os.rename(source, source + ".déplacé")
+            return real(copier, source, dest, overwrite=overwrite)
+
+        with mock.patch.object(fileops._Copier, "_gio_copy", concurrent):
+            res = run(lambda j: fileops.transfer(j, [src], self.dest, ask("cancel")))
+        self.assertTrue(res.errors)
+        dest = os.path.join(self.dest, "lot", "a.txt")
+        self.assertTrue(os.path.isfile(dest), "l’échec de la copie a effacé le fichier concurrent")
+        with open(dest) as fh:
+            self.assertEqual(fh.read(), "précieux")
+
     def test_gvfs_device_cancel_leaves_nothing(self):
         self._patch("copies_by_gio", lambda _p: True)
         real = fileops._Copier.tick
