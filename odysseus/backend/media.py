@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -76,6 +77,11 @@ def probe_duration(path: str) -> Optional[float]:
         return None
 
 
+def _finite_number(value) -> bool:
+    # Exclure les booléens JSON, sous-classe de int en Python.
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
 class DurationCache:
     """Cache JSON des durées (repris de duration-column), invalidé si le fichier change."""
 
@@ -83,19 +89,36 @@ class DurationCache:
         self.path = path
         self._lock = threading.Lock()
         self._dirty = 0
+        self.data = {}
         try:
             with open(path, encoding="utf-8") as fh:
-                self.data = json.load(fh)
-        except (OSError, ValueError):
-            self.data = {}
+                entries = json.load(fh)
+        except (OSError, ValueError, RecursionError):
+            return
+        if not isinstance(entries, dict):
+            return
         cutoff = time.time() - CACHE_DAYS * 86400
-        for k in [k for k, v in self.data.items() if v.get("a", 0) < cutoff]:
-            del self.data[k]
+        for name, entry in entries.items():
+            if self._valid(entry, cutoff):
+                self.data[name] = entry
+
+    @staticmethod
+    def _valid(entry, cutoff: float) -> bool:
+        # Ce cache facultatif est chargé dès l'ouverture de la première fenêtre.
+        if not isinstance(entry, dict):
+            return False
+        access, size = entry.get("a"), entry.get("s")
+        if type(access) is not int or access < cutoff or type(size) is not int or size < 0:
+            return False
+        if not _finite_number(entry.get("m")) or "d" not in entry:
+            return False
+        # Une durée nulle en JSON représente une sonde sans résultat.
+        duration = entry["d"]
+        return duration is None or (_finite_number(duration) and duration >= 0)
 
     def duration(self, path: str, mtime: float, size: int) -> Optional[float]:
         with self._lock:
             e = self.data.get(path)
-            # Une ancienne entrée sans taille sera recalculée une fois.
             if e and e.get("m") == mtime and e.get("s") == size:
                 e["a"] = int(time.time())
                 return e.get("d")
