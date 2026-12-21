@@ -137,7 +137,10 @@ def _write(path: str, values: dict):
             _fb().pop(path, None)
         _fb_save()
     try:
-        os.utime(path, None)     # Nautilus recharge l'icône
+        # signale le changement (inotify « attributs ») pour que Nautilus recharge l'icône, SANS changer la date :
+        # un emblème posé sur une photo ou un document le faisait passer pour modifié à l'instant
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
     except OSError:
         pass
 

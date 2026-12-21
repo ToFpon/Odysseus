@@ -2398,6 +2398,33 @@ class PhotoMetaAuditTest(unittest.TestCase):
             raw = f.read()
         self.assertNotIn(b"30.32", raw)
 
+    def test_motion_photo_video_place(self):
+        """« Photo animée » (Pixel, Samsung) : la petite vidéo collée au bout gardait la position."""
+        import subprocess
+        mov = os.path.join(self.d, "v.mov")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1", "-metadata",
+                        "location=+48.8583+002.2945/", mov], check=True)
+        with open(mov, "rb") as f:
+            video = f.read()
+        self.assertIn(b"+48.8583", video)
+        for change in ("strip_gps", "strip_all"):
+            p = self._img(change + ".jpg")
+            with open(p, "ab") as f:
+                f.write(video)
+            self.assertIsNotNone(self.pm.summary(p)["gps"])           # signalée même si la photo n'en a pas
+            self.pm.write(p, **{change: True})
+            with open(p, "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"+48.8583", raw, change)
+            self.assertIsNone(self.pm.summary(p)["gps"])
+            out = os.path.join(self.d, "apres.mov")
+            with open(out, "wb") as f:
+                f.write(raw[-len(video):])
+            r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", out],
+                               capture_output=True, text=True)
+            self.assertAlmostEqual(float(r.stdout), 1.0, places=1)    # toujours lisible
+            self.assertEqual(r.stderr, "")
+
     def test_symlink_readonly_and_sidecar(self):
         p = self._img("vraie.jpg")
         md = self.pm._open(p)

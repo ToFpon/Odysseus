@@ -13,6 +13,7 @@ instantané, aucune copie), sinon copié tant que le total reste raisonnable ; b
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import struct
 from datetime import datetime, timedelta
@@ -23,7 +24,8 @@ from gi.repository import GLib
 from ..i18n import tr
 from . import fileops
 
-SUPPORTED = (".jpg", ".jpeg", ".jpe", ".png", ".webp", ".tif", ".tiff")
+JPEG = (".jpg", ".jpeg", ".jpe")
+SUPPORTED = (*JPEG, ".png", ".webp", ".tif", ".tiff")
 
 AUTHOR = ("Exif.Image.Artist", "Xmp.dc.creator", "Iptc.Application2.Byline")
 COPYRIGHT = ("Exif.Image.Copyright", "Xmp.dc.rights", "Iptc.Application2.Copyright")
@@ -116,6 +118,10 @@ def summary(path: str) -> dict:
             out["gps"] = (0.0, 0.0)
     elif any(_is_coord(t) for t in all_tags):
         out["gps"] = (0.0, 0.0)                                    # position en XMP seulement (drone, logiciel)
+    if out["gps"] is None and path.lower().endswith(JPEG):
+        with open(path, "rb") as f:
+            if _video_places(f.read()):
+                out["gps"] = (0.0, 0.0)                            # seulement dans la vidéo d'une photo animée
     out["place"] = any(_is_place(t) for t in all_tags)
     out["camera"] = " ".join(x for x in (_value(md, ("Exif.Image.Make",)), _value(md, ("Exif.Image.Model",))) if x)
     out["date"] = _value(md, DATE_TAGS[:3])
@@ -272,6 +278,29 @@ def _drop_webp_xmp(path: str):
         f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
 
 
+def _video_places(data) -> list[tuple[int, int]]:
+    """Position dans la petite vidéo collée au bout d'une « photo animée » (Pixel, Samsung…) : boîtes MP4 « ©xyz »
+    et « loci » — [(début, taille)]. exiv2 ne les voit pas : « position retirée » alors que la vidéo la gardait."""
+    out = []
+    start = data.find(b"ftyp")
+    for kind, value in ((b"\xa9xyz", rb".{4}[+-]\d"), (b"loci", rb"\0\0\0\0")):
+        pos = data.find(kind, start) if start >= 0 else -1
+        while pos >= 4:
+            (size,) = struct.unpack(">I", data[pos - 4:pos])
+            if 16 <= size <= 1024 and pos - 4 + size <= len(data) and re.match(value, data[pos + 4:pos + 14], re.S):
+                out.append((pos - 4, size))
+            pos = data.find(kind, pos + 4)
+    return out
+
+
+def _scrub_video(path: str):
+    """Boîtes de position vidées sur place (« free », même taille) : la vidéo reste lisible."""
+    with open(path, "r+b") as f:
+        for pos, size in _video_places(f.read()):
+            f.seek(pos + 4)
+            f.write(b"free" + b"\0" * (size - 8))
+
+
 def leaks(path: str, strip_gps: bool, strip_all: bool) -> list[str]:
     """Ce qui reste alors qu'on l'a retiré (vérification après écriture, avec exiv2 ET les octets bruts)."""
     md = _open(path)
@@ -283,6 +312,9 @@ def leaks(path: str, strip_gps: bool, strip_all: bool) -> list[str]:
         raw = f.read()
     if (strip_gps or strip_all) and (b"exif:GPS" in raw or b"GPSLatitude" in raw):
         left.append("GPSLatitude")
+    if (strip_gps or strip_all) and path.lower().endswith(JPEG) and (
+            _video_places(raw) or b"com.apple.quicktime.location" in raw):
+        left.append(tr("vidéo de la photo animée"))
     return left
 
 
@@ -297,6 +329,12 @@ def sidecars(path: str) -> list[str]:
     return out
 
 
+def all_sidecars(path: str) -> list[str]:
+    """Fichiers XMP que write() modifie quand la position est retirée : à côté du lien et de la cible."""
+    from . import keep
+    return list(dict.fromkeys(keep.real(s) for s in sidecars(keep.real(path)) + sidecars(path)))
+
+
 def _edit_file(tmp: str, changes: dict):
     md = _open(tmp)
     edit(md, **changes)
@@ -305,6 +343,8 @@ def _edit_file(tmp: str, changes: dict):
     low = tmp.lower()
     if low.endswith(".png") and (gps or everything):
         _scrub_png(tmp, bool(everything))
+    if low.endswith(JPEG) and (gps or everything):
+        _scrub_video(tmp)
     if low.endswith(".webp") and (gps or everything) and leaks(tmp, bool(gps), bool(everything)):
         _drop_webp_xmp(tmp)
         if everything is False and changes.get("fields"):
@@ -344,7 +384,7 @@ def write(path: str, dest: Optional[str] = None, **changes) -> str:
                 pass
             raise
     if dest is None and (changes.get("strip_gps") or changes.get("strip_all")):
-        for side in dict.fromkeys(sidecars(keep.real(path)) + sidecars(path)):   # à côté du lien et de la cible
+        for side in all_sidecars(path):
             try:
                 keep.rewrite(side, lambda tmp: _edit_side(tmp, changes))
             except Exception:  # noqa: BLE001 — fichier XMP illisible : la photo, elle, est faite

@@ -2585,8 +2585,14 @@ def metadonnees_photos(win):
     md.save_file(p)
     with open(p, "rb") as f:
         original = f.read()
+    side = os.path.join(base, "petra.xmp")           # darktable, digiKam… : porte aussi la position
+    xmp = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+           '<rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="30,19.2N"/></rdf:RDF>'
+           '</x:xmpmeta>')
+    with open(side, "w") as f:
+        f.write(xmp)
     win.pane.open(base)
-    yield Wait(5, until=lambda: len(win.pane.model.items) == 1)
+    yield Wait(5, until=lambda: len(win.pane.model.items) == 2)
     win.pane.select_names(["petra.jpg"])
     yield pump(0.3)
     check(_menu_has(menus.context_menu(win, win.pane, True), "win.photo-metadata"),
@@ -2613,10 +2619,14 @@ def metadonnees_photos(win):
     yield pump(0.3)
     with open(p, "rb") as f:
         check(f.read() == original, "Ctrl+Z : photo d'origine remise à l'identique")
+    with open(side) as f:
+        check(f.read() == xmp, "Ctrl+Z : fichier XMP d'à côté remis aussi")
     win.redo()
     yield wait_jobs()
     yield pump(0.3)
     check(photometa.summary(p)["gps"] is None, "Rétablir : position de nouveau retirée")
+    with open(side) as f:
+        check("GPSLatitude" not in f.read(), "Rétablir : fichier XMP compris")
     win.pane.open(D)
     yield pump(0.5)
 

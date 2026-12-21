@@ -92,6 +92,38 @@ class PdfTest(unittest.TestCase):
         files = run(lambda j: pdf.split_pages(j, self.b, self.d, 3))
         self.assertEqual(len(files), 2)
 
+    def test_ranges_from_end_out_of_document(self):
+        self.assertEqual(pdf.parse_ranges("r1", 3), [2])
+        for bad in ("r0", "r9"):
+            with self.assertRaises(ValueError):
+                pdf.parse_ranges(bad, 3)
+
+    @unittest.skipUnless(pdf.qpdf(), "qpdf")
+    def test_delete_pages_keeps_outline(self):
+        """Supprimer une page : le sommaire et le titre du document restent, la page supprimée n'y est plus."""
+        import cairo
+        import subprocess
+        src, out = os.path.join(self.d, "livre.pdf"), os.path.join(self.d, "court.pdf")
+        s = cairo.PDFSurface(src, 200, 200)
+        s.set_metadata(cairo.PDF_METADATA_TITLE, "Mon livre")
+        c = cairo.Context(s)
+        for i in range(1, 4):
+            s.add_outline(0, f"Chapitre {i}", f"page={i}", 0)
+            c.rectangle(0, 0, 100 + i, 7)
+            c.fill()
+            c.show_page()
+        s.finish()
+
+        def plain(p):
+            return subprocess.run(["qpdf", "--qdf", "--object-streams=disable", p, "-"], capture_output=True).stdout
+        self.assertIn(b"102 7 re", plain(src).replace(b" -7 re", b" 7 re"))
+        run(lambda j: pdf.delete_pages(j, src, "2", out))
+        data = plain(out)
+        self.assertIn(b"Mon livre", data)
+        self.assertIn(b"Chapitre 3", data)
+        self.assertNotIn(b"102 7 re", data.replace(b" -7 re", b" 7 re"))      # contenu parti pour de bon
+        self.assertEqual(pdf.page_count(out), 2)
+
     def test_split_never_overwrites(self):
         mine = os.path.join(self.d, "a-1.pdf")
         with open(mine, "w") as f:

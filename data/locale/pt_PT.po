@@ -5770,3 +5770,7 @@ msgstr "várias páginas ou imagens, só a primeira seria mantida. O original fi
 
 msgid "Entre un fichier et sa version dans l'archive, cette mise à jour garde le plus récent : les originaux sont conservés."
 msgstr "Entre um ficheiro e a sua versão no arquivo, esta atualização mantém o mais recente: os originais são mantidos."
+
+#: odysseus/backend/photometa.py
+msgid "vidéo de la photo animée"
+msgstr "vídeo da fotografia com movimento"

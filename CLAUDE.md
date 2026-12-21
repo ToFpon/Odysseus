@@ -979,6 +979,12 @@ fenêtre de recherche dans le contenu.
   premier plan, flèches comprises (deux retours d'utilisateurs) — pas besoin d'exporter une poignée
   Wayland. Testé avec `tests/fake_sushi.py` : ui_smoke sous `dbus-run-session`
   (sans bus de session, l'étape est sautée).
+- Photos animées (Pixel, Samsung) : la vidéo collée au bout du JPEG garde la position, invisible pour exiv2 → boîtes
+  « ©xyz » / « loci » vidées sur place (`photometa._scrub_video`), vérifiées par `leaks`. Fichiers XMP d'à côté : gardés
+  eux aussi pour Ctrl+Z (`write_photo_meta`, `all_sidecars`). Voir `test_motion_photo_video_place`.
+- Emblème / couleur : `folder_colors._write` rend au fichier SA date (`os.utime` avec les dates d'avant), jamais None.
+- PDF « Supprimer les pages » : `qpdf src --pages .` (sommaire, titre gardés ; un signet vers une page supprimée garde son
+  nom, sans cible), « Extraire » : `--empty`. Voir `test_delete_pages_keeps_outline`.
 - Outils image (fonctionnalité `image_tools`, reprise de nautilus-image-converter + conversion) :
   `backend/images.py` + `ui/image_dialog.py`, menu « Outils image » (redimensionner / pivoter / convertir,
   combinables en une passe d'ImageMagick 6 : `convert`, `magick` si présent). Entrée avec sélecteur
