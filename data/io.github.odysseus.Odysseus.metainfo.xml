@@ -96,6 +96,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.8" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Extracting without keeping the folder structure: two files with the same name now both come out (one was lost, even when the archive was deleted afterwards)</li>
+          <li>Replace in files: a file changed since the preview is left untouched, the text written is the one previewed, Windows line endings are kept, a line can be emptied and an invalid replacement is reported</li>
+          <li>Trash: a folder that is not empty can be deleted permanently</li>
+          <li>PDF: names containing "&amp;" are shown when merging, and fonts such as "Exo 2" work in watermarks; checksum files made on Windows now find files in subfolders</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.7" date="2026-12-21">
       <description>
         <ul>

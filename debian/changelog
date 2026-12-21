@@ -1,3 +1,18 @@
+odysseus (2.9.8~noble1) noble; urgency=medium
+
+  * Extraction sans l'arborescence : deux fichiers de même nom sortent tous
+    les deux (l'un était perdu, même en supprimant l'archive ensuite) ; plus
+    de dossiers vides. Archive tar complétée : la dernière version sort.
+  * Remplacer dans les fichiers : un fichier modifié depuis l'aperçu est
+    laissé tel quel, le texte écrit est celui de l'aperçu, les fins de ligne
+    Windows sont gardées, une ligne peut être vidée, un remplacement
+    incorrect est signalé.
+  * Corbeille : supprimer définitivement un dossier non vide.
+  * PDF : noms avec « & » dans la fusion, polices comme « Exo 2 » dans le
+    filigrane. Empreintes faites sous Windows : sous-dossiers reconnus.
+
+ -- Tof <nourpon@gmail.com>  Mon, 21 Dec 2026 23:01:16 +0000
+
 odysseus (2.9.7~noble1) noble; urgency=medium
 
   * Google Drive, OneDrive, fenêtre administrateur : un dossier coupé puis
