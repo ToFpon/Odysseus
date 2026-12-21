@@ -240,6 +240,9 @@ chemin FUSE de GVfs (`fsinfo.is_gvfs_device` : …/gvfs/mtp:…, gphoto2:, afc:)
 GIO directement sous le vrai nom, comme Nautilus (le MTP d'un recovery refusait le renommage du nom caché :
 « Erreur d'entrée/sortie » à la fin) ; annulé ou interrompu → fichier retiré de l'appareil ; « Remplacer » un
 fichier = GIO avec OVERWRITE. Testé : `SlowDeviceCopyTest` (pas de vraie clé lente ni de vrai téléphone ici).
+Échec GIO avant le premier octet : la source peut avoir disparu avant même que GIO vérifie la destination.
+Ne pas effacer un homonyme concurrent. Comparer la progression au début du fichier, pas au début du lot
+(`SlowDeviceCopyTest.test_gio_source_gone_keeps_concurrent_file`).
 WebDAV de GVfs (Nextcloud, Murena… par les comptes en ligne de GNOME, chemin …/gvfs/dav:…) : même voie GIO
 (`fsinfo.copies_by_gio`, pas `is_gvfs_device` qui coupe aussi surveillance et comptage). Par FUSE, chaque
 vérification d'un nom est un PROPFIND et le nom caché un PUT + MOVE (retour d'un utilisateur : plus lent que

@@ -355,7 +355,9 @@ class _Copier:
         except GLib.Error as e:
             if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
                 raise _Taken(dst) from None
-            if not overwrite:
+            # GIO peut échouer sur la source avant de vérifier la destination.
+            # Sans octet transféré pour ce fichier, le nom peut appartenir à une autre copie.
+            if not overwrite and self.done > base:
                 try:
                     fdst.delete(None)      # envoi interrompu : pas de fichier tronqué sur l'appareil
                 except GLib.Error:
