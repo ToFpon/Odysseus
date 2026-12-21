@@ -96,6 +96,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.6" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Image tools: rotating, resizing or annotating a multi-page TIFF or an animated WebP in place no longer keeps only its first page</li>
+          <li>Security fix, password-protected archives: the password is now checked before adding a file; without it, the file was stored unencrypted</li>
+          <li>Private archives keep their permissions when they are modified</li>
+          <li>An archive opened through a symbolic link: the real archive is modified, not a copy of it</li>
+          <li>Adding an unreadable file to an archive is now reported as an error</li>
+          <li>Bookmarks follow a folder that is renamed or moved</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.5" date="2026-12-21">
       <description>
         <ul>
