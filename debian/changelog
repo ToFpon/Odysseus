@@ -1,3 +1,16 @@
+odysseus (2.9.9~noble1) noble; urgency=medium
+
+  * Métadonnées des photos : « Retirer la position » nettoie aussi la petite
+    vidéo des photos animées de téléphone ; Ctrl+Z rend aussi le fichier XMP
+    posé à côté de la photo.
+  * Emblème ou couleur : la date de modification ne change plus.
+  * PDF : supprimer des pages garde le sommaire et le titre du document ; un
+    numéro de page hors du document (« r9 ») est refusé.
+  * Vidéo vers audio : FLAC et WAV marchent quand « Copie sans réencodage »
+    est resté choisi.
+
+ -- Tof <nourpon@gmail.com>  Mon, 21 Dec 2026 23:18:27 +0000
+
 odysseus (2.9.8~noble1) noble; urgency=medium
 
   * Extraction sans l'arborescence : deux fichiers de même nom sortent tous
