@@ -194,8 +194,11 @@ class BackendTest(unittest.TestCase):
 
                 with patch("odysseus.backend.fileops.flush_to_disk", flush):
                     job.run_sync()
-                self.assertEqual(Path(d, "archive.001").read_bytes(), b"abcd")
-                self.assertEqual(Path(d, "archive.002").read_bytes(), b"efgh")
+                if action == "cancel":          # annulé : l'original seul, sans série à côté
+                    self.assertEqual([p.name for p in Path(d).iterdir()], ["archive"])
+                else:
+                    self.assertEqual(Path(d, "archive.001").read_bytes(), b"abcd")
+                    self.assertEqual(Path(d, "archive.002").read_bytes(), b"efgh")
                 if action == "success":
                     self.assertEqual(job.state, "done")
                     self.assertFalse(src.exists())
@@ -708,6 +711,84 @@ class GioOpsTest(unittest.TestCase):
         gioops.make_folder(os.path.join(d, "dst"), "vide")
         gioops.delete(Job("d", lambda j: None), [new, os.path.join(d, "dst", "vide")])
         self.assertEqual(len(os.listdir(os.path.join(d, "dst"))), 1)
+
+
+class CreateSafetyTest(unittest.TestCase):
+    """« Supprimer après » : jamais un original que l'archive ne rendrait pas ; annulation sans restes."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def write(self, rel, text, when=0.0):
+        path = os.path.join(self.d, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        if when:
+            os.utime(path, (when, when))
+        return path
+
+    def create(self, sources, out, **o):
+        return Job("t", lambda j: archive.create(j, sources, os.path.join(self.d, out),
+                                                 archive.CreateOptions(**o))).run_sync()
+
+    def test_same_name_from_two_folders(self):
+        """Résultats de recherche : deux « notes.txt » dans un tar.gz, un seul revenait à l'extraction."""
+        both = [self.write("a/notes.txt", "un"), self.write("b/notes.txt", "deux")]
+        for fmt in ("tar.gz", "7z", "zip"):
+            job = self.create(both, "x." + fmt, fmt=fmt, delete_after=True)
+            self.assertEqual(job.state, "failed", fmt)
+            self.assertIn("notes.txt", job.error)
+            self.assertEqual(sorted(os.listdir(self.d)), ["a", "b"])
+            self.assertTrue(all(map(os.path.isfile, both)))
+
+    def test_update_keeps_older_sources(self):
+        """« Mettre à jour » garde la version la plus récente : une source plus ancienne n'est pas dans l'archive."""
+        for fmt in ("7z", "zip"):
+            for mode in ("update", "sync"):
+                src = self.write("n.txt", "nouveau", 1.7e9)
+                self.create([src], "x." + fmt, fmt=fmt)
+                self.write("n.txt", "ancien, mais unique", 1.6e9)
+                job = self.create([src], "x." + fmt, fmt=fmt, update_mode=mode, delete_after=True)
+                self.assertEqual(job.state, "done", job.error)
+                with open(src) as f:
+                    self.assertEqual(f.read(), "ancien, mais unique", (fmt, mode))
+                self.assertTrue(job.sources_kept_reason)
+                os.remove(os.path.join(self.d, "x." + fmt))
+
+    def test_custom_volume_size(self):
+        """« 1,5g » est l'exemple donné dans la fenêtre : 7-Zip refuse une décimale ou un « Mo »."""
+        src = os.path.join(self.d, "gros")
+        with open(src, "wb") as f:
+            f.write(os.urandom(700_000))
+        for fmt in ("7z", "zip", "tar.gz"):
+            for size, first in (("0,3m", 314572), ("250 Ko", 256000), ("0.25 Mio", 262144)):
+                job = self.create([src], "v." + fmt, fmt=fmt, volume_size=size)
+                self.assertEqual(job.state, "done", (fmt, size, job.error))
+                self.assertEqual(os.path.getsize(os.path.join(self.d, f"v.{fmt}.001")), first)
+                for n in os.listdir(self.d):
+                    if n != "gros":
+                        os.remove(os.path.join(self.d, n))
+
+    def test_cancelled_split_leaves_nothing(self):
+        src = os.path.join(self.d, "gros")
+        with open(src, "wb") as f:
+            f.write(os.urandom(3_000_000))
+
+        def work(j):
+            real = j.progress
+
+            def progress(frac, text=""):
+                real(frac, text)
+                if os.path.exists(os.path.join(self.d, "x.tar.gz.002")):
+                    j.cancel()
+            j.progress = progress
+            return archive.create(j, [src], os.path.join(self.d, "x.tar.gz"),
+                                  archive.CreateOptions(fmt="tar.gz", volume_size="1000k", delete_after=True))
+        job = Job("t", work).run_sync()
+        self.assertEqual(job.state, "cancelled")
+        self.assertEqual(os.listdir(self.d), ["gros"])
 
 
 class AuditArchiveTest(unittest.TestCase):

@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from . import formats
 from ..i18n import ntr, tr
-from .engine import (Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
+from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
                      normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
 SEVENZ_PROGRESS = ["-bsp1", "-bso0", "-bse1", "-y"]
@@ -420,7 +420,8 @@ def build_7z_create(sources: list[str], out: str, o: CreateOptions) -> list[str]
         if fmt.key == "zip":
             argv.append("-mem=AES256" if o.zip_aes else "-mem=ZipCrypto")
     if o.volume_size and fmt.volumes:
-        argv.append("-v" + o.volume_size)
+        from .tools import parse_size
+        argv.append(f"-v{parse_size(o.volume_size)}b")   # 7-Zip refuse « 1.5g »
     if o.sfx and fmt.sfx:
         mod = sfx_module()
         if not mod:
@@ -630,6 +631,12 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     fmt = formats.FORMATS_BY_KEY[o.fmt]
     if not sources:
         raise ToolError(tr("Aucun fichier à compresser"))
+    names = [os.path.basename(os.path.abspath(s)) for s in sources]
+    if len(set(names)) < len(names):
+        # résultats de recherche : deux « notes.txt » de dossiers différents. tar les rangeait sous le même nom : un
+        # seul revenait à l'extraction, et « supprimer après » effaçait les deux originaux
+        raise ToolError(tr("Plusieurs éléments portent le même nom : {0}").format(
+            ", ".join(sorted({n for n in names if names.count(n) > 1}))))
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     states = None
     if o.delete_after and not _keep_sources_reason(sources, o, out):
@@ -717,7 +724,13 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     parts = None
     if o.volume_size:
         from .tools import split_file, parse_size
-        parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
+        whole = Original.read(out)
+        try:
+            parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
+        except Cancelled:
+            if os.path.lexists(out) and Original.read(out) == whole:       # annuler : ni archive ni morceaux
+                os.remove(out)
+            raise
     _delete_sources_after(job, sources, o, out, states, parts)
     return out
 
@@ -730,6 +743,9 @@ def _keep_sources_reason(sources: list[str], o: CreateOptions, out: str) -> str:
                   "pas tout, les originaux sont conservés.")
     if o.update_mode == "fresh":
         return tr("« Rafraîchir » ne met à jour que les fichiers déjà présents dans l'archive : "
+                  "les originaux sont conservés.")
+    if o.update_mode in ("update", "sync"):
+        return tr("Entre un fichier et sa version dans l'archive, cette mise à jour garde le plus récent : "
                   "les originaux sont conservés.")
     real_out = os.path.realpath(out)
     for s in sources:

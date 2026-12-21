@@ -5767,3 +5767,6 @@ msgstr[1] "… e mais {0}"
 
 msgid "plusieurs pages ou images, seule la première serait gardée. L'original est laissé tel quel."
 msgstr "várias páginas ou imagens, só a primeira seria mantida. O original fica tal como está."
+
+msgid "Entre un fichier et sa version dans l'archive, cette mise à jour garde le plus récent : les originaux sont conservés."
+msgstr "Entre um ficheiro e a sua versão no arquivo, esta atualização mantém o mais recente: os originais são mantidos."

@@ -230,7 +230,7 @@ class CreateDialog:
             return ""
         if idx <= len(presets):
             return presets[idx - 1][1]
-        return self.vol_custom.get_text().strip().lower().replace(",", ".").replace("o", "")
+        return self.vol_custom.get_text().strip()        # « 1,5g », « 250 Mo » : tools.parse_size
 
     def options(self) -> archive.CreateOptions:
         f = self.fmt

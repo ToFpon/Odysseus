@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from .engine import Job, Original, ToolError, human_size, sevenzip_path
+from .engine import Cancelled, Job, Original, ToolError, human_size, sevenzip_path
 from ..i18n import tr
 
 # ---------------------------------------------------------------------------
@@ -364,7 +364,7 @@ def _rename_and_remove(path: str, is_dir: bool = False):
 # Découper / joindre
 # ---------------------------------------------------------------------------
 
-_SIZE_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([kmgt]?)(i?b|o)?\s*$", re.I)
+_SIZE_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([kmgt]?)(i?[bo])?\s*$", re.I)
 PRESET_VOLUMES = [
     (tr("Personnalisé"), ""),
     (tr("1,44 Mo (disquette)"), "1457664b"),
@@ -423,52 +423,75 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
 
     signatures = []
     parts = []
+    created = []        # (nom, périphérique, inode) des volumes que NOUS avons créés
     done = 0
     sha = hashlib.sha256() if write_hash else None
-    with open(path, "rb") as fin:
-        i = 1
-        while True:
-            job.check_cancel()
-            if i > 1 and not fin.peek(1):
-                break
-            name = f"{base}.{i:03d}"
-            written = 0
-            with open(name, "xb") as fout:
-                while written < chunk:
-                    data = fin.read(min(1 << 20, chunk - written))
-                    if not data:
-                        break
-                    fout.write(data)
-                    if sha:
-                        sha.update(data)
-                    written += len(data)
-                    done += len(data)
-                    job.progress(done / (size or 1), tr('Volume {i} — {0}').format(human_size(done), i=i))
-                if original is not None:
-                    # Le nom peut déjà désigner un autre fichier : relever celui qu'on écrit.
-                    fout.flush()
-                    st = os.fstat(fout.fileno())
-                    if st.st_size != written:
-                        raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
-                    signatures.append(signature(st))
-            parts.append(name)
-            if written < chunk:
-                break
-            i += 1
+
+    def discard():
+        # annulé, disque plein : une série incomplète ne se recolle pas, elle est retirée (jamais un fichier d'autrui)
+        for name, dev, ino in created:
+            try:
+                st = os.lstat(name)
+                if (st.st_dev, st.st_ino) == (dev, ino):
+                    os.remove(name)
+            except OSError:
+                pass
+    try:
+        with open(path, "rb") as fin:
+            i = 1
+            while True:
+                job.check_cancel()
+                if i > 1 and not fin.peek(1):
+                    break
+                name = f"{base}.{i:03d}"
+                written = 0
+                with open(name, "xb") as fout:
+                    ours = os.fstat(fout.fileno())
+                    created.append((name, ours.st_dev, ours.st_ino))
+                    while written < chunk:
+                        data = fin.read(min(1 << 20, chunk - written))
+                        if not data:
+                            break
+                        fout.write(data)
+                        if sha:
+                            sha.update(data)
+                        written += len(data)
+                        done += len(data)
+                        job.progress(done / (size or 1), tr('Volume {i} — {0}').format(human_size(done), i=i))
+                    if original is not None:
+                        # Le nom peut déjà désigner un autre fichier : relever celui qu'on écrit.
+                        fout.flush()
+                        st = os.fstat(fout.fileno())
+                        if st.st_size != written:
+                            raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
+                        signatures.append(signature(st))
+                parts.append(name)
+                if written < chunk:
+                    break
+                i += 1
+    except BaseException:
+        discard()
+        raise
     check_free(f"{base}.{len(parts) + 1:03d}")
     if sha:
-        with open(base + ".sha256", "x") as fh:
+        with open(base + ".sha256", "x", encoding="utf-8", errors="surrogateescape") as fh:
+            ours = os.fstat(fh.fileno())
+            created.append((base + ".sha256", ours.st_dev, ours.st_ino))
             fh.write(f"{sha.hexdigest()}  {os.path.basename(path)}\n")
     if original is not None:
-        from .fileops import flush_to_disk
-        flush_to_disk(parts[0] if parts else path)     # volumes sur le disque avant de retirer l'original
-        # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
-        for name, expected in zip(parts, signatures, strict=True):
+        try:
+            from .fileops import flush_to_disk
+            flush_to_disk(parts[0] if parts else path)     # volumes sur le disque avant de retirer l'original
+            # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
+            for name, expected in zip(parts, signatures, strict=True):
+                job.check_cancel()
+                if signature(os.lstat(name)) != expected:
+                    raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
+            check_free(f"{base}.{len(parts) + 1:03d}")
             job.check_cancel()
-            if signature(os.lstat(name)) != expected:
-                raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
-        check_free(f"{base}.{len(parts) + 1:03d}")
-        job.check_cancel()
+        except Cancelled:
+            discard()
+            raise
         original.check(path)
         os.remove(path)
     return parts
