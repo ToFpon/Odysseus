@@ -602,6 +602,11 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
   seulement si le CONTENU change ; « .hidden » lu UNE fois par lot de changements (`rec_for_path(path, hidden)`).
   Fichier `.hidden` par GIO : normaliser CRLF et CR comme la lecture locale en mode texte, sans retirer
   les espaces des noms (`GvfsScanTest.test_hidden_line_endings`).
+  Colonne Taille : `count_children` exclut aussi les sauvegardes en ~ et les noms du .hidden.
+  Ne lire .hidden que si les cachés sont masqués et le fichier ordinaire présent (pas de lien ni de tube).
+  Au-delà de 1 Mio annoncé pour .hidden, laisser la cellule vide plutôt que le charger depuis le parent.
+  Local : second scandir si .hidden est lu. GVfs : garder les noms candidats pour une seule énumération
+  GIO, sans requête par enfant (`ScannerTest.test_count_visibility`).
   Ctrl+H en liste : `DirModel.set_show_hidden` réutilise les lignes, donc oublier leurs comptages avant
   de les republier. `request_count` suit le filtre du modèle et identifie chaque demande pour ignorer
   les retours tardifs (résultat ou abandon) de la précédente. Voir `tests/test_folder_count.py`.
