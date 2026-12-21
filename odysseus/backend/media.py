@@ -92,19 +92,20 @@ class DurationCache:
         for k in [k for k, v in self.data.items() if v.get("a", 0) < cutoff]:
             del self.data[k]
 
-    def get(self, path: str, mtime: float) -> Optional[float]:
-        e = self.data.get(path)
-        if e and e.get("m") == int(mtime):
-            e["a"] = int(time.time())
-            return e.get("d")
-        return None
-
-    def put(self, path: str, mtime: float, dur: Optional[float]):
+    def duration(self, path: str, mtime: float, size: int) -> Optional[float]:
         with self._lock:
-            self.data[path] = {"d": dur, "m": int(mtime), "a": int(time.time())}
+            e = self.data.get(path)
+            # Une ancienne entrée sans taille sera recalculée une fois.
+            if e and e.get("m") == mtime and e.get("s") == size:
+                e["a"] = int(time.time())
+                return e.get("d")
+        d = probe_duration(path)  # ffprobe hors verrou
+        with self._lock:
+            self.data[path] = {"d": d, "m": mtime, "s": size, "a": int(time.time())}
             self._dirty += 1
             if self._dirty >= 10:
                 self.save_locked()
+        return d
 
     def save_locked(self):
         try:
@@ -120,14 +121,6 @@ class DurationCache:
         with self._lock:
             if self._dirty:
                 self.save_locked()
-
-    def duration(self, path: str, mtime: float) -> Optional[float]:
-        d = self.get(path, mtime)
-        if d is not None or path in self.data and self.data[path].get("m") == int(mtime):
-            return d
-        d = probe_duration(path)
-        self.put(path, mtime, d)
-        return d
 
 
 durations = DurationCache()
