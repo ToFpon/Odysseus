@@ -240,6 +240,14 @@ chemin FUSE de GVfs (`fsinfo.is_gvfs_device` : …/gvfs/mtp:…, gphoto2:, afc:)
 GIO directement sous le vrai nom, comme Nautilus (le MTP d'un recovery refusait le renommage du nom caché :
 « Erreur d'entrée/sortie » à la fin) ; annulé ou interrompu → fichier retiré de l'appareil ; « Remplacer » un
 fichier = GIO avec OVERWRITE. Testé : `SlowDeviceCopyTest` (pas de vraie clé lente ni de vrai téléphone ici).
+WebDAV de GVfs (Nextcloud, Murena… par les comptes en ligne de GNOME, chemin …/gvfs/dav:…) : même voie GIO
+(`fsinfo.copies_by_gio`, pas `is_gvfs_device` qui coupe aussi surveillance et comptage). Par FUSE, chaque
+vérification d'un nom est un PROPFIND et le nom caché un PUT + MOVE (retour d'un utilisateur : plus lent que
+Nautilus). Dans un dossier qu'on vient de créer en exclusif, `place(known_free=True)` saute la vérification de
+chaque enfant ; une copie concurrente est rattrapée par la création exclusive (`_Taken`, revérifié au 2e essai).
+`scan_gvfs` ne lit « .hidden » que s'il figure dans la liste, par GIO. Banc (wsgidav + relais à 30 ms + gvfsd sous
+dbus-run-session, XDG_RUNTIME_DIR jetable pour un chemin …/gvfs/dav:… ; ne PAS lancer un second gvfsd-fuse : blocage
+dans un stat) : 20 petits fichiers 19,1 s → 3,7 s (GIO seul 2,8 s), 20 Mo inchangé. Testé : `SlowDeviceCopyTest`.
 Supports amovibles (`backend/fsinfo.py`, type lu dans `/proc/self/mountinfo`, sans `stat`) : vers
 FAT / exFAT / NTFS, noms nettoyés (`: ? * " < > | \\`, points et espaces finaux → `safe_name`),
 deux noms qui ne diffèrent que par la casse dans une même copie → le second est renommé, liens

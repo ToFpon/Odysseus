@@ -395,7 +395,6 @@ def scan_gvfs(path: str, uri: str, cancel: threading.Event) -> list[Rec]:
     Valeurs comme le stat de gvfsd-fuse : droits 0700 (sans écriture si access::can-write est faux),
     propriétaire = l'utilisateur, date à la seconde. Lève GLib.Error."""
     gfile = Gio.File.new_for_uri(uri)
-    hidden_extra = read_hidden_file(path)
     out = []
     cancellable = Gio.Cancellable()
     en = gfile.enumerate_children(GVFS_ATTRS, Gio.FileQueryInfoFlags.NONE, cancellable)
@@ -409,9 +408,7 @@ def scan_gvfs(path: str, uri: str, cancel: threading.Event) -> list[Rec]:
             ftype = Gio.FileType(info.get_attribute_uint32("standard::type"))
             is_link = info.get_attribute_boolean("standard::is-symlink")
             r = Rec(name, os.path.join(path, name), ftype == Gio.FileType.DIRECTORY, is_link)
-            if hidden_extra and name in hidden_extra:
-                r.hidden = True
-            elif info.get_attribute_boolean("standard::is-hidden") or info.get_attribute_boolean("standard::is-backup"):
+            if info.get_attribute_boolean("standard::is-hidden") or info.get_attribute_boolean("standard::is-backup"):
                 r.hidden = True
             r.key = sort_name(name)
             r.size = info.get_attribute_uint64("standard::size")
@@ -433,7 +430,23 @@ def scan_gvfs(path: str, uri: str, cancel: threading.Event) -> list[Rec]:
             out.append(r)
     finally:
         en.close(None)
+    # « .hidden » lu seulement s'il est dans la liste, et par GIO : l'ouvrir par FUSE coûtait une requête
+    # au serveur à chaque dossier, même absent (WebDAV : un PROPFIND de plus par dossier ouvert)
+    if not cancel.is_set() and any(r.name == ".hidden" for r in out):
+        hidden_extra = _read_hidden_gio(gfile.get_child(".hidden"), cancellable)
+        for r in out:
+            if r.name in hidden_extra:
+                r.hidden = True
     return out
+
+
+def _read_hidden_gio(gfile: "Gio.File", cancellable=None) -> set:
+    try:
+        ok, data, _etag = gfile.load_contents(cancellable)
+    except GLib.Error:
+        return set()
+    text = bytes(data).decode("utf-8", "surrogateescape")
+    return {line for line in text.split("\n") if line.strip()}
 
 
 def rec_for_path(path: str, hidden: Optional[set] = None) -> Optional[Rec]:

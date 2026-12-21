@@ -251,11 +251,13 @@ class _Copier:
         # copie (SIGKILL, plantage, fin de session) ne laisse jamais un fichier tronqué sous le vrai
         # nom, qu'on croirait copié. Le renommage final n'écrase pas (_rename_new) : un nom pris
         # entre-temps par une autre opération repose le conflit au lieu de mélanger deux fichiers.
-        if os.path.lexists(dst):
-            raise _Taken(dst)
         if self.gio_device:
+            # GIO refuse un nom déjà pris (pas d'OVERWRITE) : _Taken, sans vérification de plus — sur
+            # WebDAV, chaque vérification par FUSE est une requête au serveur
             self._gio_copy(src, dst)
             return
+        if os.path.lexists(dst):
+            raise _Taken(dst)
         tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
         tmp_created = False
         try:
@@ -414,7 +416,10 @@ class _Copier:
                     children = [e.name for e in it]
                 for name in children:
                     child_dst = os.path.join(dst, fsinfo.safe_name(name) if self.windows else name)
-                    self.place(os.path.join(src, name), child_dst, nested=True)
+                    # dossier créé à l'instant (en exclusif) : rien n'y est encore, sauf une copie lancée en
+                    # même temps — sa création exclusive refuse alors le nom (_Taken) et place revérifie
+                    self.place(os.path.join(src, name), child_dst, nested=True,
+                               known_free=not existed and not self.windows)
                 try:
                     shutil.copystat(src, dst)
                 except OSError:
@@ -428,12 +433,12 @@ class _Copier:
         except OSError as e:
             self.errors.append((src, e.strerror or str(e)))
 
-    def place(self, src: str, dst: str, nested: bool = False) -> Optional[str]:
+    def place(self, src: str, dst: str, nested: bool = False, known_free: bool = False) -> Optional[str]:
         """Copie src vers dst en réglant un éventuel conflit ; renvoie le chemin final. Si le nom
         est pris pendant la copie (création exclusive refusée), le conflit est posé à ce moment-là."""
-        for _attempt in range(4):
+        for attempt in range(4):
             try:
-                return self._place(src, dst, nested)
+                return self._place(src, dst, nested, known_free and attempt == 0)
             except _Taken:
                 continue
         # toujours refusé alors que le nom paraît libre (clé FAT : même nom, autre casse) : signalé,
@@ -441,9 +446,9 @@ class _Copier:
         self.errors.append((src, os.strerror(errno.EEXIST)))
         return None
 
-    def _place(self, src: str, dst: str, nested: bool) -> Optional[str]:
+    def _place(self, src: str, dst: str, nested: bool, known_free: bool = False) -> Optional[str]:
         src_is_dir = os.path.isdir(src) and not os.path.islink(src)
-        exists = os.path.lexists(dst)
+        exists = not known_free and os.path.lexists(dst)
         if self.windows:
             folder = os.path.dirname(dst)
             actual = self._existing(dst)
@@ -953,7 +958,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
     to_copy = []
     kind = fsinfo.fs_type(os.path.realpath(dest_dir))     # clé atteinte par un lien symbolique
     copier.windows, copier.fat = kind in fsinfo.WINDOWS_LIKE, kind in fsinfo.FAT
-    copier.gio_device = fsinfo.is_gvfs_device(dest_dir)
+    copier.gio_device = fsinfo.copies_by_gio(dest_dir)
     copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(os.path.realpath(dest_dir))
     for src in sources:
         job.check_cancel()

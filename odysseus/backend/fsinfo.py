@@ -141,16 +141,31 @@ def bounded(fn: Callable, path: str, *args, timeout: float = 0.3, default=None):
 GVFS_DEVICES = ("mtp:", "gphoto2:", "afc:")     # téléphones (MTP), appareils photo (PTP), iPhone
 
 
-def is_gvfs_device(path: str) -> bool:
-    """Téléphone / appareil photo vu par le chemin FUSE de GVfs (/run/user/UID/gvfs/mtp:host=…/…).
-    Leur protocole n'a ni écriture partielle fiable ni renommage (le MTP des recovery TWRP / OrangeFox
-    répond « Erreur d'entrée/sortie » au renommage d'un nom caché) : on y copie par GIO, d'un coup."""
+# WebDAV (Nextcloud, Murena… par les comptes en ligne de GNOME) : par FUSE, chaque vérification d'un nom
+# est une requête PROPFIND et le nom caché un PUT + MOVE ; GIO envoie un PUT, comme Nautilus
+GVFS_GIO_COPY = GVFS_DEVICES + ("dav:", "davs:")
+
+
+def _gvfs_share(path: str, prefixes: tuple) -> bool:
     if not path or "://" in path:
         return False
     marker = "/gvfs/"
     i = path.find(marker)
-    return i >= 0 and path[i + len(marker):].startswith(GVFS_DEVICES) and \
+    return i >= 0 and path[i + len(marker):].startswith(prefixes) and \
         fs_type(path[:i + len(marker) - 1]) == "fuse.gvfsd-fuse"
+
+
+def is_gvfs_device(path: str) -> bool:
+    """Téléphone / appareil photo vu par le chemin FUSE de GVfs (/run/user/UID/gvfs/mtp:host=…/…).
+    Leur protocole n'a ni écriture partielle fiable ni renommage (le MTP des recovery TWRP / OrangeFox
+    répond « Erreur d'entrée/sortie » au renommage d'un nom caché) : on y copie par GIO, d'un coup."""
+    return _gvfs_share(path, GVFS_DEVICES)
+
+
+def copies_by_gio(path: str) -> bool:
+    """Destination où l'on copie par GIO sous le vrai nom : appareils de GVfs et partages WebDAV. Sur
+    WebDAV, 20 petits fichiers à 30 ms de latence : 19 s par FUSE, 3 s par GIO (banc wsgidav + gvfsd-fuse)."""
+    return _gvfs_share(path, GVFS_GIO_COPY)
 
 
 GIO_ONLY = ("google-drive:", "onedrive:")      # nommés par identifiants (« 0ALd6LEox2… »)

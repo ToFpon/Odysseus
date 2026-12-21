@@ -1351,7 +1351,7 @@ class SlowDeviceCopyTest(unittest.TestCase):
 
     def test_gvfs_device_sends_directly(self):
         """Téléphone / appareil photo : copie par GIO sous le vrai nom, sans nom caché ni renommage."""
-        self._patch("is_gvfs_device", lambda _p: True)
+        self._patch("copies_by_gio", lambda _p: True)
         real = fileops._rename_new
 
         def no_rename(*_a):
@@ -1368,8 +1368,66 @@ class SlowDeviceCopyTest(unittest.TestCase):
         run(lambda j: fileops.transfer(j, [self.big], os.path.join(self.dest, "src"), ask("replace")))
         self.assertEqual(digest(os.path.join(self.dest, "src", "rom.zip")), digest(self.big))
 
+    def test_webdav_paths_copy_by_gio(self):
+        """Nextcloud / Murena (comptes en ligne de GNOME, montés en dav:) : copie par GIO comme les téléphones.
+        Banc wsgidav + gvfsd-fuse à 30 ms : 20 petits fichiers en 19 s par FUSE, 3,7 s par GIO."""
+        self._patch("fs_type", lambda p: "fuse.gvfsd-fuse" if p == "/run/user/1000/gvfs" else "ext4")
+        base = "/run/user/1000/gvfs/"
+        for share, gio, device in (("dav:host=cloud.example,ssl=true,user=tof,prefix=%2Fremote.php", True, False),
+                                   ("davs:host=cloud.example", True, False), ("mtp:host=Pixel", True, True),
+                                   ("smb-share:server=nas,share=photos", False, False), ("sftp:host=x", False, False)):
+            self.assertEqual(fsinfo.copies_by_gio(base + share + "/Photos"), gio, share)
+            self.assertEqual(fsinfo.is_gvfs_device(base + share + "/Photos"), device, share)
+        self.assertFalse(fsinfo.copies_by_gio("/home/tof/gvfs/dav:host=x/a"))     # pas sous gvfsd-fuse
+
+    def test_fresh_folder_skips_per_file_checks(self):
+        """Dans un dossier qu'on vient de créer (en exclusif), aucun nom n'est vérifié un par un : sur WebDAV
+        par FUSE, chaque vérification est une requête au serveur."""
+        src = os.path.join(self.d, "lot")
+        os.makedirs(src)
+        for i in range(5):
+            with open(os.path.join(src, f"f{i}.txt"), "w") as fh:
+                fh.write(str(i))
+        checked = []
+        real = os.path.lexists
+
+        def lexists(p):
+            checked.append(p)
+            return real(p)
+        self._patch("copies_by_gio", lambda _p: True)
+        with mock.patch("os.path.lexists", lexists):
+            run(lambda j: fileops.transfer(j, [src], self.dest, ask("cancel")))
+        inside = [p for p in checked if p.startswith(os.path.join(self.dest, "lot") + os.sep)
+                  and not os.path.basename(p).startswith(".")]
+        self.assertEqual(inside, [])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dest, "lot"))), [f"f{i}.txt" for i in range(5)])
+
+    def test_fresh_folder_race_still_asks(self):
+        """Un fichier apparu dans le dossier juste créé (autre copie lancée en même temps) n'est pas écrasé :
+        la création exclusive refuse le nom et la question est posée, par FUSE comme par GIO."""
+        src = os.path.join(self.d, "lot")
+        os.makedirs(src)
+        with open(os.path.join(src, "a.txt"), "w") as fh:
+            fh.write("nouveau")
+        for gio in (False, True):
+            dest = os.path.join(self.d, f"dest-{gio}")
+            os.makedirs(dest)
+            real_mkdir = os.mkdir
+
+            def mkdir(p, *a, **k):
+                real_mkdir(p, *a, **k)
+                if p == os.path.join(dest, "lot"):
+                    with open(os.path.join(p, "a.txt"), "w") as fh:
+                        fh.write("précieux")
+            asked = []
+            with mock.patch("os.mkdir", mkdir), mock.patch.object(fsinfo, "copies_by_gio", lambda _p, g=gio: g):
+                run(lambda j: fileops.transfer(j, [src], dest, lambda c: (asked.append(c), ("skip", True))[1]))
+            with open(os.path.join(dest, "lot", "a.txt")) as fh:
+                self.assertEqual(fh.read(), "précieux", f"gio={gio}")
+            self.assertEqual(len(asked), 1, f"gio={gio}")
+
     def test_gvfs_device_cancel_leaves_nothing(self):
-        self._patch("is_gvfs_device", lambda _p: True)
+        self._patch("copies_by_gio", lambda _p: True)
         real = fileops._Copier.tick
 
         def tick(self_, force=False):
