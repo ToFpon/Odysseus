@@ -96,6 +96,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.7" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Google Drive, OneDrive and administrator window: a folder cut and pasted into its own subfolder could disappear entirely; this is now refused</li>
+          <li>A file that arrives in a folder while it is being moved is no longer deleted, a cancelled copy no longer leaves a truncated file, and cut and paste in the same place no longer renames the item</li>
+          <li>Compression: two items with the same name from different folders are refused (only one came back from a tar.gz), and "delete after compression" keeps the originals with the "Update" and "Synchronize" modes</li>
+          <li>Volumes: sizes such as "1.5g" or "250 MB" now work in 7z and ZIP, and a cancelled split no longer leaves pieces behind</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.6" date="2026-12-21">
       <description>
         <ul>

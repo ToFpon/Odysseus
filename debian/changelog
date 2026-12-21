@@ -1,3 +1,18 @@
+odysseus (2.9.7~noble1) noble; urgency=medium
+
+  * Google Drive, OneDrive, fenêtre administrateur : un dossier coupé puis
+    collé dans son propre sous-dossier pouvait disparaître en entier ; c'est
+    maintenant refusé. Un fichier arrivé pendant un déplacement n'est plus
+    supprimé, une copie annulée ne laisse plus de fichier tronqué, et
+    couper-coller au même endroit ne renomme plus.
+  * Compression : deux éléments de même nom venus de dossiers différents
+    sont refusés (un seul revenait d'un tar.gz) ; « supprimer après » garde
+    les originaux avec « Mettre à jour » et « Synchroniser ».
+  * Volumes : les tailles comme « 1,5g » ou « 250 Mo » marchent en 7z et
+    ZIP ; un découpage annulé ne laisse plus de morceaux.
+
+ -- Tof <nourpon@gmail.com>  Mon, 21 Dec 2026 22:39:01 +0000
+
 odysseus (2.9.6~noble1) noble; urgency=medium
 
   * Outils image : pivoter, redimensionner ou annoter un TIFF de plusieurs
