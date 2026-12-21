@@ -13,6 +13,7 @@ import os
 import tempfile
 from typing import Optional
 
+from . import folder_prefs
 from ..settings import CONFIG_DIR
 
 PATH = os.path.join(CONFIG_DIR, "views.json")
@@ -51,6 +52,16 @@ def save(folder: str, mode: str):
     data[folder] = mode
     while len(data) > LIMIT:
         data.pop(next(iter(data)))
+    _write(data)
+
+
+def moved(pairs: list):
+    """Dossiers renommés / déplacés : leur vue suit (folder_prefs)."""
+    if folder_prefs.rekey(_load(), pairs):
+        _write(_load())
+
+
+def _write(data: dict):
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".views-", suffix=".tmp", dir=CONFIG_DIR)

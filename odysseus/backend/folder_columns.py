@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
-from . import fsinfo
+from . import folder_prefs, fsinfo
 from ..settings import CONFIG_DIR
 
 VISIBLE = "metadata::nautilus-list-view-visible-columns"
@@ -58,6 +58,12 @@ def _fb_save():
         os.replace(FALLBACK + ".tmp", FALLBACK)
     except OSError:
         pass
+
+
+def moved(pairs: list):
+    """Dossiers renommés / déplacés : leurs entrées de columns.json suivent (folder_prefs)."""
+    if folder_prefs.rekey(_fb(), pairs):
+        _fb_save()
 
 
 def _read_gvfs(path: str) -> tuple[list, list]:

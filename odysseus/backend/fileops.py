@@ -22,7 +22,7 @@ from typing import Callable, Optional
 from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
-from . import fsinfo
+from . import folder_prefs, fsinfo
 from .engine import Cancelled, Job, ToolError, human_size
 from .scanner import trash_orig_path
 
@@ -680,6 +680,7 @@ def move_new(src: str, dst: str):
     """Déplace src vers dst (autre disque compris) sans jamais écraser : FileExistsError sinon."""
     try:
         _rename_new(src, dst)
+        folder_prefs.moved(src, dst)
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
@@ -704,6 +705,7 @@ def move_new(src: str, dst: str):
             raise
         flush_to_disk(dst)
         _remove(src)
+        folder_prefs.moved(src, dst)
 
 
 def _rename2(a: str, b: str, flags: int) -> bool:
@@ -890,6 +892,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                         _rename_new(src, dst)
                     else:
                         _swap_into(src, dst)
+                    folder_prefs.moved(src, dst)
                     res.moved.append((src, dst))
                     res.created.append(dst)
                     direct.append((src, dst))
@@ -907,6 +910,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                 return
             res.errors.append((src, e.strerror or str(e)))
             return
+        folder_prefs.moved(src, dst)
         res.moved.append((src, dst))
         res.created.append(dst)
         direct.append((src, dst))
@@ -933,6 +937,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
     finally:
+        folder_prefs.settle()
         # annulé en cours de route aussi : ce qui a été fait reste annulable (job.partial), sinon
         # Ctrl+Z défaisait l'opération D'AVANT (audit de novembre 2026)
         res.new_items = [d for _s, d in direct] + [d for _s, d in copier.roots]
@@ -1008,6 +1013,10 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                     _prune_moved(s_, copier.copied)
                     if not os.path.lexists(s_):
                         res.moved.append((s_, final_))
+                        if final_ in copier.made:
+                            folder_prefs.moved(s_, final_)
+                        else:                              # fusion : la destination garde ses réglages
+                            folder_prefs.removed(s_)
                 except OSError as e:
                     copier.errors.append((s_, e.strerror or str(e)))
         try:
@@ -1110,6 +1119,7 @@ def delete(job: Job, paths: list[str]) -> Result:
             else:
                 os.remove(p)
                 done += 1
+            folder_prefs.removed(p)
             res.created.append(p)
         except OSError as e:
             res.errors.append((p, e.strerror or str(e)))
@@ -1284,6 +1294,7 @@ def rename(path: str, new_name: str) -> str:
     if new_name.casefold() == old.casefold():
         # seule la casse change : en deux temps (sur FAT, NTFS… c'est le même nom pour le système)
         _rename_case_only(path, target)
+        folder_prefs.moved(path, target)
         return target
     if os.path.lexists(target) and os.path.realpath(target) != os.path.realpath(path):
         raise ToolError(tr("« {0} » existe déjà").format(new_name))
@@ -1292,6 +1303,7 @@ def rename(path: str, new_name: str) -> str:
         _rename_new(path, target)
     except FileExistsError:
         raise ToolError(tr("« {0} » existe déjà").format(new_name)) from None
+    folder_prefs.moved(path, target)
     return target
 
 
