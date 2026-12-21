@@ -4975,6 +4975,18 @@ def relecture_codex(win):
     if m._monitor is not None:                  # aveugle, comme un téléphone ou un NAS
         m._monitor.cancel()
         m._monitor = None
+    # nom non UTF-8 dans l'avancement : Gtk refusait le texte, la ligne ET la barre restaient figées
+    from odysseus.backend.engine import Job
+    from odysseus.ui.jobs import JobRow
+    job = Job("Copie", lambda j: None)
+    row = JobRow(job)
+    job.progress(0.5, "Copie de caf\udce9.txt")
+    try:
+        row.update()
+    except UnicodeEncodeError:
+        pass
+    check(row.bar.get_fraction() == 0.5 and "caf\ufffd.txt" in row.status.get_text(),
+          "avancement d'un fichier au nom non UTF-8 : la ligne et la barre suivent")
     # ODY-01 : relecture demandée pendant qu'une autre tourne (et a déjà passé le fichier) → refaite à la fin
     gen = m._gen
     m._quiet_scan = True

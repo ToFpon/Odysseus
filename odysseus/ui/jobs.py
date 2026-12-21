@@ -124,7 +124,7 @@ class JobRow(Gtk.ListBoxRow):
                 status += tr('  ·  ≈ {m} min {s:02d} s restantes').format(m=m, s=s) if m else tr('  ·  ≈ {s} s restantes').format(s=s)
         elif j.state in ("done", "failed", "cancelled") and j.finished and j.started:
             status += tr('  ·  {0:.1f} s').format(j.finished - j.started)
-        self.status.set_text(status)
+        self.status.set_text(shown(status))
         self.bar.set_fraction(j.fraction)
         self.bar.set_visible(j.state in ("pending", "running"))
         self.cancel_btn.set_visible(j.state in ("pending", "running"))
@@ -151,7 +151,7 @@ class JobRow(Gtk.ListBoxRow):
         tv.add_top_bar(hb)
         view = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                             top_margin=12, bottom_margin=12, left_margin=12, right_margin=12)
-        view.get_buffer().set_text(text)
+        view.get_buffer().set_text(shown(text))
         sw = Gtk.ScrolledWindow(child=view, vexpand=True)
         tv.set_content(sw)
         dlg.set_child(tv)
