@@ -186,7 +186,7 @@ class ContentSearchWindow(Adw.Window):
         else:
             old.remove_css_class("diff-old")
         new.set_visible(rep)
-        new.set_text(it.after.strip())
+        new.set_text((it.after or "").strip())
 
     def _toggle_all(self, c):
         for i in range(self.store.get_n_items()):
