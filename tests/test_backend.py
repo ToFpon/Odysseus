@@ -851,6 +851,28 @@ class MiscTest(unittest.TestCase):
                 self.assertIsNotNone(error)
                 self.assertEqual(list(Path(d).iterdir()), [path])
 
+    def test_bookmarks_follow_moved_folder(self):
+        """Dossier renommé ou déplacé : son signet (et ceux de l'intérieur) le suivent, comme dans Nautilus."""
+        from unittest import mock
+        from odysseus.backend import bookmarks as b, folder_prefs
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bookmarks")
+            lines = ["file:///m/Photos%20%C3%A9t%C3%A9 Vacances", "smb://nas/x NAS", "file:///m/Photos%20%C3%A9t%C3%A9/Mer",
+                     "file:///m/Photos", "file:///m/A", "file:///m/B Second"]
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            with mock.patch.object(b, "BOOKMARKS_FILE", path):
+                folder_prefs.follow([("/m/Photos été", "/m/Été"), ("/m/A", "/m/B"), ("/m/B", "/m/A")])
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read().splitlines(),
+                                 ["file:///m/%C3%89t%C3%A9 Vacances", "smb://nas/x NAS", "file:///m/%C3%89t%C3%A9/Mer",
+                                  "file:///m/Photos", "file:///m/B", "file:///m/A Second"])
+            before = os.stat(path)
+            b.moved([("/m/Autre", "/m/Ailleurs")], path)            # rien à suivre : fichier pas réécrit
+            self.assertEqual((before.st_ino, before.st_mtime_ns), (os.stat(path).st_ino, os.stat(path).st_mtime_ns))
+            b.moved([("/m/Photos", "/m/A")], path)                  # fusion : pas deux fois le même signet
+            self.assertEqual([x.path for x in b.load(path)].count("/m/A"), 1)
+
     def test_bookmarks_symlink(self):
         from pathlib import Path
         from unittest.mock import patch

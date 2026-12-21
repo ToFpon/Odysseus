@@ -84,6 +84,8 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   `_rename_new` si le fichier manquait. Sinon, une sauvegarde de Nautilus ou Thunar peut disparaître.
   Le contrôle et le remplacement restent distincts. Voir `MiscTest.test_bookmarks_concurrent_save` et
   `test_bookmarks_private_temp`.
+  Dossier renommé ou déplacé : ses signets le suivent (`bookmarks.moved`, appelé par `folder_prefs.follow`), comme
+  dans Nautilus ; avant, le signet disparaissait. Voir `test_bookmarks_follow_moved_folder`.
   Si `bookmarks` est un lien symbolique (dotfiles), écrire le temporaire à côté de `original.target`,
   conserver les droits de la cible et remplacer celle-ci après `original.check(path)` sur le chemin
   initial. Un lien cassé reste protégé par `_rename_new`. Voir `MiscTest.test_bookmarks_symlink`.

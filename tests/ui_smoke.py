@@ -3043,6 +3043,9 @@ def panneau_suit_le_dossier(win):
     other = win.workspace.other(p)
     other.open(os.path.join(base, "Projet", "src"))
     yield pump(0.6)
+    from odysseus.backend import bookmarks
+    marked = lambda: {b.path for b in bookmarks.load()}  # noqa: E731
+    bookmarks.toggle(os.path.join(base, "Projet"))
     p.model.select_names(["Projet"])
     real = win.ask_name
     win.ask_name = lambda heading, initial, action, callback, *a, **k: callback("Projet 2026")
@@ -3050,9 +3053,13 @@ def panneau_suit_le_dossier(win):
     win.ask_name = real
     yield pump(0.8)
     check(other.location == os.path.join(base, "Projet 2026", "src"), f"renommage suivi ({other.location})")
+    check(os.path.join(base, "Projet 2026") in marked() and os.path.join(base, "Projet") not in marked(),
+          "renommage : le signet du dossier le suit")
     win.undo()
     yield pump(0.6)
     check(other.location == os.path.join(base, "Projet", "src"), f"annuler le renommage : suivi ({other.location})")
+    check(os.path.join(base, "Projet") in marked(), "annuler le renommage : le signet revient")
+    bookmarks.toggle(os.path.join(base, "Projet"))
     win.redo()
     yield pump(0.6)
     check(other.location == os.path.join(base, "Projet 2026", "src"), f"rétablir le renommage : suivi ({other.location})")

@@ -56,21 +56,32 @@ def removed(path: str):
         _pending.set()
 
 
+def _moves(pairs) -> dict:
+    return {s.rstrip("/"): d.rstrip("/") for s, d in pairs if s.startswith("/") and d.startswith("/")}
+
+
+def _new_path(path: str, moves: dict) -> str:
+    """Où est `path` après ces déplacements : la source la plus précise décide seule ; inchangé sinon."""
+    src = path
+    while src and src != "/":
+        if src in moves:
+            return moves[src] + path[len(src):]
+        src = os.path.dirname(src)
+    return path
+
+
 def rekey(data: dict, pairs: Iterable[tuple[str, str]]) -> bool:
     """Chemins de `data` déplacés selon pairs [(ancien, nouveau)…], contenu des dossiers compris. Les
     destinations sont finales : la source la plus précise décide seule, et tout est retiré avant d'être reposé
     (échange A ↔ B). Une destination qui a déjà ses réglages les garde (fusion de dossiers)."""
-    moves = {s.rstrip("/"): d.rstrip("/") for s, d in pairs if s.startswith("/") and d.startswith("/")}
+    moves = _moves(pairs)
     if not moves or not data:
         return False
     out = []
     for path in list(data):
-        src = path
-        while src and src != "/":
-            if src in moves:
-                out.append((moves[src] + path[len(src):], data.pop(path)))
-                break
-            src = os.path.dirname(src)
+        new = _new_path(path, moves)
+        if new != path:
+            out.append((new, data.pop(path)))
     for path, value in out:
         data.setdefault(path, value)
     return bool(out)
@@ -78,6 +89,10 @@ def rekey(data: dict, pairs: Iterable[tuple[str, str]]) -> bool:
 
 def follow(pairs: list[tuple[str, str]]):
     settle()
-    from . import folder_colors, folder_columns, folder_sort, folder_view
+    from . import bookmarks, folder_colors, folder_columns, folder_sort, folder_view
     for module in (folder_colors, folder_columns, folder_sort, folder_view):
         module.moved(pairs)
+    try:
+        bookmarks.moved(pairs)
+    except OSError:
+        pass        # signets illisibles, en lecture seule ou enregistrés par un autre programme au même instant
