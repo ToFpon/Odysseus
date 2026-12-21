@@ -96,6 +96,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.3" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Column view: drag and drop between columns, and folders open when hovered during a drag, as in list and grid views (thanks to Boccolarg)</li>
+          <li>WebDAV (Nextcloud, Murena… through GNOME Online Accounts): files are uploaded through GIO like Nautilus does, much faster for small files</li>
+          <li>GVfs shares: .hidden files with Windows line endings are respected; a file with the same name is kept if a copy fails before its first byte (thanks to Codex)</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.2" date="2026-12-20">
       <description>
         <ul>

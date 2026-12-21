@@ -1,3 +1,15 @@
+odysseus (2.9.3~noble1) noble; urgency=medium
+
+  * Vue en colonnes : glisser-déposer entre les colonnes et ouverture d'un
+    dossier au survol, comme en liste et en grille. Merci à Boccolarg.
+  * WebDAV (Nextcloud, Murena… par les comptes en ligne de GNOME) : copie
+    par GIO comme Nautilus, bien plus rapide sur les petits fichiers.
+  * Partages GVfs : fichier .hidden aux fins de ligne Windows respecté,
+    fichier homonyme préservé si une copie échoue avant le premier octet.
+    Merci à Codex.
+
+ -- Tof <nourpon@gmail.com>  Mon, 21 Dec 2026 05:28:34 +0000
+
 odysseus (2.9.2~noble1) noble; urgency=medium
 
   * Vue en colonnes : le filtre par nom, les changements faits par d'autres
