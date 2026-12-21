@@ -310,6 +310,12 @@ Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, r
 inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
+Créer : deux sources de même nom (résultats de recherche) refusées — un tar en gardait deux entrées, une seule revenait à
+l'extraction, « supprimer après » effaçait les deux. « Mettre à jour » / « Synchroniser » gardent le plus récent, parfois
+celui de l'archive : originaux conservés. Taille de volume : toujours par `tools.parse_size` (7-Zip refuse « 1,5g »).
+Découpage annulé ou interrompu : morceaux retirés (`split_file.discard`), l'archive entière aussi si annulé
+(`CreateSafetyTest`).
+
 Modifier une archive par 7-Zip (ajout, suppression, renommage, nouveau dossier, mise à jour) : TOUJOURS par `_edit`.
 7-Zip écrit une nouvelle archive et la renomme par-dessus : ouverte par un lien, le lien devenait une copie et la
 vraie archive restait telle quelle ; une archive 0600 devenait 0644 (umask + chmod). Vrai nom sans extension : point
@@ -1304,6 +1310,10 @@ fenêtre de recherche dans le contenu.
   rempli par les lectures, parents interrogés dans le fil) ; `location-changed` réémis à la fin de la
   lecture. Glisser : URI (`drag_paths`), dépôts par `common.drop_locations` → `drop_files` passe par
   `gioops.transfer` dès qu'une URI est en jeu. Testé : `GioOnlyTest` (montage simulé : pas de compte ici).
+  `gioops.transfer` (`test_gio_transfer`) : un dossier déposé ou collé dans lui-même est refusé (`_where`, admin://
+  compris) — copié dans son sous-dossier puis « l'original » supprimé, TOUT disparaissait ; coupé-collé au même endroit :
+  rien. Déplacer par copie : mise sur disque, puis retrait des seuls éléments copiés (`_remove_copied`), jamais
+  `delete_tree`. Copie coupée ou annulée : GIO laisse le fichier entamé sous son vrai nom → retiré.
   Copie par GIO (Drive → disque, retour de Tof : dossier de 70 petits fichiers, barre à 0 % jusqu'à la fin) :
   tout est recensé d'abord (`gioops._scan`, type et taille tirés de l'énumération : plus de requête par
   fichier, chacune était un aller-retour vers Google), puis copié avec une vraie progression (`_Progress` :

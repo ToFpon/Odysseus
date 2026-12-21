@@ -14,7 +14,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import tr
 from .engine import Job
-from .fileops import Result, split_ext
+from .fileops import Result, _real_location, flush_to_disk, split_ext
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
 
@@ -37,6 +37,17 @@ def source_name(f: Gio.File) -> str:
         return info.get_attribute_string("standard::display-name") or f.get_basename() or "?"
     except GLib.Error:
         return f.get_basename() or "?"
+
+
+def _where(f: Gio.File, resolve: bool = False) -> str:
+    """Emplacement comparable : chemin (file://, et admin:// qui montre les mêmes fichiers) ou URI. resolve :
+    lien suivi jusqu'au bout (dossier où l'on dépose) ; sinon son dossier seulement (élément qu'on déplace)."""
+    uri = f.get_uri()
+    path = Gio.File.new_for_uri("file://" + uri[8:]).get_path() if uri.startswith("admin:///") else \
+        f.get_path() if f.is_native() else None
+    if path is None:
+        return uri.rstrip("/")
+    return os.path.realpath(path) if resolve else _real_location(path)
 
 
 def valid_name(name: str, folder: Gio.File) -> str:
@@ -175,14 +186,29 @@ def _scan(job: Job, src: Gio.File, is_dir: bool, size: int, prog: _Progress, err
 
 
 def _copy_tree(job: Job, src: Gio.File, dst: Gio.File, errors: Optional[list] = None,
-               prog: Optional[_Progress] = None, info: Optional[Gio.FileInfo] = None):
+               prog: Optional[_Progress] = None, info: Optional[Gio.FileInfo] = None) -> list:
     """Copie src (fichier ou dossier) vers dst. Avec `errors`, un élément du dossier qui échoue y est noté
-    (chemin, message) et la copie continue avec les autres ; sans, la première erreur remonte."""
+    (chemin, message) et la copie continue avec les autres ; sans, la première erreur remonte. Renvoie les
+    éléments recensés."""
     prog = prog or _Progress(job)
     if info is None:
         info = src.query_info("standard::type,standard::size", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
     entries = _scan(job, src, info.get_file_type() == Gio.FileType.DIRECTORY, _size(info), prog, errors)
     _copy_entries(job, src, dst, entries, errors, prog)
+    return entries
+
+
+def _remove_copied(entries: list) -> list:
+    """Déplacement par copie : retire ce qui a été COPIÉ, contenu avant dossier. Un fichier arrivé entre-temps
+    dans le dossier n'a pas été copié : il reste, son dossier aussi. Renvoie les erreurs."""
+    errors = []
+    for child, _rel, _is_dir, _size_ in reversed(entries):
+        try:
+            child.delete(None)
+        except GLib.Error as e:
+            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+                errors.append((child.get_path() or child.get_uri(), e.message))
+    return errors
 
 
 def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors: Optional[list],
@@ -201,8 +227,22 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                 made[rel] = target
             else:
                 prog.step(label)
-                child.copy(target, COPY_FLAGS, prog.cancellable,
-                           lambda current, _total, *_: prog.step(label, current), None)
+                sent = [0]
+
+                def step(current, _total, *_):
+                    sent[0] = current
+                    prog.step(label, current)
+                try:
+                    child.copy(target, COPY_FLAGS, prog.cancellable, step, None)
+                except GLib.Error as e:
+                    # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
+                    # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
+                    if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
+                        try:
+                            target.delete(None)
+                        except GLib.Error:
+                            pass
+                    raise
                 prog.finished(size)
         except GLib.Error as e:
             job.check_cancel()                    # annulé : Cancelled, pas une erreur de plus
@@ -228,6 +268,16 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
     res = Result("move" if move else "copy")
     folder = gfile(dest)
     prog = _Progress(job)
+    here, wanted = _where(folder, resolve=True), sources
+    sources = []
+    for s in wanted:
+        me = _where(gfile(s))
+        if here == me or here.startswith(me + "/"):
+            # copié dans son propre sous-dossier puis « l'original » supprimé : TOUT disparaissait
+            res.errors.append((s, tr("Impossible de copier « {0} » dans lui-même").format(
+                os.path.basename(me) if "://" not in me else scanner_name(s) or os.path.basename(me))))
+        elif not (move and os.path.dirname(me) == here):      # couper puis coller au même endroit : rien
+            sources.append(s)
     if not move:
         return _copy_all(job, sources, folder, prog, res)
     for s in sources:
@@ -250,12 +300,17 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                     # autre système de fichiers : copier puis supprimer — l'original seulement si TOUT
                     # est arrivé ; sinon il reste, la copie partielle aussi (comme une copie)
                     missed = []
-                    _copy_tree(job, src, dst, missed, prog, info)
+                    entries = _copy_tree(job, src, dst, missed, prog, info)
+                    if not missed and dst.is_native():
+                        try:
+                            flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
+                        except OSError as e:
+                            missed.append((s, e.strerror or str(e)))
                     if missed:
                         res.errors.extend(missed)
                         res.created.append(dst.get_path() or dst.get_uri())
                         continue
-                    delete_tree(src)
+                    res.errors.extend(_remove_copied(entries))
                 res.moved.append((s, dst.get_path() or dst.get_uri()))
             else:
                 missed = []

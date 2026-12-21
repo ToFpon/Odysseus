@@ -6112,3 +6112,6 @@ msgstr[1] "… and {0} more"
 
 msgid "plusieurs pages ou images, seule la première serait gardée. L'original est laissé tel quel."
 msgstr "several pages or images, only the first one would be kept. The original is left as is."
+
+msgid "Entre un fichier et sa version dans l'archive, cette mise à jour garde le plus récent : les originaux sont conservés."
+msgstr "Between a file and its version in the archive, this update keeps the most recent one: the originals are kept."
