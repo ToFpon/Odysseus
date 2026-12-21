@@ -1,3 +1,14 @@
+odysseus (2.9.4~noble1) noble; urgency=medium
+
+  * Démarrage : un cache des durées mal formé n'empêche plus Odysseus de
+    s'ouvrir.
+  * Vue en liste : le nombre d'éléments des dossiers suit Ctrl+H, ignore
+    les sauvegardes et les noms du fichier .hidden, et reste juste après
+    une relecture ; la colonne Durée suit un média remplacé.
+  * Merci à Codex pour ces contributions.
+
+ -- Tof <nourpon@gmail.com>  Mon, 21 Dec 2026 10:09:11 +0000
+
 odysseus (2.9.3~noble1) noble; urgency=medium
 
   * Vue en colonnes : glisser-déposer entre les colonnes et ouverture d'un

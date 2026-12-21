@@ -96,6 +96,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.4" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Startup: a malformed duration cache no longer prevents Odysseus from opening</li>
+          <li>List view: the item count of folders follows Ctrl+H, ignores backup files and names listed in .hidden, and stays correct after a reload; the Duration column follows a replaced media file</li>
+          <li>Thanks to Codex for these contributions</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.3" date="2026-12-21">
       <description>
         <ul>
