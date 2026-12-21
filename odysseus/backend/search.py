@@ -195,6 +195,31 @@ def compile_rx(q: Query) -> re.Pattern:
     return re.compile(pat, flags)
 
 
+def check_replacement(q: Query, replacement: str):
+    """Lève ValueError si le texte de remplacement est invalide (« \\2 » sans deuxième groupe, « \\g<nom> » inconnu) :
+    levée pendant la recherche, l'erreur tuait son fil et la fenêtre restait sur « Recherche en cours… »."""
+    if q.regex:
+        try:
+            compile_rx(q).sub(replacement, "")
+        except (re.error, IndexError) as e:
+            raise ValueError(str(e)) from None
+
+
+def _subn(rx: re.Pattern, repl: str, line: str) -> tuple[str, int]:
+    """Remplacement dans une ligne ; le « \\r » d'un fichier Windows n'en fait pas partie (« .* » l'emportait)."""
+    end = "\r" if line.endswith("\r") else ""
+    new, n = rx.subn(repl, line[:-1] if end else line)
+    return new + end, n
+
+
+def _same_line(shown: str, line: str) -> bool:
+    """La ligne montrée dans l'aperçu est-elle encore celle du fichier ? (ligne longue coupée par ripgrep)"""
+    cut = _CUT.search(shown)
+    line = line.rstrip("\r").lstrip("\ufeff")
+    shown = shown.lstrip("\ufeff")
+    return line.startswith(_CUT.sub("", shown).rstrip("\ufffd")) if cut else line == shown
+
+
 _CUT = re.compile(r" \[\.\.\. (omitted end of long line|\d+ more matches?)\]$")
 
 
@@ -224,8 +249,8 @@ def preview_replace(q: Query, matches: list[Match], replacement: str) -> list[tu
                 continue
             text = full
         try:
-            after = rx.sub(replacement if q.regex else replacement.replace("\\", "\\\\"), text)
-        except re.error:
+            after = _subn(rx, replacement if q.regex else replacement.replace("\\", "\\\\"), text)[0]
+        except (re.error, IndexError):
             continue
         if after != text:
             out.append((m, after))
@@ -243,7 +268,9 @@ def backup_name(path: str) -> str:
 
 def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True,
                   backups: Optional[list] = None) -> tuple[int, int, list]:
-    """targets : chemin → ensemble de numéros de ligne. Renvoie (remplacements, fichiers, erreurs).
+    """targets : chemin → numéros de ligne, ou {numéro: texte montré dans l'aperçu} : le fichier a changé depuis
+    (lignes décalées), il est laissé tel quel — sinon une AUTRE ligne, jamais montrée, était modifiée.
+    Renvoie (remplacements, fichiers, erreurs).
     backups, si fourni, reçoit les sauvegardes créées."""
     rx = compile_rx(q)
     repl = replacement if q.regex else replacement.replace("\\", "\\\\")
@@ -265,10 +292,14 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
         # lignes coupées sur « \n » seulement, comme ripgrep qui a donné les numéros : splitlines()
         # coupe aussi sur \r, \f, \x85, U+2028… et la mauvaise ligne était modifiée
         parts = text.split("\n")
+        if isinstance(lines, dict) and not all(
+                0 < n <= len(parts) and _same_line(shown, parts[n - 1]) for n, shown in lines.items()):
+            errors.append((path, tr("Modifié depuis : laissé tel quel")))
+            continue
         n_file = 0
         for i in range(len(parts)):
             if i + 1 in lines:
-                new, n = rx.subn(repl, parts[i])
+                new, n = _subn(rx, repl, parts[i])
                 if n:
                     parts[i] = new
                     n_file += n

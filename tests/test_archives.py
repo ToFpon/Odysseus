@@ -1,6 +1,7 @@
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -380,6 +381,12 @@ class BackendTest(unittest.TestCase):
             res = run(lambda j: tools.verify_hash_file(j, path))
             self.assertEqual([(os.path.basename(r["path"]), r["status"]) for r in res],
                              [("un.iso", "mismatch"), ("deux.iso", "ok")], encoding)
+        os.makedirs(os.path.join(d, "Photos"))
+        shutil.copy(os.path.join(d, "deux.iso"), os.path.join(d, "Photos", "a.jpg"))
+        path = os.path.join(d, "sous-dossier.sha256")
+        with open(path, "w", newline="") as f:
+            f.write(f"{hashlib.sha256(b'bon').hexdigest()} *Photos\\a.jpg\r\n")
+        self.assertEqual([r["status"] for r in run(lambda j: tools.verify_hash_file(j, path))], ["ok"])
         with open(os.path.join(d.encode(), b"caf\xe9.txt"), "wb") as f:
             f.write(b"bon")
         path = os.path.join(d, "latin.sha256")
@@ -732,6 +739,38 @@ class CreateSafetyTest(unittest.TestCase):
     def create(self, sources, out, **o):
         return Job("t", lambda j: archive.create(j, sources, os.path.join(self.d, out),
                                                  archive.CreateOptions(**o))).run_sync()
+
+    def test_extract_same_name_twice(self):
+        """Sans arborescence, « a/n.txt » et « b/n.txt » : un seul restait, puis « supprimer l'archive » effaçait l'autre."""
+        both = [self.write("s/a/n.txt", "un"), self.write("s/b/n.txt", "deux")]
+        self.assertTrue(both)
+        for mode in ("overwrite", "skip", "rename", "ask"):
+            for more in ({"keep_paths": False}, {"files": ["s/a/n.txt", "s/b/n.txt"]}):
+                arc = os.path.join(self.d, "x.7z")
+                self.assertEqual(self.create([os.path.join(self.d, "s")], "x.7z", fmt="7z").state, "done")
+                out = os.path.join(self.d, "out")
+                o = archive.ExtractOptions(dest=out, subfolder="never", overwrite=mode, delete_after=True, **more)
+                job = Job("t", lambda j: archive.extract(j, arc, o)).run_sync()
+                self.assertEqual(job.state, "done", job.error)
+                got = sorted(open(os.path.join(out, n)).read() for n in os.listdir(out))
+                self.assertEqual(got, ["deux", "un"], (mode, more))
+                self.assertFalse(os.path.exists(arc))
+                shutil.rmtree(out)
+
+    def test_extract_tar_last_version(self):
+        """tar complété par « tar -r » : la dernière version vaut ; avec « Ignorer », l'ancienne sortait."""
+        f = self.write("f.txt", "vieux")
+        arc = os.path.join(self.d, "x.tar")
+        subprocess.run(["tar", "-cf", arc, "-C", self.d, "f.txt"], check=True)
+        self.write("f.txt", "neuf")
+        subprocess.run(["tar", "-rf", arc, "-C", self.d, "f.txt"], check=True)
+        os.remove(f)
+        for mode in ("skip", "overwrite"):
+            out = os.path.join(self.d, "out-" + mode)
+            o = archive.ExtractOptions(dest=out, subfolder="never", overwrite=mode)
+            Job("t", lambda j: archive.extract(j, arc, o)).run_sync()
+            with open(os.path.join(out, "f.txt")) as fh:
+                self.assertEqual(fh.read(), "neuf", mode)
 
     def test_same_name_from_two_folders(self):
         """Résultats de recherche : deux « notes.txt » dans un tar.gz, un seul revenait à l'extraction."""

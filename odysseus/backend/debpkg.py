@@ -26,7 +26,8 @@ def info(path: str) -> DebInfo:
     fields = {}
     try:
         out = subprocess.run(["dpkg-deb", "-f", path, "Package", "Version", "Architecture", "Description",
-                              "Maintainer", "Installed-Size"], capture_output=True, text=True, timeout=15).stdout
+                              "Maintainer", "Installed-Size"], capture_output=True, text=True,
+                             errors="replace", timeout=15).stdout
         key = None
         for line in out.splitlines():
             if line.startswith(" ") and key:

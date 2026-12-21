@@ -1883,6 +1883,15 @@ def outils(win):
     for a in ("pdf-compress", "pdf-merge", "pdf-watermark", "pdf-pages"):
         win.activate_action("win." + a, None)
         yield pump(0.6)
+    # fusion : nom avec « & » affiché (il était vide), et le même PDF deux fois : la ligne glissée est la bonne
+    from odysseus.ui.pdf_dialogs import MergeDialog
+    amp = os.path.join(D, "Tom & Jerry.pdf")
+    shutil.copy(os.path.join(D, "doc.pdf"), amp)
+    merge = MergeDialog(win, [amp, amp])
+    first, second = merge.rows
+    check("&amp;" in first.get_title(), f"fusion : nom protégé ({first.get_title()})")
+    check(merge.drop_on(second.key, first) and merge.rows == [second, first], "fusion : même PDF deux fois, bonne ligne")
+    os.remove(amp)
     win.content_search(D)
     yield pump(0.3)
     sw = [w for w in Gtk.Window.list_toplevels() if type(w).__name__ == "ContentSearchWindow"]
@@ -1894,7 +1903,35 @@ def outils(win):
         while sw[0]._running and time.time() < end:
             yield pump(0.1)
         check(sw[0].store.get_n_items() > 0, f"résultats de recherche ({sw[0].store.get_n_items()})")
-        sw[0].close()
+        # remplacement : ligne vidée proposée, texte invalide signalé, aperçu à refaire si le texte change
+        w = sw[0]
+        d2 = os.path.join(D, "remplacer")
+        os.makedirs(d2, exist_ok=True)
+        with open(os.path.join(d2, "a.txt"), "w") as f:
+            f.write("effacer\ngarder\n")
+        w._set_folder(d2)
+        w.mode_replace.set_active(True)
+        w.entry.set_text("effacer")
+        w.start()
+        yield Wait(5, until=lambda: not w._running)
+        check(w.store.get_n_items() == 1 and w.store.get_item(0).after == "" and w.apply_btn.get_sensitive(),
+              "remplacer par rien : la ligne est proposée")
+        w.replace.set_text("autre")
+        check(not w.apply_btn.get_sensitive(), "texte de remplacement changé : aperçu à refaire")
+        w.replace.set_text("")
+        check(w.apply_btn.get_sensitive(), "texte de l'aperçu remis : remplacement possible")
+        w._replace({it.m.path: {it.m.line: it.m.text} for it in [w.store.get_item(0)]}, False)
+        yield pump(1.2)
+        with open(os.path.join(d2, "a.txt")) as f:
+            check(f.read() == "\ngarder\n", "ligne vidée")
+        w.regex.set_active(True)
+        w.entry.set_text("garder")
+        w.replace.set_text(r"\g<nom>")
+        w.start()
+        yield Wait(3, until=lambda: not w._running)
+        check(not w._running and "nom" in w.status.get_text(), f"remplacement invalide signalé ({w.status.get_text()})")
+        shutil.rmtree(d2)
+        w.close()
     p.model.select_names(["image.png"])
     win.activate_action("win.annotate", None)
     yield pump(0.6)
@@ -3657,6 +3694,25 @@ def corbeille_colonnes(win):
     p.model.disconnect(hid)
     check(not signals and len(p.model.all) == len(before) and all(x is y for x, y in zip(p.model.all, before)),
           f"corbeille relue sans changement : lignes gardées, aucun signal ({signals})")
+    # supprimer définitivement un dossier NON VIDE depuis la page Corbeille (GVfs refusait qu'on touche à son contenu)
+    full = os.path.join(os.environ["HOME"], "dossier-plein")
+    os.makedirs(os.path.join(full, "sous"))
+    open(os.path.join(full, "sous", "f"), "w").close()
+    win._trash_paths([full])
+    yield wait_jobs()
+    p.refresh()
+    yield Wait(5, until=lambda: not p.model.loading and any(r.name == "dossier-plein" for r in p.model.items))
+    p.model.select_names(["dossier-plein"])
+    from odysseus.ui import actions_files as af
+    real_alert, af.alert = af.alert, lambda *a, callback=None, **k: callback and callback("delete")
+    try:
+        win.delete()
+        yield wait_jobs()
+    finally:
+        af.alert = real_alert
+    yield Wait(5, until=lambda: not any(r.name == "dossier-plein" for r in p.model.items))
+    check(not any(i.get_attribute_byte_string("trash::orig-path") == full for i, _f in fileops.trash_items(None)),
+          "corbeille : dossier non vide supprimé définitivement")
     p.open(D)
     yield Wait(5, until=lambda: not p.model.loading)
     check(p.list_view.columns.get("date") is None or

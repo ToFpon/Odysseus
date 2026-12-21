@@ -1345,7 +1345,9 @@ class FileActions:
                     for u in uris:
                         j.check_cancel()
                         try:
-                            _delete_gio(Gio.File.new_for_uri(u))
+                            # l'élément entier : GVfs refuse de toucher au CONTENU d'un dossier de la corbeille
+                            # (« ne peuvent pas être modifiés »), un dossier non vide n'y était jamais supprimé
+                            Gio.File.new_for_uri(u).delete(None)
                             res.created.append(u)
                         except GLib.Error as e:
                             res.errors.append((u, e.message))
@@ -2119,14 +2121,6 @@ class FileActions:
         for p in paths:
             folder_colors.restore(p)
         self._refresh_meta(paths)
-
-
-def _delete_gio(f: Gio.File):
-    info = f.query_info("standard::type", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
-    if info.get_file_type() == Gio.FileType.DIRECTORY:
-        for ci in f.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None):
-            _delete_gio(f.get_child(ci.get_name()))
-    f.delete(None)
 
 
 def _delete_question(names: list[str]) -> str:

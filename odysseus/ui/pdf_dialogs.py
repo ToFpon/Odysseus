@@ -13,7 +13,7 @@ from ..backend.fileops import unique_name
 from ..backend.engine import human_size
 from ..i18n import ntr, tr
 from ..settings import settings
-from .common import alert, choose_files, choose_folder, choose_save, combo_row, dialog_shell, markup_safe, path_row
+from .common import alert, choose_files, choose_folder, choose_save, combo_row, dialog_shell, markup_safe, path_row, shown
 from .jobs import finished_toast, manager
 
 PDF_FILTER = [(tr("Documents PDF"), ["*.pdf", "*.PDF"])]
@@ -106,8 +106,10 @@ class CompressDialog:
 
 class _MergeRow(Adw.ActionRow):
     def __init__(self, dialog: "MergeDialog", path: str):
-        super().__init__(title=os.path.basename(path), subtitle=os.path.dirname(path))
+        # titres = balisage : « Tom & Jerry.pdf » s'affichait vide
+        super().__init__(title=markup_safe(os.path.basename(path)), subtitle=markup_safe(os.path.dirname(path)))
         self.path = path
+        self.key = f"odysseus-pdf:{id(self)}"      # la ligne glissée, pas le chemin : un PDF peut y être deux fois
         self.dialog = dialog
         self.set_title_lines(1)
         self.set_subtitle_lines(1)
@@ -132,7 +134,7 @@ class _MergeRow(Adw.ActionRow):
         rm.connect("clicked", lambda *_: dialog.remove(self))
         self.add_suffix(rm)
         drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
-        drag.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(self.path))
+        drag.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(self.key))
         handle_area = self
         handle_area.add_controller(drag)
         drop = Gtk.DropTarget.new(str, Gdk.DragAction.MOVE)
@@ -204,8 +206,8 @@ class MergeDialog:
         self.rows.remove(row)
         self._rebuild()
 
-    def drop_on(self, path: str, target: _MergeRow) -> bool:
-        src = next((r for r in self.rows if r.path == path), None)
+    def drop_on(self, key: str, target: _MergeRow) -> bool:
+        src = next((r for r in self.rows if r.key == key), None)
         if src is None or src is target:
             return False
         self.rows.remove(src)
@@ -214,7 +216,7 @@ class MergeDialog:
         return True
 
     def refresh(self):
-        problems = [f"{r.get_title()} : {r.ranges_ok()}" for r in self.rows if r.ranges_ok()]
+        problems = [f"{shown(os.path.basename(r.path))} : {r.ranges_ok()}" for r in self.rows if r.ranges_ok()]
         total = 0
         for r in self.rows:
             try:
@@ -361,9 +363,12 @@ class WatermarkDialog:
             c = self.custom.get_rgba()
             color = (c.red, c.green, c.blue)
         desc = self.font.get_font_desc()
-        font = desc.to_string() if desc else "Sans Bold"
-        # la taille vient de la ligne « Taille », pas de la police
-        font = " ".join(p for p in font.split() if not p.replace(".", "").isdigit()) or "Sans Bold"
+        font = "Sans Bold"
+        if desc:
+            # la taille vient de la ligne « Taille », pas de la police (retirer les nombres du nom abîmait « Exo 2 »)
+            desc = desc.copy()
+            desc.unset_fields(Pango.FontMask.SIZE)
+            font = desc.to_string() or font
         return pdf.WatermarkOptions(
             text="" if img else self.text.get_text(), image=self.image.get_text().strip() if img else "",
             font=font, size=self.size.get_value() if not img else max(5, min(100, self.size.get_value())),

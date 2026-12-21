@@ -594,6 +594,44 @@ class ReplaceTest(unittest.TestCase):
                              else "a\u2028CIBLE\nOK\n", name)
             self.assertEqual(total, 1, name)
 
+    def test_replace_keeps_windows_line_ends(self):
+        """« foo.* » emportait le « \\r » : fins de ligne mélangées dans un fichier Windows."""
+        p = os.path.join(self.d, "w.ini")
+        with open(p, "wb") as f:
+            f.write(b"foo=1\r\nx\r\n")
+        q = search.Query(pattern="foo.*", folder=self.d, regex=True)
+        search.apply_replace(q, {p: {1}}, "bar", backup=False)
+        with open(p, "rb") as f:
+            self.assertEqual(f.read(), b"bar\r\nx\r\n")
+
+    def test_replace_refuses_shifted_lines(self):
+        """Fichier modifié entre l'aperçu et le remplacement : une autre ligne, jamais montrée, était modifiée."""
+        p, other = os.path.join(self.d, "a.txt"), os.path.join(self.d, "b.txt")
+        long = "z" * 500 + "é" * 300 + " foo"
+        for path, text in ((p, "foo a changer\nfin\n"), (other, "\ufefffoo\r\nfoo " + long + "\n")):
+            with open(path, "w", newline="") as f:
+                f.write(text)
+        q = search.Query(pattern="foo", folder=self.d)
+        found = []
+        search.run(q, found.extend, lambda: False)
+        targets = {}
+        for m in found:
+            targets.setdefault(m.path, {})[m.line] = m.text
+        with open(p, "w") as f:
+            f.write("foo a garder\nfoo a changer\nfin\n")
+        total, files, errors = search.apply_replace(q, targets, "BAR", backup=False)
+        with open(p) as f:
+            self.assertEqual(f.read(), "foo a garder\nfoo a changer\nfin\n")
+        self.assertEqual((total, files, [e[0] for e in errors]), (3, 1, [p]))
+
+    def test_invalid_replacement(self):
+        q = search.Query(pattern="foo", folder=self.d, regex=True)
+        for bad in (r"\2", r"\g<nom>"):
+            with self.assertRaises(ValueError, msg=bad):
+                search.check_replacement(q, bad)
+        search.check_replacement(q, r"\g<0>!")
+        search.check_replacement(search.Query(pattern="foo", folder=self.d), r"\2")      # texte simple
+
     def test_preview_matches_apply_on_long_lines(self):
         """ripgrep coupe les lignes > 400 colonnes : l'aperçu doit compter tout ce qui sera remplacé."""
         p = os.path.join(self.d, "min.js")

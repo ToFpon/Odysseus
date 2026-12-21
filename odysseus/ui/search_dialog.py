@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+from typing import Optional
 
 from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gtk, Pango
 
@@ -21,10 +22,10 @@ from .common import alert, choose_folder, copy_to_clipboard, focus_later, open_w
 class ResultItem(GObject.Object):
     __gtype_name__ = "OdysseusSearchResult"
 
-    def __init__(self, m: search.Match, after: str = ""):
+    def __init__(self, m: search.Match, after: Optional[str] = None):
         super().__init__()
         self.m = m
-        self.after = after
+        self.after = after              # None : simple recherche ; "" : la ligne sera vidée
         self.checked = True
 
 
@@ -60,6 +61,8 @@ class ContentSearchWindow(Adw.Window):
         form.append(self.entry)
         self.replace = Gtk.Entry(placeholder_text=tr("Remplacer par…"), visible=False)
         self.replace.connect("activate", lambda *_: self.start())
+        self.replace.connect("changed", lambda *_: self._sync_apply())
+        self._replacement = ""           # texte de remplacement de l'aperçu affiché : c'est lui qui sera écrit
         form.append(self.replace)
         row = Gtk.Box(spacing=8)
         self.exts = Gtk.Entry(placeholder_text=tr("Extensions (ex. py,txt,md — vide = toutes)"), hexpand=True)
@@ -170,7 +173,7 @@ class ContentSearchWindow(Adw.Window):
         line = name.get_next_sibling()
         texts = box.get_last_child()
         old, new = texts.get_first_child(), texts.get_last_child()
-        rep = bool(it.after)
+        rep = it.after is not None
         check.set_visible(rep)
         check.set_active(it.checked)
         rel = os.path.relpath(it.m.path, self.folder) if it.m.path.startswith(self.folder) else it.m.path
@@ -183,7 +186,7 @@ class ContentSearchWindow(Adw.Window):
         else:
             old.remove_css_class("diff-old")
         new.set_visible(rep)
-        new.set_text(it.after.strip())
+        new.set_text((it.after or "").strip())
 
     def _toggle_all(self, c):
         for i in range(self.store.get_n_items()):
@@ -210,9 +213,16 @@ class ContentSearchWindow(Adw.Window):
             except Exception as e:  # noqa: BLE001
                 self.status.set_text(tr("Expression invalide : {0}").format(e))
                 return
-        self.query = q
         replacing = self.mode_replace.get_active()
         replacement = self.replace.get_text()
+        if replacing:
+            try:
+                search.check_replacement(q, replacement)
+            except ValueError as e:
+                self.status.set_text(tr("Expression invalide : {0}").format(e))
+                return
+        self.query = q
+        self._replacement = replacement
         self.store.remove_all()
         self._cancel = threading.Event()
         cancel = self._cancel
@@ -256,18 +266,25 @@ class ContentSearchWindow(Adw.Window):
             if self._cancel.is_set():
                 text += " · " + tr("interrompu")
             self.status.set_text(text)
-        self.apply_btn.set_sensitive(self.mode_replace.get_active() and n > 0)
+        self._sync_apply()
         return False
+
+    def _sync_apply(self):
+        """« Remplacer les lignes cochées… » seulement si la liste montre ce qui sera écrit : texte de remplacement
+        changé depuis l'aperçu → refaire l'aperçu d'abord."""
+        self.apply_btn.set_sensitive(self.mode_replace.get_active() and not self._running
+                                     and self.store.get_n_items() > 0
+                                     and self.replace.get_text() == self._replacement)
 
     def confirm_replace(self):
         items = [self.store.get_item(i) for i in range(self.store.get_n_items())]
-        chosen = [it for it in items if it.checked and it.after]
+        chosen = [it for it in items if it.checked and it.after is not None]
         if not chosen:
             self.status.set_text(tr("Aucune ligne cochée."))
             return
         targets: dict = {}
         for it in chosen:
-            targets.setdefault(it.m.path, set()).add(it.m.line)
+            targets.setdefault(it.m.path, {})[it.m.line] = it.m.text
         backup = self.backup.get_active()
         body = ntr("Cette action va modifier {0} fichier.", "Cette action va modifier {0} fichiers.",
                    len(targets)).format(len(targets))
@@ -278,7 +295,7 @@ class ContentSearchWindow(Adw.Window):
               callback=lambda r: r == "ok" and self._replace(targets, backup))
 
     def _replace(self, targets, backup):
-        q, replacement = self.query, self.replace.get_text()
+        q, replacement = self.query, self._replacement
 
         def work():
             made = []

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable, Optional
 
@@ -997,11 +997,27 @@ def _extract_into(job: Job, archive: str, det, o: ExtractOptions, dest: str):
         links = _restore_inner_links(dest, links)
         if links:
             job.skipped_links = getattr(job, "skipped_links", []) + links
+    if not o.keep_paths and det.kind != "stream":
+        # « 7z e » recrée aussi les dossiers, vides : sans arborescence, il ne reste que les fichiers
+        for name in set(os.listdir(dest)) - before:
+            path = os.path.join(dest, name)
+            if os.path.isdir(path) and not os.path.islink(path):
+                try:
+                    os.rmdir(path)
+                except OSError:
+                    pass
     if det.kind != "stream":
         _restore_absolute_links(dest, set(os.listdir(dest)) - before)
 
 
 def _extract_raw(job: Job, archive: str, det, o: ExtractOptions, dest: str):
+    # dest est notre dossier temporaire : un nom déjà pris y vient de l'archive ELLE-MÊME, le choix « déjà présents »
+    # (rangement à destination) ne s'y applique pas. Sans arborescence, « a/n.txt » et « b/n.txt » : un seul
+    # restait, puis « supprimer l'archive » effaçait l'autre. tar complété par « tar -r » : la dernière version vaut.
+    if not o.keep_paths and o.overwrite in ("overwrite", "skip"):
+        o = replace(o, overwrite="rename")
+    elif o.overwrite == "skip":
+        o = replace(o, overwrite="overwrite")
     if det.kind == "tar-stream":
         _run_decompress_into(job, archive, det.stream, build_7z_extract(archive, dest, o, stdin_tar=True),
                              tr("Extraction") + " ")
@@ -1100,11 +1116,16 @@ def _extract_selected(job: Job, archive: str, det, o: ExtractOptions) -> str:
     try:
         _extract_into(job, archive, det, o, tmp)
         job.check_cancel()
+        placed = set()                   # « a/n.txt » et « b/n.txt » choisis ensemble : le second ne remplace pas
         for inner in o.files:
             src = os.path.join(tmp, inner.strip("/"))
             if not os.path.lexists(src):
                 continue
             final = os.path.join(dest, os.path.basename(inner.rstrip("/")))
+            if final in placed:
+                _place(src, _unique_path(final))
+                continue
+            placed.add(final)
             if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
                 _settle_asked(job, o, src, final)
                 continue
