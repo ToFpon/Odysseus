@@ -17,7 +17,7 @@ from typing import Callable, Optional
 from gi.repository import GLib
 
 from ..i18n import tr
-from . import fileops, fsinfo, media, scanner
+from . import fileops, folder_prefs, fsinfo, media, scanner
 
 # balises de numérotation : (identifiant, largeur)
 NUMBERING = (("num1", 1), ("num2", 2), ("num3", 3))
@@ -288,11 +288,13 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
                 initial = os.path.join(os.path.dirname(src), os.path.basename(origin[id(t)]))
                 try:
                     fileops._rename_new(src, initial)
+                    folder_prefs.moved(src, initial)
                     follow_children(src, initial)
                 except OSError:
                     msg += "\n" + tr("Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} ».").format(src)
             errors.append((origin[id(t)], msg))
             return False
+        folder_prefs.moved(src, dst)
         follow_children(src, dst)
         done.append((origin[id(t)], dst))
         if progress:
@@ -323,9 +325,11 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
             todo.remove(t)
             errors.append((origin[id(t)], e.strerror or str(e)))
             continue
+        folder_prefs.moved(t[0], tmp)
         follow_children(t[0], tmp)
         t[0] = tmp
         staged.add(id(t))
+    folder_prefs.settle()
     return done, errors
 
 

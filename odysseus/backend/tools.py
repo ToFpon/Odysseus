@@ -235,7 +235,12 @@ def verify_hash_file(job: Job, checksum_file: str) -> list[dict]:
     ok, mismatch (différent : abîmé ou modifié), missing (absent), unreadable (illisible)."""
     base = os.path.dirname(os.path.abspath(checksum_file))
     todo = []
-    with open(checksum_file, encoding="utf-8", errors="replace") as fh:
+    # Windows : la marque BOM collée à la première empreinte faisait ignorer cette ligne sans rien dire, et une liste
+    # en UTF-16 passait pour vide. surrogateescape : un nom non UTF-8 reste celui du fichier sur le disque
+    with open(checksum_file, "rb") as fh:
+        utf16 = fh.read(2) in (b"\xff\xfe", b"\xfe\xff")
+    with open(checksum_file, encoding="utf-16" if utf16 else "utf-8-sig",
+              errors="replace" if utf16 else "surrogateescape") as fh:
         for line in fh:
             # seulement la fin de ligne : un nom peut finir par une espace (« absent » sinon)
             line = line.rstrip("\r\n")

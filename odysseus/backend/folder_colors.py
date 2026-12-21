@@ -15,6 +15,7 @@ from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
+from . import folder_prefs
 from ..i18n import tr
 from ..settings import CACHE_DIR, CONFIG_DIR
 
@@ -63,6 +64,12 @@ def _fb_save():
         pass
 
 
+def moved(pairs: list):
+    """Dossiers renommés / déplacés : leurs entrées de metadata.json suivent (folder_prefs)."""
+    if folder_prefs.rekey(_fb(), pairs):
+        _fb_save()
+
+
 def metadata_supported(path: str) -> bool:
     try:
         f = Gio.File.new_for_path(path)
@@ -89,7 +96,7 @@ def read(path: str) -> dict:
     except GLib.Error:
         pass
     fb = _fb().get(path)
-    if fb:
+    if isinstance(fb, dict):
         for k, v in fb.items():
             out.setdefault(k, v)
     return out
@@ -111,13 +118,16 @@ def _write(path: str, values: dict):
         ok = True
     except GLib.Error:
         ok = False
-    if not ok:
-        entry = dict(_fb().get(path, {}))
+    # GVfs a écrit : une ancienne valeur du repli (posée pendant une panne de GVfs) doit s'effacer, sinon read()
+    # la rendait toujours et « Rétablir » ne retirait plus la couleur
+    if not ok or path in _fb():
+        old = _fb().get(path)
+        entry = dict(old) if isinstance(old, dict) else {}
         mapping = {"metadata::custom-icon-name": "icon_name", "metadata::custom-icon": "icon_uri",
                    "metadata::emblems": "emblems"}
         for attr, v in values.items():
             k = mapping[attr]
-            if v in (None, []):
+            if ok or v in (None, []):
                 entry.pop(k, None)
             else:
                 entry[k] = v

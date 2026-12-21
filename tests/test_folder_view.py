@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from odysseus.backend import folder_view  # noqa: E402
+from odysseus.backend import folder_colors, folder_columns, folder_prefs, folder_sort, folder_view  # noqa: E402
 
 
 class FolderViewTest(unittest.TestCase):
@@ -74,6 +74,35 @@ class FolderViewTest(unittest.TestCase):
         folder_view.save(name, "grid")
         folder_view.forget_cache()
         self.assertEqual(folder_view.get(name), "grid")
+
+    def test_follows_renamed_folder(self):
+        folder_view.save("/h/A", "grid")
+        folder_view.save("/h/A/Photos", "list")
+        folder_view.save("/h/Autre", "grid")
+        with mock.patch.multiple(folder_sort, _fallback={"/h/A": {"key": "duration"}}, _fb_save=mock.DEFAULT) as so, \
+                mock.patch.multiple(folder_columns, _fallback={"/h/A/Photos": {"visible": []}},
+                                    _fb_save=mock.DEFAULT) as co, \
+                mock.patch.multiple(folder_colors, _fallback={"/h/B": {}}, _fb_save=mock.DEFAULT) as fc:
+            folder_prefs.follow([("/h/A", "/h/Neuf")])
+            self.assertEqual(folder_sort._fallback, {"/h/Neuf": {"key": "duration"}})
+            self.assertEqual(folder_columns._fallback, {"/h/Neuf/Photos": {"visible": []}})
+            self.assertEqual([m["_fb_save"].called for m in (so, co, fc)], [True, True, False])
+        folder_view.forget_cache()
+        self.assertEqual([folder_view.get(p) for p in ("/h/A", "/h/Neuf", "/h/Neuf/Photos", "/h/Autre")],
+                         [None, "grid", "list", "grid"])
+
+    def test_rekey_swap_nested_and_merge(self):
+        data = {"/A": 1, "/A/x": 2, "/B": 3}
+        self.assertTrue(folder_prefs.rekey(data, [("/A", "/B"), ("/B", "/A")]))
+        self.assertEqual(data, {"/B": 1, "/B/x": 2, "/A": 3})
+        # parent et enfant renommés dans le même lot : destinations finales, la source la plus précise gagne
+        data = {"/A/x/y": 1, "/A": 2}
+        folder_prefs.rekey(data, [("/A", "/N"), ("/A/x", "/N/z")])
+        self.assertEqual(data, {"/N/z/y": 1, "/N": 2})
+        data = {"/A": 1, "/dest/A": 2}                    # fusion : la destination garde les siens
+        folder_prefs.rekey(data, [("/A", "/dest/A")])
+        self.assertEqual(data, {"/dest/A": 2})
+        self.assertFalse(folder_prefs.rekey({"/Abc": 1}, [("/A", "/B")]))
 
 
 if __name__ == "__main__":

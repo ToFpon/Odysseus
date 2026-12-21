@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
-from . import fsinfo, scanner
+from . import folder_prefs, fsinfo, scanner
 from ..settings import CONFIG_DIR
 
 SORT_BY = "metadata::nautilus-icon-view-sort-by"
@@ -60,6 +60,12 @@ def _fb_save():
         os.replace(FALLBACK + ".tmp", FALLBACK)
     except OSError:
         pass
+
+
+def moved(pairs: list):
+    """Dossiers renommés / déplacés : leurs entrées de sort.json suivent (folder_prefs)."""
+    if folder_prefs.rekey(_fb(), pairs):
+        _fb_save()
 
 
 def _read_gvfs(path: str) -> tuple[Optional[str], Optional[str]]:

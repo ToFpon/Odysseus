@@ -5,6 +5,7 @@ gvfsd est démarré ici sur le HOME jetable (sans bus, les tests qui en dépende
     dbus-run-session -- python3.12 -m unittest tests.test_undo_audit   (lance ce fichier à part)
 """
 
+import errno
 import os
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 BASE = tempfile.mkdtemp(prefix="odysseus-undo-")
 HOME = os.path.join(BASE, "home")
@@ -26,7 +28,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from odysseus.backend import fileops  # noqa: E402
+from odysseus.backend import batchrename, fileops, folder_colors, folder_columns, folder_prefs, folder_sort  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 from odysseus.ui import actions_files as af  # noqa: E402
@@ -406,6 +408,117 @@ class UndoAuditTest(unittest.TestCase):
         write(f"{d}/Photo.jpg", "y")
         self.assertFalse(af._case_only(d, "Photo.jpg", "photo.jpg"))   # deux fichiers distincts : refusé
         self.assertFalse(af._case_only(d, "autre.jpg", "photo.jpg"))   # pas un simple changement de casse
+
+
+class FolderPrefsFollowTest(unittest.TestCase):
+    """Couleur, emblème, tri, colonnes et vue sont rangés par CHEMIN : ils suivent le dossier renommé ou
+    déplacé, comme dans Nautilus, et ne restent pas à l'ancien nom."""
+
+    def setUp(self):
+        if not gvfs():
+            self.skipTest("GVfs absent (métadonnées des dossiers)")
+        self.d = tempfile.mkdtemp(dir=HOME, prefix="prefs-")
+        self.a = f"{self.d}/Rouge"
+        os.makedirs(f"{self.a}/Photos/Été")
+        for p in (self.a, f"{self.a}/Photos", f"{self.a}/Photos/Été"):
+            self.paint(p)
+
+    def paint(self, p, color="red"):
+        folder_colors.set_color(p, color, lambda name: name.startswith("folder-"))
+        folder_colors.toggle_emblem(p, "emblem-new")
+        folder_sort.save(p, "size", True)
+        folder_columns.save(p, ["size", "perms"], ["size", "perms"])
+
+    def icon(self, p):
+        folder_prefs.settle()
+        return folder_colors.read(p).get("icon_name")
+
+    def assertPainted(self, p):
+        folder_prefs.settle()              # la fenêtre : folder_prefs.follow
+        for x in (p, f"{p}/Photos", f"{p}/Photos/Été"):
+            self.assertEqual(folder_colors.read(x), {"icon_name": "folder-red", "emblems": ["emblem-new"]}, x)
+            self.assertEqual(folder_sort.get(x), ("size", True), x)
+            self.assertEqual(folder_columns.get(x), (["size", "perms"], ["size", "perms"]), x)
+
+    def assertClean(self, p):
+        """Un dossier neuf créé à l'ancien nom n'hérite de rien."""
+        folder_prefs.settle()
+        os.makedirs(f"{p}/Photos")
+        for x in (p, f"{p}/Photos"):
+            self.assertEqual(folder_colors.read(x), {}, x)
+            self.assertIsNone(folder_sort.get(x))
+            self.assertIsNone(folder_columns.get(x))
+
+    def test_rename_and_undo(self):
+        new = fileops.rename(self.a, "Bleu")
+        self.assertPainted(new)
+        self.assertPainted(fileops.rename(new, "Rouge"))
+        fileops.rename(self.a, "Bleu")
+        self.assertClean(self.a)
+
+    def test_case_only_rename(self):
+        self.assertPainted(fileops.rename(self.a, "rouge"))
+
+    def test_move_same_disk_and_back(self):
+        os.mkdir(f"{self.d}/dest")
+        fileops.transfer(Job("t", None), [self.a], f"{self.d}/dest", lambda c: ("skip", False), move=True)
+        self.assertPainted(f"{self.d}/dest/Rouge")
+        fileops.move_new(f"{self.d}/dest/Rouge", self.a)      # Ctrl+Z
+        self.assertPainted(self.a)
+        fileops.move_new(self.a, f"{self.d}/dest/Rouge")
+        self.assertClean(self.a)
+
+    def test_move_by_copy(self):
+        """Autre montage (EXDEV) : copie puis suppression."""
+        os.mkdir(f"{self.d}/dest")
+        real = fileops._rename_new
+
+        def refuse(src, dst):
+            if src == self.a:
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+            real(src, dst)
+        with mock.patch.object(fileops, "_rename_new", refuse):
+            fileops.transfer(Job("t", None), [self.a], f"{self.d}/dest", lambda c: ("skip", False), move=True)
+        self.assertPainted(f"{self.d}/dest/Rouge")
+        self.assertClean(self.a)
+
+    def test_merge_keeps_destination(self):
+        """Fusion : la destination garde SES réglages."""
+        os.makedirs(f"{self.d}/dest/Rouge")
+        self.paint(f"{self.d}/dest/Rouge", "blue")
+        write(f"{self.a}/x.txt", "x")
+        fileops.transfer(Job("t", None), [self.a], f"{self.d}/dest", lambda c: ("merge", False), move=True)
+        self.assertEqual(self.icon(f"{self.d}/dest/Rouge"), "folder-blue")
+        self.assertFalse(os.path.exists(self.a))
+
+    def test_merge_by_copy_keeps_destination(self):
+        os.makedirs(f"{self.d}/dest/Rouge")
+        self.paint(f"{self.d}/dest/Rouge", "blue")
+        write(f"{self.a}/x.txt", "x")
+        with mock.patch.object(fileops, "_move_same_disk",
+                               lambda s, d, _dd, _n, _c, _r, _di, to_copy: to_copy.append((s, d, False))):
+            fileops.transfer(Job("t", None), [self.a], f"{self.d}/dest", lambda c: ("merge", False), move=True)
+        self.assertTrue(os.path.exists(f"{self.d}/dest/Rouge/x.txt"))
+        self.assertEqual(self.icon(f"{self.d}/dest/Rouge"), "folder-blue")
+
+    def test_batch_swap(self):
+        b = f"{self.d}/Bleu"
+        os.mkdir(b)
+        self.paint(b, "blue")
+        done, errors = batchrename.apply([(self.a, "Bleu"), (b, "Rouge")])
+        self.assertEqual((len(done), errors), (2, []))
+        self.assertPainted(b)
+        self.assertEqual(self.icon(self.a), "folder-blue")
+
+    def test_delete_leaves_nothing(self):
+        fileops.delete(Job("t", None), [self.a])
+        self.assertClean(self.a)
+
+    def test_restore_after_fallback(self):
+        """Couleur notée dans metadata.json pendant une panne de GVfs : « Rétablir » l'efface aussi."""
+        folder_colors._fb()[self.a] = {"icon_name": "folder-green"}
+        folder_colors.restore(self.a)
+        self.assertEqual(folder_colors.read(self.a), {})
 
 
 if __name__ == "__main__":

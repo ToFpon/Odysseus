@@ -308,6 +308,13 @@ Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, r
 inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
+tar.* (`build_tar_create`, `create`) : un nom qui commence par « - » passe par `--add-file=` — sinon c'est une OPTION
+de tar : « -v » absent de l'archive puis effacé par « supprimer après », `--checkpoint-action=exec=…` exécuté.
+stderr de tar vidé en continu (`_drain`) : au-delà de 64 Ko d'avertissements, tar et nous nous attendions à vie.
+tar lancé en LC_ALL=C.UTF-8 : `unreadable_from_tar` lit ses messages en anglais ; sur un système en français, un
+seul fichier illisible faisait échouer toute l'archive. Les tests doivent donc aussi passer en fr_FR.UTF-8
+(`apt install language-pack-fr-base`). Voir `test_tar_names_starting_with_dash`, `test_tar_many_warnings_does_not_block`.
+
 « Une archive par élément » : `create_each` transmet les avertissements des sous-tâches
 dans `job.archive_warnings`, avec le chemin réellement créé. Ne pas généraliser « Rien n’a été
 supprimé » à tout le lot. Garder les avertissements précédents si une archive échoue ou si le lot
@@ -1097,6 +1104,14 @@ fenêtre de recherche dans le contenu.
   pour ce dossier, les panneaux qui l'affichent suivent (`folder_sort.listeners`). `settings` sort_key /
   sort_reverse = tri par défaut (Préférences), plus changé par les menus. Actions `win.sort-*` : état
   = tri du panneau actif (`MainWindow._sync_sort_actions`).
+- Réglages rangés par CHEMIN (couleur, emblèmes, icône, tri, colonnes, vue) : ils suivent l'élément renommé ou
+  déplacé, comme dans Nautilus (`backend/folder_prefs.py`). Nos renommages passent par renameat2 : GVfs n'en savait
+  rien, un dossier coloré perdait sa couleur au F2 et un nouveau dossier à l'ancien nom en héritait. `moved` /
+  `removed` appellent les fonctions que GIO appelle lui-même (`local_file_moved` de Gio.Vfs, contenu compris) depuis
+  fileops et batchrename ; `settle` attend GVfs une fois par opération, jamais par élément ; `follow` (fil
+  principal, dans `_follow_moves` / `_follow_rename` / F2) déplace les entrées de metadata / sort / columns /
+  views.json. Fusion : la destination garde ses réglages. Tout nouveau code qui renomme un élément de l'utilisateur
+  doit appeler `folder_prefs.moved`. Testé : `FolderPrefsFollowTest` (undo_audit_cases, vrai GVfs), `test_folder_view`.
 - Colonne Nom sur les pages à colonne Emplacement (Favoris, Recherche, Corbeille ; issue ToFpon/Odysseus#50 de
   lauren7ino) : les 240 px d'Emplacement s'ajoutaient aux colonnes fixes, le nom n'avait que le reste (56 px dans une
   fenêtre de 900 px). `ListView._compute_fit` garde au nom `_name_min` (marque « copié » 3 + 10 px, icône, 200 px de
@@ -1231,6 +1246,8 @@ fenêtre de recherche dans le contenu.
   (seule, avec le nom, format BSD, en groupes) ; `compare_digest` calcule en une lecture tous les
   algorithmes de cette longueur (64 : SHA-256, SHA3-256, BLAKE2s…). `verify_hash_file` renvoie des
   états (ok, mismatch, missing, unreadable) traduits par `checksum_dialog`.
+  Liste venue de Windows : BOM UTF-8 / UTF-16 reconnus (la première ligne était ignorée sans rien dire : « tous
+  intacts ») ; noms non UTF-8 en surrogateescape (`test_checksum_file_from_windows`).
 - Installateur .deb : `pkexec env DEBIAN_FRONTEND=noninteractive apt-get install …` (`debpkg.install_command`),
   stdin fermé ; sans ça, debconf sans terminal affichait « unable to initialize frontend: Dialog /
   Readline… » (bénin mais inquiétant, reproduit avec apt-utils). Lignes d'avancement de dpkg

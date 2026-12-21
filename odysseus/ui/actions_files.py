@@ -13,7 +13,7 @@ from typing import Optional
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from .. import features
-from ..backend import batchrename, fileops, folder_colors, formats, fsinfo, gioops, scanner, starred
+from ..backend import batchrename, fileops, folder_colors, folder_prefs, formats, fsinfo, gioops, scanner, starred
 from ..backend.engine import Job, ToolError, human_size
 from ..i18n import ntr, tr
 from ..settings import settings
@@ -872,6 +872,7 @@ class FileActions:
         alert(self, tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
     def _follow_moves(self, res: fileops.Result):
+        folder_prefs.follow(list(res.moved))        # tri, colonnes, vue : avant de rouvrir le dossier
         if res.moved and starred.available():
             starred.moved(list(res.moved))          # comme Nautilus : l'étoile suit l'élément
         # Chaque destination est finale. Chercher une seule fois depuis le dossier
@@ -909,6 +910,7 @@ class FileActions:
 
     def _follow_rename(self, old: str, new: str):
         """Annuler / rétablir un renommage de dossier : les panneaux ouverts dedans le suivent."""
+        folder_prefs.follow([(old, new)])
         if starred.available():
             starred.moved([(old, new)])
         if os.path.isdir(new):
@@ -1090,6 +1092,7 @@ class FileActions:
                 alert(self, tr("Renommage impossible"), getattr(e, "strerror", None) or str(e))
                 return
             self._push_undo(("rename", rec.path, target))
+            folder_prefs.follow([(rec.path, target)])
             self._update_searches(moved=[(rec.path, target)])
             self._refresh_devices()      # téléphone (pas de surveillance), partage réseau : nouveau nom affiché
             if starred.available():
