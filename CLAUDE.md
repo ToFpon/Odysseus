@@ -860,8 +860,8 @@ au `strace`, 120 appels dans le scénario du test). Comme Nautilus : le nom est 
 l'opération se fait dans un fil (`_away` : téléphone, partage, Drive, admin:// ; `_make_away`, `_rename_again`) — c'est elle
 qui refuse un nom pris entre-temps. Sélection après coup : `Pane.select_soon`. Testé : `telephone_occupe` d'ui_smoke (chaque appel
 système attend la fin d'un « envoi », ceux du fil principal sont comptés).
-Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; F2 et « Pivoter » en copie VALIDÉS chez Tof
-sur son Pixel 8a, 2.9.14 ; remplacer l'original sur place : pas encore essayé sur un vrai) : par le
+Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; VALIDÉ chez Tof sur son Pixel 8a : F2 et
+« Pivoter » en copie, 2.9.14, « Pivoter » en remplaçant l'original, 2.9.15) : par le
 chemin FUSE, c'est un « déplacement » ; GVfs SUPPRIME d'abord la destination, puis Android refuse (« déjà dans ce dossier ») :
 pivoter une photo sur place la faisait disparaître, F2 échouait. `_rename_new` → `_rename_on_device` (GIO, comme Nautilus),
 seulement si les deux chemins sont dans CE téléphone (sinon c'est le fichier d'ici qui était renommé) ;
