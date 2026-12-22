@@ -191,6 +191,16 @@ Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là gard
 déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après
 une opération annulée (`_run`). Avant : fusion partielle = signet cassé, « Photos (2) » = signet vers l'homonyme.
 Voir `fusion_partielle_suivie` d'ui_smoke.
+Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un élément est un `fileops.Place` (str + identité
+périphérique / inode / type), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer) ;
+`check_ours` avant d'y retoucher, pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) : un nouveau
+document au nom repris n'est ni déplacé ni jeté. Inode différent mais original introuvable à côté = document enregistré
+depuis par un éditeur (écrit puis renommé) → suivi quand même (sinon Ctrl+Z refusé après chaque modification). Limite :
+original parti dans un AUTRE dossier et nom repris → pas distingué. FAT, FUSE, réseau : pas d'identité.
+Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;
+`_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700
+rendu en 0755, et la fusion d'un dossier vide sans entrée (Ctrl+Z défaisait l'opération d'avant).
+Voir `test_folder_selection`.
 Annulation testée en annulant après N octets copiés (pas de délai fixe : la copie va trop vite).
 Dans `_Copier._replace`, vérifier aussi l’annulation après `copy_tree`, avant de toucher à la destination.
 Elle peut arriver pendant le dernier `copystat` du dossier. Oublier alors les entrées temporaires de

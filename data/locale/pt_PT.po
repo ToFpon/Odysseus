@@ -5777,3 +5777,6 @@ msgstr "vídeo da fotografia com movimento"
 
 msgid "Sa copie a changé ou disparu : original gardé"
 msgstr "A cópia mudou ou desapareceu: original mantido"
+
+msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
+msgstr "Outro elemento passou a usar este nome: mantido como está"

@@ -163,6 +163,99 @@ class FolderSelectionTest(unittest.TestCase):
         self.assertFalse(win._can_redo())
         self.assertEqual(win.redo_stack, [])
 
+    def _ab(self, *names):
+        a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")
+        os.makedirs(b)
+        for n in names:
+            _write(f"{a}/{n}", n)
+        return a, b, _DummyWin(self._pane([]))
+
+    def test_undo_and_redo_leave_foreign_documents(self):
+        """Le nom a été repris par un autre document (l'original renommé à côté) : il ne bouge pas."""
+        a, b, win = self._ab("doc")
+        win.run_transfer([f"{a}/doc"], b, move=True)
+        os.rename(f"{b}/doc", f"{b}/archive")
+        _write(f"{b}/doc", "étranger")
+        win.undo()
+        self.assertEqual((_read(f"{b}/doc"), _read(f"{b}/archive"), os.listdir(a)), ("étranger", "doc", []))
+        self.assertTrue(any(e[0] == "alert" for e in self.log))
+        self.assertFalse(win._can_redo())
+        # dans l'autre sens
+        os.rename(f"{b}/archive", f"{a}/doc")
+        os.remove(f"{b}/doc")
+        win.run_transfer([f"{a}/doc"], b, move=True)
+        win.undo()
+        os.rename(f"{a}/doc", f"{a}/archive")
+        _write(f"{a}/doc", "étranger")
+        win.redo()
+        self.assertEqual((_read(f"{a}/doc"), _read(f"{a}/archive"), os.listdir(b)), ("étranger", "doc", []))
+
+    def test_undo_follows_a_saved_document(self):
+        """Enregistré depuis par un éditeur (nouveau fichier renommé, copie « ~ ») : c'est toujours le même."""
+        a, b, win = self._ab("doc")
+        win.run_transfer([f"{a}/doc"], b, move=True)
+        os.link(f"{b}/doc", f"{b}/doc~")
+        _write(f"{b}/.tmp", "V2")
+        os.replace(f"{b}/.tmp", f"{b}/doc")
+        win.undo()
+        self.assertEqual(_read(f"{a}/doc"), "V2")
+
+    def test_other_undos_leave_foreign_elements(self):
+        """Même règle pour renommer, renommer en lot et copier."""
+        a, b, win = self._ab("doc")
+        new = fileops.rename(f"{a}/doc", "lettre")
+        for entry in (("rename", f"{a}/doc", fileops.placed(new)),
+                      ("batch-rename", [(f"{a}/doc", fileops.placed(new))]),
+                      ("copy", [fileops.placed(new)]), ("create", [fileops.placed(new)])):
+            win.undo_stack = [entry]
+            win.redo_stack = []
+            os.rename(new, f"{a}/archive")
+            _write(new, "étranger")
+            with mock.patch.object(fileops, "trash", side_effect=AssertionError("mis à la corbeille")):
+                win.undo()
+            self.assertEqual((_read(new), sorted(os.listdir(a))), ("étranger", ["archive", "lettre"]), entry[0])
+            self.assertFalse(win._can_redo(), entry[0])
+            os.replace(f"{a}/archive", new)
+
+    def test_undo_merge_gives_folder_back(self):
+        """Fusion : le dossier source retiré revient avec ses droits et sa date, rétablir le retire de nouveau."""
+        umask = os.umask(0o022)
+        self.addCleanup(os.umask, umask)
+        a, b, win = self._ab("Privé/doc", "Privé/sous/x")
+        os.makedirs(f"{b}/Privé/sous")
+        for d, mode in ((f"{a}/Privé/sous", 0o500), (f"{a}/Privé", 0o700), (f"{b}/Privé", 0o755)):
+            os.chmod(d, mode)
+            os.utime(d, ns=(10**18, 10**18))
+        os.chmod(f"{a}/Privé/sous", 0o750)
+        win._ask_conflict = lambda c: ("merge", True)
+        for _turn in range(2):
+            win.run_transfer([f"{a}/Privé"], b, move=True) if not win.redo_stack else win.redo()
+            self.assertEqual(os.listdir(a), [])
+            self.assertEqual((_read(f"{b}/Privé/doc"), _read(f"{b}/Privé/sous/x")), ("Privé/doc", "Privé/sous/x"))
+            win.undo()
+            self.assertEqual((_read(f"{a}/Privé/doc"), _read(f"{a}/Privé/sous/x")), ("Privé/doc", "Privé/sous/x"))
+            got = [(os.stat(d).st_mode & 0o777, os.stat(d).st_mtime_ns) for d in (f"{a}/Privé", f"{a}/Privé/sous")]
+            self.assertEqual(got, [(0o700, 10**18), (0o750, 10**18)])
+            self.assertEqual(os.stat(f"{b}/Privé").st_mode & 0o777, 0o755)
+            self.assertEqual(os.listdir(f"{b}/Privé"), ["sous"])
+
+    def test_empty_folder_merge_has_its_own_undo(self):
+        """Avant : aucune entrée, et Ctrl+Z défaisait le déplacement d'avant."""
+        a, b, win = self._ab("doc")
+        os.makedirs(f"{a}/Vide", mode=0o700)
+        os.makedirs(f"{b}/Vide")
+        win._ask_conflict = lambda c: ("merge", True)
+        win.run_transfer([f"{a}/doc"], b, move=True)
+        win.run_transfer([f"{a}/Vide"], b, move=True)
+        self.assertEqual(os.listdir(a), [])
+        win.undo()
+        self.assertEqual((os.listdir(a), sorted(os.listdir(b))), (["Vide"], ["Vide", "doc"]))
+        _write(f"{a}/Vide/ajouté", "x")
+        win.redo()                                  # plus vide : il reste
+        self.assertEqual(_read(f"{a}/Vide/ajouté"), "x")
+        win.undo()
+        self.assertEqual(_read(f"{a}/doc"), "doc")
+
     def test_undo_stopped_midway(self):
         """« Annuler » arrêté en route, puis Ctrl+Maj+Z arrêté en route : chaque pile garde ce qui a bougé."""
         a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")

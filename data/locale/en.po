@@ -6122,3 +6122,6 @@ msgstr "video of the motion photo"
 
 msgid "Sa copie a changé ou disparu : original gardé"
 msgstr "Its copy has changed or disappeared: original kept"
+
+msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
+msgstr "Another item has taken this name since: left as is"

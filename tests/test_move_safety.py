@@ -189,6 +189,19 @@ class PruneTest(Base):
             self.assertEqual(res.moved, [(os.path.join(self.src, "A", "sous"), os.path.join(self.dst, "A", "sous"))])
             shutil.rmtree(self.dst + "/A")
 
+    def test_gio_empty_folder_became_a_file(self):
+        """Dossier vide remplacé par un fichier après la copie : jamais copié, il reste."""
+        def swap():
+            os.rmdir(os.path.join(self.src, "A", "vide"))
+            self.write("src", "A", "vide", data="nouveau")
+        for remote in (False, True):
+            shutil.rmtree(self.src + "/A", ignore_errors=True)
+            os.makedirs(os.path.join(self.src, "A", "vide"))
+            res = self.gio(swap, remote)
+            self.assertEqual(self.read("src", "A", "vide"), "nouveau")
+            self.assertEqual([p for p, _m in res.errors], [os.path.join(self.src, "A", "vide")])
+            shutil.rmtree(self.dst + "/A")
+
     def test_gio_unreadable_check_keeps_everything(self):
         with mock.patch.object(gioops, "_look", side_effect=OSError(5, "E/S")):
             res = self.gio(lambda: None, remote=True)

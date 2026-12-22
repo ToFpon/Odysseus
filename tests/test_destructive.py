@@ -468,6 +468,9 @@ class DestructiveTest(unittest.TestCase):
         write(os.path.join(self.dst, "sub", "garde.txt"), "à garder")
         res = run(lambda j: fileops.transfer(j, [os.path.join(self.src, "sub")], self.dst, ask("merge"),
                                              move=True))
+        folder = res.new_moves.pop(0)           # le dossier source retiré : à recréer par Ctrl+Z, jamais à déplacer
+        self.assertEqual(folder, (os.path.join(self.src, "sub"), os.path.join(self.dst, "sub")))
+        self.assertTrue(folder[0].folder)
         self.assertEqual(sorted(res.new_moves),
                          sorted([(os.path.join(self.src, "sub", n), os.path.join(self.dst, "sub", n))
                                  for n in ("b.txt", "c.txt")]))
