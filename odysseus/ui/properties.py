@@ -132,6 +132,9 @@ class PropertiesDialog(DialogWindow):
         page = FittedPage()
         tv.set_content(page)
         self.nav.add(Adw.NavigationPage(title=tr("Propriétés"), child=tv, tag="main"))
+        if any("://" in p for p in paths):
+            self._remote(page, paths)
+            return
         recs = [scanner.rec_for_path(p) for p in paths]
         recs = [r for r in recs if r is not None]
         if not recs:
@@ -232,6 +235,70 @@ class PropertiesDialog(DialogWindow):
         if one and not one.is_dir and not one.is_broken_link and one.path:
             self._details_row(page, one)
         self._compute_size()
+
+    def _remote(self, page, uris: list[str]):
+        """Éléments sans chemin local (Google Drive, admin://…) : ce que GIO en dit, lu dans un fil. Ni permissions, ni
+        contenu d'un dossier (au moins une requête par sous-dossier)."""
+        waiting = Adw.PreferencesGroup(title=tr("Calcul…"))
+        page.add(waiting)
+
+        def work():
+            recs = []
+            for uri in uris:
+                if self._cancel.is_set():
+                    return
+                f = Gio.File.new_for_uri(uri) if "://" in uri else Gio.File.new_for_path(uri)
+                try:
+                    info = f.query_info(scanner.ATTRS + ",time::created", Gio.FileQueryInfoFlags.NONE, None)
+                except GLib.Error:
+                    continue
+                recs.append((scanner.rec_from_info(info, f.get_parent() or f),
+                             info.get_attribute_uint64("time::created")))
+            parent = Gio.File.new_for_uri(uris[0]).get_parent() if "://" in uris[0] else None
+            folder = parent.get_uri() if parent else ""
+            GLib.idle_add(show, recs, folder, scanner.ask_name(folder) if folder else "")
+
+        def show(recs, folder, folder_name):
+            if self._cancel.is_set():
+                return False
+            waiting.set_visible(False)
+            self.set_content_height(-1)              # à la hauteur du contenu, qui arrive après l'ouverture
+            if not recs:
+                page.add(Adw.PreferencesGroup(title=tr("Élément introuvable")))
+                return False
+            one, created = recs[0] if len(recs) == 1 else (None, 0)
+            g = Adw.PreferencesGroup()
+            hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["info-hero"])
+            img = Gtk.Image(pixel_size=72)
+            img.set_from_gicon(icons.gicon_for(one) if one else Gio.ThemedIcon.new("edit-select-all-symbolic"))
+            hero.append(img)
+            hero.append(Gtk.Label(label=shown(one.name) if one else
+                                  ntr("{0} élément", "{0} éléments", len(recs)).format(len(recs)),
+                                  css_classes=["title-2"], wrap=True, justify=Gtk.Justification.CENTER))
+            text = scanner.type_description(one.content_type) if one else ""
+            if not any(r.is_dir for r, _created in recs):
+                size = human_size(sum(r.size or 0 for r, _created in recs))
+                text = tr("{0}, {1}").format(text, size) if text else size
+            hero.append(Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER, visible=bool(text)))
+            g.add(hero)
+            page.add(g)
+            if folder:
+                g = Adw.PreferencesGroup()
+                row = info_row(tr("Dossier parent"), folder_name or folder)
+                btn = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                 tooltip_text=tr("Ouvrir le dossier parent"))
+                btn.connect("clicked", lambda *_: self._open_in_host(folder))
+                row.add_suffix(btn)
+                g.add(row)
+                page.add(g)
+            if one and one.mtime:
+                g = Adw.PreferencesGroup()
+                g.add(info_row(tr("Dernière modification"), long_date(one.mtime)))
+                if created:
+                    g.add(info_row(tr("Date de création"), long_date(created)))
+                page.add(g)
+            return False
+        threading.Thread(target=work, daemon=True).start()
 
     @staticmethod
     def _created(path: str) -> float:

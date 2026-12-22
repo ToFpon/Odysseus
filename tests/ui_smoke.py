@@ -20,8 +20,12 @@ os.environ["XDG_CONFIG_HOME"] = os.path.join(TMP, "home", ".config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(TMP, "home", ".cache")
 os.environ["XDG_DATA_HOME"] = os.path.join(TMP, "home", ".local", "share")
 os.makedirs(os.environ["HOME"])
-GVFSD = None
+GVFSD = DRIVE = None
 if os.environ.get("ODYSSEUS_UI_GVFS") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    import fake_drive
+    if not fake_drive.missing():
+        DRIVE = fake_drive.prepare(TMP)          # monté par l'étape google_drive
     # corbeille GVfs (trash:///) sur le HOME jetable : gvfsd lancé ici, avec cet environnement
     # (lancé à part, il garde le vrai HOME et montre la vraie corbeille). Sous dbus-run-session.
     GVFSD = subprocess.Popen(["/usr/libexec/gvfsd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -4362,6 +4366,169 @@ def selecteur_colonnes(win):
     yield Wait(5, until=lambda: not p.model.loading)
     shutil.rmtree(sub)
     shutil.rmtree(other)
+
+
+@step
+def google_drive(win):
+    """Captures de Tof (2.9.13) : « L'autre panneau n'affiche pas un dossier » devant Google Drive ; « Déplacer
+    vers… » y envoyait la copie sans jamais retirer l'original ; et la moitié du menu n'y faisait rien, sans un mot."""
+    if DRIVE is None:
+        print("- pas de faux Google Drive (ODYSSEUS_UI_GVFS=1 sous dbus-run-session, root) : test sauté")
+        return
+    from odysseus.ui import common, menus
+    here = tempfile.mkdtemp(dir=TMP)
+    os.mkdir(os.path.join(here, "Lot"))
+    for name in ("seul.txt", "spotlight.timer", "encore.txt", "déposé.txt", "Lot/a.txt"):
+        with open(os.path.join(here, name), "w") as f:
+            f.write(name)
+    folder = DRIVE.add("Boulot")
+    DRIVE.add("Rapport.txt", folder, b"rapport")
+    DRIVE.add("lot.zip", folder, b"PK", "application/zip")
+    DRIVE.add("a.png", DRIVE.add("Photos", folder), b"image")
+    DRIVE.add("Autre", folder)
+    DRIVE.mount()
+    ws, left = win.workspace, win.pane
+    left.open(here)
+    if not ws.dual:
+        win.activate_action("win.dual", None)
+        yield pump(0.6)
+    right = ws.other()
+    right.open(DRIVE.uri(folder))
+
+    def settled():
+        return not manager.running and not left.model.loading and not right.model.loading
+
+    def shown_in(pane):
+        return {r.name for r in pane.model.items}
+
+    def act(pane, name, action):
+        ws.set_active(pane)
+        pane.select_names([name])
+        win.activate_action("win." + action, None)
+
+    def window(kind):
+        return next((w for w in Gtk.Window.list_toplevels() if isinstance(w, kind) and w.get_visible()), None)
+
+    def texts(widget):
+        out = {widget.get_label()} if isinstance(widget, Gtk.Label) else set()
+        c = widget.get_first_child()
+        while c is not None:
+            out |= texts(c)
+            c = c.get_next_sibling()
+        return out
+
+    def answer_move():
+        """La question « Déplacer ? » : son texte, puis oui."""
+        dlg = window(Adw.MessageDialog)
+        body = dlg.get_body() if dlg else ""
+        if dlg:
+            dlg.response("move")
+            dlg.close()
+        return body
+    titles, submit = [], manager.submit
+    manager.submit = lambda title, *a, **k: (titles.append(title), submit(title, *a, **k))[1]
+    try:
+        yield Wait(10, until=lambda: settled() and "Photos" in shown_in(right))
+        check(right.title() == "Boulot", f"Google Drive à droite, sous son vrai nom ({right.title()!r})")
+        # d'ici vers Drive : boutons du double panneau
+        act(left, "seul.txt", "copy-to-other")
+        yield Wait(10, until=lambda: settled() and "seul.txt" in shown_in(right))
+        check(DRIVE.tree(folder).get("seul.txt") == b"seul.txt" and os.path.exists(os.path.join(here, "seul.txt"))
+              and "seul.txt" in shown_in(right), "Copier → : arrivé sur Drive, et montré sans F5")
+        act(left, "spotlight.timer", "move-to-other")
+        yield Wait(5, until=lambda: window(Adw.MessageDialog))
+        body = answer_move()
+        want = ntr("Déplacer {name} vers {dst} ?", "Déplacer {n} éléments vers {dst} ?", 1)
+        check(body == want.format(name="spotlight.timer", dst="Boulot"),
+              f"Déplacer → : la question dit « Boulot », pas un identifiant ({body!r})")
+        yield Wait(10, until=lambda: settled() and "spotlight.timer" in shown_in(right))
+        check("spotlight.timer" in DRIVE.tree(folder) and not os.path.exists(os.path.join(here, "spotlight.timer")),
+              "Déplacer → : arrivé sur Drive, et parti d'ici")
+        # menu contextuel, « Déplacer vers… », dans la vraie boîte de choix : elle s'ouvre sur l'autre panneau
+        act(left, "Lot", "move-to")
+        yield Wait(5, until=lambda: window(Gtk.FileChooserDialog))
+        dlg = window(Gtk.FileChooserDialog)
+        yield pump(0.8)
+        start = dlg.get_current_folder()
+        check(start is not None and start.get_uri() == right.location, "Déplacer vers… : ouvert sur l'autre panneau")
+        dlg.response(Gtk.ResponseType.ACCEPT)
+        yield Wait(10, until=lambda: settled() and "Lot" in shown_in(right))
+        check(DRIVE.tree(folder).get("Lot/a.txt") == b"Lot/a.txt" and not os.path.exists(os.path.join(here, "Lot")),
+              "Déplacer vers… : dossier et contenu sur Drive, partis d'ici")
+        check(len(titles) == 3 and all(t.endswith(" → Boulot") for t in titles),
+              f"opérations nommées d'après le vrai dossier ({titles})")
+        # glisser d'ici vers une ligne de Drive
+        row = next(r for r in right.model.items if r.name == "Autre")
+        win.drop_files([os.path.join(here, "déposé.txt")], row.uri, "auto")
+        yield Wait(10, until=settled)
+        check("Autre/déposé.txt" in DRIVE.tree(folder), "glisser sur un dossier de Drive : copié")
+        # couper ici, « Coller dans le dossier » là-bas
+        act(left, "encore.txt", "cut")
+        yield pump(0.2)
+        act(right, "Autre", "paste-into")
+        yield Wait(10, until=lambda: not os.path.exists(os.path.join(here, "encore.txt")))
+        yield Wait(10, until=settled)
+        check("Autre/encore.txt" in DRIVE.tree(folder) and not os.path.exists(os.path.join(here, "encore.txt")),
+              "couper ici, « Coller dans le dossier » sur Drive")
+        # de Drive vers ici
+        act(right, "Photos", "copy-to-other")
+        yield Wait(10, until=lambda: settled() and "Photos" in shown_in(left))
+        check(os.path.exists(os.path.join(here, "Photos", "a.png")), "Drive → ici : copié sous les vrais noms")
+        act(right, "Rapport.txt", "move-to-other")
+        yield Wait(5, until=lambda: window(Adw.MessageDialog))
+        answer_move()
+        yield Wait(10, until=lambda: settled() and "Rapport.txt" in shown_in(left))
+        check(os.path.exists(os.path.join(here, "Rapport.txt")) and "Rapport.txt" not in DRIVE.tree(folder),
+              "Drive → ici : déplacé")
+        # le menu ne propose que ce qui marche là-bas
+        ws.set_active(right)
+        tools = ("compress", "extract-here", "browse-archive", "make-link", "terminal-selected", "trash", "checksums",
+                 "image-convert", "content-search-selected")
+        for name in ("lot.zip", "Photos", "seul.txt"):
+            right.select_names([name])
+            menu = menus.context_menu(win, right, True)
+            check(not any(_menu_has(menu, "win." + t) for t in tools)
+                  and all(_menu_has(menu, "win." + t) for t in ("copy-to", "move-to", "move-to-other", "properties")),
+                  f"menu de {name} : pas d'outil sans effet, copier et déplacer présents")
+        right.model.selection.unselect_all()
+        menu = menus.context_menu(win, right, False)
+        check(all(_menu_has(menu, "win." + t) for t in ("new-folder", "paste", "properties-folder")),
+              "menu du fond : Nouveau dossier, Coller, Propriétés")
+        yield pump(0.2)
+        check(win.lookup_action("properties").get_enabled(), "Alt+Entrée sans sélection : les propriétés du dossier")
+        # propriétés sans chemin local (avant : rien)
+        for name, want in (("seul.txt", {"seul.txt", "Boulot"}), ("", {"Boulot", "Mon Drive"})):
+            before = Gtk.Window.list_toplevels()
+            if name:
+                right.select_names([name])
+            win.properties() if name else win.properties_folder()
+            new = lambda: next((w for w in Gtk.Window.list_toplevels()  # noqa: E731
+                                if w not in before and w.get_visible()), None)
+            yield Wait(5, until=lambda: new() and want <= texts(new()))
+            got = texts(new()) if new() else set()
+            check(want <= got, f"propriétés de {name or 'ce dossier'} sur Drive ({got})")
+            if new():
+                new().close()
+            yield pump(0.2)
+        # ouvrir dans l'autre panneau
+        act(right, "Autre", "open-other")
+        yield Wait(10, until=lambda: settled() and "encore.txt" in shown_in(left))
+        check(left.title() == "Autre", f"« Ouvrir dans l'autre panneau » ({left.title()!r})")
+        # un outil (archive, PDF…) n'écrit jamais sur Drive : un refus de Google y passerait inaperçu
+        path = Gio.File.new_for_uri(DRIVE.uri(folder))
+        check(common.refuse_drive(win, [path]) and window(Adw.MessageDialog) is not None
+              and not common.refuse_drive(win, [Gio.File.new_for_path(here)]),
+              "dossier de Drive refusé aux outils, et dit")
+    finally:
+        manager.submit = submit
+        _close_alerts()
+        for p in (left, right):
+            p.open(D)
+        yield Wait(5, until=settled)
+        if ws.dual:
+            win.activate_action("win.dual", None)
+        yield pump(0.4)
+        DRIVE.close()
 
 
 @step

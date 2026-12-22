@@ -145,6 +145,7 @@ class Job:
     _cancel: threading.Event = field(default_factory=threading.Event)
     _procs: list = field(default_factory=list)
     _listeners: list = field(default_factory=list)
+    _on_cancel: list = field(default_factory=list)
     needs_password: bool = False
     _thread: Optional[threading.Thread] = None
     partial: object = None          # résultat de ce qui a été fait avant une annulation (fileops.Result)
@@ -175,8 +176,16 @@ class Job:
     def cancelled(self) -> bool:
         return self._cancel.is_set()
 
+    def on_cancel(self, call: Callable[[], None]):
+        """call() à l'instant où l'annulation est demandée."""
+        self._on_cancel.append(call)
+        if self.cancelled:
+            call()
+
     def cancel(self):
         self._cancel.set()
+        for call in list(self._on_cancel):
+            call()
         for p in list(self._procs):
             try:
                 if p.poll() is None:

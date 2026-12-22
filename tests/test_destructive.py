@@ -19,7 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gi.repository import Gio  # noqa: E402
+from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import fileops, fsinfo  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
@@ -1472,17 +1472,34 @@ class SlowDeviceCopyTest(unittest.TestCase):
         with open(dest) as fh:
             self.assertEqual(fh.read(), "précieux")
 
-    def test_gvfs_device_cancel_leaves_nothing(self):
+    def cancel_after(self, sent: int) -> int:
+        """Annule après `sent` octets, comme GVfs les annonce à un téléphone : par blocs (GIO, en local, ne dit rien avant
+        la fin). Renvoie ce qui est parti."""
         self._patch("copies_by_gio", lambda _p: True)
-        real = fileops._Copier.tick
+        done = []
 
-        def tick(self_, force=False):
-            if self_.done >= (8 << 20):
-                self_.job.cancel()
-            return real(self_, force)
-        fileops._Copier.tick = tick
-        self.addCleanup(setattr, fileops._Copier, "tick", real)
+        def copy(src, target, _flags, cancel, progress, _data=None):
+            with open(src.get_path(), "rb") as a, open(target.get_path(), "wb") as b:
+                while block := a.read(8 << 20):
+                    b.write(block)
+                    done.append(len(block))
+                    if sum(done) >= sent:
+                        j.cancel()
+                    progress(sum(done), 40 << 20)
+                    if cancel.is_cancelled():
+                        raise GLib.Error.new_literal(Gio.io_error_quark(), "coupé", Gio.IOErrorEnum.CANCELLED)
         j = Job("test", lambda j: fileops.transfer(j, [self.big], self.dest, ask("cancel")))
-        j.run_sync()
+        with mock.patch.object(Gio.File, "copy", copy):
+            j.run_sync()
         self.assertEqual(j.state, "cancelled")
+        return sum(done)
+
+    def test_gvfs_device_cancel_leaves_nothing(self):
+        self.assertEqual(self.cancel_after(8 << 20), 8 << 20, "coupé tout de suite")
         self.assertEqual(os.listdir(self.dest), [], "envoi interrompu : rien sur l'appareil")
+
+    def test_cancel_once_everything_is_sent(self):
+        """Tout est parti, l'appareil finit de l'écrire : le couper là laissait un fichier complet dont on ne savait rien.
+        Il arrive ; une copie le garde, comme ceux d'avant (un déplacement le retire)."""
+        self.cancel_after(40 << 20)
+        self.assertEqual(os.path.getsize(os.path.join(self.dest, "rom.zip")), 40 << 20)

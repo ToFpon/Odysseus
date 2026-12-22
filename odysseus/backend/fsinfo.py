@@ -12,6 +12,8 @@ import threading
 import time
 from typing import Callable, Optional
 
+from gi.repository import Gio
+
 # Types de systèmes de fichiers « à la Windows »
 FAT = {"vfat", "msdos", "fuse.fusefat"}
 WINDOWS_LIKE = FAT | {"exfat", "fuse.exfat", "ntfs", "ntfs3", "fuseblk"}   # fuseblk : ntfs-3g, exfat-fuse
@@ -87,7 +89,9 @@ def is_network(path: str) -> bool:
 
 
 def mount_point(path: str) -> str:
-    """Point de montage qui contient path (sans stat)."""
+    """Point de montage qui contient path (sans stat) ; pour une URI, son service (« google-drive://moi@example.com »)."""
+    if "://" in path:
+        return "/".join(path.split("/", 3)[:3])
     path = os.path.abspath(path)
     for point, _kind in _mounts_recent():
         if path == point or path.startswith(point.rstrip("/") + "/"):
@@ -187,6 +191,21 @@ def is_gio_only(path: str) -> bool:
 
 def is_gio_only_uri(uri: str) -> bool:
     return uri.split(":", 1)[0] in GIO_ONLY_SCHEMES if "://" in uri else False
+
+
+def by_uri(path: str) -> str:
+    """Ce chemin (ou cette URI), tel quel. Google Drive / OneDrive : l'URI, leur chemin FUSE n'a que des identifiants
+    (« 1AbC… ») — copié par lui, chaque élément prenait son identifiant pour nom, un couper-coller supprimait les
+    originaux, et tout envoi échouait (« copie incomplète »)."""
+    return Gio.File.new_for_path(path).get_uri() if is_gio_only(path) else path
+
+
+def location(f: Gio.File) -> Optional[str]:
+    """Emplacement d'un fichier : son chemin, ou son URI s'il n'en a pas (voir `by_uri`)."""
+    uri, path = f.get_uri(), f.get_path()
+    if path and not is_gio_only_uri(uri):
+        return by_uri(path)
+    return uri if "://" in uri else None
 
 
 def is_removable_or_slow(path: str) -> bool:

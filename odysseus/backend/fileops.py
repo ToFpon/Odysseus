@@ -420,9 +420,13 @@ def split_ext(name: str) -> tuple[str, str]:
     return (base, ext) if base else (name, "")
 
 
-def unique_name(folder: str, name: str, is_dir: bool = False, copy_word: bool = False) -> str:
-    """Nom libre : « nom (copie).ext », « nom (copie 2).ext »… ou « nom (2).ext »."""
-    if not os.path.lexists(os.path.join(folder, name)):
+def unique_name(folder: str, name: str, is_dir: bool = False, copy_word: bool = False,
+                taken: Optional[set] = None) -> str:
+    """Nom libre : « nom (copie).ext », « nom (copie 2).ext »… ou « nom (2).ext ». taken : noms déjà pris, pour un
+    dossier sans chemin local."""
+    def exists(n):
+        return n in taken if taken is not None else os.path.lexists(os.path.join(folder, n))
+    if not exists(name):
         return name
     base, ext = (name, "") if is_dir else split_ext(name)
     n = 1
@@ -432,7 +436,7 @@ def unique_name(folder: str, name: str, is_dir: bool = False, copy_word: bool = 
         else:
             suffix = f" ({n + 1})"
         cand = f"{base}{suffix}{ext}"
-        if not os.path.lexists(os.path.join(folder, cand)):
+        if not exists(cand):
             return cand
         n += 1
 
@@ -497,6 +501,7 @@ LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "
                  "standard::symlink-target", *DATES))
 GONE = (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY)
 VERIFY_S = 20                 # relire des copies : ce temps au plus, en tout
+CUT_S = 10                    # opération annulée : laisser finir l'envoi en cours, ce temps au plus
 ANSWER_S = 120                # attendre une réponse : un serveur modeste met longtemps à lister un grand dossier
 SMALL = 1024 * 1024
 
@@ -603,6 +608,20 @@ class Patience:
     def __exit__(self, *_exc):
         self._timer.cancel()
         self.left -= time.monotonic() - self._since
+
+
+def interruption(job: Job) -> Gio.Cancellable:
+    """De quoi interrompre une copie par GIO d'une opération annulée, si elle n'est pas finie CUT_S plus tard (serveur
+    figé : « Annuler » attendait qu'il réponde). Tant qu'il reste à envoyer, c'est le rappel d'avancement qui coupe ;
+    les derniers Mo sont déjà dans les tampons du réseau : coupé là, le fichier arrivait quand même, et restait."""
+    cancel = Gio.Cancellable()
+
+    def later():
+        timer = threading.Timer(CUT_S, cancel.cancel)
+        timer.daemon = True
+        timer.start()
+    job.on_cancel(later)
+    return cancel
 
 
 def ask_state(f: Gio.File) -> tuple:
@@ -754,7 +773,7 @@ def take_back(top: str, items: list, same: Callable) -> list:
             act(path)
     with Patience() as cancel:
         for copy, key in reversed(items):
-            where = copy.get_path() or copy.get_uri()
+            where = fsinfo.location(copy)
             if key is None and where in full:
                 continue
             message = ""
@@ -872,6 +891,7 @@ class _Copier:
         self.lists: dict = {}                # téléphone, serveur : dossier -> `Listing`
         self.answer = ANSWER_S               # le temps qu'on lui laisse pour ça
         self.lost: Optional[Exception] = None     # il ne répond plus
+        self.cancellable = interruption(job)
 
     def tick(self, force: bool = False):
         now = time.monotonic()
@@ -1105,27 +1125,27 @@ class _Copier:
         comme Nautilus (GVfs reconnaît le chemin FUSE et parle à l'appareil). Écrire un nom caché puis le
         renommer échouait à la fin (« Erreur d'entrée/sortie » : le MTP des recovery ne renomme pas)."""
         fsrc, fdst = Gio.File.new_for_path(src), Gio.File.new_for_path(dst)
-        cancel = Gio.Cancellable()
         base, size = self.done, os.lstat(src).st_size
         src_state = self._look(src)
+        self.job.check_cancel()
 
-        def progress(current, _total, *_):
+        def progress(current, total, *_):
             self.done = base + current
             self.tick()
-            if self.job.cancelled:
-                cancel.cancel()
+            if self.job.cancelled and current != total:
+                self.cancellable.cancel()
         try:
             flags = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS
             if overwrite:
                 flags |= Gio.FileCopyFlags.OVERWRITE
-            fsrc.copy(fdst, flags, cancel, progress, None)
+            fsrc.copy(fdst, flags, self.cancellable, progress, None)
         except GLib.Error as e:
             if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
                 raise _Taken(dst) from None
             # GIO peut échouer sur la source avant de vérifier la destination.
             # Sans octet transféré pour ce fichier, le nom peut appartenir à une autre copie.
             if not overwrite and self.done > base:
-                with contextlib.suppress(GLib.Error), Patience() as limit:
+                with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
                     fdst.delete(limit)     # envoi interrompu : pas de fichier tronqué sur l'appareil
             if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) or self.job.cancelled:
                 raise Cancelled() from None

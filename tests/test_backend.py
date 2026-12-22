@@ -1569,13 +1569,13 @@ class GioOnlyTest(unittest.TestCase):
         self.assertTrue(fi.is_gio_only("/run/user/1000/gvfs/onedrive:host=x,user=y"))
         self.assertFalse(fi.is_gio_only("/run/user/1000/gvfs/smb-share:server=nas,share=films"))
         self.assertFalse(fi.is_gio_only("/home/tof/gvfs/google-drive:x"))       # pas un montage GVfs
-        self.assertFalse(fi.is_gio_only("google-drive://tof@gmail.com/"))
-        self.assertTrue(fi.is_gio_only_uri("google-drive://tof@gmail.com/0ALd6LEox2-EBUk9PVA"))
+        self.assertFalse(fi.is_gio_only("google-drive://moi@example.com/"))
+        self.assertTrue(fi.is_gio_only_uri("google-drive://moi@example.com/0ALd6LEox2-EBUk9PVA"))
         self.assertFalse(fi.is_gio_only_uri("smb://nas/films"))
         self.assertFalse(fi.is_gio_only_uri("/run/user/1000/gvfs/google-drive:host=x"))
 
     def test_rec_from_info(self):
-        parent = Gio.File.new_for_uri("google-drive://tof@gmail.com/0ALd6LEox2-EBUk9PVA")
+        parent = Gio.File.new_for_uri("google-drive://moi@example.com/0ALd6LEox2-EBUk9PVA")
         info = Gio.FileInfo()
         info.set_name("1AbCdEf")
         info.set_display_name("Vacances 2026")
@@ -1596,6 +1596,20 @@ class GioOnlyTest(unittest.TestCase):
             open(os.path.join(d, "x.txt"), "w").close()
             self.assertEqual(os.path.basename(gioops.unique_child(folder, "x.txt").get_path()),
                              "x" + tr(" (copie)") + ".txt")
+
+    def test_free_name_without_a_path(self):
+        """Drive accepte deux éléments du même titre : le nom libre se choisit d'après ce que montre le panneau."""
+        self.assertEqual(fileops.unique_name("", "Dossier", True, taken={"Dossier", "Dossier (2)"}), "Dossier (3)")
+        self.assertEqual(fileops.unique_name("", "a.txt", taken=set()), "a.txt")
+
+    def test_slow_service_does_not_mute_the_disk(self):
+        """Google met plus de 0,3 s à donner un nom : un dossier d'ici n'est pas tenu pour muet en attendant."""
+        answer, uri = threading.Event(), "google-drive://moi@example.com/0ALd6LEox2-EBUk9PVA/1AbCdEf"
+        try:
+            self.assertEqual(self.fsinfo.bounded(lambda _uri: answer.wait(5), uri, timeout=0.05, default=""), "")
+            self.assertTrue(self.fsinfo.bounded(os.path.isdir, os.getcwd(), default=False))
+        finally:
+            answer.set()
 
 
 class NetAuditTest(unittest.TestCase):
@@ -1686,7 +1700,7 @@ class NetAuditTest(unittest.TestCase):
         saved = fsinfo.mounts
         fsinfo.mounts = lambda: [("/run/user/1000/gvfs", "fuse.gvfsd-fuse"), ("/", "ext4")]
         try:
-            uri = "google-drive://tof@gmail.com/0ALd6LEox2-EBUk9PVA/1AbC"
+            uri = "google-drive://moi@example.com/0ALd6LEox2-EBUk9PVA/1AbC"
             self.assertEqual(clipboard._parse_uris(uri + "\nfile:///tmp/x%20y\n"), [uri, "/tmp/x y"])
             fuse = "/run/user/1000/gvfs/google-drive:host=gmail.com,user=tof/0ALd6LEox2-EBUk9PVA/1AbC"
             loc = clipboard.location(Gio.File.new_for_path(fuse))

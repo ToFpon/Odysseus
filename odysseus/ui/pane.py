@@ -1469,6 +1469,13 @@ class Pane(Gtk.Box):
         f = Gio.File.new_for_uri(self.location) if is_uri(self.location) else None
         return f.get_path() if f is not None and f.get_path() else ""
 
+    def work_dir(self) -> str:
+        """Où copier, déplacer, créer dans ce panneau : dossier local, chemin FUSE d'un smb://…, sinon l'URI (Google
+        Drive, admin://). Vide : recherche, corbeille, archive, Réseau, Récents…"""
+        if self.mode == "fs" or self.mode == "remote" and not self.location.startswith(("network:", "recent:")):
+            return self.current_dir() or self.location
+        return ""
+
     # -- taper pour aller au fichier (réglage type_ahead) -----------------------
     TYPE_AHEAD_RESET = 1000     # ms sans frappe : on repart de zéro
 

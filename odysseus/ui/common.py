@@ -17,7 +17,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from ..i18n import ntr, tr  # noqa: E402
-from ..backend import scanner  # noqa: E402
+from ..backend import fsinfo, scanner  # noqa: E402
 
 
 def shown(text) -> str:
@@ -344,17 +344,42 @@ def ask_text(parent: Gtk.Widget, heading: str, label: str, initial: str,
     focus_later(row)
 
 
-def choose_folder(parent: Gtk.Widget, title: str, initial: str, callback: Callable[[str], None]):
+def _start_in(dlg: Gtk.FileDialog, folder: str):
+    if "://" in folder:
+        dlg.set_initial_folder(Gio.File.new_for_uri(folder))
+    elif folder and os.path.isdir(folder):
+        dlg.set_initial_folder(Gio.File.new_for_path(folder))
+
+
+def refuse_drive(parent: Gtk.Widget, files: list) -> bool:
+    """Google Drive / OneDrive choisis pour un outil (archive, PDF, images…) : refusés, en le disant. Leur chemin FUSE
+    n'a que des identifiants : une archive ne gardait que « 1AbC… » comme noms, originaux supprimés ensuite. Et y écrire
+    ne signale AUCUNE erreur quand le service refuse (espace plein) : fichiers vides là-bas, extraction « réussie »,
+    archive supprimée. Seul `gioops.transfer` y écrit, et vérifie."""
+    uri = next((u for f in files if fsinfo.is_gio_only_uri(u := fsinfo.location(f) or "")), "")
+    if not uri:
+        return False
+    service = "OneDrive" if uri.startswith("onedrive:") else "Google Drive"
+    alert(parent, tr("Impossible directement sur {0}").format(service),
+          tr("Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat "
+             "vers {0}.").format(service))
+    return True
+
+
+def choose_folder(parent: Gtk.Widget, title: str, initial: str, callback: Callable[[str], None], uris: bool = False):
+    """callback(chemin du dossier choisi). uris : Google Drive, admin://… conviennent aussi, par leur URI
+    (`fsinfo.location`)."""
     dlg = Gtk.FileDialog(title=title, modal=True)
-    if initial and os.path.isdir(initial):
-        dlg.set_initial_folder(Gio.File.new_for_path(initial))
+    _start_in(dlg, initial)
 
     def done(d, res):
         try:
             f = d.select_folder_finish(res)
         except GLib.Error:
             return
-        if f and f.get_path():
+        if f and uris:
+            callback(fsinfo.location(f))
+        elif f and not refuse_drive(parent, [f]) and f.get_path():
             callback(f.get_path())
     dlg.select_folder(parent.get_root(), None, done)
 
@@ -362,8 +387,7 @@ def choose_folder(parent: Gtk.Widget, title: str, initial: str, callback: Callab
 def choose_files(parent: Gtk.Widget, title: str, initial: str, callback: Callable[[list], None],
                  multiple: bool = True, filters: Optional[list] = None):
     dlg = Gtk.FileDialog(title=title, modal=True)
-    if initial and os.path.isdir(initial):
-        dlg.set_initial_folder(Gio.File.new_for_path(initial))
+    _start_in(dlg, initial)
     if filters:
         store = Gio.ListStore.new(Gtk.FileFilter)
         for name, patterns in filters:
@@ -377,14 +401,13 @@ def choose_files(parent: Gtk.Widget, title: str, initial: str, callback: Callabl
         try:
             if multiple:
                 model = d.open_multiple_finish(res)
-                paths = [model.get_item(i).get_path() for i in range(model.get_n_items())]
+                files = [model.get_item(i) for i in range(model.get_n_items())]
             else:
-                f = d.open_finish(res)
-                paths = [f.get_path()] if f else []
+                files = [d.open_finish(res)]
         except GLib.Error:
             return
-        paths = [p for p in paths if p]
-        if paths:
+        paths = [f.get_path() for f in files if f.get_path()]
+        if not refuse_drive(parent, files) and paths:
             callback(paths)
     if multiple:
         dlg.open_multiple(parent.get_root(), None, done)
@@ -395,9 +418,7 @@ def choose_files(parent: Gtk.Widget, title: str, initial: str, callback: Callabl
 def choose_save(parent: Gtk.Widget, title: str, initial_path: str, callback: Callable[[str], None]):
     dlg = Gtk.FileDialog(title=title, modal=True)
     if initial_path:
-        folder = os.path.dirname(initial_path)
-        if os.path.isdir(folder):
-            dlg.set_initial_folder(Gio.File.new_for_path(folder))
+        _start_in(dlg, os.path.dirname(initial_path))
         dlg.set_initial_name(os.path.basename(initial_path))
 
     def done(d, res):
@@ -405,7 +426,7 @@ def choose_save(parent: Gtk.Widget, title: str, initial_path: str, callback: Cal
             f = d.save_finish(res)
         except GLib.Error:
             return
-        if f and f.get_path():
+        if f and not refuse_drive(parent, [f]) and f.get_path():
             callback(f.get_path())
     dlg.save(parent.get_root(), None, done)
 
@@ -748,10 +769,8 @@ def drop_mode(target) -> str:
 
 
 def drop_locations(value) -> list[str]:
-    """Fichiers d'un Gdk.FileList déposé : chemins, sauf Google Drive / OneDrive (URI : leur chemin
-    FUSE n'a que des identifiants)."""
-    from .clipboard import location
-    return [loc for f in value.get_files() if (loc := location(f))]
+    """Fichiers d'un Gdk.FileList déposé : chemins ou URI (`fsinfo.location`)."""
+    return [loc for f in value.get_files() if (loc := fsinfo.location(f))]
 
 
 def same_or_descendant(src: str, dest: str) -> bool:

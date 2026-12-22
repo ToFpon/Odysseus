@@ -542,11 +542,11 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         if not p:
             return
         sel = p.selected_recs()
+        has_dir = bool(p.work_dir())
         # emplacements GVfs (admin://, smb://…) : par le chemin local que GVfs expose, sinon par GIO
-        gvfs = p.mode == "remote" and not p.location.startswith(("network:", "recent:"))
+        gvfs = p.mode == "remote" and has_dir
         fs = p.mode in ("fs", "search", "starred") or gvfs
         local_sel = [r for r in sel if r.path or (gvfs and r.uri)]
-        has_dir = (bool(p.current_dir()) and p.mode == "fs") or gvfs
         can = {
             "back": bool(p.back_stack), "forward": bool(p.forward_stack), "up": p.can_go_up(),
             "cut": fs and bool(local_sel), "copy": fs and bool(local_sel),
@@ -559,7 +559,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             and len(sel) > 1 and all(r.path for r in sel),
             "new-file": has_dir, "new-empty-file": has_dir,
             "copy-to-other": fs and bool(local_sel), "move-to-other": fs and bool(local_sel),
-            "restore": p.mode == "trash" and bool(sel), "properties": bool(sel) or bool(p.current_dir()),
+            "restore": p.mode == "trash" and bool(sel), "properties": bool(sel) or has_dir or bool(p.current_dir()),
             "extract-all": p.mode == "archive" and p.listing is not None,
             "archive-info": p.mode == "archive" and p.listing is not None,
             "archive-test": p.mode == "archive" and p.listing is not None,

@@ -289,7 +289,7 @@ def rec_from_info(info: Gio.FileInfo, parent: Gio.File) -> Rec:
         # Google Drive / OneDrive : le chemin FUSE n'a que des identifiants (copier dehors donnait des
         # fichiers « 1AbC… ») ; tout passe par l'URI, comme pour admin://
         r.path = None
-        _remember_name(r.uri, r.name)
+        remember_name(r.uri, r.name)
     r.hidden = (info.get_attribute_boolean("standard::is-hidden")
                 or info.get_attribute_boolean("standard::is-backup"))
     r.size = info.get_attribute_uint64("standard::size")
@@ -339,9 +339,18 @@ def display_name(uri: str) -> Optional[str]:
     return _display_names.get(uri.rstrip("/") or uri)
 
 
-def _remember_name(uri: str, name: str):
+def remember_name(uri: str, name: str):
     if name:
         _display_names[uri.rstrip("/") or uri] = name
+
+
+def ask_name(uri: str) -> str:
+    """`display_name`, demandé au service si aucune lecture ne l'a encore donné ; vide sans réponse."""
+    if display_name(uri) is None:
+        with contextlib.suppress(GLib.Error):
+            info = Gio.File.new_for_uri(uri).query_info("standard::display-name", Gio.FileQueryInfoFlags.NONE, None)
+            remember_name(uri, info.get_attribute_string("standard::display-name") or "")
+    return display_name(uri) or ""
 
 
 def _learn_ancestors(gfile: Gio.File, cancellable):
@@ -352,7 +361,7 @@ def _learn_ancestors(gfile: Gio.File, cancellable):
         if display_name(uri) is None:
             try:
                 info = f.query_info("standard::display-name", Gio.FileQueryInfoFlags.NONE, cancellable)
-                _remember_name(uri, info.get_attribute_string("standard::display-name") or "")
+                remember_name(uri, info.get_attribute_string("standard::display-name") or "")
             except GLib.Error:
                 pass
         f = f.get_parent()

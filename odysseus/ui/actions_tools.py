@@ -11,7 +11,7 @@ from ..backend import fileops, media
 from ..backend.engine import ToolError
 from ..i18n import ntr, tr
 from ..settings import settings
-from .common import alert, toast
+from .common import alert, refuse_drive, toast
 from .jobs import finished_toast, manager
 
 
@@ -365,6 +365,6 @@ class ToolActions:
                 f = d.open_finish(res)
             except GLib.Error:
                 return
-            if f is not None and f.get_path():
+            if f is not None and not refuse_drive(self, [f]) and f.get_path():
                 self.playlist_add(f.get_path())
         dlg.open(self, None, chosen)

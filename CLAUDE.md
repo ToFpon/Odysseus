@@ -165,6 +165,12 @@ Avec `ODYSSEUS_UI_GVFS=1`, ui_smoke lance lui-même gvfsd sur son HOME jetable (
 garde le vrai HOME et montre la vraie corbeille) ; sans, les étapes qui lisent trash:/// sont sautées.
 Les tests de corbeille du moteur retirent de la vraie corbeille ce qu'ils y ont mis (`_purge_trash`).
 
+Faux Google Drive (`tests/fake_drive.py`, root seulement ; aucun compte, rien ne sort de la machine) : un VRAI gvfsd-google devant un
+serveur en mémoire — www.googleapis.com détourné dans un espace de montage à part, comptes en ligne de GNOME imités sur D-Bus.
+`test_drive` (cas dans `drive_cases.py`), et l'étape `google_drive` d'ui_smoke avec `ODYSSEUS_UI_GVFS=1`. Il sait refuser les envois
+(espace plein), ralentir, se figer. PIÈGE : GVfs garde une minute la liste d'un dossier → créer les dossiers côté serveur avant leur
+première lecture. OneDrive : pas de faux serveur, même code.
+
 `tests/test_destructive.py` : remplacer, fusionner, annuler, déplacer entre deux systèmes de fichiers,
 liens symboliques, corbeille — sur un arbre jetable, avec un dossier « précieux » qui ne doit jamais
 changer. Règles : un déplacement ne supprime à la source que ce qui a été copié (`_prune_moved`) ;
@@ -192,9 +198,13 @@ Même règle dans `move_new` (annuler vers un autre disque) et par GIO (admin://
 `_remove_copied` rend les seuls éléments partis, `res.moved`). Fichier SEUL par GIO : `NO_FALLBACK_FOR_MOVE`, puis notre copie —
 sinon GIO copie et supprime l'original sans rien vérifier (version enregistrée pendant l'envoi perdue), sans avancement ni « Annuler ».
 `_gio_copy` : annulé à l'instant où GIO termine → `withdraw` décide (avant : copie effacée même modifiée) ; une copie simple la garde.
-Limite : serveur figé EN PLEINE copie, « Annuler » attend qu'il réponde. Tableau de Codex (support × changement) : `OriginalTest`, `SingleByGioTest`.
-Vrais essais : WebDAV (wsgidav + gvfsd sous dbus-run-session), NTFS, ext4 ; vrai téléphone chez Tof (2.9.13 : déplacement
-rapide, sans souci) ; pas de Drive ici.
+« Annuler » en plein envoi par GIO (`fileops.interruption`) : coupé tout de suite tant qu'il reste à envoyer ; tout est parti (les derniers
+Mo sont dans les tampons du réseau, GVfs ne dit plus rien) → on laisse finir, `CUT_S` (10 s) au plus, puis la copie est retirée : coupé
+là, le fichier arrivait quand même, et restait chez Google sans un mot. Serveur figé : rendu en 20 s au plus (avant : quand il
+répondait). Reste : un appel par le chemin FUSE (mkdir…) à un serveur figé attend dans le noyau.
+Tableau de Codex (support × changement) : `OriginalTest`, `SingleByGioTest`. Vrais essais : WebDAV (wsgidav + gvfsd sous
+dbus-run-session), NTFS, ext4, vrai gvfsd-google devant un faux Google (`tests/fake_drive.py`) ; vrai téléphone chez Tof (2.9.13 :
+déplacement rapide, sans souci).
 Déplacement arrêté au milieu d'un dossier (bouton, « Annuler » à une question, Quitter ; demande de Tof) : son original est
 encore entier, la copie entamée est retirée (`_Copier.withdraw`, `gioops._withdraw` → `take_back`), ce qu'elle avait
 remplacé revient de la corbeille ; sans corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste
@@ -1457,8 +1467,19 @@ fenêtre de recherche dans le contenu.
   copie : nom de la source = display-name (`gioops.source_name`), destination non locale créée par
   `get_child_for_display_name` (`child_named`). Titre / barre de chemin : `scanner.display_name` (cache
   rempli par les lectures, parents interrogés dans le fil) ; `location-changed` réémis à la fin de la
-  lecture. Glisser : URI (`drag_paths`), dépôts par `common.drop_locations` → `drop_files` passe par
-  `gioops.transfer` dès qu'une URI est en jeu. Testé : `GioOnlyTest` (montage simulé : pas de compte ici).
+  lecture. Glisser : URI (`drag_paths`), dépôts par `common.drop_locations`.
+  Copier, déplacer (captures de Tof, 2.9.13 : « L'autre panneau n'affiche pas un dossier », puis « Déplacer vers… » en erreur) :
+  `FileActions.run_transfer` est le SEUL point d'entrée (boutons du double panneau, menu, coller, glisser), chemins ou URI, par
+  `gioops` dès qu'il y a une URI ; `fsinfo.location(f)` / `by_uri` = chemin ou URI d'un élément ; `Pane.work_dir()` = où copier et
+  créer dans un panneau, URI comprise (`current_dir()` : chemin local seulement).
+  Élément créé par son titre : adresse « volatile », un raccourci vers son identifiant, pris pour un lien → depuis les contrôles de la
+  2.9.13, l'original d'un déplacement vers Drive n'était JAMAIS retiré → `gioops._real` après chaque création (aucune requête). Tout
+  est désigné par l'identifiant (`_under`), jamais par le titre : Drive accepte deux éléments du même titre côte à côte.
+  Aucun OUTIL (archives, PDF, images, listes de lecture…) ne lit ni n'écrit sur Drive : par le chemin FUSE, un envoi refusé (espace
+  plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
+  gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.
+  `fsinfo.mount_point(URI)` = le service : un nom demandé à Google (`bounded`) rendait muets les dossiers du disque en attendant.
+  Testé : `test_drive`, `google_drive` d'ui_smoke, `GioOnlyTest`.
   `gioops.transfer` (`test_gio_transfer`) : un dossier déposé ou collé dans lui-même est refusé (`_where`, admin://
   compris) — copié dans son sous-dossier puis « l'original » supprimé, TOUT disparaissait ; coupé-collé au même endroit :
   rien. Déplacer par copie : mise sur disque, puis retrait des seuls éléments copiés (`_remove_copied`), jamais
@@ -1466,8 +1487,7 @@ fenêtre de recherche dans le contenu.
   Copie par GIO (Drive → disque, retour de Tof : dossier de 70 petits fichiers, barre à 0 % jusqu'à la fin) :
   tout est recensé d'abord (`gioops._scan`, type et taille tirés de l'énumération : plus de requête par
   fichier, chacune était un aller-retour vers Google), puis copié avec une vraie progression (`_Progress` :
-  octets + 256 Ko par fichier, « nom (12 / 70) », jamais en arrière, annulation par Gio.Cancellable dans le
-  rappel de progression). Marque « copié » / « coupé » à côté du nom : cherchée par `rec.path or rec.uri`
+  octets + 256 Ko par fichier, « nom (12 / 70) », jamais en arrière). Marque « copié » / « coupé » à côté du nom : cherchée par `rec.path or rec.uri`
   (les éléments Drive n'ont que l'URI). Testé : `test_progress_single_folder`, `test_cancel_midway`.
 - Lien cassé (cible absente) comme Nautilus : seul le `lstat` répond → `scanner.apply_stat` lui donne le
   type `inode/symlink` (`BROKEN_LINK`, celui de GIO), `Rec.is_broken_link`, libellé « Lien (brisé) »

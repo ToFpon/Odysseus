@@ -5819,3 +5819,9 @@ msgstr "A verificar as cópias…"
 
 msgid "{0} : original gardé"
 msgstr "{0}: original mantido"
+
+msgid "Impossible directement sur {0}"
+msgstr "Não é possível diretamente no {0}"
+
+msgid "Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat vers {0}."
+msgstr "Esta ferramenta só funciona neste computador: copie primeiro os ficheiros para aqui e depois copie o resultado para o {0}."
