@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
-import stat
 import subprocess
 import threading
 from typing import Optional
@@ -13,7 +12,8 @@ from typing import Optional
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from .. import features
-from ..backend import batchrename, fileops, folder_colors, folder_prefs, formats, fsinfo, gioops, scanner, starred
+from ..backend import (batchrename, fileops, folder_colors, folder_prefs, formats, fsinfo, gioops, scanner, starred,
+                       trashwatch)
 from ..backend.engine import Job, ToolError, human_size
 from ..i18n import ntr, tr
 from ..settings import settings
@@ -287,19 +287,22 @@ def _moved_by(job) -> list:
     return list(res.new_moves) if isinstance(res, fileops.Result) else []
 
 
-def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
+def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replaced=()):
     """Annuler (back) ou rétablir des déplacements [(origine, destination)…], rangés dans l'ordre où ils ont été
     faits : rétablir les refait dans cet ordre, annuler dans l'ordre INVERSE (un élément versé dans un dossier
     déplacé juste avant en ressort d'abord, sinon il partait avec lui). res.new_moves reçoit ceux qui ont vraiment
     été faits, toujours dans l'ordre et le sens d'origine : l'entrée de l'autre pile. Un dossier retiré par une fusion
-    (`Place.folder`) est recréé avec ses droits et ses dates, ou retiré de nouveau s'il est vide. Si l'un des deux
-    dossiers d'une fusion a été remplacé depuis, rien n'y est versé : son contenu reste où il est."""
+    (`Place.folder`) est recréé avec ses droits et ses dates, ou retiré de nouveau s'il est vide. Pour chacun, deux
+    contrôles SÉPARÉS : l'élément qu'on reprend (`check_ours`) et le dossier où on le remet (`remake_home`) — remplacé
+    par un autre depuis, rien n'y est versé. replaced (annuler) : ce que l'opération avait remplacé
+    (`Result.replaced`)."""
     folders = [p for p in pairs if getattr(p[0], "folder", None)]
     items = [p for p in pairs if not getattr(p[0], "folder", None)]
     made, again, barred = [], [], set()
     waiting = {} if back else {str(src): (src, dst) for src, dst in folders}
     homes: dict = {}
     full: set = set()                # annuler : dossiers d'arrivée où quelque chose est resté
+    thrown = {str(place): (place, uri) for place, uri in replaced}
     res.back = back
 
     def refuse(src, where, e):
@@ -315,17 +318,6 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
 
     def is_barred(path) -> bool:
         return bool(barred) and any(p in barred for p in parents(path))
-
-    def check_home(src, target):
-        """Élément d'une fusion : le dossier où il va est-il toujours celui de la fusion ?"""
-        home = getattr(target, "home", None)
-        if getattr(src, "merged", False) and home is not None and (not back or os.path.lexists(home)):
-            try:
-                fileops.check_folder(home)
-            except OSError as e:
-                refuse(os.path.dirname(src), home, e)
-                return False
-        return True
 
     def enter(path):
         """Rétablir : avant de vider un dossier (au premier élément, ou à la fin s'il est vide), vérifier la paire.
@@ -344,11 +336,16 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                 again.append((now, dst))
             except OSError as e:
                 refuse(src, src if not os.path.isdir(src) else dst, e)
+
+    def put_back(where):
+        """L'élément remplacé sort de la corbeille, à sa place."""
+        place, uri = thrown.pop(where)
+        res.errors += fileops.restore_trashed_uris(job, {place: uri}, partial_ok=True, settle=False).errors
     try:
         for src, dst in folders if back else ():
             job.check_cancel()
             guard()
-            if is_barred(src) or not check_home(src, src):
+            if is_barred(src):
                 continue
             try:
                 if os.path.lexists(src):
@@ -372,7 +369,12 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
             guard()
             enter(os.path.dirname(src))
             old, new = (dst, src) if back else (src, dst)
-            if is_barred(src) or not check_home(src, new):
+            if not back and getattr(src, "merged", False) and getattr(new, "home", None) and not is_barred(src):
+                try:
+                    fileops.check_folder(new.home)   # une fusion ne se refait que dans un dossier toujours là
+                except OSError as e:
+                    refuse(os.path.dirname(src), new.home, e)
+            if is_barred(src):
                 if os.path.lexists(old):
                     full.update(parents(old))
                 continue
@@ -381,9 +383,9 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                     # le ramener emporterait chez lui un élément qui vient d'ailleurs et n'a pas pu y retourner
                     raise OSError(0, tr("Contient encore un élément qui n'a pas pu revenir : laissé en place"))
                 fileops.check_ours(old)
+                fileops.remake_home(new)             # vérifié, et recréé s'il a été vidé puis retiré
                 if os.path.lexists(new):
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
-                fileops.remake_home(new)             # dossier vidé puis retiré
                 left = fileops.vacant(str(old), homes)
                 fileops.move_new(str(old), str(new))   # jamais par-dessus un élément arrivé entre-temps
                 now = fileops.placed(str(new), homes)
@@ -392,6 +394,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                 if back:
                     now.merged = getattr(src, "merged", False)
                     res.new_moves.insert(len(made), (now, left))
+                    if str(old) in thrown:
+                        put_back(str(old))   # tout de suite : un élément qui en venait doit y retourner, ou en repartir
                 else:
                     left.merged = getattr(src, "merged", False)
                     res.new_moves.append((left, now))
@@ -410,6 +414,11 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
             fileops.folder_prefs.removed(src)
             res.created.append(str(dst))
             res.new_moves.insert(0, (src, dst))
+        if replaced:
+            guard()
+            for where in list(thrown):               # le nouveau n'a pas pu partir : « nom (2) », à côté
+                put_back(where)
+            trashwatch.settle()
     finally:
         for src in reversed(made):
             fileops.restore_folder(src)
@@ -423,16 +432,6 @@ def _trash_ours(job, paths: list):
     if res is not kept:
         res.errors = kept.errors + res.errors
     return res
-
-
-def _put_back_replaced(job, res, replaced: dict):
-    """Annulation d'un « Remplacer » : les éléments remplacés sortent de la corbeille, à leur place
-    (le nouvel élément vient d'en partir)."""
-    if not replaced:
-        return
-    back = fileops.restore_trashed_uris(job, replaced, partial_ok=True)
-    res.errors += back.errors
-
 
 
 def admin_uri(path: str) -> str:
@@ -451,15 +450,6 @@ def common_folder_name(recs: list) -> str:
              for r in recs]
     prefix = os.path.commonprefix(stems).rstrip(" ._-([{").strip()
     return prefix if len(prefix) >= 4 and not fileops.valid_name(prefix) else ""
-
-
-def _group_id(path: str, expected=None) -> tuple[int, int]:
-    """Le contenu peut changer, mais le dossier du lot doit rester le même."""
-    st = os.lstat(path)
-    identity = (st.st_dev, st.st_ino)
-    if not stat.S_ISDIR(st.st_mode) or (expected is not None and identity != expected):
-        raise OSError(0, tr("Modifié depuis : laissé tel quel"))
-    return identity
 
 
 def _prune_empty_folder(created_dir: str, dst_paths: list[str]) -> bool:
@@ -1105,8 +1095,8 @@ class FileActions:
         # un déplacement ne s'annule jamais comme une copie (corbeille) : ses fichiers n'existent plus
         # qu'à la destination
         # 3e élément : éléments remplacés (à la corbeille), remis à leur place par l'annulation
-        undo = (lambda r: (("move", list(r.new_moves), dict(r.replaced)) if r.new_moves else None) if move else
-                (("copy", list(r.new_items), dict(r.replaced)) if r.new_items else None))
+        undo = (lambda r: (("move", list(r.new_moves), list(r.replaced)) if r.new_moves else None) if move else
+                (("copy", list(r.new_items), list(r.replaced)) if r.new_items else None))
         self._run(title, lambda j: fileops.transfer(j, paths, dest, self._ask_conflict, move=move), dest,
                   undo=undo)
 
@@ -1367,7 +1357,6 @@ class FileActions:
         def make(name):
             try:
                 dest = fileops.placed(fileops.make_folder(folder, name))
-                identity = _group_id(dest)
             except (OSError, ToolError) as e:
                 alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
                 return
@@ -1377,20 +1366,19 @@ class FileActions:
 
             def work(j):
                 try:
-                    _group_id(dest, identity)
+                    fileops.check_folder(dest)
                     return fileops.transfer(j, paths, dest, self._ask_conflict, move=True)
                 finally:
                     partial = getattr(j, "partial", None)
                     if not (isinstance(partial, fileops.Result) and (partial.new_moves or partial.created)):
                         try:
-                            _group_id(dest, identity)
+                            fileops.check_folder(dest)
                             os.rmdir(dest)
                         except OSError:
                             pass
 
             def undo(res):
-                return (("folder-selection", dest, list(res.new_moves), dict(res.replaced), identity)
-                        if res.new_moves else None)
+                return ("folder-selection", dest, list(res.new_moves), list(res.replaced)) if res.new_moves else None
 
             self._run(title, work, folder, undo=undo,
                       on_done=lambda _j: self._select_in_folder(folder, [name]))
@@ -1512,6 +1500,7 @@ class FileActions:
                             res.created.append(u)
                         except GLib.Error as e:
                             res.errors.append((u, e.message))
+                    trashwatch.settle()
                     return res
                 self._run(tr("Suppression définitive"), work, on_done=lambda j: p.refresh())
             alert(self, _delete_question([r.name for r in sel]),
@@ -1817,10 +1806,9 @@ class FileActions:
                     self._push_undo(("move", moved), keep_redo=True)
             self._run(tr("Déplacement"), work, on_done=redone, on_failure=redone)
         elif kind == "folder-selection":
-            _k, created_dir, pairs, identity = entry
+            _k, created_dir, pairs, kept = entry
 
             def work(j):
-                nonlocal identity
                 res = fileops.Result("move")
                 j.partial = res
                 made_dir = False
@@ -1829,20 +1817,20 @@ class FileActions:
                     if not os.path.lexists(created_dir):
                         fileops.remake_home(created_dir)
                         os.makedirs(created_dir, mode=0o700 if getattr(created_dir, "folder", None) else 0o777)
-                        identity = _group_id(created_dir)
                         fileops.renewed(getattr(created_dir, "ident", None), created_dir)
                         made_dir = True
-                    elif identity is None:
+                    elif not kept:
                         # Ctrl+Z avait retiré le dossier. Tout occupant est nouveau.
                         raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(created_dir)))
-                    _replay_moves(j, res, pairs, back=False, guard=lambda: _group_id(created_dir, identity))
+                    _replay_moves(j, res, pairs, back=False, guard=lambda: fileops.check_folder(created_dir))
                 except OSError as e:
                     res.errors.append((created_dir, e.strerror or str(e)))
                 finally:
                     if made_dir and not res.moved:
                         try:
-                            _group_id(created_dir, identity)
+                            fileops.check_folder(created_dir)
                             os.rmdir(created_dir)
+                            fileops.retired(getattr(created_dir, "ident", None))
                         except OSError:
                             pass
                     elif made_dir and getattr(created_dir, "folder", None):
@@ -1853,13 +1841,13 @@ class FileActions:
             def redone(j):
                 moved = _moved_by(j)
                 if moved:
-                    self._push_undo(("folder-selection", created_dir, moved, {}, identity), keep_redo=True)
+                    self._push_undo(("folder-selection", created_dir, moved, []), keep_redo=True)
                     self._select_in_folder(os.path.dirname(created_dir), [os.path.basename(created_dir)])
 
             def failed(j):
                 moved = _moved_by(j) if j.state == "cancelled" else []
                 if moved:
-                    self._push_undo(("folder-selection", created_dir, moved, {}, identity), keep_redo=True)
+                    self._push_undo(("folder-selection", created_dir, moved, []), keep_redo=True)
             self._run(tr("Déplacement"), work, on_done=redone, on_failure=failed)
         elif kind == "trash":
             originals = [p for p in entry[1] if os.path.lexists(p)]
@@ -1936,13 +1924,12 @@ class FileActions:
                 alert(self, tr("Annulation impossible"), getattr(e, "strerror", None) or str(e))
         elif kind == "move":
             pairs = entry[1]
-            replaced = entry[2] if len(entry) > 2 else {}
+            replaced = entry[2] if len(entry) > 2 else []
 
             def work(j):
                 res = fileops.Result("move")
                 j.partial = res
-                _replay_moves(j, res, pairs, back=True)
-                _put_back_replaced(j, res, replaced)
+                _replay_moves(j, res, pairs, back=True, replaced=replaced)
                 return res
 
             def undone_move(j):
@@ -1953,7 +1940,7 @@ class FileActions:
                     self._drop_redo(pending)
             self._run(tr("Annulation du déplacement"), work, on_done=undone_move, on_failure=undone_move)
         elif kind == "folder-selection":
-            _k, created_dir, pairs, replaced, identity = entry
+            _k, created_dir, pairs, replaced = entry
             removed = False
 
             def work(j):
@@ -1961,12 +1948,10 @@ class FileActions:
                 res = fileops.Result("move")
                 j.partial = res
                 try:
-                    _replay_moves(j, res, pairs, back=True, guard=lambda: _group_id(created_dir, identity))
-                    if replaced:
-                        _group_id(created_dir, identity)
-                        _put_back_replaced(j, res, replaced)
+                    _replay_moves(j, res, pairs, back=True, guard=lambda: fileops.check_folder(created_dir),
+                                  replaced=replaced)
                     if not j.cancelled:
-                        _group_id(created_dir, identity)
+                        fileops.check_folder(created_dir)
                         home = fileops.vacant(str(created_dir)).home
                         created_dir = fileops.folder_place(str(created_dir))      # de quoi le recréer pareil
                         created_dir.home = home
@@ -1986,7 +1971,7 @@ class FileActions:
                         if p.mode == "fs" and p.location == created_dir and parent:
                             p.open(parent, push=False)
                 if forward and not replaced:
-                    self._set_redo(pending, ("folder-selection", created_dir, forward, None if removed else identity))
+                    self._set_redo(pending, ("folder-selection", created_dir, forward, not removed))
                 else:
                     self._drop_redo(pending)
 
@@ -2025,11 +2010,12 @@ class FileActions:
                       on_failure=lambda j: self._drop_redo(pending))
         elif kind in ("copy", "create"):
             paths = [p for p in entry[1] if os.path.lexists(p)]
-            replaced = entry[2] if len(entry) > 2 else {}
+            replaced = entry[2] if len(entry) > 2 else []
 
             def work_copy(j):
                 res = _trash_ours(j, paths)
-                _put_back_replaced(j, res, replaced)
+                if replaced:
+                    res.errors += fileops.restore_trashed_uris(j, dict(replaced), partial_ok=True).errors
                 return res
 
             def undone(j):
@@ -2040,7 +2026,7 @@ class FileActions:
                 if res is None or replaced or not res.trashed:
                     self._drop_redo(pending)           # rien à rétablir (ou un remplacement)
                 else:
-                    self._set_redo(pending, (kind, list(res.trashed), {}, dict(res.trash_uris)))
+                    self._set_redo(pending, (kind, list(res.trashed), [], dict(res.trash_uris)))
             if paths or replaced:
                 self._run(tr("Annulation : mise à la corbeille"), work_copy, on_done=undone,
                           on_failure=lambda j: self._drop_redo(pending))

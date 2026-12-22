@@ -107,6 +107,20 @@ def read(path):
         return None
 
 
+def real_disk(case, where) -> bool:
+    """Un vrai disque (ext4, vide) monté en where jusqu'à la fin du test. False là où ce n'est pas permis."""
+    os.mkdir(where)
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    try:
+        for cmd in (["truncate", "-s", "16M", f"{where}.img"], ["mkfs.ext4", "-q", f"{where}.img"],
+                    ["mount", "-o", "loop", f"{where}.img", where]):
+            subprocess.run(cmd, check=True, **quiet)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    case.addCleanup(subprocess.run, ["umount", "-l", where], **quiet)
+    return True
+
+
 class UndoAuditTest(unittest.TestCase):
     def setUp(self):
         self.mgr = _Mgr()
@@ -163,6 +177,128 @@ class UndoAuditTest(unittest.TestCase):
         w.undo()
         self.assertTrue(os.path.islink(f"{self.d}/Alias"))
         self.assertEqual(read(f"{self.d}/Alias/document"), "d")
+
+    def test_undo_replace_of_twins(self):
+        """« Remplacer » des homonymes mis ensemble au même endroit, ou un dossier dont un élément est choisi aussi :
+        chacun revient exactement où il était (avant : reste du dossier laissé à destination ou dans la corbeille ; et,
+        le dossier d'abord, c'est l'homonyme du NOUVEAU dossier qui partait à la place de l'élément choisi)."""
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+
+        def tree():
+            return {f"{d}/{n}": read(f"{d}/{n}") for d, ds, fs in os.walk(self.d) for n in ds + fs}
+        for folders, sources, dest in (("replace", ["A/x", "B/x", "C/x"], "D"), ("merge", ["A/P", "B/P", "C/P"], "vide"),
+                                       ("replace", ["A/P", "B/P", "C/P"], "D"), ("replace", ["D/P/x", "A/P"], "D"),
+                                       ("replace", ["Lien/x", "A/P"], "D"), ("merge", ["A/P", "B/P/x", "B/P"], "D"),
+                                       ("replace", ["A/P", "D/P/x"], "D"), ("merge", ["A/P", "Lien/x"], "D")):
+            for move in (True, False):
+                with self.subTest(folders=folders, sources=sources, dest=dest, move=move):
+                    shutil.rmtree(self.d)
+                    for p in ("A/x", "B/x", "C/x", "D/x", "A/P/x", "A/P/a", "B/P/x", "B/P/b", "C/P/x", "D/P/x", "D/P/d"):
+                        write(f"{self.d}/{p}", p)
+                    os.mkdir(f"{self.d}/vide")
+                    os.symlink("D/P", f"{self.d}/Lien")
+                    before, w = tree(), Win()
+                    w._ask_conflict = lambda c: (folders if c.src_is_dir and c.dst_is_dir else "replace", False)
+                    w.run_transfer([f"{self.d}/{s}" for s in sources], f"{self.d}/{dest}", move=move)
+                    self.assertNotEqual(tree(), before)
+                    if {"D/P/x", "Lien/x"} & set(sources):
+                        self.assertEqual(read(f"{self.d}/D/x"), "D/P/x")
+                    LOG.clear()
+                    w.undo()
+                    self.assertEqual(tree(), before)
+                    self.assertEqual([e for e in LOG if e[0] == "alert"], [])
+
+    def test_undo_trash_checks_the_folder(self):
+        """Annuler une mise à la corbeille suit la même règle que les déplacements : dossier disparu recréé avec SES
+        droits (0700 revenait en 0755), dossier remplacé ou lien redirigé refusés."""
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        for through, change in (("Privé", "disparu"), ("Privé", "remplacé"), ("Alias", "redirigé")):
+            with self.subTest(change=change):
+                shutil.rmtree(self.d)
+                w, name = Win(), f"document {change}"
+                write(f"{self.d}/Privé/{name}", "d")
+                os.mkdir(f"{self.d}/Autre")
+                os.chmod(f"{self.d}/Privé", 0o700)
+                os.symlink("Privé", f"{self.d}/Alias")
+                w._trash_paths([f"{self.d}/{through}/{name}"])
+                LOG.clear()
+                if change == "disparu":
+                    os.rmdir(f"{self.d}/Privé")
+                elif change == "remplacé":
+                    os.rename(f"{self.d}/Privé", f"{self.d}/Archive")
+                    os.mkdir(f"{self.d}/Privé")
+                else:
+                    os.unlink(f"{self.d}/Alias")
+                    os.symlink("Autre", f"{self.d}/Alias")
+                w.undo()
+                state, error = LOG[0][1:]
+                if change == "disparu":
+                    self.assertEqual(read(f"{self.d}/Privé/{name}"), "d")
+                    self.assertEqual(os.stat(f"{self.d}/Privé").st_mode & 0o777, 0o700)
+                    self.assertEqual((state, error), ("done", ""))
+                else:
+                    self.assertEqual(os.listdir(f"{self.d}/Privé") + os.listdir(f"{self.d}/Autre"), [])
+                    self.assertEqual(state, "failed")
+                    self.assertIn(through, error)
+
+    def test_trash_through_a_link_to_another_disk(self):
+        """~/Vidéos -> autre disque : la corbeille note le VRAI chemin des éléments jetés à travers ce lien. Annuler une
+        mise à la corbeille, ou un « Remplacer », ne les retrouvait pas : rien ne revenait, sans rien dire."""
+        disk = f"{self.d}/Disque"
+        if not gvfs() or not real_disk(self, disk):
+            self.skipTest("corbeille GVfs (dbus-run-session) et disque monté (root)")
+        w = Win()
+        write(f"{disk}/Vidéos/film", "ancien")
+        write(f"{self.d}/film", "nouveau")
+        os.symlink(f"{disk}/Vidéos", f"{self.d}/Vidéos")
+        w._trash_paths([f"{self.d}/Vidéos/film"])
+        self.assertEqual(os.listdir(f"{disk}/Vidéos"), [])
+        w.undo()
+        self.assertEqual(read(f"{disk}/Vidéos/film"), "ancien")
+        w.answer = "replace"
+        w.run_transfer([f"{self.d}/film"], f"{self.d}/Vidéos", move=True)
+        self.assertEqual(read(f"{disk}/Vidéos/film"), "nouveau")
+        w.undo()
+        self.assertEqual((read(f"{disk}/Vidéos/film"), read(f"{self.d}/film")), ("ancien", "nouveau"))
+
+    def test_folder_of_a_live_session(self):
+        """Session d'essai, poste figé (overlay) : à sa première modification, un dossier y change de date de création.
+        C'est toujours le même : Ctrl+Z y remet ce qui en vient."""
+        low, up, work, home = (f"{self.d}/{n}" for n in ("low", "up", "work", "home"))
+        for p in (up, work, home):
+            os.mkdir(p)
+        write(f"{low}/Documents/a", "a")
+        write(f"{low}/Images/i", "i")
+        quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if subprocess.run(["mount", "-t", "overlay", "overlay", "-o", f"lowerdir={low},upperdir={up},workdir={work}",
+                           home], **quiet).returncode:
+            self.skipTest("montage (root)")
+        self.addCleanup(subprocess.run, ["umount", "-l", home], **quiet)
+        w = Win()
+        w.run_transfer([f"{home}/Documents/a"], f"{home}/Images", move=True)
+        for _turn in range(2):
+            w.undo()
+            self.assertEqual((read(f"{home}/Documents/a"), os.listdir(f"{home}/Images")), ("a", ["i"]))
+            w.redo()
+            self.assertEqual((read(f"{home}/Images/a"), os.listdir(f"{home}/Documents")), ("a", []))
+        self.assertEqual([e for e in LOG if e[0] == "alert"], [])
+
+    def test_trash_and_undo_again_and_again(self):
+        """Même nom jeté, rendu, rejeté : GVfs ne voyait plus le second, et Ctrl+Z ne rendait rien, sans le dire."""
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        w = Win()
+        write(f"{self.d}/encore.txt", "d")
+        w._trash_paths([f"{self.d}/encore.txt"])
+        for _turn in range(3):
+            w.undo()
+            self.assertEqual(read(f"{self.d}/encore.txt"), "d")
+            w.redo()
+            self.assertFalse(os.path.exists(f"{self.d}/encore.txt"))
+        w.undo()
+        self.assertEqual(read(f"{self.d}/encore.txt"), "d")
 
     def test_undo_trash_uri_reused_in_another_folder(self):
         if not gvfs():

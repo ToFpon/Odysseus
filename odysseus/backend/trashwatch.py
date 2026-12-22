@@ -82,6 +82,13 @@ def gvfs_count() -> Optional[int]:
         return None
 
 
+def settle():
+    """Après avoir sorti ou supprimé des éléments de la corbeille : GVfs ne remarque leur départ qu'à sa prochaine
+    lecture. Sans elle, le même nom jeté de nouveau restait invisible (page Corbeille, Ctrl+Z) tant que gvfsd-trash
+    n'était pas relancé ; sauf si le dock surveille la corbeille."""
+    gvfs_count()
+
+
 def count_and_sync() -> int:
     """Compte des corbeilles (le nôtre, juste même quand GVfs se trompe) ; si GVfs en annonce moins,
     gvfsd-trash est relancé (une fois par minute au plus) : le dash et Nautilus revoient les éléments

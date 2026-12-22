@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from .engine import Cancelled, Job, Original, ToolError, human_size, sevenzip_path
+from .fileops import top_sources
 from ..i18n import tr
 
 # ---------------------------------------------------------------------------
@@ -302,6 +303,7 @@ def verify_hash_file(job: Job, checksum_file: str) -> list[dict]:
 
 def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool = True) -> int:
     """Écrase le contenu (aléatoire, puis zéros), renomme puis supprime. Ne suit jamais un lien symbolique."""
+    paths = top_sources(paths)          # un dossier et son contenu choisis ensemble : une seule fois chacun
     files = iter_files(paths)
     total = sum(os.path.getsize(f) for f in files) * max(1, passes) or 1
     done = 0

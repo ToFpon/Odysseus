@@ -16,6 +16,7 @@ import os
 import secrets
 import shutil
 import stat as st
+import struct
 import time
 import weakref
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from typing import Callable, Optional
 from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
-from . import folder_prefs, fsinfo
+from . import folder_prefs, fsinfo, trashwatch
 from .engine import Cancelled, Job, ToolError, human_size
 from .scanner import trash_orig_path
 
@@ -64,23 +65,25 @@ class Result:
     new_moves: list = field(default_factory=list)    # (ancien, nouveau) des éléments déplacés
     no_trash: list = field(default_factory=list)     # corbeille impossible sur ce support
     # « Remplacer » : l'élément remplacé part à la CORBEILLE (avant : supprimé pour de bon, et Ctrl+Z
-    # retirait le nouveau sans rien remettre — destination vide). Chemin -> URI trash:/// pour l'annuler.
-    replaced: dict = field(default_factory=dict)
+    # retirait le nouveau sans rien remettre — destination vide). [(place où le remettre, URI trash:/// ou None)].
+    replaced: list = field(default_factory=list)
     back: bool = False                               # annulation : new_moves est défait, pas fait
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
 
 
 class Place(str):
-    """Chemin gardé dans l'historique. ident : la fiche de l'élément qu'on y a mis — Ctrl+Z ne
-    doit pas emporter un nouveau document qui a repris ce nom ; None là où l'inode n'est pas sûr (FAT, FUSE,
-    réseau). folder : pour un dossier, ce qu'il faut pour le recréer (droits, dates…). home : le dossier qui le
-    contient (`folder_place`), pour le reconnaître, ou le recréer avec ses droits s'il a disparu. merged : parti d'un
-    dossier fusionné dans un autre ; il n'est rendu, ou versé de nouveau, qu'entre ces deux dossiers-là."""
+    """Chemin gardé dans l'historique, avec de quoi vérifier SÉPARÉMENT l'élément qu'on y reprend et le dossier où
+    on le remet. ident : la fiche de l'élément qu'on y a mis (`check_ours`) — Ctrl+Z ne doit pas emporter un nouveau
+    document qui a repris ce nom ; None là où l'inode n'est pas sûr (FAT, FUSE, réseau). home : le dossier qui le
+    contient (`folder_place`), seul endroit où le remettre (`check_home`), recréé avec ses droits s'il a disparu.
+    folder : pour un dossier, ce qu'il faut pour ça (droits, dates…). merged : parti d'un dossier fusionné dans un
+    autre ; il n'est versé de nouveau que dans ce dossier-là, s'il existe encore."""
     ident: Optional[Identity] = None
     folder: Optional[tuple] = None
     home: Optional["Place"] = None
     merged: bool = False
-    link: Optional[tuple] = None     # lien symbolique vers un dossier : (chemin réel, fiche du dossier visé)
+    real: str = ""                   # dossier : où menait son chemin, liens suivis ; ident est la fiche de CELUI-LÀ
+    link: bool = False               # et si c'était un lien symbolique (jamais recréé)
     prefs: object = None             # réglages GVfs du dossier retiré (couleur, emblèmes, tri…), à lui rendre
     marks: Optional[dict] = None     # signet, étoile, réglages partis vers la destination (folder_prefs.merge)
 
@@ -90,10 +93,11 @@ class Identity:
     lui donne LUI-MÊME un autre inode (dossier recréé par Ctrl+Z, copie vers un autre disque), la fiche suit ; sans
     ça, l'entrée d'avant prenait notre propre dossier pour un étranger et refusait le Ctrl+Z suivant. À mettre à
     jour dès que l'inode est libéré : le système le redonne aussitôt au prochain fichier créé."""
-    __slots__ = ("now", "gone", "same", "__weakref__")
+    __slots__ = ("now", "at", "gone", "same", "__weakref__")
 
     def __init__(self, now: Optional[tuple]):
-        self.now = now               # (périphérique, inode, type) ; None : ne peut plus être vérifiée
+        self.now = now               # voir _ident ; None : ne peut plus être vérifiée
+        self.at = None               # où nous l'avons mis en dernier : (fiche du dossier, nom) ; None : corbeille
         self.gone = False            # retiré par nous : plus rien n'est lui, même avec le même inode
         self.same = None             # fiche réunie à une autre (deux entrées, le même élément) : c'est elle qui vaut
 
@@ -106,8 +110,8 @@ class Identity:
 _known: weakref.WeakValueDictionary = weakref.WeakValueDictionary()     # now -> fiche, tant qu'une entrée la cite
 
 
-def _identity(s: os.stat_result) -> Identity:
-    key = _ident(s)
+def _identity(path: str, follow: bool = False) -> Identity:
+    key = _ident(path, follow)
     out = _known.get(key)
     if out is None:
         out = _known[key] = Identity(key)
@@ -115,7 +119,7 @@ def _identity(s: os.stat_result) -> Identity:
 
 
 def retired(who: Optional[Identity]) -> None:
-    """Odysseus vient de retirer cet élément (dossier vidé par une fusion)."""
+    """Odysseus vient de supprimer cet élément."""
     if who is not None:
         who = who.root()
         if _known.get(who.now) is who:
@@ -131,19 +135,49 @@ def renewed(who: Optional[Identity], new: str) -> None:
     retired(who)
     who.gone = False
     got = placed(str(new)).ident         # peut-être déjà connue : l'entrée en cours vient de la noter
-    who.now = got.now if got is not None else None
+    who.now, who.at = (got.now, got.at) if got is not None else (None, None)
     if got is not None:
         got.same = who
         _known[who.now] = who
 
 
-def _ident(s: os.stat_result) -> tuple:
-    return s.st_dev, s.st_ino, st.S_IFMT(s.st_mode)
+def _ident(path: str, follow: bool = False) -> tuple:
+    """Ce qui distingue cet élément de tout autre : (disque, inode, type, date de création). Le disque, au numéro que
+    son système de fichiers tire de son UUID (ext4, btrfs…), pas à st_dev : débranché puis rebranché, il le garde ; un
+    AUTRE disque branché à sa place, lui, reprend le même st_dev, et ses inodes commencent pareil. La date, parce qu'un
+    inode libéré est aussitôt redonné : un éditeur enregistre un document (écrit à côté puis renommé), et le suivant
+    qu'il enregistre porte l'ancien numéro du premier."""
+    s = os.stat(path, follow_symlinks=follow)
+    disk = os.statvfs(os.path.dirname(path) if st.S_ISLNK(s.st_mode) else path)      # suit toujours les liens
+    if s.st_dev not in _dated:
+        _dated[s.st_dev] = fsinfo.fs_type(os.path.realpath(path) if follow else _real_location(path)) != "overlay"
+    return disk.f_fsid, s.st_ino, st.S_IFMT(s.st_mode), _born(path, follow) if _dated[s.st_dev] else 0
 
 
-def _home(path: str, homes: Optional[dict]) -> tuple:
-    """(_trust, dossier qui contient path), retenus dans homes le temps d'une opération. Chaque dossier connaît le
-    sien (`home`), jusqu'en haut : plusieurs disparus à la fois sont recréés chacun avec ses droits."""
+_dated: dict = {}        # st_dev -> faux sur overlay (session d'essai) : un dossier y change de date dès qu'on y touche
+_statx = None
+
+
+def _born(path: str, follow: bool) -> int:
+    """Date de création de l'inode, en ns ; 0 si le support ne la tient pas. (os.stat ne la donne pas sous Linux.)"""
+    global _statx
+    if _statx is None:
+        try:
+            _statx = ctypes.CDLL(None).statx
+            _statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_char_p]
+        except (OSError, AttributeError):
+            _statx = False
+    at_fdcwd, nofollow, btime = -100, 0x100, 0x800
+    buf = ctypes.create_string_buffer(256)                  # struct statx
+    if not _statx or _statx(at_fdcwd, os.fsencode(path), 0 if follow else nofollow, btime, buf) != 0:
+        return 0
+    sec, ns = struct.unpack_from("=qI", buf, 80)
+    return sec * 10**9 + ns if struct.unpack_from("=I", buf)[0] & btime else 0
+
+
+def _home(path: str, homes: Optional[dict]) -> Optional[Place]:
+    """Dossier qui contient path, retenu dans homes le temps d'une opération. Chaque dossier connaît le sien (`home`),
+    jusqu'en haut : plusieurs disparus à la fois sont recréés chacun avec ses droits. None sur un partage réseau."""
     homes = {} if homes is None else homes
     where = os.path.dirname(path.rstrip("/"))
     up = [where]
@@ -152,16 +186,14 @@ def _home(path: str, homes: Optional[dict]) -> tuple:
     for folder in reversed(up):
         if folder in homes:
             continue
-        trust, home = _trust(folder), None
-        if trust == "firm":
-            trust = _trust(os.path.realpath(folder))     # atteint par un lien : ce que vaut le disque où il mène
-        if trust == "firm":
+        home = None
+        if _trust(folder) != "network":
             try:
                 home = folder_place(folder)
-                home.home = homes.get(os.path.dirname(folder), (None, None))[1] if folder != "/" else None
+                home.home = homes.get(os.path.dirname(folder)) if folder != "/" else None
             except OSError:
                 pass
-        homes[folder] = (trust, home)
+        homes[folder] = home
     return homes[where]
 
 
@@ -170,7 +202,7 @@ def vacant(path: str, homes: Optional[dict] = None) -> str:
     if isinstance(path, Place) or not path.startswith("/"):
         return path
     out = Place(path)
-    out.home = _home(path, homes)[1]
+    out.home = _home(path, homes)
     return out
 
 
@@ -178,15 +210,22 @@ def placed(path: str, homes: Optional[dict] = None) -> str:
     """path avec l'identité de l'élément qui s'y trouve. Aucun appel système sur un partage réseau."""
     if isinstance(path, Place) or not path.startswith("/"):
         return path
-    trust, home = _home(path, homes)
     out = Place(path)
-    out.home = home
-    if trust == "firm":
+    out.home = _home(path, homes)
+    if out.home is not None and out.home.ident is not None:
         try:
-            out.ident = _identity(os.lstat(path))
+            out.ident = _identity(path)
+            out.ident.at = (out.home.ident, os.path.basename(path.rstrip("/")))
         except OSError:
             pass
     return out
+
+
+def _thrown(place: str) -> None:
+    """Odysseus vient de mettre cet élément à la corbeille : il n'est plus à cet endroit."""
+    who = getattr(place, "ident", None)
+    if who is not None:
+        who.root().at = None
 
 
 def mark_places(res) -> None:
@@ -200,22 +239,31 @@ def mark_places(res) -> None:
         pairs[:] = [(s, placed(d, homes)) for s, d in pairs]
 
 
-def _is(path: str, who: Optional[Identity]) -> bool:
-    """path est-il encore cet élément ? Vrai aussi si on ne peut pas le savoir."""
+def _still(path: str) -> bool:
+    """path est-il encore cet élément ? Dans quelque dossier qu'on arrive : c'est lui. Là où on ne peut pas le savoir
+    (FAT, FUSE), vrai si le dossier est le même."""
+    who, home = getattr(path, "ident", None), getattr(path, "home", None)
     who = who.root() if who is not None else None
-    if who is None or who.now is None:
-        return True
-    seen = _ident(os.lstat(path))
-    if who.gone:
-        return False
-    return seen == who.now or seen[0] != who.now[0]       # disque remonté : le numéro de périphérique change
+    if who is not None and who.now is not None:
+        return _ident(path) == who.now and not who.gone
+    return home is None or _same_folder(home)
+
+
+def _same_folder(home: Place) -> bool:
+    """Ce chemin mène-t-il au même dossier qu'avant ? Seul compte celui où l'on ARRIVE : un dossier déplacé avec un
+    lien laissé à sa place, un lien refait à l'identique conviennent ; un autre du même nom, non."""
+    who = home.ident.root() if home.ident is not None else None
+    if who is None or who.now is None:                    # FAT, FUSE : au moins le même endroit
+        # aucune fiche et un disque ordinaire à cet endroit : la clé est démontée, il n'en reste que le dossier vide
+        return os.path.realpath(home) == home.real and (who is not None or _trust(home.real) != "firm")
+    return _ident(home, follow=True) == who.now and not who.gone
 
 
 def check_ours(path: str) -> None:
     """Refuse (OSError) si path désigne maintenant un autre élément que celui qu'on y avait mis. Un document
     ENREGISTRÉ depuis a souvent un nouvel inode (écrit à côté puis renommé) : c'est toujours lui, sauf si son
-    dossier a été remplacé, ou si l'original est encore là, dans le même dossier, sous un autre nom (copie de
-    secours « ~ » mise à part)."""
+    dossier a été remplacé, si l'original est encore là, dans le même dossier, sous un autre nom (copie de
+    secours « ~ » mise à part), ou si nous l'avons NOUS-MÊMES mis ailleurs ou jeté depuis."""
     ident, home = getattr(path, "ident", None), getattr(path, "home", None)
     try:
         if _still(path):
@@ -223,61 +271,44 @@ def check_ours(path: str) -> None:
         if ident is None:
             raise _foreign()
         ident = ident.root()
-        now = ident.now
-        if not ident.gone and st.S_IFMT(os.lstat(path).st_mode) == now[2] != st.S_IFDIR and \
-                _links_kept(path) and (home is None or home.link is not None or _is(home, home.ident)):
-            folder, name = os.path.split(path)
+        now, at = ident.now, ident.at
+        folder, name = os.path.split(path)
+        if not ident.gone and st.S_IFMT(os.lstat(path).st_mode) == now[2] != st.S_IFDIR and at is not None and \
+                at[1] == name and at[0].root() is home.ident.root() and _same_folder(home):
             with os.scandir(folder) as it:
-                others = {e.name for e in it if e.inode() == now[1]} - {name, name + "~", name + ".bak"}
+                others = {e.name for e in it if e.inode() == now[1] and _ident(e.path) == now} - \
+                    {name, name + "~", name + ".bak"}
             if not others:
+                renewed(ident, path)     # enregistré depuis : sa fiche suit, pour les entrées d'avant aussi
                 return
     except FileNotFoundError:
         return                       # absent : l'opération le dira
     raise _foreign()
 
 
-def _same_target(link: Place) -> bool:
-    """Ce lien mène-t-il toujours au même dossier ? Il peut être intact et le dossier qu'il vise, remplacé."""
-    real, who = link.link
-    now = os.path.realpath(link)
-    if who is None:
-        return now == real
-    who, seen = who.root(), _ident(os.lstat(now))
-    # disque remonté : autre numéro de périphérique, mais au même endroit
-    return seen == who.now and not who.gone or now == real and who.now is not None and seen[0] != who.now[0]
-
-
-def _links_kept(path: str) -> bool:
-    home = getattr(path, "home", None)
+def check_home(path: str) -> None:
+    """Refuse (OSError) si path ne reviendrait pas dans le dossier qu'il a quitté : remplacé par un autre du même nom,
+    derrière un lien redirigé ou disparu, sur un disque démonté. Dossiers disparus (seront recréés) : c'est le premier
+    encore là, au-dessus, qui doit être le même."""
+    home, changed = getattr(path, "home", None), None     # changed : le plus haut, c'est lui qui explique le reste
     while home is not None:
-        if home.link is not None and not _same_target(home):
-            return False
+        try:
+            if _same_folder(home):
+                break
+            changed = home
+        except (FileNotFoundError, NotADirectoryError):
+            if home.link or os.path.lexists(home):
+                changed = home
         home = home.home
-    return True
-
-
-def _still(path: str) -> bool:
-    """_is, en se méfiant des liens : redirigé vers un autre disque, le document qu'on y trouve n'est pas « le même,
-    disque remonté »."""
-    who = getattr(path, "ident", None)
-    if not _is(path, who):
-        return False
-    return who is not None and _ident(os.lstat(path)) == who.root().now or _links_kept(path)
-
-
-def _check_links(path: str) -> None:
-    """Refuse (OSError) si un lien symbolique, sur le chemin où remettre path, a disparu ou mène ailleurs. Refait à
-    l'identique, ou suivant son dossier renommé, il convient toujours."""
-    home = getattr(path, "home", None)
-    while home is not None:
-        if home.link is not None:
-            if not os.path.lexists(home):
-                raise OSError(0, tr("Le lien symbolique « {0} » n'existe plus : laissé en place").format(
-                    os.path.basename(home)))
-            if not os.path.isdir(home) or os.path.realpath(home) != home.link[0] and not _same_target(home):
-                raise OSError(0, tr("Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place").format(
-                    os.path.basename(home)))
-        home = home.home
+    if changed is None:
+        return
+    if not changed.link:
+        why = tr("Le dossier « {0} » n'est plus le même : laissé en place")
+    elif os.path.lexists(changed):
+        why = tr("Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place")
+    else:
+        why = tr("Le lien symbolique « {0} » n'existe plus : laissé en place")
+    raise OSError(0, why.format(os.path.basename(changed) or changed))
 
 
 def _foreign() -> OSError:
@@ -313,13 +344,14 @@ def only_ours(paths: list, res: "Result") -> list:
 
 
 def folder_place(path: str, prefs: bool = False) -> Place:
-    """Dossier source sur le point d'être vidé par une fusion : ce qu'il faut pour le recréer à l'identique."""
-    s = os.lstat(path)
-    if st.S_ISLNK(s.st_mode):            # lien : reconnu, jamais recréé (_check_links)
-        out = Place(path)
-        real = os.path.realpath(path)
-        out.ident = _identity(s)
-        out.link = (real, _identity(os.stat(real)) if _trust(real) == "firm" else None)
+    """Un dossier : ce qu'il faut pour le reconnaître, et le recréer à l'identique s'il disparaît (vidé par une
+    fusion, annulation)."""
+    s = os.stat(path)
+    out = Place(path)
+    out.real, out.link = os.path.realpath(path), os.path.islink(path)
+    if _trust(out.real) == "firm":
+        out.ident = _identity(path, follow=True)
+    if out.link:
         return out
     attrs = {}
     try:
@@ -327,9 +359,6 @@ def folder_place(path: str, prefs: bool = False) -> Place:
             attrs[name] = os.getxattr(path, name)
     except OSError:
         pass
-    out = Place(path)
-    if _trust(path) == "firm":
-        out.ident = _identity(s)
     if prefs:
         try:
             out.prefs = Gio.File.new_for_path(path).query_info("metadata::*", Gio.FileQueryInfoFlags.NONE, None)
@@ -340,8 +369,9 @@ def folder_place(path: str, prefs: bool = False) -> Place:
 
 
 def remake_home(path: str) -> None:
-    """Le dossier où remettre path, recréé avec ses droits s'il a disparu (0700 d'abord, jamais plus ouvert)."""
-    _check_links(path)
+    """Le dossier où remettre path (`check_home`), recréé avec ses droits s'il a disparu (0700 d'abord, jamais plus
+    ouvert)."""
+    check_home(path)
     home, where = getattr(path, "home", None), os.path.dirname(path)
     if os.path.isdir(where):
         return
@@ -813,8 +843,8 @@ class _Copier:
             if self.move and src in self.copied:
                 if s.st_dev not in self._trusts:
                     self._trusts[s.st_dev] = _trust(src)
-                if self._trusts[s.st_dev] == "firm":
-                    self.copied[src].ident = _ident(s)
+                if self._trusts[s.st_dev] == "firm" and os.path.lexists(src):
+                    self.copied[src].ident = _ident(src)
         except Cancelled:
             raise
         except OSError as e:
@@ -905,8 +935,10 @@ class _Copier:
             self._forget(src, roots_before)
             return None
         try:
-            if _retire(dst):
-                self.replaced.append(dst)
+            old, twin = placed(dst, self.homes), self._twin(dst)
+            if _retire(old):
+                if not twin:
+                    self.replaced.append(old)
                 try:
                     _rename_new(tmp, dst)
                 except FileExistsError:
@@ -916,6 +948,8 @@ class _Copier:
                 _swap_into(tmp, dst)
             _fsync_dir(os.path.dirname(dst))
             del self.roots[roots_before:]          # ce qui était sous le nom temporaire
+            if twin:
+                self.roots = [r for r in self.roots if r[1] != dst and not r[1].startswith(dst + "/")]
             for c in itertools.islice(reversed(self.copied.values()), len(self.copied) - copied_before):
                 if c.dst == tmp or c.dst.startswith(tmp + "/"):
                     c.dst = dst + c.dst[len(tmp):]
@@ -930,6 +964,12 @@ class _Copier:
             self._forget(src, roots_before)
             return None
         return dst
+
+    def _twin(self, dst: str) -> bool:
+        """dst est-il la copie, posée par cette opération même, d'un homonyme encore à sa place ? Annuler n'a alors
+        rien à remettre."""
+        src = next((s for s, c in reversed(self.copied.items()) if c.dst == dst), None) if dst in self.made else None
+        return src is not None and os.path.lexists(src)
 
     def _forget(self, src: str, roots_before: int):
         """Remplacement abandonné : la copie temporaire est jetée, donc rien de src n'a été copié.
@@ -1112,7 +1152,7 @@ def move_new(src: str, dst: str):
             raise OSError(0, tr("Sa copie a changé ou disparu : original gardé"))
         tracked = []
         if _known and _trust(src) == "firm":
-            tracked = [(who, dst + key) for key in before if (who := _known.get(_ident(os.lstat(src + key))))]
+            tracked = [(who, dst + key) for key in before if (who := _known.get(_ident(src + key)))]
         _remove(src)
         for who, new in tracked:
             renewed(who, new)
@@ -1139,13 +1179,15 @@ def _rename2(a: str, b: str, flags: int) -> bool:
     raise OSError(err, os.strerror(err), b)
 
 
-def _retire(path: str) -> bool:
+def _retire(place: str) -> bool:
     """Élément remplacé : à la corbeille (récupérable, Ctrl+Z le remet). False si ce support n'en a
     pas (FUSE, réseau, tmpfs…) : l'appelant le remplace alors définitivement, comme Nautilus."""
     try:
-        return Gio.File.new_for_path(path).trash(None)
+        Gio.File.new_for_path(place).trash(None)
     except GLib.Error:
         return False
+    _thrown(place)
+    return True
 
 
 def _trash_stamp() -> str:
@@ -1153,20 +1195,37 @@ def _trash_stamp() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def trashed_uris(job: Job, origs, since: str) -> dict:
-    """URI trash:/// des éléments jetés depuis `since` : chemin d'origine -> URI (le plus récent).
-    Annuler remet CET élément-là, pas un homonyme jeté avant ou depuis une autre fenêtre."""
-    wanted = set(origs)
-    if not wanted:
-        return {}
+def trashed_uris(job: Job, origs: list, since: str = "") -> list:
+    """URI trash:/// de chacun de ces éléments qu'on vient de jeter, dans le même ordre (None : introuvable). Annuler
+    remet CET élément-là, pas un homonyme jeté avant ou depuis une autre fenêtre : reconnu à son inode ; à défaut
+    (FAT, FUSE), le plus récent venu de cet endroit depuis `since`."""
+    names: dict = {}
+    for i, o in enumerate(origs):
+        for name in set(_trash_names(o)):
+            names.setdefault(name, []).append(i)
     best: dict = {}
-    for info, f in trash_items(job):
-        orig = trash_orig_path(info)
-        if orig in wanted:
-            date = info.get_attribute_string("trash::deletion-date") or ""
-            if date >= since and (orig not in best or date > best[orig][0]):
-                best[orig] = (date, f.get_uri())
-    return {o: u for o, (_d, u) in best.items()}
+    for info, f in trash_items(job) if names else ():
+        date = info.get_attribute_string("trash::deletion-date") or ""
+        for i in names.get(trash_orig_path(info), ()):
+            sure = _same_trashed(info, origs[i])
+            if sure or sure is None and date >= since:
+                best[i] = max(best.get(i, (False, "", "")), (bool(sure), date, f.get_uri()))
+    return [best[i][2] if i in best else None for i in range(len(origs))]
+
+
+def _trash_names(place: str) -> tuple:
+    """Chemins d'origine que la corbeille peut donner à cet élément : le sien et, sur un autre disque atteint par un
+    lien (~/Vidéos -> /mnt/data/Vidéos), son vrai chemin."""
+    home = getattr(place, "home", None)
+    return (str(place), os.path.join(home.real, os.path.basename(place))) if home is not None else (str(place),)
+
+
+def _same_trashed(info: Gio.FileInfo, place: str) -> Optional[bool]:
+    """Est-ce l'élément qu'on avait jeté ? None : pas moyen de le savoir."""
+    who, inode = getattr(place, "ident", None), info.get_attribute_uint64("unix::inode")
+    if who is None or who.root().now is None or not inode:
+        return None
+    return inode == who.root().now[1]
 
 
 def _swap_into(new: str, dst: str):
@@ -1381,8 +1440,9 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                 return
             else:
                 try:
-                    if _retire(dst):
-                        copier.replaced.append(dst)
+                    old = placed(dst, copier.homes)
+                    if _retire(old):
+                        copier.replaced.append(old)
                         _rename_new(src, dst)
                     else:
                         _swap_into(src, dst)
@@ -1412,40 +1472,63 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
     res.errors.append((src, os.strerror(errno.EEXIST)))     # nom refusé sans fin (voir _Copier.place)
 
 
-def beside_links(paths: list) -> list:
-    """Un lien choisi avec des éléments atteints À TRAVERS lui (A/Alias et A/Alias/document) : ceux-ci sont pris par
-    leur vrai dossier. Sinon, le lien parti le premier, ils devenaient introuvables ; pour annuler aussi."""
-    links = {_real_location(p) for p in paths if os.path.islink(p)}
+class Leaving:
+    """Éléments choisis, sur le point de partir (déplacés, jetés, supprimés) : où ils sont vraiment, et ce qu'on
+    n'atteindra plus par le même chemin une fois qu'ils seront partis."""
 
-    def crosses(path: str, depth: int = 0) -> bool:
-        up = os.path.dirname(path)
-        while up not in ("/", "//", ""):
-            if os.path.islink(up) and (_real_location(up) in links or depth < 40 and crosses(
-                    os.path.join(os.path.dirname(up), os.readlink(up), "x"), depth + 1)):
-                return True
-            up = os.path.dirname(up)
-        return False
-    if not links:
-        return list(paths)
-    return [_real_location(p) if crosses(os.path.abspath(p)) else p for p in paths]
+    def __init__(self, paths: list):
+        self._real: dict = {}            # dossier -> son chemin réel : rien n'a encore bougé, chacun n'est lu qu'une fois
+        self._cut: dict = {}
+        self.where = {self.real(p) for p in paths}
+
+    def _folder(self, path: str) -> str:
+        if path not in self._real:
+            self._real[path] = os.path.realpath(path)
+        return self._real[path]
+
+    def real(self, path: str) -> str:
+        """`_real_location`."""
+        up, name = os.path.split(os.path.abspath(path).rstrip("/") or "/")
+        return os.path.join(self._folder(up), name)
+
+    def cut(self, folder: str, depth: int = 0) -> bool:
+        """Atteindre ce dossier passe-t-il par un élément qui part : un lien choisi, ou rangé dans un dossier choisi,
+        un dossier choisi traversé par la cible d'un autre lien ?"""
+        if folder in ("/", "//", ""):
+            return False
+        if folder not in self._cut:
+            up, name = os.path.split(folder)
+            self._cut[folder] = False    # liens en boucle
+            self._cut[folder] = self.cut(up, depth) or name not in ("", ".", "..") and (
+                any(p in self.where for p in _ancestors(os.path.join(self._folder(up), name))) or
+                depth < 40 and os.path.islink(folder) and self.cut(os.path.join(up, os.readlink(folder)), depth + 1))
+        return self._cut[folder]
+
+    def safe(self, path: str) -> str:
+        """path, ou son vrai dossier s'il ne sera plus joignable autrement : parti le premier, le lien emportait le
+        seul chemin connu, pour continuer comme pour annuler."""
+        return self.real(path) if self.cut(os.path.dirname(os.path.abspath(path))) else path
+
+    def inside(self, path: str, folder: str, names: set) -> bool:
+        """path est-il rangé dans un sous-dossier (chemin réel) de folder, dont le nom est un de ceux-là ?"""
+        up, loc = folder.rstrip("/") + "/", os.path.dirname(self.real(path))
+        return loc.startswith(up) and loc[len(up):].split("/", 1)[0].casefold() in names
+
+    def tops(self, paths: list, stays: Callable[[str], bool] = lambda loc: False) -> list:
+        """Une fois chacun, sans ceux dont un dossier parent est choisi aussi (résultats de recherche) : ils partent
+        avec lui. Traités à part, ils n'existaient plus à leur tour, ou arrivaient en double sur un autre disque.
+        stays(chemin réel) : ce dossier-là ne bougera pas, son contenu choisi est traité pour lui-même."""
+        tops = {loc for loc in self.where if not stays(loc)}
+        out = {}
+        for p in paths:
+            loc = self.real(p)
+            if loc not in out and not any(up in tops for up in _ancestors(os.path.dirname(loc))):
+                out[loc] = self.safe(p)
+        return list(out.values())
 
 
-def top_sources(paths: list, stays: Callable[[str], bool] = lambda loc: False) -> list:
-    """Sans les éléments dont un dossier parent est choisi aussi (résultats de recherche) : ils partent avec lui.
-    Traités à part, ils n'existaient plus à leur tour, ou arrivaient en double sur un autre disque. stays(chemin
-    réel) : ce dossier-là ne bougera pas, son contenu choisi est traité pour lui-même."""
-    where = [(p, _real_location(p)) for p in beside_links(paths)]
-    tops = {loc for p, loc in where if not stays(loc)}
-    out, seen = [], set()
-    for p, loc in where:
-        up = os.path.dirname(loc)
-        while up not in tops and up not in ("/", "//", ""):
-            up = os.path.dirname(up)
-        if up in tops and up != loc or loc in seen:
-            continue
-        seen.add(loc)
-        out.append(p)
-    return out
+def top_sources(paths: list) -> list:
+    return Leaving(paths).tops(paths)
 
 
 def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool = False) -> Result:
@@ -1457,11 +1540,21 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         # un lien symbolique est copié / déplacé comme lien : le poser dans le dossier qu'il vise est permis
         if os.path.isdir(s) and not os.path.islink(s) and _is_inside(dest_dir, s):
             raise ToolError(tr("Impossible de copier « {0} » dans lui-même").format(os.path.basename(s)))
+    here, going, asked = os.path.realpath(dest_dir), Leaving(sources), sources
+    names = {os.path.basename(p.rstrip("/")).casefold() for p in asked}
+    # rangés dans un dossier d'arrivée qu'un homonyme, choisi aussi, va peut-être remplacer : eux d'abord. Sinon ce
+    # chemin désignait déjà le contenu du nouveau dossier, qui partait à leur place
+    sources = sorted(asked, key=lambda p: not going.inside(p, here, names))
     if move:
-        here = os.path.realpath(dest_dir)
-        asked, sources = sources, beside_links(sources)
-        shown = {s: old for s, old in zip(sources, asked) if s != old}      # le chemin que montrent les fenêtres
-        sources = top_sources(sources, stays=lambda loc: os.path.dirname(loc) == here)
+        if going.cut(os.path.abspath(dest_dir)):
+            dest_dir = here              # déposé derrière un lien qui part aussi
+        sources = going.tops(sources, stays=lambda loc: os.path.dirname(loc) == here)
+        # choisi sous plusieurs noms (deux liens vers son dossier), ou pris par son vrai chemin : signets, réglages,
+        # onglets le connaissent par ceux que montraient les fenêtres
+        called: dict = {}
+        for p in asked:
+            called.setdefault(going.real(p), set()).add(p)
+        aliases = {s: others for s in sources if (others := called[going.real(s)] - {s})}
     try:
         dest_dev = os.stat(dest_dir).st_dev
     except OSError as e:
@@ -1481,7 +1574,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         if up is not None and up.folder is not None:
             out.home, out.merged = up.folder, True
         else:
-            out.home = _home(s, homes)[1]
+            out.home = _home(s, homes)
         return out
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
@@ -1489,7 +1582,11 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         parts, tops, folders = _follow_copied(copier) if move else ([], [], [])
         res.moved.extend(parts)
         if move:
-            res.moved.extend([(shown[s], d) for s, d in res.moved if s in shown])
+            merged = {str(folder) for folder, _d in folders}
+            for old, d in list(res.moved) if aliases else ():
+                s = next((p for p in _ancestors(old) if p in aliases), None)
+                if s and old not in merged:
+                    res.moved.extend((p + old[len(s):], d) for p in aliases[s])
         folder_prefs.settle()
         # annulé en cours de route aussi : ce qui a été fait reste annulable (job.partial), sinon
         # Ctrl+Z défaisait l'opération D'AVANT (audit de novembre 2026)
@@ -1511,7 +1608,18 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     res.new_moves.extend(t for t in tops if t[0].startswith(s_.rstrip("/") + "/"))
         res.new_moves = [(s if getattr(s, "folder", None) else origin(s), d) for s, d in res.new_moves]
         if copier.replaced:
-            res.replaced = trashed_uris(job, copier.replaced, since)
+            uris = trashed_uris(job, copier.replaced, since)
+            # des homonymes déplacés ensemble au même endroit : posé, puis remplacé à son tour, le premier n'y est plus —
+            # de la corbeille, il rentre directement chez lui
+            came = {d.ident: s for s, d in res.new_moves if getattr(d, "ident", None) is not None}
+            twins = set()
+            for p, uri in zip(copier.replaced, uris):
+                home = came.get(getattr(p, "ident", None), p)
+                if home is not p:
+                    home.ident = p.ident
+                    twins.add(id(home))
+                res.replaced.append((home, uri))
+            res.new_moves = [(s, d) for s, d in res.new_moves if id(s) not in twins]
         job.partial = res
     res.errors.extend(copier.errors)
     _raise_partial(res)
@@ -1607,20 +1715,23 @@ def trash(job: Job, paths: list[str]) -> Result:
     res = Result("trash")
     paths = top_sources(paths)
     since = _trash_stamp()
+    homes: dict = {}
     try:
         for i, p in enumerate(paths):
             job.check_cancel()
             job.progress(i / max(len(paths), 1), tr("Mise à la corbeille de « {0} »").format(os.path.basename(p)))
             try:
+                place = placed(str(p), homes)   # lui, tel qu'il est maintenant, et le dossier où le remettre
                 Gio.File.new_for_path(p).trash(None)
-                res.trashed.append(p)
+                _thrown(place)
+                res.trashed.append(place)
             except GLib.Error as e:
                 if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
                     res.no_trash.append(p)      # tmpfs, montage système… : l'interface propose de supprimer
                 else:
                     res.errors.append((p, e.message))
     finally:
-        res.trash_uris = trashed_uris(job, res.trashed, since)
+        res.trash_uris = {p: u for p, u in zip(res.trashed, trashed_uris(job, res.trashed, since)) if u}
         job.partial = res
     if not res.no_trash:
         _raise_partial(res)
@@ -1632,9 +1743,11 @@ def delete(job: Job, paths: list[str]) -> Result:
     paths = top_sources(paths)
     total, files = measure(job, paths)
     done = 0
+    homes: dict = {}
     for p in paths:
         job.check_cancel()
         try:
+            place = placed(str(p), homes)
             if os.path.isdir(p) and not os.path.islink(p):
                 for root, dirs, fnames in os.walk(p, topdown=False):
                     for f in fnames:
@@ -1653,6 +1766,7 @@ def delete(job: Job, paths: list[str]) -> Result:
             else:
                 os.remove(p)
                 done += 1
+            retired(getattr(place, "ident", None))
             folder_prefs.removed(p)
             res.created.append(p)
         except OSError as e:
@@ -1667,7 +1781,8 @@ def trash_items(job: Job) -> list[Gio.File]:
     out = []
     try:
         en = Gio.File.new_for_uri("trash:///").enumerate_children(
-            "standard::name,trash::orig-path,trash::deletion-date", Gio.FileQueryInfoFlags.NONE, None)
+            "standard::name,trash::orig-path,trash::deletion-date,unix::inode",
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
         root = Gio.File.new_for_uri("trash:///")
         while True:
             info = en.next_file(None)
@@ -1698,23 +1813,29 @@ def empty_trash(job: Job) -> int:
         job.progress(i / max(len(items), 1), tr("Vidage de la corbeille…"))
         rm(f)
         n += 1
+    trashwatch.settle()
     return n
 
 
 def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False, *,
-                       expected: Optional[dict[str, str]] = None) -> Result:
-    """Remet des éléments de la corbeille à leur emplacement d'origine."""
+                       expected: Optional[dict[str, str]] = None, settle: bool = True) -> Result:
+    """Remet des éléments de la corbeille à leur emplacement d'origine. expected (annulation) : URI -> l'élément que
+    l'opération avait jeté ; c'est lui, et dans le dossier qu'il a quitté (`check_home`), ou rien."""
     res = Result("restore")
     for uri in uris:
         job.check_cancel()
         f = Gio.File.new_for_uri(uri)
         try:
-            info = f.query_info("trash::orig-path", Gio.FileQueryInfoFlags.NONE, None)
+            info = f.query_info("trash::orig-path,unix::inode", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
             orig = trash_orig_path(info)
-            # Après suppression définitive, GVfs peut réattribuer trash:///nom à un homonyme.
-            if expected is not None and orig != expected[uri]:
-                res.errors.append((expected[uri], tr("n'est plus dans la corbeille")))
-                continue
+            if expected is not None:
+                place = expected[uri]
+                # Après suppression définitive, GVfs peut réattribuer trash:///nom à un homonyme.
+                sure = _same_trashed(info, place)
+                if sure is False or sure is None and orig not in _trash_names(place):
+                    raise OSError(0, tr("n'est plus dans la corbeille"))
+                orig = str(place)
+                remake_home(place)
             if not orig:
                 raise GLib.Error(tr("Emplacement d'origine inconnu"))
             target = orig
@@ -1723,23 +1844,26 @@ def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False, *,
                                       unique_name(os.path.dirname(orig), os.path.basename(orig)))
             os.makedirs(os.path.dirname(target), exist_ok=True)
             f.move(Gio.File.new_for_path(target), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None, None)
-            res.created.append(target)
+            res.created.append(placed(target))
         except (GLib.Error, OSError) as e:
-            res.errors.append((uri, getattr(e, "message", None) or str(e)))
+            res.errors.append((uri if expected is None else expected[uri],
+                               getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)))
+    if settle:
+        trashwatch.settle()
     if not partial_ok:
         _raise_partial(res)
     return res
 
 
-def restore_trashed_uris(job: Job, uris: dict, partial_ok: bool = False) -> Result:
+def restore_trashed_uris(job: Job, uris: dict, partial_ok: bool = False, settle: bool = True) -> Result:
     """Annulation : remet ces éléments précis de la corbeille ({chemin d'origine : URI trash:///}) ;
-    disparus entre-temps (corbeille vidée, supprimés depuis la page Corbeille) → une erreur claire au lieu
-    de « 0 élément restauré »."""
+    disparus entre-temps (corbeille vidée, supprimés depuis la page Corbeille), ou jamais vus (None) → une erreur
+    claire au lieu de « 0 élément restauré ». settle=False : l'appelant s'en charge après le dernier."""
     there, gone = [], []
     for orig, u in uris.items():
-        (there if Gio.File.new_for_uri(u).query_exists(None) else gone).append(orig)
+        (there if u and Gio.File.new_for_uri(u).query_exists(None) else gone).append(orig)
     expected = {uris[o]: o for o in there}
-    res = restore_from_trash(job, list(expected), partial_ok=True, expected=expected)
+    res = restore_from_trash(job, list(expected), partial_ok=True, expected=expected, settle=settle)
     for orig in gone:
         res.errors.append((orig, tr("n'est plus dans la corbeille")))
     if not partial_ok:
@@ -1749,15 +1873,7 @@ def restore_trashed_uris(job: Job, uris: dict, partial_ok: bool = False) -> Resu
 
 def restore_trashed_paths(job: Job, originals: list[str]) -> Result:
     """Annulation d'une mise à la corbeille : retrouve les éléments par leur chemin d'origine."""
-    wanted = set(originals)
-    best: dict = {}
-    for info, f in trash_items(job):
-        orig = trash_orig_path(info)
-        if orig in wanted:
-            date = info.get_attribute_string("trash::deletion-date") or ""
-            if orig not in best or date > best[orig][0]:
-                best[orig] = (date, f.get_uri())
-    return restore_from_trash(job, [u for _d, u in best.values()])
+    return restore_trashed_uris(job, dict(zip(originals, trashed_uris(job, originals))))
 
 
 # ---------------------------------------------------------------------------

@@ -15,7 +15,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import tr
 from .engine import Job
-from .fileops import Result, _real_location, beside_links, flush_to_disk, snapshot, split_ext
+from .fileops import Leaving, Result, _real_location, flush_to_disk, snapshot, split_ext
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
 
@@ -387,8 +387,11 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                 os.path.basename(me) if "://" not in me else scanner_name(s) or os.path.basename(me))))
         elif not (move and os.path.dirname(me) == here):      # couper puis coller au même endroit : rien
             sources.append(s)
-    if move:                      # un élément dont le dossier part aussi part avec lui (fileops.top_sources)
-        sources = beside_links([s for s in sources if "://" not in s]) + [s for s in sources if "://" in s]
+    if move:                      # un élément dont le dossier part aussi part avec lui (fileops.Leaving)
+        going = Leaving([s for s in sources if "://" not in s])
+        if folder.is_native() and going.cut(folder.get_path()):
+            folder = gfile(here)
+        sources = [s if "://" in s else going.safe(s) for s in sources]
         sources = list({_where(gfile(s)): s for s in reversed(sources)}.values())[::-1]      # une fois chacun
         going = {_where(gfile(s)) for s in sources}
         sources = [s for s in sources if not any(up in going for up in _above(_where(gfile(s))))]

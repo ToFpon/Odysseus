@@ -165,6 +165,8 @@ class FolderSelectionTest(unittest.TestCase):
 
     def _ab(self, *names):
         a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")
+        for p in (a, b):                 # essai précédent d'un subTest raté
+            shutil.rmtree(p, ignore_errors=True)
         os.makedirs(b)
         for n in names:
             _write(f"{a}/{n}", n)
@@ -540,6 +542,189 @@ class FolderSelectionTest(unittest.TestCase):
                          ("étranger", "original", []))
         self.assertTrue(self._alerts())
 
+    def test_return_folder_replaced(self):
+        """Ctrl+Z et Rétablir ne remettent un élément que dans le dossier qu'il a quitté : remplacé par un autre du
+        même nom (derrière un lien intact ou non), ou devenu un lien vers ailleurs, refus ; le même, déplacé avec un
+        lien laissé à sa place : accepté."""
+        for way in ("undo", "redo"):
+            for through in ("Alias", "Privé"):
+                for inner in ("", "sous/"):
+                    for now in ("dossier", "lien", "le même"):
+                        with self.subTest(way=way, through=through, inner=inner, now=now):
+                            a, b, win = self._ab(f"Privé/{inner}x")
+                            os.symlink("Privé", f"{a}/Alias")
+                            folder = f"{a}/{through}/{inner}".rstrip("/")
+                            if way == "undo":
+                                _write(f"{folder}/document", "d")
+                                win.run_transfer([f"{folder}/document"], b, move=True)
+                            else:
+                                _write(f"{b}/document", "d")
+                                win.run_transfer([f"{b}/document"], folder, move=True)
+                                win.undo()
+                            self.log.clear()
+                            os.rename(f"{a}/Privé", f"{a}/Archive")
+                            _write(f"{a}/Autre/{inner}y", "étranger")
+                            if now == "dossier":
+                                _write(f"{a}/Privé/{inner}y", "étranger")
+                            else:
+                                os.symlink("Autre" if now == "lien" else "Archive", f"{a}/Privé")
+                            getattr(win, way)()
+                            if now == "le même":
+                                self.assertEqual((_read(f"{a}/Archive/{inner}document"), self._alerts()), ("d", []))
+                            else:
+                                self.assertEqual(os.listdir(b), ["document"])
+                                self.assertEqual(os.listdir(folder), ["y"])
+                                self.assertIn(through, self._alerts()[0][2])
+                                self.assertEqual(win.undo_stack + win.redo_stack, [])
+                            shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_undo_brings_back_the_rest(self):
+        """Un seul des dossiers d'origine a été remplacé : ce qui en vient reste en place, expliqué, le reste revient."""
+        a, b, win = self._ab("P/un", "P/deux", "P/trois", "autre")
+        win.run_transfer([f"{a}/P/un", f"{a}/P/deux", f"{a}/autre", f"{a}/P/trois"], b, move=True)
+        os.rename(f"{a}/P", f"{a}/Archive")
+        os.mkdir(f"{a}/P")
+        win.undo()
+        self.assertEqual((sorted(os.listdir(b)), _read(f"{a}/autre")), (["deux", "trois", "un"], "autre"))
+        lines = self._alerts()[0][2].splitlines()
+        self.assertEqual([line.split(" : ")[0] for line in lines], ["trois", "deux", "un"])
+        self.assertEqual(win.redo_stack, [("move", [(f"{a}/autre", f"{b}/autre")])])
+
+    def test_undo_not_under_an_unmounted_disk(self):
+        """Disque démonté entre-temps : rien n'est écrit dans le point de montage vide, où le disque le cacherait."""
+        a, b, win = self._ab("Disque/sous/document", "Disque/racine")
+        win.run_transfer([f"{a}/Disque/sous/document"], b, move=True)
+        win.run_transfer([f"{a}/Disque/racine"], b, move=True)
+        os.rename(f"{a}/Disque", f"{self.d}/débranché")          # démonté : il reste le dossier vide d'origine
+        os.mkdir(f"{a}/Disque")
+        win.undo(), win.undo()
+        self.assertEqual((os.listdir(f"{a}/Disque"), sorted(os.listdir(b))), ([], ["document", "racine"]))
+        self.assertEqual(len(self._alerts()), 2)
+
+    def test_another_disk_at_the_same_place(self):
+        """Deux disques de sauvegarde du même nom, échangés : même st_dev, mêmes premiers inodes, et pourtant rien n'est
+        remis sur l'autre, ni repris dessus."""
+        a, b, win = self._ab("Disque/document", "x")
+        win.run_transfer([f"{a}/Disque/document"], b, move=True)
+        win.run_transfer([f"{a}/x"], f"{a}/Disque", move=True)
+        real = os.statvfs
+        with mock.patch.object(os, "statvfs", lambda p: SimpleNamespace(f_fsid=real(p).f_fsid + ("/Disque" in p))):
+            win.undo(), win.undo()
+        self.assertEqual((os.listdir(f"{a}/Disque"), os.listdir(b)), (["x"], ["document"]))
+        self.assertEqual(len(self._alerts()), 2)
+
+    def test_folder_that_went_to_a_disk_without_identities(self):
+        """Un dossier passé par une clé FAT en revient sans fiche : l'annulation d'avant y remet quand même ses
+        documents."""
+        key = tempfile.mkdtemp(prefix="Clé", dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, key, True)
+        trust = fileops._trust
+        with mock.patch.object(fileops, "_trust", lambda p: "loose" if "/Clé" in p else trust(p)):
+            a, b, win = self._ab("D/document", "D/reste")
+            win.run_transfer([f"{a}/D/document"], b, move=True)
+            win.run_transfer([f"{a}/D"], key, move=True)
+            for _turn in range(2):
+                win.undo(), win.undo()
+                self.assertEqual((sorted(os.listdir(f"{a}/D")), os.listdir(b), os.listdir(key)),
+                                 (["document", "reste"], [], []))
+                win.redo(), win.redo()
+                self.assertEqual((_read(f"{key}/D/reste"), _read(f"{b}/document")), ("D/reste", "D/document"))
+        self.assertEqual(self._alerts(), [])
+
+    def test_link_to_a_disk_without_identities(self):
+        """Lien vers une clé FAT : les inodes n'y sont pas sûrs, son chemin réel suffit à voir qu'il a été redirigé."""
+        with mock.patch.object(fileops, "_trust", lambda p: "loose" if "/Clé" in p or "/Autre" in p else "firm"):
+            a, b, win = self._ab("Clé/document")
+            os.mkdir(f"{a}/Autre")
+            os.symlink("Clé", f"{a}/Alias")
+            win.run_transfer([f"{a}/Alias/document"], b, move=True)
+            win.undo()
+            self.assertEqual((_read(f"{a}/Clé/document"), self._alerts()), ("Clé/document", []))
+            win.redo()
+            os.unlink(f"{a}/Alias")
+            os.symlink("Autre", f"{a}/Alias")
+            win.undo()
+            self.assertEqual((os.listdir(f"{a}/Autre"), os.listdir(b)), ([], ["document"]))
+            self.assertIn("Alias", self._alerts()[0][2])
+
+    def test_new_document_where_ours_was(self):
+        """A -> B, puis B -> C (ou supprimé) par Odysseus, et un nouveau document du même nom en B : le premier Ctrl+Z est
+        refusé (nom pris), le second ne doit pas emporter le nouveau à la place du nôtre. Rouvert et enregistré, puis
+        renommé, déplacé et ramené avec son dossier : c'est toujours lui."""
+        for then in ("déplacé", "supprimé"):
+            with self.subTest(then=then):
+                a, b, win = self._ab("x")
+                win.run_transfer([f"{a}/x"], b, move=True)
+                os.mkdir(f"{self.d}/C")
+                if then == "déplacé":
+                    win.run_transfer([f"{b}/x"], f"{self.d}/C", move=True)
+                else:
+                    fileops.delete(Job("suppression", lambda j: None), [f"{b}/x"])
+                _write(f"{b}/x", "nouveau")
+                while win.undo_stack:
+                    win.undo()
+                self.assertEqual((os.listdir(a), _read(f"{b}/x")), ([], "nouveau"))
+                self.assertEqual(os.listdir(f"{self.d}/C"), ["x"] if then == "déplacé" else [])
+                self.assertEqual(len(self._alerts()), 2 if then == "déplacé" else 1)
+                self.log.clear()
+                shutil.rmtree(f"{self.d}/C")
+        a, b, win = self._ab("x")
+        win.run_transfer([f"{a}/x"], b, move=True)
+        os.mkdir(f"{self.d}/C")
+        win.run_transfer([b], f"{self.d}/C", move=True)
+        win.run_transfer([f"{self.d}/C/B/x"], f"{self.d}/C", move=True)
+        win.undo(), win.undo()
+        _write(f"{b}/.x.tmp", "enregistré")
+        os.replace(f"{b}/.x.tmp", f"{b}/x")
+        win.undo()
+        self.assertEqual((_read(f"{a}/x"), self._alerts()), ("enregistré", []))
+
+    def test_saved_document_moved_twice(self):
+        """Z -> A -> B, enregistré par un éditeur en B (ou en A, au retour) : ses deux déplacements s'annulent et se
+        rétablissent."""
+        for where in ("B", "A"):
+            with self.subTest(where=where):
+                a, b, win = self._ab()
+                os.mkdir(a), _write(f"{self.d}/Z/x", "x")
+                win.run_transfer([f"{self.d}/Z/x"], a, move=True)
+                win.run_transfer([f"{a}/x"], b, move=True)
+                if where == "A":
+                    win.undo()
+                _write(f"{self.d}/{where}/.x.tmp", "enregistré")
+                os.replace(f"{self.d}/{where}/.x.tmp", f"{self.d}/{where}/x")
+                for _turn in range(2):
+                    while win.undo_stack:
+                        win.undo()
+                    self.assertEqual((_read(f"{self.d}/Z/x"), os.listdir(a), os.listdir(b)), ("enregistré", [], []))
+                    while win.redo_stack:
+                        win.redo()
+                    self.assertEqual((_read(f"{b}/x"), len(win.undo_stack)), ("enregistré", 2))
+                self.assertEqual(self._alerts(), [])
+
+    def test_inode_given_to_another_after_a_save(self):
+        """Un éditeur enregistre nos documents : l'inode qu'il libère est aussitôt redonné, au suivant qu'on déplace ou qu'il
+        enregistre. Ils restent distincts, et reviennent tous (refusés, avant : « l'original est encore à côté »)."""
+        other = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, other, True)
+        names = ["un", "deux", "trois"]
+        for together, saved in ((True, names), (True, names[::-1]), (False, names)):
+            with self.subTest(together=together, saved=saved):
+                for n in names:
+                    _write(f"{other}/{n}", n)
+                _a, b, win = self._ab()
+                if together:
+                    win.run_transfer([f"{other}/{n}" for n in names], b, move=True)
+                for n in saved:
+                    if not together:
+                        win.run_transfer([f"{other}/{n}"], b, move=True)
+                    _write(f"{b}/.tmp", f"{n} enregistré")          # ext4 redonne vraiment l'inode du précédent
+                    os.replace(f"{b}/.tmp", f"{b}/{n}")
+                while win.undo_stack:
+                    win.undo()
+                self.assertEqual({n: _read(f"{other}/{n}") for n in os.listdir(other)},
+                                 {n: f"{n} enregistré" for n in names})
+                self.assertEqual(self._alerts(), [])
+
     def test_undo_follows_a_document_saved_through_a_link(self):
         """Enregistré par un éditeur (écrit puis renommé) : toujours notre document."""
         a, b, win = self._ab("Privé/x")
@@ -552,11 +737,30 @@ class FolderSelectionTest(unittest.TestCase):
         self.assertEqual((_read(f"{b}/document"), self._alerts()), ("deux", []))
 
     def test_link_and_what_it_leads_to(self):
-        """Un lien et un fichier choisi À TRAVERS lui, dans les deux ordres, même disque ou non."""
+        """Un lien et un fichier choisi À TRAVERS lui, dans les deux ordres, même disque ou non. Aussi quand le lien
+        voyage avec le dossier où il est rangé."""
         other = tempfile.mkdtemp(dir="/dev/shm")
         self.addCleanup(shutil.rmtree, other, True)
         for dest in (f"{self.d}/B", other):
             for order in (1, -1):
+                for through in ("Dossier/Alias", "Porte", "Dossier/plus loin/Alias"):
+                    with self.subTest(dest=dest, order=order, through=through):
+                        a, win = f"{self.d}/A", _DummyWin(self._pane([]))
+                        os.makedirs(dest, exist_ok=True)
+                        _write(f"{a}/Privé/document", "d"), _write(f"{a}/Dossier/plus loin/x", "x")
+                        os.symlink("../Privé", f"{a}/Dossier/Alias")
+                        os.symlink("../../Privé", f"{a}/Dossier/plus loin/Alias")
+                        os.symlink("Dossier/../Privé", f"{a}/Porte")      # n'est pas choisi, mais passe par Dossier
+                        win.run_transfer([f"{a}/Dossier", f"{a}/{through}/document"][::order], dest, move=True)
+                        for _turn in range(2):
+                            self.assertEqual((sorted(os.listdir(a)), os.listdir(f"{a}/Privé")), (["Porte", "Privé"], []))
+                            self.assertEqual(sorted(os.listdir(dest)), ["Dossier", "document"])
+                            win.undo()
+                            self.assertEqual((_read(f"{a}/Privé/document"), os.listdir(dest)), ("d", []))
+                            self.assertEqual(_read(f"{a}/Dossier/plus loin/x"), "x")
+                            win.redo()
+                        self.assertEqual(self._alerts(), [])
+                        shutil.rmtree(a), shutil.rmtree(dest)
                 for through in ("Alias", "Détour"):         # Détour -> Alias -> Privé
                     with self.subTest(dest=dest, order=order, through=through):
                         a, win = f"{self.d}/A", _DummyWin(self._pane([]))
@@ -577,6 +781,46 @@ class FolderSelectionTest(unittest.TestCase):
                             win.redo()
                         self.assertEqual(self._alerts(), [])
                         shutil.rmtree(a), shutil.rmtree(dest)
+
+    def test_destination_reached_by_a_link_that_leaves(self):
+        """Déposé dans un dossier atteint par un lien qui part lui aussi (choisi, ou rangé dans un dossier choisi)."""
+        for names, dest in ((["Alias", "x"], "Alias"), (["x", "Alias"], "Alias"), (["Dossier", "x"], "Dossier/Alias")):
+            with self.subTest(names=names):
+                a, b, win = self._ab("Privé/z", "x", "Dossier/y")
+                os.symlink("Privé", f"{a}/Alias"), os.symlink("../Privé", f"{a}/Dossier/Alias")
+                win.run_transfer([f"{a}/{n}" for n in names], f"{a}/{dest}", move=True)
+                self.assertEqual(sorted(os.listdir(f"{a}/Privé")), sorted([*names, "z"]))
+                win.undo()
+                self.assertEqual((sorted(os.listdir(a)), os.listdir(f"{a}/Privé")),
+                                 (["Alias", "Dossier", "Privé", "x"], ["z"]))
+                win.redo()
+                self.assertEqual(sorted(os.listdir(f"{a}/Privé")), sorted([*names, "z"]))
+                self.assertEqual(self._alerts(), [])
+                shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_marks_under_several_names(self):
+        """Un dossier choisi sous deux noms (deux liens) : les signets et réglages des deux le suivent. Annuler les rend
+        à son vrai chemin si les liens sont partis aussi, sinon à celui qui a servi."""
+        for order in (1, -1):
+            for links in (True, False):
+                with self.subTest(order=order, links=links):
+                    a, b, win = self._ab("Privé/D/document")
+                    os.symlink("Privé", f"{a}/Alias"), os.symlink("Privé", f"{a}/Lien2")
+                    _write(f"{b}/Privé/D/document", "étranger")       # où mènerait B/Lien2/D
+                    names = [f"{a}/Alias/D", f"{a}/Lien2/D"][::order]
+                    back = f"{a}/Privé/D" if links else names[0]
+                    state = self._prefs(f"{a}/Alias/D", f"{a}/Lien2/D")
+                    win.run_transfer([f"{a}/Alias", f"{a}/Lien2"][:2 if links else 0] + names, b, move=True)
+                    for _turn in range(2):
+                        marks, sort = state()
+                        self.assertEqual(([p for p, _l in marks], list(sort)), ([f"{b}/D"] * 2, [f"{b}/D"]))
+                        win.undo()
+                        marks, sort = state()
+                        self.assertEqual(([p for p, _l in marks], list(sort)), ([back] * 2, [back]))
+                        self.assertEqual(_read(f"{names[0]}/document"), "Privé/D/document")
+                        win.redo()
+                    self.assertEqual(self._alerts(), [])
+                    shutil.rmtree(a), shutil.rmtree(b)
 
     def test_marks_of_nested_homonyms(self):
         """D fusionné un étage plus bas : celui de A, venu avec son parent, garde ses réglages et son signet."""
@@ -861,14 +1105,44 @@ class FolderSelectionTest(unittest.TestCase):
         self.assertEqual(_read(f"{self.d}/a.txt"), "NOUVEAU")
         self.assertEqual(_read(f"{self.d}/Lot2/a.txt"), "A")
         self.assertEqual(_read(f"{self.d}/b.txt"), "B")
-        st = os.lstat(f"{self.d}/Lot2")
         self.assertEqual(w2.redo_stack[-1], ("folder-selection", f"{self.d}/Lot2",
-                                             [(f"{self.d}/b.txt", f"{self.d}/Lot2/b.txt")],
-                                             (st.st_dev, st.st_ino)))
+                                             [(f"{self.d}/b.txt", f"{self.d}/Lot2/b.txt")], True))
         w2.redo()
         self.assertEqual(_read(f"{self.d}/a.txt"), "NOUVEAU")
         self.assertEqual(_read(f"{self.d}/Lot2/a.txt"), "A")
         self.assertEqual(_read(f"{self.d}/Lot2/b.txt"), "B")
+
+    def test_group_with_a_document_saved_after_undo(self):
+        """Ctrl+Z, le document est enregistré, Ctrl+Maj+Z : le dossier recréé prend l'inode que l'éditeur vient de
+        libérer ; il ne passe pas pour l'original gardé sous un autre nom."""
+        a, _b, win = self._ab("un", "deux")
+        win.pane = self._pane([_rec(a, "un"), _rec(a, "deux")], folder=a)
+        win.new_folder_with_selection()
+        win.asked[5]("Lot")
+        win.undo()
+        _write(f"{a}/.un.tmp", "enregistré")
+        os.replace(f"{a}/.un.tmp", f"{a}/un")
+        win.redo()
+        self.assertEqual((sorted(os.listdir(f"{a}/Lot")), self._alerts()), (["deux", "un"], []))
+
+    def test_group_that_went_to_another_disk(self):
+        """Le dossier du lot (ou son parent) passé par un autre disque revient avec un autre inode : c'est le nôtre."""
+        other = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, other, True)
+        for what in ("A/Lot", "A"):
+            with self.subTest(what=what):
+                a, _b, win = self._ab("un", "deux")
+                win.pane = self._pane([_rec(a, "un"), _rec(a, "deux")], folder=a)
+                win.new_folder_with_selection()
+                win.asked[5]("Lot")
+                win.run_transfer([f"{self.d}/{what}"], other, move=True)
+                for _turn in range(2):
+                    win.undo(), win.undo()
+                    self.assertEqual((sorted(os.listdir(a)), os.listdir(other)), (["deux", "un"], []))
+                    win.redo(), win.redo()
+                    self.assertEqual(_read(f"{other}/{what.split('/', 1)[-1]}/{'Lot/' * (what == 'A')}un"), "un")
+                self.assertEqual((self._alerts(), len(win.undo_stack)), ([], 2))
+                shutil.rmtree(f"{other}/{what.split('/', 1)[-1]}")
 
     def test_group_replaced_before_undo_or_redo(self):
         """Un dossier homonyme ou un lien ne doit ni fournir ni recevoir les fichiers du lot."""

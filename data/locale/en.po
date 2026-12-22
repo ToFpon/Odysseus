@@ -6134,3 +6134,6 @@ msgstr "The symbolic link “{0}” no longer exists: left in place"
 
 msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
 msgstr "The symbolic link “{0}” no longer leads to the same folder: left in place"
+
+msgid "Le dossier « {0} » n'est plus le même : laissé en place"
+msgstr "The folder “{0}” is no longer the same one: left in place"

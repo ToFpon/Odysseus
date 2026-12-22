@@ -6193,3 +6193,6 @@ msgstr "Die symbolische Verknüpfung „{0}“ existiert nicht mehr: an Ort und 
 
 msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
 msgstr "Die symbolische Verknüpfung „{0}“ führt nicht mehr zum selben Ordner: an Ort und Stelle belassen"
+
+msgid "Le dossier « {0} » n'est plus le même : laissé en place"
+msgstr "Der Ordner „{0}“ ist nicht mehr derselbe: an Ort und Stelle belassen"

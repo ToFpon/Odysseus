@@ -55,6 +55,12 @@ class GioTransferTest(unittest.TestCase):
             self.go([f"{self.d}/A/Alias", f"{self.d}/A/Alias/document"][::order], f"{self.d}/B", True)
             self.assertEqual((os.path.lexists(src), sorted(os.listdir(f"{self.d}/B"))), (False, ["Alias", "document"]))
             shutil.rmtree(f"{self.d}/A"), shutil.rmtree(f"{self.d}/B")
+            self.file("A/Privé/document"), self.file("A/Dossier/x")
+            os.symlink("../Privé", f"{self.d}/A/Dossier/Alias")
+            os.mkdir(f"{self.d}/B")
+            self.go([f"{self.d}/A/Dossier", f"{self.d}/A/Dossier/Alias/document"][::order], f"{self.d}/B", True)
+            self.assertEqual((os.path.lexists(src), sorted(os.listdir(f"{self.d}/B"))), (False, ["Dossier", "document"]))
+            shutil.rmtree(f"{self.d}/A"), shutil.rmtree(f"{self.d}/B")
 
     def test_folder_into_itself_refused(self):
         """Avant : copié dans son sous-dossier, puis « l'original » supprimé — donc tout, copie comprise."""
