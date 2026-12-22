@@ -288,57 +288,87 @@ def _moved_by(job) -> list:
 
 
 def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
-    """Annuler (back) ou rétablir des déplacements [(origine, destination)…]. res.new_moves reçoit ceux qui ont
-    vraiment été faits, toujours dans ce sens-là : l'entrée de l'autre pile. Un dossier retiré par une fusion
+    """Annuler (back) ou rétablir des déplacements [(origine, destination)…], rangés dans l'ordre où ils ont été
+    faits : rétablir les refait dans cet ordre, annuler dans l'ordre INVERSE (un élément versé dans un dossier
+    déplacé juste avant en ressort d'abord, sinon il partait avec lui). res.new_moves reçoit ceux qui ont vraiment
+    été faits, toujours dans l'ordre et le sens d'origine : l'entrée de l'autre pile. Un dossier retiré par une fusion
     (`Place.folder`) est recréé avec ses droits et ses dates, ou retiré de nouveau s'il est vide. Si l'un des deux
-    dossiers de la fusion a été remplacé depuis, rien n'y est versé : son contenu reste où il est."""
+    dossiers d'une fusion a été remplacé depuis, rien n'y est versé : son contenu reste où il est."""
     folders = [p for p in pairs if getattr(p[0], "folder", None)]
+    items = [p for p in pairs if not getattr(p[0], "folder", None)]
     made, again, barred = [], [], set()
+    waiting = {} if back else {str(src): (src, dst) for src, dst in folders}
     homes: dict = {}
 
     def refuse(src, where, e):
         barred.add(str(src))
         res.errors.append((where, e.strerror or str(e)))
 
-    def is_barred(path) -> bool:
-        while barred and path not in ("/", "//", ""):
+    def parents(path) -> list:
+        out = []
+        while path not in ("/", "//", ""):
             path = os.path.dirname(path)
-            if path in barred:
-                return True
-        return False
-    try:
-        for src, dst in folders:
-            job.check_cancel()
-            guard()
+            out.append(path)
+        return out
+
+    def is_barred(path) -> bool:
+        return bool(barred) and any(p in barred for p in parents(path))
+
+    def check_home(src, target):
+        """Élément d'une fusion : le dossier où il va est-il toujours celui de la fusion ?"""
+        home = getattr(target, "home", None)
+        if getattr(src, "merged", False) and home is not None and (not back or os.path.lexists(home)):
+            try:
+                fileops.check_folder(home)
+            except OSError as e:
+                refuse(os.path.dirname(src), home, e)
+                return False
+        return True
+
+    def enter(path):
+        """Rétablir : avant de vider un dossier (au premier élément, ou à la fin s'il est vide), vérifier la paire.
+        Pas plus tôt : son dossier d'arrivée peut être un élément déplacé juste avant."""
+        for p in reversed([path] + parents(path)):       # le plus haut d'abord
+            if p not in waiting:
+                continue
+            src, dst = waiting.pop(p)
             if is_barred(src):
                 continue
             try:
-                if back:
-                    if os.path.lexists(src):
-                        raise fileops._foreign()     # recréé par quelqu'un d'autre : ce n'est plus le nôtre
-                    fileops.remake_home(src)
-                    os.mkdir(src, 0o700)             # jamais plus ouvert que l'original, même un instant
-                    now = fileops.placed(str(src), homes)
-                    now.folder = src.folder
-                    fileops.renewed(src.ident, src)
-                    now.ident = src.ident or now.ident
-                    made.append(now)
-                    res.created.append(str(src))
-                    res.new_moves.append((now, dst))
-                else:
-                    fileops.check_folder(src)
-                    fileops.check_folder(dst)
-                    now = fileops.folder_place(str(src))     # ses droits d'aujourd'hui, avant de le vider
-                    now.home = src.home
-                    again.append((now, dst))
+                fileops.check_folder(src)
+                fileops.check_folder(dst)
+                now = fileops.folder_place(str(src))     # ses droits d'aujourd'hui, avant de le vider
+                now.home, now.merged = src.home, src.merged
+                again.append((now, dst))
             except OSError as e:
-                refuse(src, src if back or not os.path.isdir(src) else dst, e)
-        for src, dst in pairs:
-            if getattr(src, "folder", None) or is_barred(src):
-                continue
+                refuse(src, src if not os.path.isdir(src) else dst, e)
+    try:
+        for src, dst in folders if back else ():
             job.check_cancel()
             guard()
+            if is_barred(src) or not check_home(src, src):
+                continue
+            try:
+                if os.path.lexists(src):
+                    raise fileops._foreign()     # recréé par quelqu'un d'autre : ce n'est plus le nôtre
+                fileops.remake_home(src)
+                os.mkdir(src, 0o700)             # jamais plus ouvert que l'original, même un instant
+                now = fileops.placed(str(src), homes)
+                now.folder, now.merged = src.folder, src.merged
+                fileops.renewed(src.ident, src)
+                now.ident = src.ident or now.ident
+                made.append(now)
+                res.created.append(str(src))
+                res.new_moves.append((now, dst))
+            except OSError as e:
+                refuse(src, src, e)
+        for src, dst in reversed(items) if back else items:
+            job.check_cancel()
+            guard()
+            enter(os.path.dirname(src))
             old, new = (dst, src) if back else (src, dst)
+            if is_barred(src) or not check_home(src, new):
+                continue
             try:
                 fileops.check_ours(old)
                 if os.path.lexists(new):
@@ -349,9 +379,16 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                 now = fileops.placed(str(new), homes)
                 res.created.append(now)
                 res.moved.append((str(old), now))
-                res.new_moves.append((now, left) if back else (left, now))
+                if back:
+                    now.merged = getattr(src, "merged", False)
+                    res.new_moves.insert(len(made), (now, left))
+                else:
+                    left.merged = getattr(src, "merged", False)
+                    res.new_moves.append((left, now))
             except OSError as e:
                 res.errors.append((old, e.strerror or str(e)))
+        for path in sorted(waiting):
+            enter(path)
         for src, dst in reversed(again):
             try:
                 os.rmdir(src)                        # pas vide : quelque chose y est resté, il reste aussi

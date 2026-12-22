@@ -266,6 +266,84 @@ class FolderSelectionTest(unittest.TestCase):
             self.assertEqual(win.undo_stack, [])
             shutil.rmtree(a), shutil.rmtree(b)
 
+    def _two_homonyms(self, dest):
+        a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")
+        _write(f"{a}/P/document", "d")
+        _write(f"{b}/P/photo", "p")
+        os.makedirs(dest, exist_ok=True)
+        win = _DummyWin(self._pane([]))
+        return a, b, win
+
+    def test_two_folders_with_the_same_name(self):
+        """A/P et B/P ensemble vers C : le second se verse dans le premier. Annuler rend à chacun le sien."""
+        other = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, other, True)
+        for case, dest in (("libre", f"{self.d}/C"), ("déjà là", f"{self.d}/D"), ("autre disque", other)):
+            for skip in (False, True):
+                with self.subTest(case=case, skip=skip):
+                    a, b, win = self._two_homonyms(dest)
+                    if case == "déjà là":
+                        os.makedirs(f"{dest}/P")
+                    if skip:
+                        _write(f"{b}/P/document", "b")
+                    win._ask_conflict = lambda c: ("merge" if c.src_is_dir else "skip", False)
+                    win.run_transfer([f"{a}/P", f"{b}/P"], dest, move=True)
+                    there = sorted(os.listdir(f"{dest}/P"))
+                    self.assertEqual(there, ["document", "photo"])
+                    for _turn in range(2):
+                        win.undo()
+                        self.assertEqual((os.listdir(f"{a}/P"), _read(f"{b}/P/photo"), _read(f"{b}/P/document")),
+                                         (["document"], "p", "b" if skip else None))
+                        self.assertEqual(os.listdir(dest), ["P"] if case == "déjà là" else [])
+                        win.redo()
+                        self.assertEqual(sorted(os.listdir(f"{dest}/P")), there)
+                        self.assertEqual((os.listdir(a), os.listdir(b)), ([], ["P"] if skip else []))
+                    self.assertFalse([e for e in self.log if e[0] == "alert"])
+                    for d in (a, b, f"{dest}/P"):
+                        shutil.rmtree(d)
+
+    def test_undo_remakes_every_private_parent(self):
+        a, b, win = self._ab("Privé/sous/doc")
+        os.chmod(f"{a}/Privé", 0o700)
+        os.chmod(f"{a}/Privé/sous", 0o755)
+        win.run_transfer([f"{a}/Privé/sous/doc"], b, move=True)
+        os.rmdir(f"{a}/Privé/sous"), os.rmdir(f"{a}/Privé")
+        win.undo()
+        self.assertEqual(_read(f"{a}/Privé/sous/doc"), "Privé/sous/doc")
+        self.assertEqual([os.stat(f"{a}/{d}").st_mode & 0o777 for d in ("Privé", "Privé/sous")], [0o700, 0o755])
+
+    def test_partial_merge_only_between_the_same_folders(self):
+        """Fusion avec un conflit ignoré : le dossier source reste, les deux dossiers sont surveillés pareil."""
+        for back in (True, False):
+            a, b, win = self._ab("P/même", "P/un", "P/Sous/x")
+            _write(f"{b}/P/même", "à moi")
+            os.makedirs(f"{b}/P/Sous")
+            win._ask_conflict = lambda c: ("merge" if c.src_is_dir else "skip", False)
+            win.run_transfer([f"{a}/P"], b, move=True)
+            self.assertEqual(os.listdir(f"{a}/P"), ["même"])
+            if not back:
+                win.undo()
+            where = a if back else b                 # le dossier où ça doit retourner
+            os.rename(f"{where}/P", f"{where}/archive")
+            os.makedirs(f"{where}/P")
+            self.log.clear()
+            win.undo() if back else win.redo()
+            self.assertEqual(os.listdir(f"{where}/P"), [])
+            left = b if back else a
+            self.assertEqual((_read(f"{left}/P/un"), _read(f"{left}/P/Sous/x")), ("P/un", "P/Sous/x"))
+            self.assertTrue([e for e in self.log if e[0] == "alert"])
+            shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_nested_sources_come_back_in_order(self):
+        """Un élément et le dossier qui le contenait, déplacés ensemble (résultats de recherche)."""
+        a, b, win = self._ab("P/x", "P/doc")
+        win.run_transfer([f"{a}/P/x", f"{a}/P"], b, move=True)
+        for _turn in range(2):
+            win.undo()
+            self.assertEqual((sorted(os.listdir(f"{a}/P")), os.listdir(b)), (["doc", "x"], []))
+            win.redo()
+            self.assertEqual((os.listdir(a), sorted(os.listdir(b))), ([], ["P", "x"]))
+
     def test_redo_merge_leaves_foreign_empty_folder(self):
         a, b, win = self._merged()
         win.undo()
@@ -407,9 +485,10 @@ class FolderSelectionTest(unittest.TestCase):
             self.mgr.current.cancel()
         with mock.patch.object(fileops, "move_new", once):
             win.undo()
-            self.assertEqual(win.redo_stack, [("move", [(f"{a}/un", f"{b}/un")])])
+            # le dernier déplacé revient le premier
+            self.assertEqual(win.redo_stack, [("move", [(f"{a}/deux", f"{b}/deux")])])
             win.redo()
-        self.assertEqual(win.undo_stack, [("move", [(f"{a}/un", f"{b}/un")])])
+        self.assertEqual(win.undo_stack, [("move", [(f"{a}/deux", f"{b}/deux")])])
         self.assertEqual((os.listdir(a), sorted(os.listdir(b))), ([], ["deux", "un"]))
 
     def test_common_folder_name(self):

@@ -203,8 +203,13 @@ recréé, autre disque), `renewed` / `retired` la mettent à jour AU MOMENT où 
 `move_new`, `_replay_moves`) — le système le redonne aussitôt au prochain fichier : une table ancien → nouveau faite en fin
 d'opération mélangeait les éléments. Sans ça, le 2e Ctrl+Z après une fusion refusait notre propre dossier. Tout nouveau
 code qui recrée un élément de l'historique doit appeler `renewed`. Voir les tests `test_successive_undos_*`.
+`new_moves` est rangé dans l'ordre où les déplacements ont été faits ; annuler les défait dans l'ordre INVERSE, rétablir
+dans l'ordre : A/P et B/P déplacés ensemble vers C (le second versé dans le premier), ou un élément et son dossier
+(résultats de recherche), se mélangeaient ou restaient bloqués. Fusion dans un dossier créé dans la même opération : ce qui
+vient de B reste une racine à part (`_made`), B/P un dossier fusionné (`_follow_copied`).
 Fusion annulée / rétablie : les DEUX dossiers doivent être les mêmes, sinon rien n'y est versé, recréé ni retiré
-(`check_folder`, `barred`). Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
+(`check_folder`, `barred`) ; fusion partielle comprise (`Place.merged` : éléments partis d'un dossier fusionné, même s'il
+reste). `Place.home` s'enchaîne jusqu'en haut : plusieurs dossiers disparus sont recréés chacun avec ses droits. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
 droits (`remake_home`).
 Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;
 `_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700
