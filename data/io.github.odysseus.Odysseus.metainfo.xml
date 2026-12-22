@@ -96,6 +96,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.11" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Undo and redo: a new document that took the name of a moved, copied or renamed item is no longer moved along or put in the trash</li>
+          <li>Undoing a merge gives the original folder back with its permissions and date, even when empty (a private folder came back readable by others)</li>
+          <li>A merge undone then redone: nothing is put into a folder that was replaced meanwhile</li>
+          <li>Moving to Google Drive, WebDAV or the administrator window: a file that took the place of an empty folder is no longer deleted</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.10" date="2026-12-22">
       <description>
         <ul>

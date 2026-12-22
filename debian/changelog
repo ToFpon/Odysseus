@@ -1,3 +1,17 @@
+odysseus (2.9.11~noble1) noble; urgency=medium
+
+  * Annuler et rétablir : un nouveau document qui a repris le nom d'un
+    élément déplacé, copié ou renommé n'est plus emporté ni mis à la
+    corbeille.
+  * Annuler une fusion rend le dossier d'origine avec ses droits et sa
+    date, même vide (un dossier privé revenait lisible par les autres).
+  * Fusion annulée puis rétablie : rien n'est versé dans un dossier
+    remplacé entre-temps.
+  * Déplacement vers Google Drive, WebDAV ou la fenêtre administrateur :
+    un fichier arrivé à la place d'un dossier vide n'est plus supprimé.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 09:25:04 +0000
+
 odysseus (2.9.10~noble1) noble; urgency=medium
 
   * Déplacer, fusionner, annuler entre deux disques : un fichier
