@@ -1,3 +1,22 @@
+odysseus (2.9.10~noble1) noble; urgency=medium
+
+  * Déplacer, fusionner, annuler entre deux disques : un fichier
+    enregistré pendant l'opération, ou dont la copie a disparu, n'est
+    plus supprimé de la source ; aussi vers Google Drive, WebDAV et la
+    fenêtre administrateur.
+  * Fusionner garde les droits et la date du dossier déjà là ; signets,
+    étoiles, couleurs, tri et onglets suivent chaque dossier à sa vraie
+    place, même après une fusion partielle.
+  * Rétablir ne reprend que ce qui a vraiment été annulé : un nouveau
+    fichier du même nom n'est plus emporté.
+  * Remplacer dans les fichiers : extensions et fichiers cachés
+    respectés, une ligne changée depuis l'aperçu n'est jamais modifiée,
+    fichiers Windows et UTF-8 avec BOM mieux gérés.
+  * Une adresse ou un signet commençant par « // » ne fige plus
+    Odysseus.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 08:48:38 +0000
+
 odysseus (2.9.9~noble1) noble; urgency=medium
 
   * Métadonnées des photos : « Retirer la position » nettoie aussi la petite

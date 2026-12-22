@@ -96,6 +96,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.10" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Moving, merging and undoing between two disks: a file saved meanwhile, or whose copy has disappeared, is no longer deleted from the source; also to Google Drive, WebDAV and the administrator window</li>
+          <li>Merging keeps the permissions and the date of the existing folder; bookmarks, stars, colours, sort order and tabs follow each folder to its real place, even after a partial merge</li>
+          <li>Redo only covers what was really undone: a new file with the same name is no longer moved along</li>
+          <li>Replace in files: extensions and hidden files are respected, a line changed since the preview is never modified, Windows files and UTF-8 files with a BOM are handled better</li>
+          <li>An address or a bookmark starting with “//” no longer freezes Odysseus</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.9" date="2026-12-21">
       <description>
         <ul>
