@@ -1793,12 +1793,18 @@ def _trash_names(place: str) -> tuple:
     return (str(place), os.path.join(home.real, os.path.basename(place))) if home is not None else (str(place),)
 
 
+_TRASHED = "trash::orig-path,unix::inode,time::created,time::created-usec"
+
+
 def _same_trashed(info: Gio.FileInfo, place: str) -> Optional[bool]:
-    """Est-ce l'élément qu'on avait jeté ? None : pas moyen de le savoir."""
+    """Est-ce l'élément qu'on avait jeté ? None : pas moyen de le savoir. Son inode, et la date de création (là où elle
+    est tenue) : supprimé pour de bon, l'inode est aussitôt redonné au prochain fichier, jeté peut-être à son tour."""
     who, inode = getattr(place, "ident", None), info.get_attribute_uint64("unix::inode")
     if who is None or who.root().now is None or not inode:
         return None
-    return inode == who.root().now[1]
+    _disk, ours, _kind, born = who.root().now
+    seen = info.get_attribute_uint64("time::created") * 10**6 + info.get_attribute_uint32("time::created-usec")
+    return inode == ours and (not born or not seen or seen == born // 1000)
 
 
 def _swap_into(new: str, dst: str):
@@ -2372,7 +2378,7 @@ def trash_items(job: Job) -> list[Gio.File]:
     out = []
     try:
         en = Gio.File.new_for_uri("trash:///").enumerate_children(
-            "standard::name,trash::orig-path,trash::deletion-date,unix::inode",
+            "standard::name,trash::deletion-date," + _TRASHED,
             Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
         root = Gio.File.new_for_uri("trash:///")
         while True:
@@ -2417,7 +2423,7 @@ def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False, *,
         job.check_cancel()
         f = Gio.File.new_for_uri(uri)
         try:
-            info = f.query_info("trash::orig-path,unix::inode", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+            info = f.query_info(_TRASHED, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
             orig = trash_orig_path(info)
             if expected is not None:
                 place = expected[uri]

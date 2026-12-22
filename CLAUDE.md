@@ -620,8 +620,10 @@ suppression définitive là où il n'y en a pas : FUSE, tmpfs…) et Ctrl+Z le r
 trash:/// relevées en une lecture en fin d'opération par `trashed_uris`) ; avant, l'ancien était supprimé et
 Ctrl+Z laissait la destination vide. Mise à la corbeille : URI notées (`Result.trash_uris`), l'annulation remet
 CET élément (`restore_trashed_uris`), pas le plus récent homonyme ; disparu → « n'est plus dans la corbeille ».
-GVfs peut réattribuer une URI après suppression définitive : l'élément jeté est reconnu à son INODE (`unix::inode` de
-trash:///, `_same_trashed`), sinon (FAT, FUSE) à `trash::orig-path` (test `test_undo_trash_uri_reused_in_another_folder`).
+GVfs peut réattribuer une URI après suppression définitive : l'élément jeté est reconnu à son INODE et à sa date de création
+(`_TRASHED`, `_same_trashed` : l'ext4 redonne aussitôt l'inode ; avec lui seul, Ctrl+Z rendait parfois le fichier d'un autre, échec
+intermittent d'un test), sinon (FAT, FUSE) à `trash::orig-path` (`test_undo_trash_uri_reused_in_another_folder`,
+`test_undo_trash_inode_given_to_another`).
 Jeté à travers un lien vers un autre disque (~/Vidéos → /mnt/data/Vidéos), GVfs note son VRAI chemin : les deux sont
 cherchés (`_trash_names`) — avant, Ctrl+Z ne rendait rien, sans le dire (`test_trash_through_a_link_to_another_disk`,
 vrai ext4 monté, sauté sans root). Il revient dans SON dossier (`remake_home`, 0700 compris).

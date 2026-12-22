@@ -372,6 +372,25 @@ class UndoAuditTest(unittest.TestCase):
         b.undo()
         self.assertEqual(read(other), "B")
 
+    def test_undo_trash_inode_given_to_another(self):
+        """Supprimé pour de bon, l'élément jeté rend son inode : l'ext4 le redonne au prochain fichier. Jeté à son tour
+        sous le même nom, celui-ci était pris pour le nôtre."""
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        w, first, other = Win(), f"{self.d}/bilan.txt", f"{self.d}/B/bilan.txt"
+        write(first, "A")
+        w._trash_paths([first])
+        uri = w.undo_stack[-1][2][first]
+        gi.repository.Gio.File.new_for_uri(uri).delete(None)
+        self.assertNotIn(uri, [f.get_uri() for _, f in fileops.trash_items(None)])
+        write(other, "B")
+        ours = w.undo_stack[-1][1][0].ident.root()
+        ours.now = (ours.now[0], os.lstat(other).st_ino, *ours.now[2:])       # redonné : une fois sur deux en vrai
+        fileops.trash(Job("", None), [other])
+        w.undo()
+        self.assertFalse(os.path.lexists(first), "Ctrl+Z a rendu le fichier d'un autre")
+        self.assertIn(tr("n'est plus dans la corbeille"), str(LOG))
+
     def test_undo_after_item_left_trash_says_so(self):
         if not gvfs():
             self.skipTest("corbeille GVfs (dbus-run-session)")
