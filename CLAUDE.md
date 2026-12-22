@@ -576,7 +576,8 @@ ignore la casse : « a » et « A » d'une même archive → « a (2) » (`_both
 REMPLACER un fichier sur SMB, SFTP, AFP, ou sur un NAS monté par fstab (`fsinfo.removes_first`) : la bibliothèque de Samba,
 GVfs (gvfsbackendsftp.c, `move_lstat_reply`) et le noyau (`cifs_rename2`, dès que le serveur refuse) SUPPRIMENT l'ancien, puis
 renomment le nouveau. Photo ouverte sur un autre PC, renommage refusé, connexion coupée entre les deux : ancien ET nouveau
-perdus (2.9.15 et avant ; piste donnée par Codex, prouvé sur de vrais Samba et sshd : pivoter, F8, étiquettes, « Remplacer »).
+perdus (2.9.15 et avant ; piste donnée par Codex, prouvé sur un vrai Samba : pivoter, F8, étiquettes, PDF ; et sur un vrai sshd ;
+« Remplacer » : l'ancien seul, la source restait).
 → `_swap_into` : l'ancien mis de côté sous un nom caché, le nouveau prend son nom, et SEULEMENT ensuite l'ancien part ; refusé,
 tout est remis, sinon l'erreur dit le nom caché. Ouvert ailleurs : renommer est permis, `.odysseus-ancien-…` part de lui-même
 quand l'autre PC le referme (même chose que sur un disque : ce que l'autre y écrirait encore est perdu). WebDAV, FTP, NFS : un
