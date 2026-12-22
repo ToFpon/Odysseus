@@ -220,7 +220,10 @@ remis par `restore_folder`. `merge` cherche aussi les homonymes venus avec un PA
 remplacée depuis (`replaced`) : elle garde ses signets et réglages, le dossier recréé reprend ceux notés.
 GVfs ignore « déplacé » si le dossier PARENT de l'ancien chemin a disparu : contenu d'un dossier fusionné annoncé avant de
 retirer celui-ci (`_prune_moved.announce`), sinon un sous-dossier perdait sa couleur dès la fusion.
-Lien symbolique disparu sur le chemin du retour : refus (`remake_home`), jamais un vrai dossier avec les droits 0777 du lien.
+Lien symbolique disparu sur le chemin du retour : refus (`_check_links`), jamais un vrai dossier avec les droits 0777 du lien ; lien
+qui mène ailleurs : refus aussi. `Place.link` = (chemin réel, fiche du dossier VISÉ) : lien intact mais dossier visé remplacé →
+`_same_target` le voit (redirigé vers un autre disque compris), le document homonyme n'est pas emporté. Lien refait à l'identique, ou vers le même dossier renommé : accepté.
+Lien et éléments choisis À TRAVERS lui, ensemble : `beside_links` prend ceux-ci par leur vrai dossier, l'ordre n'importe plus.
 Testé : `test_marks_*`, `test_undo_leaves_marks_of_a_foreign_folder`, `test_undo_does_not_turn_a_link_into_a_folder`, `test_undo_merge_gives_colour_back`. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
 droits (`remake_home`).
 Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;

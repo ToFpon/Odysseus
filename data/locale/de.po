@@ -6190,3 +6190,6 @@ msgstr "Enthält noch ein Element, das nicht zurückkehren konnte: an Ort und St
 
 msgid "Le lien symbolique « {0} » n'existe plus : laissé en place"
 msgstr "Die symbolische Verknüpfung „{0}“ existiert nicht mehr: an Ort und Stelle belassen"
+
+msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
+msgstr "Die symbolische Verknüpfung „{0}“ führt nicht mehr zum selben Ordner: an Ort und Stelle belassen"

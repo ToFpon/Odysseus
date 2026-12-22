@@ -1827,6 +1827,7 @@ class FileActions:
                 try:
                     j.check_cancel()
                     if not os.path.lexists(created_dir):
+                        fileops.remake_home(created_dir)
                         os.makedirs(created_dir, mode=0o700 if getattr(created_dir, "folder", None) else 0o777)
                         identity = _group_id(created_dir)
                         fileops.renewed(getattr(created_dir, "ident", None), created_dir)
@@ -1966,7 +1967,9 @@ class FileActions:
                         _put_back_replaced(j, res, replaced)
                     if not j.cancelled:
                         _group_id(created_dir, identity)
+                        home = fileops.vacant(str(created_dir)).home
                         created_dir = fileops.folder_place(str(created_dir))      # de quoi le recréer pareil
+                        created_dir.home = home
                         removed = _prune_empty_folder(created_dir, [dst for _src, dst in pairs])
                         if removed:
                             fileops.retired(created_dir.ident)

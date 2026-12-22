@@ -462,6 +462,122 @@ class FolderSelectionTest(unittest.TestCase):
             self.assertIn("Alias", str([e for e in self.log if e[0] == "alert"]))
             shutil.rmtree(a), shutil.rmtree(b)
 
+    def _alerts(self):
+        return [e for e in self.log if e[0] == "alert"]
+
+    def test_undo_and_redo_refuse_a_redirected_link(self):
+        """Lien qui mène ailleurs depuis : rien n'est posé dans le nouveau dossier visé."""
+        for inner in ("document", "sous/document"):
+            for way in ("undo", "redo"):
+                with self.subTest(inner=inner, way=way):
+                    a, b, win = self._ab(f"Privé/{inner}")
+                    os.makedirs(f"{a}/Autre/sous")
+                    os.symlink("Privé", f"{a}/Alias")
+                    link, sub = f"{a}/Alias/{inner}", os.path.dirname(f"{a}/Alias/{inner}")
+                    if way == "undo":
+                        win.run_transfer([link], b, move=True)
+                    else:
+                        os.rename(f"{a}/Privé/{inner}", f"{b}/document")
+                        win.run_transfer([f"{b}/document"], sub, move=True)
+                        win.undo()
+                    os.unlink(f"{a}/Alias")
+                    os.symlink("Autre", f"{a}/Alias")
+                    getattr(win, way)()
+                    self.assertEqual(os.listdir(b), ["document"])
+                    self.assertEqual(os.listdir(f"{a}/Autre/sous") + os.listdir(f"{a}/Autre"), ["sous"])
+                    self.assertIn("Alias", str(self._alerts()))
+                    self.log.clear()
+                    shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_undo_through_a_link_still_right(self):
+        """Lien refait à l'identique, ou suivi du dossier visé renommé : c'est toujours le même dossier."""
+        for renamed in (False, True):
+            a, b, win = self._ab("Privé/document")
+            os.symlink("Privé", f"{a}/Alias")
+            win.run_transfer([f"{a}/Alias/document"], b, move=True)
+            os.unlink(f"{a}/Alias")
+            if renamed:
+                os.rename(f"{a}/Privé", f"{a}/Archive")
+            os.symlink("Archive" if renamed else "Privé", f"{a}/Alias")
+            win.undo()
+            self.assertEqual((_read(f"{a}/Alias/document"), os.listdir(b), self._alerts()), ("Privé/document", [], []))
+            shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_undo_sees_the_target_of_a_link_replaced(self):
+        """Lien intact, mais le dossier qu'il vise a été remplacé : le nouveau document n'est pas le nôtre."""
+        for redo in (False, True):
+            with self.subTest(redo=redo):
+                a, b, win = self._ab("Privé/x")
+                os.symlink("Privé", f"{a}/Alias")
+                if redo:
+                    _write(f"{a}/Privé/document", "original")
+                    win.run_transfer([f"{a}/Alias/document"], b, move=True)
+                    win.undo()
+                else:
+                    _write(f"{b}/document", "original")
+                    win.run_transfer([f"{b}/document"], f"{a}/Alias", move=True)
+                os.rename(f"{a}/Privé", f"{a}/Archive")
+                _write(f"{a}/Privé/document", "étranger")
+                win.redo() if redo else win.undo()
+                self.assertEqual((_read(f"{a}/Archive/document"), _read(f"{a}/Privé/document"), os.listdir(b)),
+                                 ("original", "étranger", []))
+                self.assertTrue(self._alerts())
+                self.log.clear()
+                shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_undo_through_a_link_sent_to_another_disk(self):
+        """Autre numéro de périphérique : pas un « disque remonté », le lien mène ailleurs."""
+        other = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, other, True)
+        a, b, win = self._ab("Privé/x")
+        os.symlink("Privé", f"{a}/Alias")
+        _write(f"{b}/document", "original"), _write(f"{other}/document", "étranger")
+        win.run_transfer([f"{b}/document"], f"{a}/Alias", move=True)
+        os.unlink(f"{a}/Alias")
+        os.symlink(other, f"{a}/Alias")
+        win.undo()
+        self.assertEqual((_read(f"{other}/document"), _read(f"{a}/Privé/document"), os.listdir(b)),
+                         ("étranger", "original", []))
+        self.assertTrue(self._alerts())
+
+    def test_undo_follows_a_document_saved_through_a_link(self):
+        """Enregistré par un éditeur (écrit puis renommé) : toujours notre document."""
+        a, b, win = self._ab("Privé/x")
+        os.symlink("Privé", f"{a}/Alias")
+        _write(f"{b}/document", "un")
+        win.run_transfer([f"{b}/document"], f"{a}/Alias", move=True)
+        _write(f"{a}/Privé/tmp", "deux")
+        os.replace(f"{a}/Privé/tmp", f"{a}/Privé/document")
+        win.undo()
+        self.assertEqual((_read(f"{b}/document"), self._alerts()), ("deux", []))
+
+    def test_link_and_what_it_leads_to(self):
+        """Un lien et un fichier choisi À TRAVERS lui, dans les deux ordres, même disque ou non."""
+        other = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, other, True)
+        for dest in (f"{self.d}/B", other):
+            for order in (1, -1):
+                for through in ("Alias", "Détour"):         # Détour -> Alias -> Privé
+                    with self.subTest(dest=dest, order=order, through=through):
+                        a, win = f"{self.d}/A", _DummyWin(self._pane([]))
+                        os.makedirs(dest, exist_ok=True)
+                        _write(f"{a}/Privé/document", "d"), _write(f"{a}/Privé/D/photo", "p")
+                        _write(f"{dest}/D/déjà", "x")
+                        os.symlink("Privé", f"{a}/Alias"), os.symlink("Alias", f"{a}/Détour")
+                        win._ask_conflict = lambda c: ("merge", False)
+                        win.run_transfer([f"{a}/Alias", f"{a}/{through}/document", f"{a}/{through}/D"][::order],
+                                         dest, move=True)
+                        for _turn in range(2):
+                            self.assertEqual(sorted(os.listdir(a)), ["Détour", "Privé"])
+                            self.assertEqual(os.listdir(f"{a}/Privé"), [])
+                            self.assertEqual(sorted(os.listdir(dest)), ["Alias", "D", "document"])
+                            win.undo()
+                            self.assertEqual((_read(f"{a}/Alias/document"), _read(f"{a}/Alias/D/photo")), ("d", "p"))
+                            self.assertEqual((os.listdir(dest), os.listdir(f"{dest}/D")), (["D"], ["déjà"]))
+                            win.redo()
+                        self.assertEqual(self._alerts(), [])
+                        shutil.rmtree(a), shutil.rmtree(dest)
+
     def test_marks_of_nested_homonyms(self):
         """D fusionné un étage plus bas : celui de A, venu avec son parent, garde ses réglages et son signet."""
         dest = f"{self.d}/C"
