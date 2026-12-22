@@ -96,6 +96,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.15" date="2026-12-22">
+      <description>
+        <ul>
+          <li>A piece of the screen no longer stays on top of the window after a very short copy or merge</li>
+          <li>Phone, network share or Google Drive busy with a copy: renaming, creating a folder or undoing a rename no longer freezes the window</li>
+          <li>The progress window stays visible for a moment with “Done” instead of just flashing</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.14" date="2026-12-22">
       <description>
         <ul>

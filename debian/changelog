@@ -1,3 +1,15 @@
+odysseus (2.9.15~noble1) noble; urgency=medium
+
+  * Un morceau d'écran ne reste plus affiché au milieu de la fenêtre
+    après une copie ou une fusion très courte.
+  * Téléphone, partage réseau ou Google Drive occupé par une copie :
+    renommer, créer un dossier ou annuler un renommage ne fige plus la
+    fenêtre.
+  * Fenêtre de progression : elle reste affichée un instant avec
+    « Terminé », au lieu d'un simple éclair.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 21:54:02 +0000
+
 odysseus (2.9.14~noble1) noble; urgency=medium
 
   * Google Drive : copier et déplacer fonctionnent dans les deux sens,
