@@ -381,17 +381,27 @@ class FolderSelectionTest(unittest.TestCase):
 
     def _prefs(self, *folders):
         """Signets (nom = dossier parent) et tri sur ces dossiers, dans des fichiers jetables."""
-        from odysseus.backend import bookmarks, folder_sort
+        from odysseus.backend import bookmarks, folder_columns, folder_sort, folder_view
         path = f"{self.d}/bookmarks"
         with open(path, "w") as fh:
             fh.writelines(f"{bookmarks.to_uri(f)} {os.path.basename(os.path.dirname(f))}\n" for f in folders)
         sort = {f: {"key": "size", "reverse": i} for i, f in enumerate(folders)}
-        for p in (mock.patch.object(bookmarks, "BOOKMARKS_FILE", path),
+        view, cols = dict(sort), dict(sort)
+        for p in (mock.patch.object(folder_view, "_cache", view),
+                  mock.patch.object(folder_view, "_write", lambda data: None),
+                  mock.patch.object(folder_columns, "_fallback", cols),
+                  mock.patch.object(folder_columns, "FALLBACK", f"{self.d}/columns.json"),
+                  mock.patch.object(bookmarks, "BOOKMARKS_FILE", path),
                   mock.patch.object(folder_sort, "_fallback", sort),
                   mock.patch.object(folder_sort, "FALLBACK", f"{self.d}/sort.json")):
             p.start()
             self.addCleanup(p.stop)
-        return lambda: ([(b.path, b.label) for b in bookmarks.load(path)], {k: v["reverse"] for k, v in sort.items()})
+
+        def state():
+            return ([(b.path, b.label) for b in bookmarks.load(path)], {k: v["reverse"] for k, v in sort.items()})
+        self.others = lambda: (view, cols)
+        self.sort = sort
+        return state
 
     def test_marks_return_to_their_own_folder(self):
         """A/P et B/P fusionnés dans C : à l'annulation, chaque signet et chaque tri retrouve SON dossier."""
@@ -436,6 +446,62 @@ class FolderSelectionTest(unittest.TestCase):
                 win.undo()                       # signet retiré entre-temps par l'utilisateur : pas ressuscité
                 self.assertEqual([p for p, _l in state()[0] if p == f"{a}/P"], [f"{a}/P"] if both else [])
                 shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_undo_does_not_turn_a_link_into_a_folder(self):
+        """Déplacé à travers un lien symbolique supprimé depuis : pas de vrai dossier 0777 à la place du lien."""
+        for inner in ("document", "sous/document"):
+            a, b, win = self._ab(f"Privé/{inner}")
+            os.chmod(f"{a}/Privé", 0o700)
+            os.symlink("Privé", f"{a}/Alias")
+            win.run_transfer([f"{a}/Alias/{inner}"], b, move=True)
+            os.unlink(f"{a}/Alias")
+            if "/" in inner:
+                os.rmdir(f"{a}/Privé/sous")
+            win.undo()
+            self.assertEqual((os.listdir(a), os.listdir(b)), (["Privé"], ["document"]))
+            self.assertIn("Alias", str([e for e in self.log if e[0] == "alert"]))
+            shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_marks_of_nested_homonyms(self):
+        """D fusionné un étage plus bas : celui de A, venu avec son parent, garde ses réglages et son signet."""
+        dest = f"{self.d}/C"
+        for there in ("", "P", "P/D"):
+            for order in (1, -1):
+                with self.subTest(there=there, order=order):
+                    a, b = f"{self.d}/A", f"{self.d}/B"
+                    _write(f"{a}/P/D/document", "d"), _write(f"{b}/P/D/photo", "p")
+                    os.makedirs(f"{dest}/{there}")
+                    win = _DummyWin(self._pane([]))
+                    state = self._prefs(f"{a}/P/D", f"{b}/P/D")
+                    before = state()
+                    win._ask_conflict = lambda c: ("merge", False)
+                    win.run_transfer([f"{a}/P", f"{b}/P"][::order], dest, move=True)
+                    for _turn in range(2):
+                        marks, sort = state()
+                        self.assertEqual(([p for p, _l in marks], list(sort)), ([f"{dest}/P/D"], [f"{dest}/P/D"]))
+                        win.undo()
+                        marks, sort = state()
+                        self.assertEqual((sorted(marks), sort), (sorted(before[0]), before[1]))
+                        self.assertEqual(self.others(), (self.sort, self.sort))
+                        win.redo()
+                    for d in (a, b, dest):
+                        shutil.rmtree(d)
+
+    def test_undo_leaves_marks_of_a_foreign_folder(self):
+        """Destination remplacée depuis : elle garde son signet et son tri, le dossier recréé reprend les siens."""
+        from odysseus.backend import bookmarks, folder_sort
+        a, b, win = self._ab()
+        os.makedirs(f"{a}/P"), os.makedirs(f"{b}/P")
+        state = self._prefs(f"{a}/P")
+        win._ask_conflict = lambda c: ("merge", False)
+        win.run_transfer([f"{a}/P"], b, move=True)
+        os.rename(f"{b}/P", f"{b}/archive")
+        os.mkdir(f"{b}/P")
+        bookmarks.save([bookmarks.Bookmark(bookmarks.to_uri(f"{b}/P"), "Autre")], bookmarks.BOOKMARKS_FILE)
+        folder_sort._fallback[f"{b}/P"] = {"key": "date", "reverse": 5}
+        win.undo()
+        marks, sort = state()
+        self.assertEqual((sorted(marks), sort), ([(f"{a}/P", "A"), (f"{b}/P", "Autre")], {f"{a}/P": 0, f"{b}/P": 5}))
 
     def test_redo_merge_leaves_foreign_empty_folder(self):
         a, b, win = self._merged()

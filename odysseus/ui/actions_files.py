@@ -357,6 +357,9 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                 os.mkdir(src, 0o700)             # jamais plus ouvert que l'original, même un instant
                 now = fileops.placed(str(src), homes)
                 now.folder, now.merged, now.prefs, now.marks = src.folder, src.merged, src.prefs, src.marks
+                if now.marks and fileops.replaced(dst):
+                    # dossier d'arrivée remplacé depuis : son signet et ses réglages sont à lui
+                    now.marks = {name: (value, True) for name, (value, _had) in now.marks.items()}
                 fileops.renewed(src.ident, src)
                 now.ident = src.ident or now.ident
                 made.append(now)

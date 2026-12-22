@@ -158,10 +158,21 @@ def merge(folders: list, moved: list):
     if not folders:
         return
     ours = {str(s) for s, _d in folders}
+    # Qui d'autre arrive à la même place ? Pas seulement par sa propre correspondance : « D » peut être venu avec
+    # son parent (A/P -> C/P emmène A/P/D en C/P/D).
+    pairs = [(str(s), str(d)) for s, d in [*moved, *folders]]
+    moves, sources = _moves(pairs), {}
+    for s, d in pairs:
+        sources.setdefault(d, set()).add(s)
     others: dict = {}
-    for s, d in moved:
-        if s not in ours:
-            others.setdefault(d, []).append(str(s))
+    for d in {str(d) for _s, d in folders}:
+        up = d
+        while up not in ("/", "//", ""):
+            for s in sources.get(up, ()):
+                old = s + d[len(up):]
+                if old not in ours and new_path(old, moves) == d:
+                    others.setdefault(d, []).append(old)
+            up = os.path.dirname(up)
     for src, _d in folders:
         src.marks = {}
 

@@ -5783,3 +5783,6 @@ msgstr "Outro elemento passou a usar este nome: mantido como está"
 
 msgid "Contient encore un élément qui n'a pas pu revenir : laissé en place"
 msgstr "Ainda contém um elemento que não pôde voltar: mantido no lugar"
+
+msgid "Le lien symbolique « {0} » n'existe plus : laissé en place"
+msgstr "A ligação simbólica “{0}” já não existe: mantido no lugar"
