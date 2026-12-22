@@ -96,6 +96,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.13" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Moving to another disk, a USB key, a NAS, a phone or a server: an original is deleted only if its copy is there and has not been changed meanwhile</li>
+          <li>Stopping a move midway removes the unfinished copy: the original stays whole and replaced items come back. A document edited at the destination meanwhile is kept and reported</li>
+          <li>Moving a single file to Google Drive or a WebDAV server: progress is shown and Cancel works</li>
+          <li>Undo and redo: nothing is put back into a folder that was replaced meanwhile, or through a link that now leads elsewhere</li>
+          <li>A tab follows its folder when it is moved to another disk</li>
+          <li>Read-only folders (copied from a CD): a cancelled Replace no longer leaves a hidden folder behind</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.12" date="2026-12-22">
       <description>
         <ul>

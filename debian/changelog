@@ -1,3 +1,21 @@
+odysseus (2.9.13~noble1) noble; urgency=medium
+
+  * Déplacer vers un autre disque, une clé, un NAS, un téléphone ou un
+    serveur : un original n'est supprimé que si sa copie est bien là et
+    n'a pas été modifiée entre-temps.
+  * Arrêter un déplacement en route retire la copie entamée : l'original
+    reste entier et les éléments remplacés reviennent. Un document
+    modifié à destination entre-temps est gardé et signalé.
+  * Un fichier seul déplacé vers Google Drive ou un serveur WebDAV :
+    l'avancement s'affiche et « Annuler » fonctionne.
+  * Annuler et rétablir : rien n'est remis dans un dossier remplacé
+    entre-temps, ni à travers un lien qui mène ailleurs.
+  * Un onglet suit son dossier déplacé vers un autre disque.
+  * Dossiers en lecture seule (copiés d'un CD) : « Remplacer » annulé ne
+    laisse plus de dossier caché.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 17:19:50 +0000
+
 odysseus (2.9.12~noble1) noble; urgency=medium
 
   * Fusionner des dossiers garde la couleur et les emblèmes des
