@@ -29,7 +29,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
 from . import folder_prefs, fsinfo, trashwatch
-from .engine import Cancelled, Job, ToolError, human_size
+from .engine import Cancelled, Job, Original, ToolError, human_size
 from .scanner import trash_orig_path
 
 CHUNK = 8 * 1024 * 1024
@@ -519,13 +519,7 @@ class _Copied:
     over: bool = False                    # a remplacé un élément pour de bon (support sans corbeille)
 
 
-def _trust(path: str) -> str:
-    """Ce que valent les métadonnées de ce support. « firm » : inode et dates sûrs. « loose » : FAT, NTFS, FUSE
-    (inodes instables, dates arrondies). « network » : la taille même peut être en retard."""
-    if fsinfo.is_network(path):
-        return "network"
-    kind = fsinfo.fs_type(path)
-    return "loose" if not kind or kind in fsinfo.WINDOWS_LIKE or kind.startswith("fuse") else "firm"
+_trust = fsinfo.trust
 
 
 def _state(path: str, trust: str) -> tuple:
@@ -613,13 +607,18 @@ class Patience:
 def interruption(job: Job) -> Gio.Cancellable:
     """De quoi interrompre une copie par GIO d'une opération annulée, si elle n'est pas finie CUT_S plus tard (serveur
     figé : « Annuler » attendait qu'il réponde). Tant qu'il reste à envoyer, c'est le rappel d'avancement qui coupe ;
-    les derniers Mo sont déjà dans les tampons du réseau : coupé là, le fichier arrivait quand même, et restait."""
+    les derniers Mo sont déjà dans les tampons du réseau : coupé là, le fichier arrivait quand même, et restait.
+    Un seul par tâche, étapes comprises : un lot de 10 000 étiquettes ne doit pas lancer 10 000 minuteurs."""
+    for call in job._on_cancel:
+        if isinstance(getattr(call, "cancel", None), Gio.Cancellable):
+            return call.cancel
     cancel = Gio.Cancellable()
 
     def later():
         timer = threading.Timer(CUT_S, cancel.cancel)
         timer.daemon = True
         timer.start()
+    later.cancel = cancel
     job.on_cancel(later)
     return cancel
 
@@ -880,6 +879,7 @@ class _Copier:
         self.sync = False            # fsync de chaque fichier (remplacement : rien de « vide » après)
         self.stream = False          # clé, disque externe, réseau : écrire au rythme du support (_flush_range)
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
+        self.late = False            # FTP… : par GIO aussi, mais sous un nom caché (voir fsinfo.answers_late)
         self._names: dict = {}       # FAT… : dossier -> {nom.casefold(): nom réel}, voir _existing()
         self.made: set = set()       # destinations créées (chemins exacts)
         self.roots: list = []        # (source, destination) des créations dont le parent existait
@@ -1045,6 +1045,11 @@ class _Copier:
             return
         if os.path.lexists(dst):
             raise _Taken(dst)
+        if self.late:
+            try:
+                return self.by_hidden_name(src, dst)
+            except FileExistsError:
+                raise _Taken(dst) from None
         tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
         tmp_created = False
         src_state = self._look(src)      # avant la lecture : modifié pendant ou après, il restera
@@ -1120,13 +1125,10 @@ class _Copier:
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust)
 
-    def _gio_copy(self, src: str, dst: str, overwrite: bool = False):
-        """Téléphone (MTP), appareil photo, iPhone : envoi du fichier par GIO directement sous son nom,
-        comme Nautilus (GVfs reconnaît le chemin FUSE et parle à l'appareil). Écrire un nom caché puis le
-        renommer échouait à la fin (« Erreur d'entrée/sortie » : le MTP des recovery ne renomme pas)."""
+    def send(self, src: str, dst: str, overwrite: bool = False):
+        """Envoi d'un fichier par GIO : contrairement au chemin FUSE, il attend la réponse du serveur et la donne."""
         fsrc, fdst = Gio.File.new_for_path(src), Gio.File.new_for_path(dst)
         base, size = self.done, os.lstat(src).st_size
-        src_state = self._look(src)
         self.job.check_cancel()
 
         def progress(current, total, *_):
@@ -1151,6 +1153,27 @@ class _Copier:
                 raise Cancelled() from None
             raise OSError(errno.EIO, e.message) from None
         self.done = base + size
+
+    def by_hidden_name(self, src: str, dst: str, put=None):
+        """Envoi par GIO sous un nom caché, puis dst d'un coup, sans écraser (ou par `put`, os.replace)."""
+        tmp, src_state = _tmp_name(os.path.dirname(dst), "envoi"), self._look(src)
+        try:
+            self.send(src, tmp)
+            trust, seen = self._look(tmp) or ("", OTHER)
+            self.job.check_cancel()
+            (put or _rename_new)(tmp, dst)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
+        self._note(src, dst, src_state, seal(dst, trust, seen), trust)
+
+    def _gio_copy(self, src: str, dst: str, overwrite: bool = False):
+        """Téléphone (MTP), appareil photo, iPhone : envoi du fichier par GIO directement sous son nom,
+        comme Nautilus (GVfs reconnaît le chemin FUSE et parle à l'appareil). Écrire un nom caché puis le
+        renommer échouait à la fin (« Erreur d'entrée/sortie » : le MTP des recovery ne renomme pas)."""
+        size, src_state = os.lstat(src).st_size, self._look(src)
+        self.send(src, dst, overwrite)
         # son sceau : ce qui a été envoyé. La regarder serait une requête de plus à l'appareil ou au serveur
         self._note(src, dst, src_state, ("fichier", size), over=overwrite)
         # annulé alors que l'envoi s'achevait : ce fichier est arrivé en entier. Un déplacement le retire (`withdraw`),
@@ -1170,7 +1193,7 @@ class _Copier:
             if st.S_ISLNK(s.st_mode):
                 target = os.readlink(src)
                 try:
-                    os.symlink(target, dst)
+                    _symlink(target, dst)
                 except FileExistsError:
                     raise _Taken(dst) from None
                 except OSError as e:
@@ -1465,9 +1488,47 @@ def _exchange(a: str, b: str) -> bool:
     return _rename2(a, b, _RENAME_EXCHANGE)
 
 
+def _symlink(target: str, dst: str):
+    """os.symlink ; par GIO sur un partage de GVfs : par le chemin FUSE, SFTP crée le lien, puis répond par une erreur."""
+    if not fsinfo.is_gvfs(dst):
+        return os.symlink(target, dst)
+    try:
+        Gio.File.new_for_path(dst).make_symbolic_link(target, None)
+    except GLib.Error as e:
+        if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
+            raise FileExistsError(errno.EEXIST, e.message, dst) from None
+        raise OSError(errno.EOPNOTSUPP, e.message) from None
+
+
+def _rename_on_device(src: str, dst: str):
+    """`_rename_new` dans un téléphone. Par le chemin FUSE, un renommage devient un « déplacement », qui ne change pas le
+    nom et qu'Android refuse dans un même dossier : le nom se change par GIO, comme Nautilus, le dossier ensuite."""
+    def call(path: str, name: str) -> str:
+        new = os.path.join(os.path.dirname(path), name)
+        if new == path:
+            return path
+        if os.path.lexists(new):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), new)
+        try:
+            return Gio.File.new_for_path(path).set_display_name(name, None).get_path() or new
+        except GLib.Error as e:
+            raise OSError(errno.EIO, e.message) from None
+    if os.path.lexists(dst):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
+    named = call(src, os.path.basename(dst))
+    if os.path.dirname(src) != os.path.dirname(dst):
+        try:
+            os.rename(named, dst)
+        except OSError:
+            call(named, os.path.basename(src))
+            raise
+
+
 def _rename_new(src: str, dst: str):
     """os.rename qui n'écrase jamais : FileExistsError si dst existe, même apparu à l'instant
     (renameat2 RENAME_NOREPLACE ; là où ce n'est pas géré, vérification juste avant)."""
+    if fsinfo.is_gvfs_device(dst) and fsinfo.volume_key(src) == fsinfo.volume_key(dst):
+        return _rename_on_device(src, dst)
     if _rename2(src, dst, _RENAME_NOREPLACE):
         return
     if os.path.lexists(dst):
@@ -1506,21 +1567,122 @@ def flush_to_disk(path: str):
         os.close(fd)
 
 
-def place_new(tmp: str, dst: str) -> str:
+WORK_DIR = os.path.join(GLib.get_user_cache_dir(), "odysseus", "travail")
+
+
+def work_dir(folder: str, big: bool = False) -> str:
+    """Où un outil écrit ce qui ira dans folder : là, sur le même disque. Sur un partage de GVfs (NAS, WebDAV…) : ICI,
+    puis c'est envoyé. Par leur chemin FUSE, les droits et les retouches au milieu d'un fichier sont refusés (étiquettes,
+    7-Zip), un outil qui relit sa sortie ne la trouve pas encore (images, PDF), un envoi refusé passe sous silence.
+    big (archive qu'on crée) : un NAS la reçoit directement, une sauvegarde de 200 Go n'a pas à tenir ici ; WebDAV non,
+    GVfs la garderait en mémoire jusqu'au bout."""
+    real = os.path.realpath(folder)
+    if fsinfo.answers_late(real) or fsinfo.is_gvfs(real) and not big:
+        os.makedirs(WORK_DIR, 0o700, exist_ok=True)
+        return WORK_DIR
+    return folder
+
+
+def work_name(folder: str, tag: str, big: bool = False) -> str:
+    """Nom caché d'une sortie, posée ensuite par `place_new`, `pose` ou `swap_in` (voir `work_dir`)."""
+    return _tmp_name(work_dir(folder, big), tag)
+
+
+def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_Copier]:
+    """De quoi porter un fichier entre tmp, notre copie de travail, et there, sur un partage. None : tmp est à côté."""
+    if os.path.dirname(tmp) != WORK_DIR:
+        return None
+    copier = _Copier(job or Job("", None), None, size, 1, False)
+    copier.current = os.path.basename(there)
+    return copier
+
+
+def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
+    """Copie de travail d'un fichier (même extension), à modifier puis à remettre à sa place par `swap_in`."""
+    tmp = work_name(os.path.dirname(src), tag) + os.path.splitext(src)[1].lower()
+    copier = _carrier(tmp, src, os.stat(src).st_size, job)
+    try:
+        copier.send(src, tmp) if copier else shutil.copy2(src, tmp)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+    return tmp
+
+
+def pose(tmp: str, dst: str, job: Optional[Job] = None):
+    """Donne son vrai nom à une sortie de `work_name`, sans rien écraser : FileExistsError si dst existe."""
+    copier = _carrier(tmp, dst, os.lstat(tmp).st_size, job)
+    if copier is None:
+        return _rename_new(tmp, dst)
+    try:
+        (copier._gio_copy if fsinfo.copies_by_gio(dst) else copier.by_hidden_name)(tmp, dst)
+    except _Taken:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst) from None
+    except Cancelled:
+        if copier.copied:                    # annulé alors que l'envoi s'achevait : arrivé, il n'est plus voulu
+            os.remove(dst)
+        raise
+    os.remove(tmp)
+
+
+def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
+    """Met une sortie de `work_name` à la place de l'original relevé au début, d'un coup (os.replace). Il reste s'il a
+    changé depuis ; contrôlé au dernier moment, par le chemin demandé (path) : l'envoi vers un partage a pu durer."""
+    dst, device = original.target, fsinfo.is_gvfs_device(original.target)
+    copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
+
+    def put(new: str, old: str):
+        original.check(path)
+        if job is not None:
+            job.check_cancel()
+        if not device:
+            return os.replace(new, old)
+        # téléphone : GIO retire l'ancien, puis envoie le nouveau. Pas d'« Annuler » entre les deux ; débranché là, il
+        # ne reste que notre copie
+        try:
+            copier._gio_copy(new, old, overwrite=True)
+        except OSError as e:
+            kept = place_new(new, os.path.join(GLib.get_home_dir(), os.path.basename(old)))
+            raise OSError(e.errno, tr("{0}. Le fichier modifié est gardé ici : {1}").format(e.strerror, kept)) from None
+    if copier is None or device:
+        put(tmp, dst)
+    else:
+        copier.by_hidden_name(tmp, dst, put)
+    if copier is not None:
+        os.remove(tmp)
+
+
+def place_new(tmp: str, dst: str, job: Optional[Job] = None) -> str:
     """Pose tmp (fichier ou dossier terminé) sous le nom dst sans jamais rien écraser : si le nom
     a été pris entre-temps (autre opération lancée en même temps), « nom (2) ». Renvoie le chemin
     final. Pour les sorties censées être nouvelles (archives, PDF, extraction…)."""
     folder = os.path.dirname(dst) or "."
     for _attempt in range(20):
         try:
-            _rename_new(tmp, dst)
+            pose(tmp, dst, job)
             return dst
         except FileExistsError:
             dst = os.path.join(folder, unique_name(folder, os.path.basename(dst), os.path.isdir(tmp)))
     raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
 
 
-def move_new(src: str, dst: str):
+def _refuse(_conflict):
+    raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
+
+
+def _copy_whole(src: str, tmp: str, size: int, files: int, job: Optional[Job]):
+    """Copie d'un bloc, sous un nom caché, par notre moteur : avancement, « Annuler », et GIO sur un partage de GVfs —
+    par leur chemin FUSE, shutil se voyait refuser les droits (« Operation not supported ») : rien n'y revenait."""
+    copier, there = _Copier(job or Job("", None), _refuse, size, files, False), os.path.realpath(os.path.dirname(tmp))
+    copier.gio_device = fsinfo.is_gvfs(there)
+    copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(there)
+    copier.copy_tree(src, tmp, fresh=True)
+    for path, reason in copier.errors:
+        raise OSError(0, reason if path == src else f"{os.path.basename(path)} : {reason}")
+
+
+def move_new(src: str, dst: str, job: Optional[Job] = None):
     """Déplace src vers dst (autre disque compris) sans jamais écraser : FileExistsError sinon."""
     try:
         _rename_new(src, dst)
@@ -1545,12 +1707,8 @@ def move_new(src: str, dst: str):
         def there(key: str, state: tuple) -> Optional[tuple]:
             return arrived(src + key, dst + key, lambda _fresh: _state(dst + key, trust), state, trust, patience)
         try:
-            if os.path.isdir(src) and not os.path.islink(src):
-                shutil.copytree(src, tmp, symlinks=True)
-            elif os.path.islink(src):
-                os.symlink(os.readlink(src), tmp)
-            else:
-                shutil.copy2(src, tmp)
+            sizes = [state[1] for state in before.values() if state[0] == "fichier"]
+            _copy_whole(src, tmp, sum(sizes), len(sizes), job)
             flush_to_disk(tmp)
             unchanged()
             posed = snapshot(tmp)
@@ -1656,11 +1814,11 @@ def _swap_into(new: str, dst: str):
         discard(new)
         return
     aside = _tmp_name(os.path.dirname(dst), "ancien")
-    os.rename(dst, aside)
+    _rename_new(dst, aside)
     try:
-        os.rename(new, dst)
+        _rename_new(new, dst)
     except OSError:
-        os.rename(aside, dst)
+        _rename_new(aside, dst)
         raise
     discard(aside)
 
@@ -1957,8 +2115,9 @@ def top_sources(paths: list) -> list:
     return Leaving(paths).tops(paths)
 
 
-def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool = False) -> Result:
-    """Copie ou déplace des éléments dans dest_dir."""
+def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool = False, ours: bool = False) -> Result:
+    """Copie ou déplace des éléments dans dest_dir. ours : dossier caché à nous, montré une fois complet ; sur un
+    partage de GVfs, GIO y envoie chaque fichier sous son vrai nom, trois fois plus vite."""
     res = Result("move" if move else "copy")
     if not os.path.isdir(dest_dir):
         raise ToolError(tr("Le dossier de destination n'existe pas : {0}").format(dest_dir))
@@ -1987,6 +2146,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         raise ToolError(e.strerror or str(e))
     direct = []                    # déplacements par simple renommage : (ancien, nouveau)
     copier = _Copier(job, ask, 0, 0, move)
+    copier.gio_device = fsinfo.copies_by_gio(dest_dir) or ours and fsinfo.is_gvfs(here)
     homes: dict = {}
     origins = {s: vacant(s, homes) for s in sources} if move else {}
 
@@ -2057,7 +2217,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
     to_copy = []
     kind = fsinfo.fs_type(os.path.realpath(dest_dir))     # clé atteinte par un lien symbolique
     copier.windows, copier.fat = kind in fsinfo.WINDOWS_LIKE, kind in fsinfo.FAT
-    copier.gio_device = fsinfo.copies_by_gio(dest_dir)
+    copier.late = fsinfo.answers_late(os.path.realpath(dest_dir))
     copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(os.path.realpath(dest_dir))
     for src in sources:
         job.check_cancel()
@@ -2395,7 +2555,7 @@ def make_link(job: Job, sources: list[str], dest_dir: str) -> Result:
         name = tr("Lien vers {0}").format(os.path.basename(s))
         dst = os.path.join(dest_dir, unique_name(dest_dir, name))
         try:
-            os.symlink(s, dst)
+            _symlink(s, dst)
             res.created.append(dst)
         except OSError as e:
             res.errors.append((s, e.strerror or str(e)))

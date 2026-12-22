@@ -1000,8 +1000,8 @@ class FolderSelectionTest(unittest.TestCase):
         win.run_transfer([f"{a}/un", f"{a}/deux"], b, move=True)
         real = fileops.move_new
 
-        def once(src, dst):
-            real(src, dst)
+        def once(src, dst, job):
+            real(src, dst, job)
             self.mgr.current.cancel()
         with mock.patch.object(fileops, "move_new", once):
             win.undo()

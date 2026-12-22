@@ -6170,3 +6170,9 @@ msgstr "Not possible directly on {0}"
 
 msgid "Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat vers {0}."
 msgstr "This tool only works on this computer: first copy the files here, then copy the result to {0}."
+
+msgid "{0}. Le fichier modifié est gardé ici : {1}"
+msgstr "{0}. The modified file is kept here: {1}"
+
+msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
+msgstr "The destination does not support symbolic links; everything else was extracted."

@@ -170,6 +170,9 @@ serveur en mémoire — www.googleapis.com détourné dans un espace de montage 
 `test_drive` (cas dans `drive_cases.py`), et l'étape `google_drive` d'ui_smoke avec `ODYSSEUS_UI_GVFS=1`. Il sait refuser les envois
 (espace plein), ralentir, se figer. PIÈGE : GVfs garde une minute la liste d'un dossier → créer les dossiers côté serveur avant leur
 première lecture. OneDrive : pas de faux serveur, même code.
+Partages réseau (`tests/fake_share.py`, sans root ni paquet de plus) : de VRAIS gvfsd-dav / gvfsd-ftp et leur chemin FUSE devant un
+petit serveur WebDAV ou FTP d'ici, qui refuse les envois (`room`) ou les fait attendre (`slow`). `test_shares` (cas dans
+`share_cases.py`) ; le même fichier imite un téléphone et des inodes oubliés dans un dossier ordinaire.
 
 `tests/test_destructive.py` : remplacer, fusionner, annuler, déplacer entre deux systèmes de fichiers,
 liens symboliques, corbeille — sur un arbre jetable, avec un dossier « précieux » qui ne doit jamais
@@ -537,6 +540,30 @@ seconde). Testé : `GvfsScanTest` (même résultat que `scan_local`). Banc : `ap
 invité, `gvfsd` + `gvfsd-fuse` sous dbus-run-session, `gio mount smb://127.0.0.1:4450/share` (pas de
 netem dans le noyau du bac à sable : relais asyncio qui retarde chaque paquet).
 
+ÉCRIRE sur un partage de GVfs (décembre 2026, trouvé en vérifiant Drive ; essayé sur de vrais Samba, sshd, wsgidav,
+pyftpdlib) — RÈGLE : un outil ne travaille JAMAIS par le chemin FUSE, il travaille ICI puis on envoie. `fileops.work_name`
+(sur un disque ordinaire : nom caché à côté ; sur un partage : `WORK_DIR`, ~/.cache/odysseus/travail, balayé au démarrage),
+`work_copy` (copie à retoucher), puis `pose` / `place_new` (sans écraser) ou `swap_in` (remplacer). `Job.part` : étape d'une
+tâche, même « Annuler », avancement rapporté. Archive créée (`big=True`) : directement sur SMB / SFTP, une sauvegarde de
+200 Go n'a pas à tenir ici ; WebDAV non, gvfsd-dav la gardait entière en MÉMOIRE. Ce que fait le chemin FUSE (gvfsfusedaemon.c) :
+- l'envoi d'un WebDAV ou d'un FTP n'a lieu qu'à la fermeture, et son refus (507 quota, 413 taille, disque plein) n'est dit à
+  PERSONNE (`fsinfo.answers_late`) ; seul un renommage l'attend. Avant : ajouter à une archive (7-Zip supprime l'ancienne
+  avant de renommer la nouvelle), découper ou extraire + supprimer après → plus rien nulle part ; FTP : vidéo tronquée,
+  « copiée », original retiré. Copie vers un FTP : par GIO sous un nom caché (`_Copier.late`, `by_hidden_name`) ;
+- droits refusés (errno 95), pas d'écriture au milieu d'un fichier, sortie pas encore relisible : étiquettes, métadonnées,
+  images, PDF, extraction de toute archive faite sous Linux échouaient ; 7-Zip se bloquait sur un lien vers un SFTP ;
+- l'INODE d'un fichier change tout seul, en 2 ou 3 s (`echo 2 > /proc/sys/vm/drop_caches` pour le voir tout de suite) : toute
+  opération un peu longue répondait « Modifié depuis ». `fsinfo.trust` / `identity` : inode et ctime ne comptent que sur un
+  disque ordinaire (`Original`, `split_file`, `_source_state`, `_protected`) ; ailleurs, taille et date, ou le chemin.
+Le contrôle « modifié depuis » est DANS `swap_in`, après l'envoi, juste avant l'échange. Extraction : ici, puis envoi par GIO
+sous les vrais noms dans notre dossier caché (`transfer(ours=True)`), 3 fois plus vite qu'avant ; pas la place ici
+(`_fits_here`) : directement sur SMB / SFTP. Liens refusés par le support : signalés sans cible, le reste est extrait. Samba
+ignore la casse : « a » et « A » d'une même archive → « a (2) » (`_both` ; avant : « annulée » par personne).
+Ctrl+Z d'un déplacement (`move_new`, autre disque) : par `_Copier` (`_copy_whole`), plus par shutil — rien ne revenait sur un
+partage (droits refusés), ni avancement ni « Annuler » vers une clé.
+Limite : gvfsd-ftp ne sait pas se déplacer dans un fichier lu : image, PDF ou archive RANGÉS sur un FTP → à copier ici d'abord.
+Voir `test_shares`, `share_cases`.
+
 Métadonnées sur copie (`keep.rewrite` et `tags._ffmpeg_rewrite`) : relever `engine.Original` avant
 la copie, puis revérifier le chemin demandé après fsync et avant l’échange. Conserver ce chemin
 jusqu’au contrôle pour détecter aussi un lien redirigé (`VideoTagsTest.test_metadata_concurrent_save`).
@@ -815,6 +842,12 @@ Maintenant : aucune surveillance sur ces appareils (inotify n'y voit de toute fa
 nos copies faites par GIO), aucun comptage des sous-dossiers (case vide), et après chacune de nos opérations les
 panneaux qui affichent un appareil sont relus (`ActionsFiles._refresh_devices` : fin de `_run`, nouveau dossier,
 nouveau document). Testé : `telephone_mtp` d'ui_smoke (dossier déclaré « téléphone »).
+Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; pas essayé sur un vrai) : par le
+chemin FUSE, c'est un « déplacement » ; GVfs SUPPRIME d'abord la destination, puis Android refuse (« déjà dans ce dossier ») :
+pivoter une photo sur place la faisait disparaître, F2 échouait. `_rename_new` → `_rename_on_device` (GIO, comme Nautilus),
+seulement si les deux chemins sont dans CE téléphone (sinon c'est le fichier d'ici qui était renommé) ;
+`swap_in` : GIO avec OVERWRITE, sans « Annuler » ; débranché au milieu, le fichier modifié est gardé dans le dossier personnel, et
+c'est dit. Voir `PhoneTest`.
 
 `workers.Pool` : un fil bloqué dans un appel système ne se tue pas ; si tous sont pris depuis plus
 de 3 s, un fil est ajouté (6 au plus).

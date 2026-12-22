@@ -170,6 +170,7 @@ def audio_output(video: str, ext: str, dest_dir: str = "") -> str:
 def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir: str = "",
                   on_file=None) -> list[tuple[str, bool]]:
     """Extrait la piste audio de chaque vidéo. on_file(index, ok) signale chaque fin de fichier."""
+    from .fileops import place_new, work_name
     codec = dict(AUDIO_FORMATS)[fmt]
     results = []
     total = len(videos)
@@ -179,7 +180,7 @@ def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir:
         # écrit sous un nom caché (même extension : ffmpeg en déduit le format), posé ensuite sans jamais
         # écraser (place_new) — avant, `-y` sous le vrai nom : deux extractions simultanées dans le même
         # fichier, un fichier tronqué sous le vrai nom si Odysseus est tué
-        tmp = os.path.join(os.path.dirname(out), f".odysseus-audio-{os.urandom(4).hex()}{os.path.splitext(out)[1]}")
+        tmp = work_name(os.path.dirname(out), "audio") + os.path.splitext(out)[1]
         duration = probe_duration(video) or 0.0
         cmd = ["ffmpeg", "-n", "-hide_banner", "-i", video, "-vn", "-progress", "pipe:1", "-nostats"]
         if quality == "copy" and fmt not in LOSSLESS:
@@ -211,8 +212,7 @@ def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir:
         ok = p.wait() == 0 and not job.cancelled
         if ok:
             try:
-                from .fileops import place_new
-                out = place_new(tmp, out)
+                out = place_new(tmp, out, job.part(job.fraction, 0))
             except OSError as e:
                 ok = False
                 tail.append(e.strerror or str(e))

@@ -364,7 +364,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 res.new_moves.append((now, dst))
             except OSError as e:
                 refuse(src, src, e)
-        for src, dst in reversed(items) if back else items:
+        for i, (src, dst) in enumerate(reversed(items) if back else items):
             job.check_cancel()
             guard()
             enter(os.path.dirname(src))
@@ -387,7 +387,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 if os.path.lexists(new):
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
                 left = fileops.vacant(str(old), homes)
-                fileops.move_new(str(old), str(new))   # jamais par-dessus un élément arrivé entre-temps
+                # jamais par-dessus un élément arrivé entre-temps
+                fileops.move_new(str(old), str(new), job.part(i / len(items), 1 / len(items)))
                 now = fileops.placed(str(new), homes)
                 res.created.append(now)
                 res.moved.append((str(old), now))

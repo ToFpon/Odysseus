@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ..i18n import tr
+from . import fileops
 from .engine import Job, Original, ToolError, normal_mode
 
 GS_LEVELS = [("/screen", tr("Écran (72 ppp, le plus léger)")), ("/ebook", tr("Livre numérique (150 ppp)")),
@@ -175,7 +176,8 @@ def _original(src: str, dst: str) -> Optional[Original]:
 def _tmp_near(dst: str, original: Optional[Original] = None) -> str:
     # Sur place à travers un lien, travailler sur le disque de la cible initiale.
     path = original.target if original else dst
-    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=os.path.dirname(os.path.abspath(path)))
+    folder = fileops.work_dir(os.path.dirname(os.path.abspath(path)))
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=folder)
     os.close(fd)
     return tmp
 
@@ -184,15 +186,11 @@ def _finish(job: Job, tmp: str, dst: str, original: Optional[Original] = None) -
     """Remplace uniquement l’original attendu. Pour une nouvelle sortie, renvoie le nom libre obtenu."""
     normal_mode(tmp, like=original.target if original else None)
     if original:
-        # Un autre logiciel a pu enregistrer le PDF, ou le lien changer de cible.
-        if _original(dst, dst) != original:
-            raise ToolError(f"{os.path.basename(dst)} : " + tr("Modifié depuis : laissé tel quel"))
-        job.check_cancel()
-        os.replace(tmp, original.target)
+        # refusé si un autre logiciel a enregistré le PDF entre-temps, ou si le lien a changé de cible
+        fileops.swap_in(tmp, original, dst, job.part(job.fraction, 0))
         return dst
-    from .fileops import place_new
     job.check_cancel()
-    return place_new(tmp, dst)
+    return fileops.place_new(tmp, dst, job.part(job.fraction, 0))
 
 
 def _run(job: Job, argv: list[str], label: str = "", total_pages: int = 0, base=(0.0, 1.0)) -> str:

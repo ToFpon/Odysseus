@@ -6229,3 +6229,9 @@ msgstr "Nicht direkt auf {0} möglich"
 
 msgid "Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat vers {0}."
 msgstr "Dieses Werkzeug arbeitet nur auf diesem Rechner: Kopieren Sie die Dateien zuerst hierher und danach das Ergebnis nach {0}."
+
+msgid "{0}. Le fichier modifié est gardé ici : {1}"
+msgstr "{0}. Die geänderte Datei bleibt hier: {1}"
+
+msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
+msgstr "Das Ziel unterstützt keine symbolischen Links; alles andere wurde entpackt."

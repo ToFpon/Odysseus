@@ -141,7 +141,7 @@ class ToolActions:
                         continue
                     # Ctrl+Z remet l'ORIGINAL tel quel (pochettes secondaires, étiquettes inconnues comprises)
                     before = backups.keep(p)
-                    tags.write(p, changes, cover)
+                    tags.write(p, changes, cover, job.part(i / max(n, 1), 0))
                     after = backups.keep(p) if before else None
                     if before and after:
                         res.kept.append((p, before, after, keep.Backups.stamp(p)))
@@ -149,7 +149,7 @@ class ToolActions:
                         res.no_undo += 1
                     res.count += 1
                 except Exception as e:  # noqa: BLE001 — un fichier en échec n'arrête pas les autres
-                    res.errors.append((p, str(e)))
+                    res.errors.append((p, getattr(e, "strerror", None) or str(e)))
             job.progress(1.0, "")
             return res
         self._run(ntr("Étiquettes de {0} fichier", "Étiquettes de {0} fichiers", n).format(n), work,
@@ -185,14 +185,15 @@ class ToolActions:
                 job.progress(i / max(n, 1), os.path.basename(p))
                 try:
                     if copy_suffix:
-                        out = photometa.write(p, dest=photometa.copy_name(p, copy_suffix), **opts)
+                        out = photometa.write(p, dest=photometa.copy_name(p, copy_suffix),
+                                              job=job.part(i / max(n, 1), 0), **opts)
                         res.created.append(out)
                     else:
                         before = backups.keep(p)
                         # fichiers XMP posés à côté : ils perdent aussi la position, Ctrl+Z doit les rendre
                         sides = photometa.all_sidecars(p) if opts.get("strip_gps") or opts.get("strip_all") else []
                         sides = [(s, backups.keep(s), keep.Backups.stamp(s)) for s in sides]
-                        photometa.write(p, **opts)
+                        photometa.write(p, job=job.part(i / max(n, 1), 0), **opts)
                         after = backups.keep(p) if before else None
                         for s, old, stamp in sides:
                             if old and keep.Backups.stamp(s) != stamp and (new := backups.keep(s)):
@@ -203,7 +204,7 @@ class ToolActions:
                             res.no_undo += 1
                     res.count += 1
                 except Exception as e:  # noqa: BLE001 — une photo en échec n'arrête pas les autres
-                    res.errors.append((p, str(e)))
+                    res.errors.append((p, getattr(e, "strerror", None) or str(e)))
             job.progress(1.0, "")
             return res
 

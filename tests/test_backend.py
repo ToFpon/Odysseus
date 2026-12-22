@@ -2574,6 +2574,21 @@ class PhotoMetaAuditTest(unittest.TestCase):
             self.assertAlmostEqual(float(r.stdout), 1.0, places=1)    # toujours lisible
             self.assertEqual(r.stderr, "")
 
+    def test_sidecar_where_case_is_ignored(self):
+        """NAS, clé : « photo.jpg.xmp » y répond aussi au nom de « photo.jpg.XMP ». Réécrit deux fois, il devenait
+        « .XMP »."""
+        photo, real = os.path.join(self.d, "photo.jpg"), os.path.isfile
+        sides = [os.path.join(self.d, n) for n in ("photo.jpg.xmp", "photo.XMP")]
+        for side in sides:
+            open(side, "w").close()
+
+        def isfile(p):
+            return real(p) or os.path.basename(p).lower() in [n.lower() for n in os.listdir(os.path.dirname(p))]
+        self.assertEqual(sorted(self.pm.sidecars(photo)), sorted(sides))
+        from unittest.mock import patch
+        with patch("os.path.isfile", isfile):
+            self.assertEqual(sorted(self.pm.sidecars(photo)), sorted(sides))
+
     def test_symlink_readonly_and_sidecar(self):
         p = self._img("vraie.jpg")
         md = self.pm._open(p)

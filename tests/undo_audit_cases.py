@@ -527,7 +527,7 @@ class UndoAuditTest(unittest.TestCase):
         class ToolsWin(Win, ToolActions):
             pass
 
-        def edit(path, *args, dest=None):
+        def edit(path, *args, dest=None, job=None):
             # Simuler uniquement le codec, avec un nouvel inode comme lors d'une vraie réécriture.
             write(path + ".tmp", "modifié")
             os.replace(path + ".tmp", dest or path)

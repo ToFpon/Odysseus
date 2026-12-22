@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
+from . import fsinfo
 from ..i18n import decimal, tr
 
 _PERCENT_RE = re.compile(r"(\d{1,3})%")
@@ -32,11 +33,13 @@ class Original:
         """Cible et métadonnées à revérifier avant de remplacer un original."""
         target = os.path.realpath(path, strict=True)
         st = os.stat(target)
-        return cls(target, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        # partage réseau, clé : l'inode y change tout seul, chaque opération un peu longue était refusée
+        ino, ctime = (st.st_ino, st.st_ctime_ns) if fsinfo.trust(target) == "firm" else (0, 0)
+        return cls(target, st.st_dev, ino, st.st_size, st.st_mtime_ns, ctime)
 
     def check(self, path: str) -> None:
         if Original.read(path) != self:
-            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
 
 
 def _read_umask() -> int:
@@ -196,6 +199,14 @@ class Job:
                 except Exception:
                     pass
 
+    def part(self, start: float, span: float, prefix: str = "") -> Job:
+        """Étape de cette tâche (extraire, puis envoyer…) : même annulation, son avancement rapporté au nôtre."""
+        step = Job(self.title, self.func)
+        for name in ("_cancel", "_on_cancel", "_procs", "commands", "log"):
+            setattr(step, name, getattr(self, name))
+        step.subscribe(lambda s: self.progress(start + span * s.fraction, prefix + s.status))
+        return step
+
     # -- exécution -------------------------------------------------------
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -234,7 +245,7 @@ class Job:
             # « Permission non accordée : dossier », pas « PermissionError: [Errno 13]… »
             self.state = "failed"
             what = os.path.basename(str(e.filename).rstrip("/")) if e.filename else ""
-            self.error = (os.strerror(e.errno) if e.errno else str(e)) + (f" : {what}" if what else "")
+            self.error = (e.strerror or str(e)) + (f" : {what}" if what else "")
             self.log.append(f"{type(e).__name__}: {e}")
             self.status = tr("Échec : ") + self.error
         except Exception as e:  # erreur inattendue

@@ -330,18 +330,20 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
             continue
         tmp = None
         try:
-            from .fileops import _fsync_dir, _tmp_name
+            from .fileops import _fsync_dir, pose, swap_in, work_name
             # lien symbolique : c'est le VRAI fichier qu'on remplace, le lien reste (audit 2026 : le lien
             # devenait un fichier, le vrai restait tel quel)
+            folder = os.path.dirname(real)
             if backup:
                 original.check(path)
                 bak = backup_name(path)
-                shutil.copy2(real, bak)
+                tmp = work_name(os.path.dirname(bak), "remplacer")
+                shutil.copy2(real, tmp)
+                pose(tmp, bak)
                 if backups is not None:
                     backups.append(bak)
             st = os.stat(real)
-            folder = os.path.dirname(real)
-            tmp = _tmp_name(folder, "remplacer")
+            tmp = work_name(folder, "remplacer")
             # création exclusive (jamais à travers un lien posé sous ce nom), mise sur disque avant l'échange
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
@@ -349,8 +351,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
                 fh.flush()
                 os.fsync(fh.fileno())
             os.chmod(tmp, st.st_mode & 0o7777)
-            original.check(path)
-            os.replace(tmp, real)
+            swap_in(tmp, original, path)
             tmp = None
             _fsync_dir(folder)
             total += n_file

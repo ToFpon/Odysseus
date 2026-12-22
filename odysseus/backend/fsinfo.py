@@ -88,6 +88,21 @@ def is_network(path: str) -> bool:
     return False
 
 
+def trust(path: str) -> str:
+    """Ce que valent les métadonnées de ce support. « firm » : inode et dates sûrs. « loose » : FAT, NTFS, FUSE
+    (inodes instables, dates arrondies). « network » : la taille même peut être en retard."""
+    if is_network(path):
+        return "network"
+    kind = fs_type(path)
+    return "loose" if not kind or kind in WINDOWS_LIKE or kind.startswith("fuse") else "firm"
+
+
+def identity(path: str, s: os.stat_result):
+    """De quoi reconnaître plus tard le fichier de ce chemin : son inode, sur un disque ordinaire. Ailleurs, son vrai
+    chemin : dès que le noyau l'a oublié (2 ou 3 secondes sous GVfs), le même fichier y prend un autre inode."""
+    return (s.st_dev, s.st_ino) if trust(path) == "firm" else os.path.realpath(path)
+
+
 def mount_point(path: str) -> str:
     """Point de montage qui contient path (sans stat) ; pour une URI, son service (« google-drive://moi@example.com »)."""
     if "://" in path:
@@ -157,6 +172,18 @@ def _gvfs_share(path: str, prefixes: tuple) -> bool:
     i = path.find(marker)
     return i >= 0 and path[i + len(marker):].startswith(prefixes) and \
         fs_type(path[:i + len(marker) - 1]) == "fuse.gvfsd-fuse"
+
+
+def is_gvfs(path: str) -> bool:
+    """Partage ou appareil vu par le chemin FUSE de GVfs : NAS, WebDAV, SFTP, téléphone…"""
+    return _gvfs_share(path, ("",))
+
+
+def answers_late(path: str) -> bool:
+    """Partage de GVfs qui n'accepte ou ne refuse un fichier qu'à la fin de l'envoi (WebDAV, FTP, téléphone…). Le chemin
+    FUSE n'en dit rien : disque plein ou quota atteint, une copie tronquée ou absente était « réussie ». SMB et SFTP
+    répondent à chaque écriture."""
+    return is_gvfs(path) and not _gvfs_share(path, ("smb-share:", "sftp:"))
 
 
 def is_gvfs_device(path: str) -> bool:

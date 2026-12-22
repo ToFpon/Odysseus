@@ -945,6 +945,19 @@ class FatKeyTest(unittest.TestCase):
         self.assertEqual(tree(self.key), {"rapport_ v2_.txt": b"r", "dossier_": "<dossier>",
                                           os.path.join("dossier_", "a_b.txt"): b"ab", "fin": b"f"})
 
+    def test_archive_with_links(self):
+        """Une clé n'a pas de liens symboliques : ils sont signalés, le reste est extrait (avant : « Échec », rien)."""
+        from odysseus.backend import archive
+        write(os.path.join(self.src, "note.txt"), "note")
+        os.symlink("note.txt", os.path.join(self.src, "lien"))
+        lot = os.path.join(self.d, "lot.tar")
+        subprocess.run(["tar", "-cf", lot, "note.txt", "lien"], cwd=self.src, check=True)
+        j = Job("x", lambda j: archive.extract(j, lot, archive.ExtractOptions(dest=self.key, subfolder="never",
+                                                                              delete_after=True))).run_sync()
+        self.assertEqual((j.state, j.skipped_links), ("done", [("lien", "")]), j.error)
+        self.assertEqual(tree(self.key), {"note.txt": b"note"})
+        self.assertTrue(os.path.exists(lot))
+
     def test_interrupted_move_leaves_nothing(self):
         """Déplacement d'un dossier arrêté en route : la clé est rendue comme elle était, noms changés compris."""
         for n in ("a", "sous: titre/b?.txt", "sous: titre/Photo.jpg", "sous: titre/photo.jpg", "fin./c"):
@@ -1247,12 +1260,12 @@ class AuditFileopsTest(unittest.TestCase):
         def exdev(a, b):
             raise OSError(_errno.EXDEV, "EXDEV")
 
-        def full(a, b, **kw):
+        def full(_copier, a, b, _stat):
             with open(b, "wb") as f:
                 f.write(b"x" * 1000)
             raise OSError(_errno.ENOSPC, "ENOSPC")
-        with mock.patch.object(fileops, "_rename_new", exdev), mock.patch("shutil.copy2", full):
-            with self.assertRaises(OSError):
+        with mock.patch.object(fileops, "_rename_new", exdev), mock.patch.object(fileops._Copier, "copy_file", full):
+            with self.assertRaisesRegex(OSError, "ENOSPC"):
                 fileops.move_new(src, dst)
         self.assertFalse(os.path.lexists(dst))
         self.assertEqual(os.listdir(os.path.dirname(dst)), [])
