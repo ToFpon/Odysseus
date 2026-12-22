@@ -224,6 +224,9 @@ Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là gard
 déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après
 une opération annulée (`_run`). Avant : fusion partielle = signet cassé, « Photos (2) » = signet vers l'homonyme.
 Voir `fusion_partielle_suivie` d'ui_smoke.
+Onglet ouvert sur un dossier déplacé par copie : la surveillance le voit disparaître avant la fin, le panneau remonte au parent et
+ne suivait plus rien → `Pane._gone` (dossiers disparus et quand, oubliés dès qu'on ouvre autre chose) et `place_since(job.started)`,
+lus par `_follow_moves` à la fin. Disparu AVANT l'opération : pas suivi (un homonyme recréé peut être déplacé). Voir `long_retrait_suivi`.
 Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un élément est un `fileops.Place` (str + de quoi le
 reconnaître), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer). DEUX contrôles
 SÉPARÉS (principe de Codex), pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) :
