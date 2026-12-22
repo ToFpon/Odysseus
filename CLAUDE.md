@@ -195,8 +195,17 @@ Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un éléme
 périphérique / inode / type), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer) ;
 `check_ours` avant d'y retoucher, pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) : un nouveau
 document au nom repris n'est ni déplacé ni jeté. Inode différent mais original introuvable à côté = document enregistré
-depuis par un éditeur (écrit puis renommé) → suivi quand même (sinon Ctrl+Z refusé après chaque modification). Limite :
-original parti dans un AUTRE dossier et nom repris → pas distingué. FAT, FUSE, réseau : pas d'identité.
+depuis par un éditeur (écrit puis renommé) → suivi quand même (sinon Ctrl+Z refusé après chaque modification), sauf si
+son dossier (`Place.home`) a été remplacé lui aussi. Limite : original parti dans un AUTRE dossier et nom repris → pas
+distingué. FAT, FUSE, réseau : pas d'identité.
+`Identity` = UNE fiche par élément, partagée par toutes les entrées : quand Odysseus change LUI-MÊME l'inode (dossier
+recréé, autre disque), `renewed` / `retired` la mettent à jour AU MOMENT où l'ancien inode est libéré (`_prune_moved`,
+`move_new`, `_replay_moves`) — le système le redonne aussitôt au prochain fichier : une table ancien → nouveau faite en fin
+d'opération mélangeait les éléments. Sans ça, le 2e Ctrl+Z après une fusion refusait notre propre dossier. Tout nouveau
+code qui recrée un élément de l'historique doit appeler `renewed`. Voir les tests `test_successive_undos_*`.
+Fusion annulée / rétablie : les DEUX dossiers doivent être les mêmes, sinon rien n'y est versé, recréé ni retiré
+(`check_folder`, `barred`). Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
+droits (`remake_home`).
 Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;
 `_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700
 rendu en 0755, et la fusion d'un dossier vide sans entrée (Ctrl+Z défaisait l'opération d'avant).

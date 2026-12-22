@@ -17,6 +17,7 @@ import secrets
 import shutil
 import stat as st
 import time
+import weakref
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -69,26 +70,107 @@ class Result:
 
 
 class Place(str):
-    """Chemin gardé dans l'historique. ident : (périphérique, inode, type) de l'élément qu'on y a mis — Ctrl+Z ne
+    """Chemin gardé dans l'historique. ident : la fiche de l'élément qu'on y a mis — Ctrl+Z ne
     doit pas emporter un nouveau document qui a repris ce nom ; None là où l'inode n'est pas sûr (FAT, FUSE,
-    réseau). folder : dossier source retiré par une fusion, ce qu'il faut pour le recréer (droits, dates…)."""
-    ident: Optional[tuple] = None
+    réseau). folder : pour un dossier, ce qu'il faut pour le recréer (droits, dates…). home : le dossier qui le
+    contient (`folder_place`), pour le reconnaître, ou le recréer avec ses droits s'il a disparu."""
+    ident: Optional[Identity] = None
     folder: Optional[tuple] = None
+    home: Optional["Place"] = None
 
 
-def placed(path: str, trusts: Optional[dict] = None) -> str:
+class Identity:
+    """Un élément suivi par l'historique : UNE fiche partagée par toutes les entrées qui le citent. Quand Odysseus
+    lui donne LUI-MÊME un autre inode (dossier recréé par Ctrl+Z, copie vers un autre disque), la fiche suit ; sans
+    ça, l'entrée d'avant prenait notre propre dossier pour un étranger et refusait le Ctrl+Z suivant. À mettre à
+    jour dès que l'inode est libéré : le système le redonne aussitôt au prochain fichier créé."""
+    __slots__ = ("now", "gone", "same", "__weakref__")
+
+    def __init__(self, now: Optional[tuple]):
+        self.now = now               # (périphérique, inode, type) ; None : ne peut plus être vérifiée
+        self.gone = False            # retiré par nous : plus rien n'est lui, même avec le même inode
+        self.same = None             # fiche réunie à une autre (deux entrées, le même élément) : c'est elle qui vaut
+
+    def root(self) -> "Identity":
+        while self.same is not None:
+            self = self.same
+        return self
+
+
+_known: weakref.WeakValueDictionary = weakref.WeakValueDictionary()     # now -> fiche, tant qu'une entrée la cite
+
+
+def _identity(s: os.stat_result) -> Identity:
+    key = _ident(s)
+    out = _known.get(key)
+    if out is None:
+        out = _known[key] = Identity(key)
+    return out
+
+
+def retired(who: Optional[Identity]) -> None:
+    """Odysseus vient de retirer cet élément (dossier vidé par une fusion)."""
+    if who is not None:
+        who = who.root()
+        if _known.get(who.now) is who:
+            del _known[who.now]
+        who.gone = True
+
+
+def renewed(who: Optional[Identity], new: str) -> None:
+    """Cet élément est maintenant celui qui se trouve en new, du fait d'Odysseus."""
+    if who is None:
+        return
+    who = who.root()
+    retired(who)
+    who.gone = False
+    got = placed(str(new)).ident         # peut-être déjà connue : l'entrée en cours vient de la noter
+    who.now = got.now if got is not None else None
+    if got is not None:
+        got.same = who
+        _known[who.now] = who
+
+
+def _ident(s: os.stat_result) -> tuple:
+    return s.st_dev, s.st_ino, st.S_IFMT(s.st_mode)
+
+
+def _home(path: str, homes: Optional[dict]) -> tuple:
+    """(_trust, dossier qui contient path), retenus dans homes le temps d'une opération."""
+    where = os.path.dirname(path.rstrip("/"))
+    got = (homes or {}).get(where)
+    if got is None:
+        trust, home = _trust(where), None
+        if trust == "firm":
+            try:
+                home = folder_place(where)
+            except OSError:
+                pass
+        got = (trust, home)
+        if homes is not None:
+            homes[where] = got
+    return got
+
+
+def vacant(path: str, homes: Optional[dict] = None) -> str:
+    """Place qu'un élément va quitter : le dossier où il faudra le remettre."""
+    if isinstance(path, Place) or not path.startswith("/"):
+        return path
+    out = Place(path)
+    out.home = _home(path, homes)[1]
+    return out
+
+
+def placed(path: str, homes: Optional[dict] = None) -> str:
     """path avec l'identité de l'élément qui s'y trouve. Aucun appel système sur un partage réseau."""
     if isinstance(path, Place) or not path.startswith("/"):
         return path
-    where = os.path.dirname(path.rstrip("/"))
-    trust = (trusts or {}).get(where) or _trust(where)
-    if trusts is not None:
-        trusts[where] = trust
+    trust, home = _home(path, homes)
     out = Place(path)
+    out.home = home
     if trust == "firm":
         try:
-            s = os.lstat(path)
-            out.ident = (s.st_dev, s.st_ino, st.S_IFMT(s.st_mode))
+            out.ident = _identity(os.lstat(path))
         except OSError:
             pass
     return out
@@ -98,34 +180,56 @@ def mark_places(res) -> None:
     """Identité de tout ce qu'une opération vient de poser, pour son entrée d'annulation (dans son fil)."""
     if not isinstance(res, Result) or res.kind == "delete":
         return
-    trusts: dict = {}
+    homes: dict = {}
     for items in (res.created, res.new_items):
-        items[:] = [placed(p, trusts) for p in items]
+        items[:] = [placed(p, homes) for p in items]
     for pairs in (res.moved, res.new_moves):
-        pairs[:] = [(s, placed(d, trusts)) for s, d in pairs]
+        pairs[:] = [(s, placed(d, homes)) for s, d in pairs]
+
+
+def _is(path: str, who: Optional[Identity]) -> bool:
+    """path est-il encore cet élément ? Vrai aussi si on ne peut pas le savoir."""
+    who = who.root() if who is not None else None
+    if who is None or who.now is None:
+        return True
+    seen = _ident(os.lstat(path))
+    if who.gone:
+        return False
+    return seen == who.now or seen[0] != who.now[0]       # disque remonté : le numéro de périphérique change
 
 
 def check_ours(path: str) -> None:
     """Refuse (OSError) si path désigne maintenant un autre élément que celui qu'on y avait mis. Un document
-    ENREGISTRÉ depuis a souvent un nouvel inode (écrit à côté puis renommé) : c'est toujours lui, sauf si
-    l'original est encore là, dans le même dossier, sous un autre nom (copie de secours « ~ » mise à part)."""
-    ident = getattr(path, "ident", None)
-    if ident is None:
-        return
+    ENREGISTRÉ depuis a souvent un nouvel inode (écrit à côté puis renommé) : c'est toujours lui, sauf si son
+    dossier a été remplacé, ou si l'original est encore là, dans le même dossier, sous un autre nom (copie de
+    secours « ~ » mise à part)."""
+    ident, home = getattr(path, "ident", None), getattr(path, "home", None)
     try:
-        s = os.lstat(path)
-    except OSError:
-        return                       # absent : l'opération le dira
-    kind = st.S_IFMT(s.st_mode)
-    if s.st_dev != ident[0] or (s.st_dev, s.st_ino, kind) == ident:
-        return                       # même élément, ou disque remonté : numéro de périphérique changé
-    if kind == ident[2] and not st.S_ISDIR(kind):
-        folder, name = os.path.split(path)
-        with os.scandir(folder) as it:
-            others = {e.name for e in it if e.inode() == ident[1]} - {name, name + "~", name + ".bak"}
-        if not others:
+        if _is(path, ident):
             return
-    raise OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
+        ident = ident.root()
+        now = ident.now
+        if not ident.gone and st.S_IFMT(os.lstat(path).st_mode) == now[2] != st.S_IFDIR and (home is None or _is(home, home.ident)):
+            folder, name = os.path.split(path)
+            with os.scandir(folder) as it:
+                others = {e.name for e in it if e.inode() == now[1]} - {name, name + "~", name + ".bak"}
+            if not others:
+                return
+    except FileNotFoundError:
+        return                       # absent : l'opération le dira
+    raise _foreign()
+
+
+def _foreign() -> OSError:
+    return OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
+
+
+def check_folder(path: str) -> None:
+    """Dossier d'une fusion : refuse s'il a disparu ou été remplacé (rien n'est versé dans un dossier étranger)."""
+    if not os.path.isdir(path) or os.path.islink(path):
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+    if not _is(path, getattr(path, "ident", None)):
+        raise _foreign()
 
 
 def only_ours(paths: list, res: "Result") -> list:
@@ -150,8 +254,24 @@ def folder_place(path: str) -> Place:
     except OSError:
         pass
     out = Place(path)
+    if _trust(path) == "firm":
+        out.ident = _identity(s)
     out.folder = (st.S_IMODE(s.st_mode), (s.st_atime_ns, s.st_mtime_ns), s.st_gid, attrs)
     return out
+
+
+def remake_home(path: str) -> None:
+    """Le dossier où remettre path, recréé avec ses droits s'il a disparu (0700 d'abord, jamais plus ouvert)."""
+    home, where = getattr(path, "home", None), os.path.dirname(path)
+    if os.path.isdir(where):
+        return
+    if home is None:
+        os.makedirs(where, exist_ok=True)
+        return
+    os.makedirs(os.path.dirname(where), exist_ok=True)
+    os.mkdir(where, 0o700)
+    renewed(home.ident, where)
+    restore_folder(home)
 
 
 def restore_folder(place: Place) -> None:
@@ -256,6 +376,7 @@ class _Copied:
     src_state: Optional[tuple] = None     # (_trust, _state) ; None : dossier
     dst_state: Optional[tuple] = None     # None : copie non vérifiable (téléphone, WebDAV)
     folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
+    ident: Optional[tuple] = None         # identité de la source (_ident), si elle est sûre
 
 
 def _trust(path: str) -> str:
@@ -576,7 +697,9 @@ class _Copier:
                         os.mkdir(dst)
                     except FileExistsError:
                         raise _Taken(dst) from None
-                self.copied[src] = _Copied(dst, folder=folder_place(src) if existed and self.move else None)
+                merged = existed and self.move
+                self.copied[src] = _Copied(placed(dst) if merged else dst,
+                                           folder=folder_place(src) if merged else None)
                 self._created(dst)
                 if not existed:
                     self._made(src, dst)
@@ -597,6 +720,11 @@ class _Copier:
                 self.copy_file(src, dst, s)
             else:
                 self.errors.append((src, tr("Fichier spécial ignoré")))
+            if self.move and src in self.copied:
+                if s.st_dev not in self._trusts:
+                    self._trusts[s.st_dev] = _trust(src)
+                if self._trusts[s.st_dev] == "firm":
+                    self.copied[src].ident = _ident(s)
         except Cancelled:
             raise
         except OSError as e:
@@ -892,7 +1020,12 @@ def move_new(src: str, dst: str):
         unchanged()              # enregistré à l'instant : les deux restent
         if not copy_there():
             raise OSError(0, tr("Sa copie a changé ou disparu : original gardé"))
+        tracked = []
+        if _known and _trust(src) == "firm":
+            tracked = [(who, dst + key) for key in before if (who := _known.get(_ident(os.lstat(src + key))))]
         _remove(src)
+        for who, new in tracked:
+            renewed(who, new)
         folder_prefs.moved(src, dst)
 
 
@@ -976,6 +1109,13 @@ def _prune_moved(src: str, copied: dict) -> list:
     depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)]."""
     kept = []
 
+    def left(path: str):
+        """path vient de partir : sa fiche dans l'historique, s'il en a une, suit sa copie."""
+        c = copied[path]
+        who = _known.get(c.ident) if c.ident else None
+        if who is not None:
+            retired(who) if c.folder is not None else renewed(who, c.dst)
+
     def same(path: str, look: tuple, copy: bool = False) -> bool:
         trust, state = look
         try:
@@ -993,6 +1133,7 @@ def _prune_moved(src: str, copied: dict) -> list:
             kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
         else:
             os.remove(path)
+            left(path)
     if os.path.islink(src) or not os.path.isdir(src):
         if src in copied and os.path.lexists(src):
             remove(src)
@@ -1010,11 +1151,13 @@ def _prune_moved(src: str, copied: dict) -> list:
             elif p in copied:
                 try:
                     os.rmdir(p)          # seulement s'il est vide : rien d'ignoré dedans
+                    left(p)
                 except OSError:
                     pass
     if src in copied:
         try:
             os.rmdir(src)
+            left(src)
         except OSError:
             pass
     return kept
@@ -1177,6 +1320,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
     direct = []                    # déplacements par simple renommage : (ancien, nouveau)
     copier = _Copier(job, ask, 0, 0, move)
     since = _trash_stamp()
+    homes: dict = {}
+    origins = {s: vacant(s, homes) for s in sources} if move else {}
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
     finally:
@@ -1187,6 +1332,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         # Ctrl+Z défaisait l'opération D'AVANT (audit de novembre 2026)
         res.new_items = [d for _s, d in direct] + [d for _s, d in copier.roots]
         if move:
+            for folder, _d in folders:
+                folder.home = getattr(origins.get(folder), "home", None)
             res.new_moves = folders + direct
             for s_, d in copier.roots:
                 if not os.path.lexists(s_):
@@ -1196,6 +1343,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     # est parti, élément par élément — avant, l'annulation devenait celle d'une COPIE et
                     # mettait à la corbeille les seuls exemplaires des fichiers déplacés
                     res.new_moves.extend(t for t in tops if t[0].startswith(s_.rstrip("/") + "/"))
+        res.new_moves = [(s if getattr(s, "folder", None) else origins.get(s, s), d) for s, d in res.new_moves]
         if copier.replaced:
             res.replaced = trashed_uris(job, copier.replaced, since)
         job.partial = res

@@ -239,6 +239,142 @@ class FolderSelectionTest(unittest.TestCase):
             self.assertEqual(os.stat(f"{b}/Privé").st_mode & 0o777, 0o755)
             self.assertEqual(os.listdir(f"{b}/Privé"), ["sous"])
 
+    def _merged(self, *names):
+        """A/P fusionné dans B/P (0700), puis annulé si names ne contient pas « garder »."""
+        a, b, win = self._ab(*(f"P/{n}" for n in names))
+        os.makedirs(f"{a}/P", exist_ok=True)
+        os.makedirs(f"{b}/P")
+        os.chmod(f"{b}/P", 0o700)
+        win._ask_conflict = lambda c: ("merge", True)
+        win.run_transfer([f"{a}/P"], b, move=True)
+        self.assertEqual(os.listdir(a), [])
+        return a, b, win
+
+    def test_redo_merge_only_into_the_same_folder(self):
+        """Dossier de destination renommé (et remplacé) depuis : rien n'y est versé, rien n'est recréé."""
+        for foreign in (False, True):
+            a, b, win = self._merged("doc")
+            win.undo()
+            os.rename(f"{b}/P", f"{b}/archive")
+            if foreign:
+                _write(f"{b}/P/tiers", "x")
+            win.redo()
+            self.assertEqual(_read(f"{a}/P/doc"), "P/doc")
+            self.assertEqual(sorted(os.listdir(b)), ["P", "archive"] if foreign else ["archive"])
+            if foreign:
+                self.assertEqual(os.listdir(f"{b}/P"), ["tiers"])
+            self.assertEqual(win.undo_stack, [])
+            shutil.rmtree(a), shutil.rmtree(b)
+
+    def test_redo_merge_leaves_foreign_empty_folder(self):
+        a, b, win = self._merged()
+        win.undo()
+        os.rename(f"{a}/P", f"{a}/original")
+        os.makedirs(f"{a}/P")
+        win.redo()
+        self.assertEqual(sorted(os.listdir(a)), ["P", "original"])
+
+    def test_undo_merge_refused_when_folder_came_back(self):
+        a, b, win = self._merged("doc")
+        _write(f"{a}/P/tiers", "x")
+        win.undo()
+        self.assertEqual((os.listdir(f"{a}/P"), os.listdir(f"{b}/P")), (["tiers"], ["doc"]))
+        self.assertTrue(any(e[0] == "alert" for e in self.log))
+
+    def test_foreign_document_in_a_replaced_folder(self):
+        """B/P remplacé par un autre dossier, avec un document du même nom : il ne part pas à la place du nôtre."""
+        a, b, win = self._merged("doc")
+        os.rename(f"{b}/P", f"{b}/archive")
+        _write(f"{b}/P/doc", "étranger")
+        win.undo()
+        self.assertEqual((_read(f"{b}/P/doc"), _read(f"{b}/archive/doc")), ("étranger", "P/doc"))
+
+    def test_successive_undos_through_a_merge(self):
+        """A/P → B/P → fusion dans C/P : chaque Ctrl+Z puis chaque Ctrl+Maj+Z, deux fois de suite."""
+        a, b, win = self._ab("P/doc", "P/sous/x")
+        c = os.path.join(self.d, "C")
+        _write(f"{c}/P/à moi", "x")
+        win._ask_conflict = lambda c: ("merge", True)
+        win.run_transfer([f"{a}/P/sous"], a, move=True)
+        win.run_transfer([f"{a}/P"], b, move=True)
+        win.run_transfer([f"{b}/P"], c, move=True)
+        for turn in range(2):
+            for i in range(50):           # prennent les inodes libérés : le dossier recréé en aura un autre
+                _write(f"{self.d}/occupe/{turn}-{i}", "x")
+            for back in (win.undo, win.undo):
+                back()
+            self.assertEqual((_read(f"{a}/P/doc"), _read(f"{a}/P/sous/x") or _read(f"{a}/sous/x")), ("P/doc", "P/sous/x"))
+            for again in (win.redo, win.redo):
+                again()
+            self.assertEqual((_read(f"{c}/P/doc"), os.listdir(a), os.listdir(b)), ("P/doc", ["sous"], []))
+        self.assertFalse([e for e in self.log if e[0] == "alert"])
+
+    def test_successive_undos_through_another_disk(self):
+        """Un dossier passé par un autre disque revient avec un autre inode : c'est toujours le nôtre."""
+        a, b, win = self._ab("P/sous/x")
+        other = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, other, True)
+        if os.stat(other).st_dev == os.stat(a).st_dev:
+            self.skipTest("pas de second système de fichiers")
+        win.run_transfer([f"{a}/P/sous"], b, move=True)
+        win.run_transfer([f"{a}/P"], b, move=True)
+        win.run_transfer([f"{b}/sous", f"{b}/P"], other, move=True)
+        for _turn in range(2):
+            for _n in range(3):
+                win.undo()
+            self.assertEqual((_read(f"{a}/P/sous/x"), os.listdir(b), os.listdir(other)), ("P/sous/x", [], []))
+            for _n in range(3):
+                win.redo()
+            self.assertEqual(_read(f"{other}/sous/x"), "P/sous/x")
+        self.assertFalse([e for e in self.log if e[0] == "alert"])
+
+    def test_successive_undos_there_and_back(self):
+        """Aller sur un autre disque puis retour ailleurs : deux entrées citent le même dossier, les deux suivent."""
+        a, b, win = self._ab("P/x")
+        c, other = os.path.join(self.d, "C"), tempfile.mkdtemp(dir="/dev/shm")
+        os.makedirs(c)
+        self.addCleanup(shutil.rmtree, other, True)
+        if os.stat(other).st_dev == os.stat(a).st_dev:
+            self.skipTest("pas de second système de fichiers")
+        for src, dst in ((a, b), (b, other), (other, c), (c, a)):
+            win.run_transfer([f"{src}/P"], dst, move=True)
+        for _turn in range(2):
+            for _n in range(4):
+                win.undo()
+            self.assertEqual((_read(f"{a}/P/x"), len(win.redo_stack), win.undo_stack), ("P/x", 4, []))
+            for _n in range(4):
+                win.redo()
+            self.assertEqual((_read(f"{a}/P/x"), len(win.undo_stack), win.redo_stack), ("P/x", 4, []))
+        self.assertFalse([e for e in self.log if e[0] == "alert"])
+
+    def test_undo_remakes_a_vanished_private_folder(self):
+        """Dossier d'origine disparu (vidé puis supprimé) : recréé avec SES droits, pas ceux par défaut."""
+        a, b, win = self._ab("doc")
+        os.chmod(a, 0o700)
+        win.run_transfer([f"{a}/doc"], b, move=True)
+        os.rmdir(a)
+        win.undo()
+        self.assertEqual((_read(f"{a}/doc"), os.stat(a).st_mode & 0o777), ("doc", 0o700))
+
+    def test_folder_with_selection_keeps_rights_and_later_steps(self):
+        """« Nouveau dossier avec la sélection » rendu privé puis renommé : tout annuler, tout rétablir."""
+        a, b, win = self._ab("un", "deux")
+        recs = [_rec(a, "un"), _rec(a, "deux")]
+        win.pane = self._pane(recs, folder=a)
+        win._sel = lambda: recs
+        win.new_folder_with_selection()
+        win.asked[-1]("Groupe")
+        os.chmod(f"{a}/Groupe", 0o700)
+        win._push_undo(("rename", f"{a}/Groupe", fileops.placed(fileops.rename(f"{a}/Groupe", "Lot"))))
+        for _turn in range(2):
+            win.undo()
+            win.undo()
+            self.assertEqual(sorted(os.listdir(a)), ["deux", "un"])
+            win.redo()
+            win.redo()
+            self.assertEqual((os.listdir(a), sorted(os.listdir(f"{a}/Lot"))), (["Lot"], ["deux", "un"]))
+            self.assertEqual(os.stat(f"{a}/Lot").st_mode & 0o777, 0o700)
+
     def test_empty_folder_merge_has_its_own_undo(self):
         """Avant : aucune entrée, et Ctrl+Z défaisait le déplacement d'avant."""
         a, b, win = self._ab("doc")
