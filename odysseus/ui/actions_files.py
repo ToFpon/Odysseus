@@ -290,31 +290,51 @@ def _moved_by(job) -> list:
 def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
     """Annuler (back) ou rétablir des déplacements [(origine, destination)…]. res.new_moves reçoit ceux qui ont
     vraiment été faits, toujours dans ce sens-là : l'entrée de l'autre pile. Un dossier retiré par une fusion
-    (`Place.folder`) est recréé avec ses droits et ses dates, ou retiré de nouveau s'il est vide."""
+    (`Place.folder`) est recréé avec ses droits et ses dates, ou retiré de nouveau s'il est vide. Si l'un des deux
+    dossiers de la fusion a été remplacé depuis, rien n'y est versé : son contenu reste où il est."""
     folders = [p for p in pairs if getattr(p[0], "folder", None)]
-    made, again = [], []
+    made, again, barred = [], [], set()
+    homes: dict = {}
+
+    def refuse(src, where, e):
+        barred.add(str(src))
+        res.errors.append((where, e.strerror or str(e)))
+
+    def is_barred(path) -> bool:
+        while barred and path not in ("/", "//", ""):
+            path = os.path.dirname(path)
+            if path in barred:
+                return True
+        return False
     try:
-        if back:
-            for src, dst in folders:
-                job.check_cancel()
-                guard()
-                if os.path.isdir(src):
-                    continue                         # revenu autrement : ses droits ne sont pas les nôtres
-                try:
-                    os.makedirs(os.path.dirname(src), exist_ok=True)
+        for src, dst in folders:
+            job.check_cancel()
+            guard()
+            if is_barred(src):
+                continue
+            try:
+                if back:
+                    if os.path.lexists(src):
+                        raise fileops._foreign()     # recréé par quelqu'un d'autre : ce n'est plus le nôtre
+                    fileops.remake_home(src)
                     os.mkdir(src, 0o700)             # jamais plus ouvert que l'original, même un instant
-                except OSError as e:
-                    res.errors.append((src, e.strerror or str(e)))
-                    continue
-                made.append(src)
-                res.created.append(str(src))
-                res.new_moves.append((src, dst))
-        else:
-            for src, dst in folders:                 # ses droits d'aujourd'hui, avant de le vider
-                if os.path.isdir(src) and not os.path.islink(src):
-                    again.append((fileops.folder_place(src), dst))
+                    now = fileops.placed(str(src), homes)
+                    now.folder = src.folder
+                    fileops.renewed(src.ident, src)
+                    now.ident = src.ident or now.ident
+                    made.append(now)
+                    res.created.append(str(src))
+                    res.new_moves.append((now, dst))
+                else:
+                    fileops.check_folder(src)
+                    fileops.check_folder(dst)
+                    now = fileops.folder_place(str(src))     # ses droits d'aujourd'hui, avant de le vider
+                    now.home = src.home
+                    again.append((now, dst))
+            except OSError as e:
+                refuse(src, src if back or not os.path.isdir(src) else dst, e)
         for src, dst in pairs:
-            if getattr(src, "folder", None):
+            if getattr(src, "folder", None) or is_barred(src):
                 continue
             job.check_cancel()
             guard()
@@ -323,21 +343,21 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                 fileops.check_ours(old)
                 if os.path.lexists(new):
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
-                os.makedirs(os.path.dirname(new), exist_ok=True)   # dossier vidé puis retiré
-                fileops.move_new(old, new)           # jamais par-dessus un élément arrivé entre-temps
-                now = fileops.placed(str(new))
+                fileops.remake_home(new)             # dossier vidé puis retiré
+                left = fileops.vacant(str(old), homes)
+                fileops.move_new(str(old), str(new))   # jamais par-dessus un élément arrivé entre-temps
+                now = fileops.placed(str(new), homes)
                 res.created.append(now)
                 res.moved.append((str(old), now))
-                res.new_moves.append((now, str(dst)) if back else (str(src), now))
+                res.new_moves.append((now, left) if back else (left, now))
             except OSError as e:
                 res.errors.append((old, e.strerror or str(e)))
         for src, dst in reversed(again):
             try:
-                if not os.path.isdir(dst):
-                    continue
                 os.rmdir(src)                        # pas vide : quelque chose y est resté, il reste aussi
             except OSError:
                 continue
+            fileops.retired(src.ident)
             fileops.folder_prefs.removed(src)
             res.created.append(str(dst))
             res.new_moves.insert(0, (src, dst))
@@ -1292,7 +1312,7 @@ class FileActions:
 
         def make(name):
             try:
-                dest = fileops.make_folder(folder, name)
+                dest = fileops.placed(fileops.make_folder(folder, name))
                 identity = _group_id(dest)
             except (OSError, ToolError) as e:
                 alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
@@ -1753,8 +1773,9 @@ class FileActions:
                 try:
                     j.check_cancel()
                     if not os.path.lexists(created_dir):
-                        os.makedirs(created_dir)
+                        os.makedirs(created_dir, mode=0o700 if getattr(created_dir, "folder", None) else 0o777)
                         identity = _group_id(created_dir)
+                        fileops.renewed(getattr(created_dir, "ident", None), created_dir)
                         made_dir = True
                     elif identity is None:
                         # Ctrl+Z avait retiré le dossier. Tout occupant est nouveau.
@@ -1769,6 +1790,8 @@ class FileActions:
                             os.rmdir(created_dir)
                         except OSError:
                             pass
+                    elif made_dir and getattr(created_dir, "folder", None):
+                        fileops.restore_folder(created_dir)      # ses droits d'avant Ctrl+Z
                 fileops._raise_partial(res)
                 return res
 
@@ -1879,7 +1902,7 @@ class FileActions:
             removed = False
 
             def work(j):
-                nonlocal removed
+                nonlocal removed, created_dir
                 res = fileops.Result("move")
                 j.partial = res
                 try:
@@ -1889,7 +1912,10 @@ class FileActions:
                         _put_back_replaced(j, res, replaced)
                     if not j.cancelled:
                         _group_id(created_dir, identity)
+                        created_dir = fileops.folder_place(str(created_dir))      # de quoi le recréer pareil
                         removed = _prune_empty_folder(created_dir, [dst for _src, dst in pairs])
+                        if removed:
+                            fileops.retired(created_dir.ident)
                 except OSError as e:
                     res.errors.append((created_dir, e.strerror or str(e)))
                 fileops._raise_partial(res)
