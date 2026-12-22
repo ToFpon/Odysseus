@@ -191,13 +191,31 @@ Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là gard
 déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après
 une opération annulée (`_run`). Avant : fusion partielle = signet cassé, « Photos (2) » = signet vers l'homonyme.
 Voir `fusion_partielle_suivie` d'ui_smoke.
-Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un élément est un `fileops.Place` (str + identité
-périphérique / inode / type), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer) ;
-`check_ours` avant d'y retoucher, pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) : un nouveau
-document au nom repris n'est ni déplacé ni jeté. Inode différent mais original introuvable à côté = document enregistré
-depuis par un éditeur (écrit puis renommé) → suivi quand même (sinon Ctrl+Z refusé après chaque modification), sauf si
-son dossier (`Place.home`) a été remplacé lui aussi. Limite : original parti dans un AUTRE dossier et nom repris → pas
-distingué. FAT, FUSE, réseau : pas d'identité.
+Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un élément est un `fileops.Place` (str + de quoi le
+reconnaître), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer). DEUX contrôles
+SÉPARÉS (principe de Codex), pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) :
+- l'élément qu'on reprend (`check_ours`, `Place.ident`) : un nouveau document au nom repris n'est ni déplacé ni jeté.
+  Inode différent mais original introuvable à côté = document enregistré depuis par un éditeur (écrit puis renommé) →
+  suivi quand même (sinon Ctrl+Z refusé après chaque modification), sauf si son dossier a été remplacé lui aussi, ou si
+  NOUS l'avons mis ailleurs ou jeté depuis (`Identity.at` = dossier et nom de sa dernière place ; supprimé : `gone`) :
+  A → B → C, nouveau document en B, deux Ctrl+Z emportaient le nouveau (`test_new_document_where_ours_was`).
+  Limite : déplacé par un AUTRE programme dans un autre dossier, et nom repris → pas distingué ;
+- le dossier où on le remet (`check_home`, par `remake_home` ; `Place.home`) : remplacé par un autre du même nom, lien
+  redirigé, lien intact dont la CIBLE a été remplacée, dossier devenu un lien vers ailleurs, disque démonté → laissé en
+  place, avec le nom du dossier en cause. Seul compte le dossier où l'on ARRIVE (`real`, `link`) : déplacé avec un lien
+  laissé à sa place, lien refait à l'identique → accepté. Dossier disparu → recréé avec ses droits (jamais un lien), si
+  le premier encore là au-dessus est le même. DIFFÉRENCE VOULUE avec Nautilus, qui remet l'élément dans n'importe quel
+  dossier du même nom. Voir `test_return_folder_replaced`, `test_undo_not_under_an_unmounted_disk`.
+Identité (`_ident`) = disque + inode + type + date de création. Le disque par `statvfs().f_fsid` (tiré de son UUID : ext4,
+btrfs), PAS par `st_dev` : rebranché, un disque peut changer de numéro, et un AUTRE disque branché à sa place reprend le
+même numéro et les mêmes premiers inodes (deux sauvegardes du même nom échangées : Ctrl+Z emportait le fichier de l'autre,
+vérifié avec de vrais ext4). La date (`_born`, statx par ctypes : os.stat ne la donne pas), parce qu'ext4 redonne aussitôt
+un inode libéré : trois documents déplacés puis enregistrés l'un après l'autre, Ctrl+Z en refusait deux (« l'original est
+encore à côté » : c'était l'inode de l'autre), `test_inode_given_to_another_after_a_save` ; pas sur overlay (session
+d'essai), où un dossier change de date à sa première modification (`_dated`, `test_folder_of_a_live_session`). Document
+enregistré par un éditeur : reconnu une fois, sa fiche suit (`renewed`), pour les entrées d'avant aussi
+(`test_saved_document_moved_twice`). FAT, FUSE : pas d'identité, le chemin réel du dossier doit être le même ; réseau :
+aucun contrôle.
 `Identity` = UNE fiche par élément, partagée par toutes les entrées : quand Odysseus change LUI-MÊME l'inode (dossier
 recréé, autre disque), `renewed` / `retired` la mettent à jour AU MOMENT où l'ancien inode est libéré (`_prune_moved`,
 `move_new`, `_replay_moves`) — le système le redonne aussitôt au prochain fichier : une table ancien → nouveau faite en fin
@@ -211,8 +229,16 @@ Fusion annulée / rétablie : les DEUX dossiers doivent être les mêmes, sinon 
 (`check_folder`, `barred`) ; fusion partielle comprise (`Place.merged` : éléments partis d'un dossier fusionné, même s'il
 reste). `Place.home` s'enchaîne jusqu'en haut : plusieurs dossiers disparus sont recréés chacun avec ses droits.
 Annuler : un dossier d'arrivée qui contient encore un élément refusé reste en place (`full`), sinon il l'emportait chez lui.
-Sources imbriquées (dossier + son contenu, résultats de recherche) : `top_sources`, le contenu part avec son dossier, une
-seule fois (déplacer, corbeille, supprimer, GIO) ; sauf si ce dossier est déjà à destination.
+Sources imbriquées (dossier + son contenu, résultats de recherche) : `Leaving` / `top_sources`, le contenu part avec son
+dossier, une seule fois (déplacer, corbeille, supprimer, suppression sécurisée, GIO) ; sauf si ce dossier est déjà à
+destination. Élément ou dossier d'arrivée atteint à travers un lien qui part aussi (lien choisi, ou rangé dans un dossier
+choisi) : pris par son vrai chemin (`Leaving.cut`, `safe`), l'ordre n'importe plus.
+« Remplacer » : `Result.replaced` = [(place où le remettre, URI trash:///)] ; Ctrl+Z remet chaque élément remplacé DÈS que
+son remplaçant est reparti (`_replay_moves.put_back`) : un élément sorti d'un dossier remplacé ensuite doit y retourner.
+Homonymes déplacés ensemble au même endroit (résultats de recherche) : le premier, posé puis remplacé à son tour, rentre
+de la corbeille directement chez lui ; copie d'un homonyme encore à la source (`_Copier._twin`) : rien à remettre. Élément
+choisi avec un homonyme du dossier où il est rangé, à destination : traité d'abord (`Leaving.inside`), sinon son chemin
+désignait déjà le contenu du nouveau dossier, qui partait à sa place. Voir `test_undo_replace_of_twins`.
 Signets, étoiles, réglages JSON d'un dossier retiré par une fusion : `folder_prefs.merge` (avant `follow`) les passe à la
 destination si elle n'en a pas et note sur la `Place` ce qui était à lui (`marks`) ; `unmerge` le lui rend — inverser les
 chemins ne suffit pas, plusieurs sources arrivent au même endroit. Réglages GVfs (couleur, emblèmes) : `Place.prefs`,
@@ -220,12 +246,9 @@ remis par `restore_folder`. `merge` cherche aussi les homonymes venus avec un PA
 remplacée depuis (`replaced`) : elle garde ses signets et réglages, le dossier recréé reprend ceux notés.
 GVfs ignore « déplacé » si le dossier PARENT de l'ancien chemin a disparu : contenu d'un dossier fusionné annoncé avant de
 retirer celui-ci (`_prune_moved.announce`), sinon un sous-dossier perdait sa couleur dès la fusion.
-Lien symbolique disparu sur le chemin du retour : refus (`_check_links`), jamais un vrai dossier avec les droits 0777 du lien ; lien
-qui mène ailleurs : refus aussi. `Place.link` = (chemin réel, fiche du dossier VISÉ) : lien intact mais dossier visé remplacé →
-`_same_target` le voit (redirigé vers un autre disque compris), le document homonyme n'est pas emporté. Lien refait à l'identique, ou vers le même dossier renommé : accepté.
-Lien et éléments choisis À TRAVERS lui, ensemble : `beside_links` prend ceux-ci par leur vrai dossier, l'ordre n'importe plus.
-Testé : `test_marks_*`, `test_undo_leaves_marks_of_a_foreign_folder`, `test_undo_does_not_turn_a_link_into_a_folder`, `test_undo_merge_gives_colour_back`. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
-droits (`remake_home`).
+Même élément choisi sous plusieurs noms (deux liens vers son dossier) : ses signets et réglages le suivent sous chacun
+(`transfer`, `aliases`) ; Ctrl+Z les rend tous au chemin qui a servi. Limite : connu par un lien qui n'a PAS été choisi.
+Testé : `test_marks_*`, `test_undo_leaves_marks_of_a_foreign_folder`, `test_undo_does_not_turn_a_link_into_a_folder`, `test_undo_merge_gives_colour_back`.
 Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;
 `_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700
 rendu en 0755, et la fusion d'un dossier vide sans entrée (Ctrl+Z défaisait l'opération d'avant).
@@ -274,7 +297,8 @@ Voir `AuditArchiveTest.test_compress_rechecks_output_before_deleting_sources`.
 Suppression sécurisée (`tools.secure_delete`) : ouvrir chaque fichier par `os.open(..., O_NOFOLLOW)`, jamais
 par `open()`. Un lien choisi tel quel, ou apparu depuis le listage, faisait vider sa cible. `ELOOP` →
 seul le lien est retiré. Voir `BackendTest.test_secure_delete_keeps_link_target` et
-`test_secure_delete_keeps_target_of_link_swapped_in`.
+`test_secure_delete_keeps_target_of_link_swapped_in`. Dossier et son contenu choisis ensemble : `top_sources`, sinon arrêt
+en erreur au second passage, le reste laissé intact (`test_secure_delete_folder_and_its_content`).
 Odysseus tué net (SIGKILL) : un fichier copié est écrit sous un nom caché (`_tmp_name`) puis
 renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué sous le vrai nom ;
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),
@@ -522,9 +546,13 @@ suppression définitive là où il n'y en a pas : FUSE, tmpfs…) et Ctrl+Z le r
 trash:/// relevées en une lecture en fin d'opération par `trashed_uris`) ; avant, l'ancien était supprimé et
 Ctrl+Z laissait la destination vide. Mise à la corbeille : URI notées (`Result.trash_uris`), l'annulation remet
 CET élément (`restore_trashed_uris`), pas le plus récent homonyme ; disparu → « n'est plus dans la corbeille ».
-GVfs peut réattribuer une URI après suppression définitive : vérifier aussi `trash::orig-path` au moment
-de restaurer (test `test_undo_trash_uri_reused_in_another_folder`). Même URI et même chemin d'origine
-restent indiscernables avec ces deux seules informations.
+GVfs peut réattribuer une URI après suppression définitive : l'élément jeté est reconnu à son INODE (`unix::inode` de
+trash:///, `_same_trashed`), sinon (FAT, FUSE) à `trash::orig-path` (test `test_undo_trash_uri_reused_in_another_folder`).
+Jeté à travers un lien vers un autre disque (~/Vidéos → /mnt/data/Vidéos), GVfs note son VRAI chemin : les deux sont
+cherchés (`_trash_names`) — avant, Ctrl+Z ne rendait rien, sans le dire (`test_trash_through_a_link_to_another_disk`,
+vrai ext4 monté, sauté sans root). Il revient dans SON dossier (`remake_home`, 0700 compris).
+Bug de GVfs 1.54 : sans surveillance de trash:/// (pas de dock), un élément sorti de la corbeille puis rejeté sous le même
+nom y reste invisible → `trashwatch.settle()` après chaque sortie ou suppression (`test_trash_and_undo_again_and_again`).
 Création de liens (menu, Ctrl+M ou dépôt) : même `_create_links`. Vérifier l’annulation avant chaque
 lien et ne garder dans l’historique que les liens créés (`job.partial.created`). Si aucun lien n’a été
 créé, garder les piles intactes (`test_link_undo_after_drop_or_cancel`).
@@ -1483,9 +1511,9 @@ fenêtre de recherche dans le contenu.
   symétrique (`tests/test_folder_selection.py`).
   Pull request ToFpon/Odysseus#28 de Boccolarg (libellés vérifiés sur les traductions de Nautilus d'Ubuntu 24.04).
   VALIDÉ chez Tof (2.5.7 : « super bien, fonctionne parfaitement »).
-  Pour Ctrl+Z et Ctrl+Maj+Z, garder le couple périphérique/inode du dossier créé (`_group_id`,
-  `lstat` sans suivre un lien). Si Ctrl+Z a retiré le dossier, Ctrl+Maj+Z exige un nom libre et
-  mémorise la nouvelle identité. Si le dossier est resté, seul celui-ci peut être réutilisé.
+  Pour Ctrl+Z et Ctrl+Maj+Z, le dossier créé est une `Place` (`fileops.check_folder`), reconnu même passé par un autre
+  disque (avant, inode noté à part : `test_group_that_went_to_another_disk`). Si Ctrl+Z a retiré le dossier, Ctrl+Maj+Z
+  exige un nom libre (dernier champ de l'entrée faux). Si le dossier est resté, seul celui-ci peut être réutilisé.
   Vérifier avant les déplacements et le nettoyage, sans se fier au seul nom du dossier
   (`test_group_replaced_before_undo_or_redo`). Le contrôle et le déplacement ne sont pas atomiques.
 - Panneau d'aperçu `F4` (`ui/preview.py`) : sélecteur de page `< 1 / N >` sous les PDF multipages

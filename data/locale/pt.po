@@ -6179,3 +6179,6 @@ msgstr "O link simbólico “{0}” não existe mais: mantido no lugar"
 
 msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
 msgstr "O link simbólico “{0}” não leva mais à mesma pasta: mantido no lugar"
+
+msgid "Le dossier « {0} » n'est plus le même : laissé en place"
+msgstr "A pasta “{0}” não é mais a mesma: mantido no lugar"

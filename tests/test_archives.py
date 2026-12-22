@@ -604,6 +604,24 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.dirname(target)), ["precieux.txt"])  # rien d'autre créé
         self.assertEqual(os.listdir(link_dir), [])
 
+    def test_secure_delete_folder_and_its_content(self):
+        """Un dossier et son contenu choisis ensemble (résultats de recherche), y compris par un lien que ce dossier
+        contient : chacun effacé une fois. Avant, l'arrêt sur le second passage laissait le reste intact, en erreur."""
+        for order in (1, -1):
+            with self.subTest(order=order):
+                paths = []
+                for name in ("Dossier/a", "Dossier/b", "Privé/secret", "z"):
+                    paths.append(os.path.join(self.root, "lot", name))
+                    os.makedirs(os.path.dirname(paths[-1]), exist_ok=True)
+                    with open(paths[-1], "w") as fh:
+                        fh.write("secret")
+                lot = os.path.join(self.root, "lot")
+                os.symlink("../Privé", f"{lot}/Dossier/Alias")
+                chosen = [f"{lot}/Dossier", f"{lot}/Dossier/a", f"{lot}/Dossier/Alias/secret", f"{lot}/z"]
+                run(lambda j: tools.secure_delete(j, chosen[::order], passes=1))
+                self.assertEqual((os.listdir(lot), os.listdir(f"{lot}/Privé")), (["Privé"], []))
+                os.rmdir(f"{lot}/Privé"), os.rmdir(lot)
+
     def test_secure_delete_keeps_target_of_link_swapped_in(self):
         """Un fichier remplacé par un lien après le listage n'est pas suivi : la cible n'est pas écrasée."""
         target = os.path.join(self.root, "precieux.txt")
