@@ -86,6 +86,9 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   `test_bookmarks_private_temp`.
   Dossier renommé ou déplacé : ses signets le suivent (`bookmarks.moved`, appelé par `folder_prefs.follow`), comme
   dans Nautilus ; avant, le signet disparaissait. Voir `test_bookmarks_follow_moved_folder`.
+  Dans `folder_prefs._new_path`, arrêter la remontée à `//` aussi. Un signet `file:////home/tof/Photos`
+  suffit à figer le fil principal au renommage d’un autre dossier car `dirname("//") == "//"`.
+  Voir `MiscTest.test_bookmarks_double_slash_root`.
   Si `bookmarks` est un lien symbolique (dotfiles), écrire le temporaire à côté de `original.target`,
   conserver les droits de la cible et remplacer celle-ci après `original.check(path)` sur le chemin
   initial. Un lien cassé reste protégé par `_rename_new`. Voir `MiscTest.test_bookmarks_symlink`.

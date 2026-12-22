@@ -63,7 +63,7 @@ def _moves(pairs) -> dict:
 def _new_path(path: str, moves: dict) -> str:
     """Où est `path` après ces déplacements : la source la plus précise décide seule ; inchangé sinon."""
     src = path
-    while src and src != "/":
+    while src and src not in ("/", "//"):  # dirname("//") reste "//" sous Linux
         if src in moves:
             return moves[src] + path[len(src):]
         src = os.path.dirname(src)
