@@ -1145,6 +1145,17 @@ class FsInfoTest(unittest.TestCase):
         self.assertEqual(fsinfo.safe_name("..."), "_")
         self.assertEqual(fsinfo.safe_name("Été 2024 — vacances.jpg"), "Été 2024 — vacances.jpg")
 
+    def test_removes_first(self):
+        """NAS monté par le système ou par GVfs : « remplacer » y supprime l'ancien fichier avant de poser le nouveau."""
+        mounts = [("/run/user/1000/gvfs", "fuse.gvfsd-fuse"), ("/mnt/nas", "cifs"), ("/mnt/vieux", "nfs4"), ("/", "ext4")]
+        with mock.patch.object(fsinfo, "mounts", return_value=mounts), \
+                mock.patch.object(fsinfo, "_mounts_recent", return_value=mounts):
+            gvfs = "/run/user/1000/gvfs/"
+            self.assertEqual([p for p in (gvfs + "smb-share:server=nas,share=photos/a", gvfs + "sftp:host=nas/a",
+                                          gvfs + "dav:host=nas/a", gvfs + "ftp:host=nas/a", "/mnt/nas/a", "/mnt/vieux/a",
+                                          "/home/tof/a") if fsinfo.removes_first(p)],
+                             [gvfs + "smb-share:server=nas,share=photos/a", gvfs + "sftp:host=nas/a", "/mnt/nas/a"])
+
     def test_fs_type_longest_prefix(self):
         self.assertIsNotNone(fsinfo.fs_type("/"))
         pts = [p for p, _k in fsinfo.mounts()]

@@ -1,5 +1,6 @@
-"""Partage réseau d'essai : un VRAI GVfs (gvfsd-dav ou gvfsd-ftp, vu par son chemin FUSE) devant un serveur WebDAV ou FTP
-d'ici, qui sait refuser un envoi (espace plein, taille limitée) et le faire attendre. Rien ne sort de la machine.
+"""Partage réseau d'essai : un VRAI GVfs (gvfsd-dav, gvfsd-ftp ou gvfsd-sftp, vu par son chemin FUSE) devant un serveur
+WebDAV ou FTP d'ici, qui sait refuser un envoi (espace plein, taille limitée) et le faire attendre, ou devant le
+sftp-server d'OpenSSH, dont on refuse les renommages. Rien ne sort de la machine.
 
 Demande un bus à soi (dbus-run-session). `prepare()` avant d'importer gi, puis `Share.mount()`.
 """
@@ -11,12 +12,14 @@ import shutil
 import socket
 import socketserver
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
 from xml.sax.saxutils import escape
 
 GVFSD = "/usr/libexec/gvfsd"
+SFTP_SERVER = "/usr/lib/openssh/sftp-server"
 
 
 def missing() -> str:
@@ -39,6 +42,13 @@ def prepare(base: str) -> subprocess.Popen:
     for var in ("http_proxy", "https_proxy", "all_proxy"):
         os.environ.pop(var, None)
         os.environ.pop(var.upper(), None)
+    # gvfsd-sftp lance « ssh » : c'est `relay` qui répond, aucun serveur SSH à installer ni à joindre
+    os.mkdir(os.path.join(base, "bin"))
+    with open(os.path.join(base, "bin", "ssh"), "x") as f:
+        f.write('#!/bin/sh\n[ "$1" = -V ] && echo OpenSSH >&2 && exit\n'
+                f'exec "{sys.executable}" "{__file__}" "{run}/refus"\n')
+    os.chmod(f.name, 0o755)
+    os.environ["PATH"] = os.path.join(base, "bin") + ":" + os.environ["PATH"]
     return subprocess.Popen([GVFSD], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -69,6 +79,44 @@ class Share(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
     def handle_error(self, *_args):
         pass                    # connexion coupée : c'est ce que fait une annulation
+
+
+class Sftp:
+    """Le même dossier servi par SFTP."""
+
+    def __init__(self, root: str):
+        self.root, self.uri = root, "sftp://127.0.0.1" + root
+        self.refused = os.path.join(os.environ["XDG_RUNTIME_DIR"], "refus")
+
+    mount = Share.mount
+
+    def refuse(self, *ranks: int):
+        """Refuse les renommages de ces rangs (1 : le prochain)."""
+        with open(self.refused, "w") as f:
+            f.write(" ".join(map(str, ranks)))
+
+    def sane(self):
+        if os.path.exists(self.refused):
+            os.remove(self.refused)
+
+    shutdown = sane
+
+
+def relay(refused: str):
+    """Entre gvfsd-sftp et le vrai serveur : à la place d'un renommage à refuser, celui-ci reçoit une demande qu'il
+    refuse à tout le monde, root compris (« Permission non accordée »)."""
+    server, count, last = subprocess.Popen([SFTP_SERVER], stdin=subprocess.PIPE), 0, 0
+    while head := sys.stdin.buffer.read(4):
+        body = sys.stdin.buffer.read(int.from_bytes(head, "big"))
+        if body[0] == 18:                       # SSH_FXP_RENAME, n° de la demande, ancien nom, nouveau nom
+            asked = os.stat(refused).st_mtime_ns if os.path.exists(refused) else 0
+            count, last = count + 1 if asked == last else 1, asked
+            if asked and str(count) in open(refused).read().split():
+                body = b"\x0d" + body[1:5] + b"\0\0\0\x0d/proc/version"       # SSH_FXP_REMOVE
+        server.stdin.write(len(body).to_bytes(4, "big") + body)
+        server.stdin.flush()
+    server.stdin.close()
+    server.wait()
 
 
 class Dav(http.server.BaseHTTPRequestHandler):
@@ -239,3 +287,7 @@ class Ftp(socketserver.StreamRequestHandler):
                     return False
                 f.write(data)
         return True
+
+
+if __name__ == "__main__":
+    relay(sys.argv[1])

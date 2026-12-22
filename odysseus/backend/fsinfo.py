@@ -186,6 +186,14 @@ def answers_late(path: str) -> bool:
     return is_gvfs(path) and not _gvfs_share(path, ("smb-share:", "sftp:"))
 
 
+def removes_first(path: str) -> bool:
+    """Partage où « remplacer » se fait en DEUX temps : la bibliothèque de Samba (SMB), GVfs lui-même (SFTP, AFP) y
+    suppriment l'ancien fichier, puis renomment le nouveau ; le noyau aussi (NAS monté par fstab, cifs_rename2), dès que
+    le serveur refuse. Connexion coupée entre les deux, fichier ouvert sur un autre PC : le renommage échoue, et
+    l'ancien est perdu. Ailleurs (WebDAV, FTP, NFS, disque), c'est d'un bloc."""
+    return fs_type(path) in ("cifs", "smb3") or _gvfs_share(path, ("smb-share:", "sftp:", "afp-volume:"))
+
+
 def is_gvfs_device(path: str) -> bool:
     """Téléphone / appareil photo vu par le chemin FUSE de GVfs (/run/user/UID/gvfs/mtp:host=…/…).
     Leur protocole n'a ni écriture partielle fiable ni renommage (le MTP des recovery TWRP / OrangeFox

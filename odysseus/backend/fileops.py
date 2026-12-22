@@ -1628,23 +1628,33 @@ def pose(tmp: str, dst: str, job: Optional[Job] = None):
 
 
 def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
-    """Met une sortie de `work_name` à la place de l'original relevé au début, d'un coup (os.replace). Il reste s'il a
+    """Met une sortie de `work_name` à la place de l'original relevé au début, d'un coup (`_swap_into`). Il reste s'il a
     changé depuis ; contrôlé au dernier moment, par le chemin demandé (path) : l'envoi vers un partage a pu durer."""
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
+
+    def untouched() -> bool:
+        """L'original est toujours là, et s'ouvre : condamné par le serveur, il se voit encore mais ne s'ouvre plus."""
+        try:
+            original.check(path)
+            with open(dst, "rb") as f:
+                f.read(1)
+            return True
+        except OSError:
+            return False
 
     def put(new: str, old: str):
         original.check(path)
         if job is not None:
             job.check_cancel()
-        if not device:
-            return os.replace(new, old)
-        # téléphone : GIO retire l'ancien, puis envoie le nouveau. Pas d'« Annuler » entre les deux ; débranché là, il
-        # ne reste que notre copie
         try:
-            copier._gio_copy(new, old, overwrite=True)
+            # téléphone : GIO retire l'ancien, puis envoie le nouveau. Pas d'« Annuler » entre les deux
+            copier._gio_copy(new, old, overwrite=True) if device else _swap_into(new, old)
         except OSError as e:
-            kept = place_new(new, os.path.join(GLib.get_home_dir(), os.path.basename(old)))
+            if copier is None or not device and untouched():
+                raise                        # à côté de l'original : `_swap_into` l'a remis, ou dit où il est
+            # débranché, coupé au milieu : il ne reste peut-être que notre copie
+            kept = place_new(tmp, os.path.join(GLib.get_home_dir(), os.path.basename(old)))
             raise OSError(e.errno, tr("{0}. Le fichier modifié est gardé ici : {1}").format(e.strerror, kept)) from None
     if copier is None or device:
         put(tmp, dst)
@@ -1808,26 +1818,44 @@ def _same_trashed(info: Gio.FileInfo, place: str) -> Optional[bool]:
 
 
 def _swap_into(new: str, dst: str):
-    """Met new à la place de dst. Fichier sur fichier : os.replace, atomique. Dossier : échange
-    atomique si possible (le nom visé existe à tout instant), puis l'ancien, désormais sous le nom
+    """Met new à la place de dst. Fichier sur fichier : os.replace, atomique (sauf `fsinfo.removes_first`). Dossier :
+    échange atomique si possible (le nom visé existe à tout instant), puis l'ancien, désormais sous le nom
     temporaire, est supprimé. Sinon l'ancien est d'abord mis de côté puis supprimé seulement une
     fois le nouveau en place (remis s'il y a échec)."""
     old_is_dir = os.path.isdir(dst) and not os.path.islink(dst)
     new_is_dir = os.path.isdir(new) and not os.path.islink(new)
-    if not old_is_dir and not new_is_dir:
+    if not old_is_dir and not new_is_dir and not fsinfo.removes_first(dst):
         os.replace(new, dst)
         return
     if _exchange(new, dst):
         discard(new)
         return
-    aside = _tmp_name(os.path.dirname(dst), "ancien")
-    _rename_new(dst, aside)
+    aside, there = _tmp_name(os.path.dirname(dst), "ancien"), False
+    try:
+        try:
+            _rename_new(dst, aside)
+        except FileNotFoundError:
+            return _rename_new(new, dst)     # parti entre-temps
+    except OSError as e:
+        raise OSError(e.errno, e.strerror, dst) from None        # sinon l'erreur citait le nom caché
     try:
         _rename_new(new, dst)
-    except OSError:
-        _rename_new(aside, dst)
-        raise
-    discard(aside)
+        there = True
+        discard(aside)
+    except OSError as e:
+        back = not (there and old_is_dir)    # dossier peut-être à moitié retiré : le nouveau reste
+        try:
+            if back and there:
+                _rename_new(dst, new)        # l'ancien ne peut pas partir (lecture seule sur un NAS) : rien ne change
+            if back:
+                _rename_new(aside, dst)
+        except OSError:
+            back = False
+        if back:
+            raise OSError(e.errno, e.strerror, dst) from None
+        # Traducteurs : l'ancien = le fichier ou le dossier qu'on voulait remplacer ; {0} = l'erreur
+        raise OSError(e.errno, tr("{0}. L'ancien est gardé dans le même dossier, sous le nom caché « {1} »").format(
+            e.strerror, os.path.basename(aside))) from None
 
 
 def is_empty(folder: str) -> bool:

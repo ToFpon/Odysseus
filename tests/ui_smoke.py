@@ -5440,6 +5440,37 @@ def grille_garde_sa_place(win):
 
 
 @step
+def selection_disparue(win):
+    """Éléments choisis, puis supprimés (Suppr, autre programme) : « … sélectionné » restait en bas de la vue, et
+    l'aperçu montrait toujours le fichier parti."""
+    folder, p = os.path.join(TMP, "choisis"), win.pane
+    os.makedirs(folder)
+    p.open(folder)
+    heard = []
+    watch = p.connect("selection-changed", lambda *_: heard.append(len(p.selected_recs())))
+    for mode in ("list", "grid"):
+        for name in "abc":
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(name)
+        yield Wait(4, until=lambda: len(p.model.items) == 3)
+        win.activate_action("win.view-mode", GLib.Variant.new_string(mode))
+        yield pump(0.4)
+        p.select_soon(["a", "b"])
+        yield Wait(3, until=lambda: len(p.selected_recs()) == 2)
+        seen = []
+        for name in "ab":
+            os.remove(os.path.join(folder, name))
+            yield Wait(4, until=lambda: not any(r.name == name for r in p.model.items))
+            yield pump(0.3)
+            seen.append((heard[-1], p.floating.get_visible(), p.floating.get_text() == p.status_text()))
+        check(seen == [(1, True, True), (0, False, True)],
+              f"éléments choisis supprimés : l'encart du bas suit ({mode}, {seen})")
+    p.disconnect(watch)
+    win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
+    yield pump(0.3)
+
+
+@step
 def fonctionnalites(win):
     from odysseus import features
     features.set_enabled("dual_panel", False)

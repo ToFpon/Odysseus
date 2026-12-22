@@ -22,8 +22,13 @@ class ShareProcessTest(unittest.TestCase):
     def test_cases(self):
         if why := fake_share.missing():
             self.skipTest(why)
+        # dossier personnel jetable : le trousseau de clés que ce bus lance n'écrit pas dans le vrai
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
         r = subprocess.run(["dbus-run-session", "--", sys.executable, "-W", "ignore", "-m", "unittest", "share_cases"],
-                           cwd=HERE, env=dict(os.environ, LANGUAGE="fr"), capture_output=True, text=True, timeout=300)
+                           cwd=HERE, env=dict(env, LANGUAGE="fr", HOME=home.name, XDG_RUNTIME_DIR=home.name),
+                           capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-6000:])
 
 
@@ -58,6 +63,64 @@ class ElsewhereTest(unittest.TestCase):
         job = Job("essai", func).run_sync()
         self.assertEqual(job.state, state, job.error)
         return job
+
+
+class OpenElsewhereTest(ElsewhereTest):
+    """Fichier d'un NAS ouvert sur un autre PC (relevé sur un vrai Samba) : le supprimer le condamne, il part quand
+    l'autre le referme et son nom ne sert à rien d'ici là ; le renommer est permis. La bibliothèque de Samba supprime
+    l'ancien AVANT de renommer le nouveau : modifier ce fichier perdait les deux versions."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(fsinfo, is_gvfs=self.far, removes_first=self.far)
+        self.patch(fileops, WORK_DIR=os.path.join(self.here, "travail"))
+        self.held, self.doomed = "", False
+        rename2, real, real_remove = fileops._rename2, os.rename, os.remove
+
+        def remove(path, **kw):
+            if path != self.held:
+                return real_remove(path, **kw)
+            self.doomed = True
+
+        def rename(src, dst):
+            if self.far(src) != self.far(dst):
+                raise OSError(errno.EXDEV, "", src)
+            if self.far(dst) and os.path.lexists(dst):
+                remove(dst)
+                if os.path.lexists(dst):
+                    raise FileExistsError(errno.EEXIST, "", dst)
+            real(src, dst)
+            self.held = dst if src == self.held else self.held
+        self.patch(os, rename=rename, replace=rename, remove=remove)
+        self.patch(fileops, _rename2=lambda src, dst, flags: not self.far(dst) and rename2(src, dst, flags))
+
+        def close():
+            if self.doomed:
+                real_remove(self.held)
+        self.close = close
+
+    def test_change_and_replace(self):
+        note, new = self.there + "/note.txt", self.write(self.here + "/note.txt", b"un chien\n")
+        lot = self.there + "/lot.zip"
+        for what, change in {
+            "remplacer du texte": lambda j: search.apply_replace(
+                search.Query(pattern="chat", folder=self.there), {note: {1: "un chat"}}, "chien", backup=False),
+            "copier": lambda j: fileops.transfer(j, [new], self.there, lambda c: ("replace", True)),
+            "ajouter à une archive": lambda j: archive.add_to_archive(j, lot, [new]),
+        }.items():
+            with self.subTest(what):
+                self.write(note, b"un chat\n")
+                subprocess.run(["7z", "a", "-bso0", lot, __file__], check=True)
+                self.held, self.doomed = lot if "archive" in what else note, False
+                self.run_job(change)
+                self.close()
+                self.assertEqual(sorted(os.listdir(self.there)), ["lot.zip", "note.txt"])
+                if "archive" in what:
+                    self.assertIn("note.txt", [e.path for e in archive.list_archive(lot).entries])
+                else:
+                    self.assertEqual(self.read(note), b"un chien\n")
+                os.remove(note)
+                os.remove(lot)
 
 
 class PhoneTest(ElsewhereTest):

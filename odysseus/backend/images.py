@@ -273,6 +273,6 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
             on_file(i, ok)
     job.progress(1.0)
     if sources and not res.created:
-        raise ToolError(tr("Aucune image n'a pu être traitée"),
+        raise ToolError(tr("Aucune image n'a pu être traitée") + "\n\n" +
                         "\n".join(f"{os.path.basename(p)} : {m}" for p, m in res.errors[:10]))
     return res
