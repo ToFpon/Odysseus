@@ -1,3 +1,27 @@
+odysseus (2.9.14~noble1) noble; urgency=medium
+
+  * Google Drive : copier et déplacer fonctionnent dans les deux sens,
+    depuis le double panneau, le menu, un collage ou un glisser, avec
+    Ctrl+Z et Ctrl+Maj+Z.
+  * Déplacer vers Google Drive retire l'original une fois sa copie
+    arrivée : la 2.9.13 le gardait toujours.
+  * Renommer ou créer un dossier sur Google Drive ne fige plus la
+    fenêtre.
+  * Serveurs WebDAV et FTP : un envoi refusé (plus de place) est signalé
+    et rien n'est perdu ; modifier une archive ou « supprimer après »
+    pouvait effacer le seul exemplaire.
+  * Partages SMB, SFTP et WebDAV : archives, étiquettes, métadonnées,
+    images et PDF s'y modifient sans erreur, et l'extraction y est plus
+    rapide.
+  * Téléphone : une photo pivotée ou annotée sur place n'est plus
+    supprimée.
+  * Annuler un déplacement vers une clé ou un autre disque :
+    l'avancement s'affiche et « Annuler » fonctionne.
+  * Ctrl+Z après une mise à la corbeille ne peut plus ressortir un autre
+    fichier du même nom.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 20:39:29 +0000
+
 odysseus (2.9.13~noble1) noble; urgency=medium
 
   * Déplacer vers un autre disque, une clé, un NAS, un téléphone ou un

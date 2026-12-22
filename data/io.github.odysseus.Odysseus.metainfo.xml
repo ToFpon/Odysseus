@@ -96,6 +96,20 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.14" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Google Drive: copying and moving work both ways, from the dual pane, the menu, pasting or dragging, with undo and redo</li>
+          <li>Moving to Google Drive removes the original once its copy has arrived: 2.9.13 always kept it</li>
+          <li>Renaming or creating a folder on Google Drive no longer freezes the window</li>
+          <li>WebDAV and FTP servers: a refused upload (no space left) is reported and nothing is lost; editing an archive or deleting afterwards could remove the only copy</li>
+          <li>SMB, SFTP and WebDAV shares: archives, tags, metadata, images and PDFs can be edited there without errors, and extracting is faster</li>
+          <li>Phones: a photo rotated or annotated in place is no longer deleted</li>
+          <li>Undoing a move to a USB key or another disk shows its progress and can be cancelled</li>
+          <li>Undo after moving to the trash can no longer bring back another file with the same name</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.13" date="2026-12-22">
       <description>
         <ul>
