@@ -77,9 +77,10 @@ class GioTransferTest(unittest.TestCase):
         real, order = gioops._copy_entries, []
 
         def copy(*a):
-            real(*a)
+            placed = real(*a)
             self.file("src/A/sous/tard.txt", "arrivé après")
             order.append("copie")
+            return placed
         with mock.patch.object(Gio.File, "move", no_move), mock.patch.object(gioops, "_copy_entries", copy), \
                 mock.patch.object(gioops, "flush_to_disk", lambda p: order.append("disque")):
             res = self.go([uri(self.d + "/src/A")], uri(self.d + "/dst"), True)

@@ -178,7 +178,14 @@ question sur l'élément suivant peut rester ouverte longtemps après la copie d
 juste avant chaque suppression : source enregistrée depuis, ou copie disparue / changée → l'original reste, erreur
 signalée. `_trust` : inode et ctime seulement sur un disque ordinaire (pas FAT, NTFS, FUSE, réseau) ; liens durs : pas de
 ctime. Copie par GIO (téléphone, WebDAV) : copie non relue (une requête chacune). Même règle dans `move_new` (annuler vers
-un autre disque) et `gioops._remove_copied`, par `snapshot`. Contrôle et suppression restent deux opérations.
+un autre disque) par `snapshot` : source ET copie. Contrôle et suppression restent deux opérations.
+Déplacement par GIO (admin://, Drive, WebDAV) : `gioops._look` avant la copie puis avant la suppression, des deux côtés —
+local par `snapshot`, distant par énumération (une requête par DOSSIER, jamais par fichier ; copie distante : présence
+seulement). Vérification impossible → tout reste. `_remove_copied` rend les seuls éléments partis (`res.moved`).
+Essayé sur un vrai WebDAV (wsgidav + gvfsd sous dbus-run-session).
+Pile Rétablir : `undo` y réserve une entrée VIDE (`pending`), remplie à la fin par ce qui a vraiment été annulé
+(`_moved_by`, opération arrêtée comprise). L'entrée entière posée d'avance faisait emporter par Ctrl+Maj+Z un nouveau
+fichier au nom repris (`test_folder_selection.test_redo_only_what_was_undone`).
 Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là garde ses droits et sa date.
 `Result.moved` d'un déplacement = correspondances exactes (`_follow_copied` : une par élément parti dont la place ne se
 déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après

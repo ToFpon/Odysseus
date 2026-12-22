@@ -2,6 +2,7 @@
 étaient ; signets et réglages suivent chaque élément à sa vraie place (rapport de Codex, décembre 2026)."""
 
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -123,6 +124,77 @@ class PruneTest(Base):
         self.assertEqual(os.listdir(other.name), [])
 
 
+    def test_undo_to_another_disk_copy_vanished(self):
+        """La copie a déjà son vrai nom, puis disparaît pendant la dernière mise sur disque : l'original reste."""
+        other = tempfile.TemporaryDirectory(dir="/dev/shm")
+        self.addCleanup(other.cleanup)
+        if os.stat(other.name).st_dev == os.stat(self.d).st_dev:
+            self.skipTest("pas de second système de fichiers")
+        real = fileops.flush_to_disk
+        for hurt in (os.remove, lambda p: open(p, "w").close()):
+            src, dst = self.write("src", "A", "f"), os.path.join(other.name, "A")
+
+            def flush(path):
+                real(path)
+                if path == dst:
+                    hurt(os.path.join(dst, "f"))
+            with mock.patch.object(fileops, "flush_to_disk", flush), self.assertRaises(OSError):
+                fileops.move_new(os.path.dirname(src), dst)
+            self.assertEqual(self.read("src", "A", "f"), "V1")
+            shutil.rmtree(dst)
+
+    def gio(self, after, remote=False):
+        """Déplacement par GIO (copie puis suppression) ; `after` est joué une fois la copie finie. remote : vu
+        comme un emplacement sans chemin local (Drive, admin://), vérifié par énumération."""
+        self.write("src", "A", "sous", "f")
+        self.write("src", "A", "g")
+        real = gioops._copy_tree
+
+        def copy(*a):
+            out = real(*a)
+            after()
+            return out
+
+        def move(*_a):
+            raise gioops.GLib.Error.new_literal(gioops.Gio.io_error_quark(), "récursif",
+                                                gioops.Gio.IOErrorEnum.WOULD_RECURSE)
+        kind = type(gioops.gfile(self.d))
+        with mock.patch.object(gioops, "_copy_tree", copy), mock.patch.object(kind, "move", move, create=True), \
+                mock.patch.object(kind, "is_native", (lambda f: False) if remote else kind.is_native, create=True):
+            job = Job("test", lambda j: gioops.transfer(j, [os.path.join(self.src, "A")], self.dst, True)).run_sync()
+        self.assertEqual(job.state, "done", job.error)
+        return job.result
+
+    def test_gio_whole(self):
+        for remote in (False, True):
+            res = self.gio(lambda: None, remote)
+            pair = (os.path.join(self.src, "A"), os.path.join(self.dst, "A"))
+            self.assertEqual((res.moved, res.errors, os.listdir(self.src)), ([pair], [], []))
+            shutil.rmtree(pair[1])
+
+    def test_gio_copy_vanished(self):
+        for remote in (False, True):
+            res = self.gio(lambda: os.remove(os.path.join(self.dst, "A", "sous", "f")), remote)
+            self.assertEqual(self.read("src", "A", "sous", "f"), "V1")
+            self.assertEqual([p for p, _m in res.errors], [os.path.join(self.src, "A", "sous", "f")])
+            self.assertEqual(res.moved, [(os.path.join(self.src, "A", "g"), os.path.join(self.dst, "A", "g"))])
+            shutil.rmtree(self.dst + "/A")
+
+    def test_gio_source_saved_meanwhile(self):
+        for remote in (False, True):
+            res = self.gio(lambda: self.write("src", "A", "g", data="V2 plus longue"), remote)
+            self.assertEqual(self.read("src", "A", "g"), "V2 plus longue")
+            self.assertEqual(len(res.errors), 1)
+            # rapport de Codex : A était annoncé déplacé en entier (signets, étoiles, onglets partis à tort)
+            self.assertEqual(res.moved, [(os.path.join(self.src, "A", "sous"), os.path.join(self.dst, "A", "sous"))])
+            shutil.rmtree(self.dst + "/A")
+
+    def test_gio_unreadable_check_keeps_everything(self):
+        with mock.patch.object(gioops, "_look", side_effect=OSError(5, "E/S")):
+            res = self.gio(lambda: None, remote=True)
+        self.assertEqual((self.read("src", "A", "g"), self.read("src", "A", "sous", "f")), ("V1", "V1"))
+        self.assertEqual(res.moved, [])
+
     def test_gio_copy_then_delete(self):
         """Vers un emplacement sans chemin local (admin://, Drive) : copie puis suppression par GIO, même règle."""
         self.write("src", "A", "f")
@@ -162,7 +234,6 @@ class MergeModeTest(Base):
             self.transfer(["A"], lambda c: ("merge" if c.src_is_dir else "skip", False), move)
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dst, "A")).st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dst, "A", "neuf")).st_mode), 0o711)
-            import shutil
             shutil.rmtree(os.path.join(self.dst, "A"))
 
 

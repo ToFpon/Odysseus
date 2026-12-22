@@ -141,6 +141,48 @@ class FolderSelectionTest(unittest.TestCase):
             open=lambda target, **_kw: self.log.append(("open", target)),
         )
 
+    def test_redo_only_what_was_undone(self):
+        """Ctrl+Z en partie refusé puis Ctrl+Maj+Z : le nouveau document au nom repris n'est pas emporté."""
+        a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")
+        os.makedirs(b)
+        for n in ("un", "deux"):
+            _write(f"{a}/{n}", n)
+        win = _DummyWin(self._pane([]))
+        win.run_transfer([f"{a}/un", f"{a}/deux"], b, move=True)
+        os.rename(f"{b}/deux", f"{b}/renommé")
+        _write(f"{a}/deux", "tout autre chose")
+        win.undo()
+        self.assertEqual(_read(f"{a}/un"), "un")
+        self.assertEqual(win.redo_stack, [("move", [(f"{a}/un", f"{b}/un")])])
+        win.redo()
+        self.assertEqual((_read(f"{a}/deux"), _read(f"{b}/un")), ("tout autre chose", "un"))
+        self.assertFalse(os.path.exists(f"{b}/deux"))
+        # rien n'a pu être annulé : rien à rétablir
+        _write(f"{a}/un", "autre")
+        win.undo()
+        self.assertFalse(win._can_redo())
+        self.assertEqual(win.redo_stack, [])
+
+    def test_undo_stopped_midway(self):
+        """« Annuler » arrêté en route, puis Ctrl+Maj+Z arrêté en route : chaque pile garde ce qui a bougé."""
+        a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")
+        os.makedirs(b)
+        for n in ("un", "deux"):
+            _write(f"{a}/{n}", n)
+        win = _DummyWin(self._pane([]))
+        win.run_transfer([f"{a}/un", f"{a}/deux"], b, move=True)
+        real = fileops.move_new
+
+        def once(src, dst):
+            real(src, dst)
+            self.mgr.current.cancel()
+        with mock.patch.object(fileops, "move_new", once):
+            win.undo()
+            self.assertEqual(win.redo_stack, [("move", [(f"{a}/un", f"{b}/un")])])
+            win.redo()
+        self.assertEqual(win.undo_stack, [("move", [(f"{a}/un", f"{b}/un")])])
+        self.assertEqual((os.listdir(a), sorted(os.listdir(b))), ([], ["deux", "un"]))
+
     def test_common_folder_name(self):
         self.assertEqual(
             af.common_folder_name([_rec(self.d, "Vacances_2026_1.jpg"), _rec(self.d, "Vacances_2026_2.png")]),
