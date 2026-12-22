@@ -6217,3 +6217,9 @@ msgstr "Das vorherige Element kann nicht wiederhergestellt werden: Kopie am Ziel
 
 msgid "L'ancien élément reste à la corbeille : sa place est prise"
 msgstr "Das vorherige Element bleibt im Papierkorb: Sein Platz ist belegt"
+
+msgid "Vérification des copies…"
+msgstr "Kopien werden geprüft …"
+
+msgid "{0} : original gardé"
+msgstr "{0}: Original behalten"

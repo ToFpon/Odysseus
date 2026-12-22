@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from typing import Optional
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk
@@ -102,6 +103,7 @@ class Pane(Gtk.Box):
         # vue laissée par emplacement (sélection, défilement) : rendue par Précédent / Suivant, comme Nautilus
         self._left_views: dict = {}
         self._scroll_after: Optional[float] = None
+        self._gone: list[tuple] = []        # dossiers affichés qui viennent de disparaître, et quand : `place_since`
         # archive ouverte
         self.archive_path = ""
         self.inner = ""
@@ -586,6 +588,7 @@ class Pane(Gtk.Box):
         """Ouvre un emplacement : dossier, URI GIO, archive, ou fichier (son dossier, fichier sélectionné)."""
         loc = os.path.expanduser(location.strip())
         self._scroll_after = None           # posé par _go APRÈS l'ouverture (Précédent / Suivant seulement)
+        self._gone = []                     # pareil, par _on_gone
         for v in (self.list_view, self.grid_view):
             v._set_rubberband(True)
         if loc.startswith("file://"):
@@ -1268,8 +1271,16 @@ class Pane(Gtk.Box):
             there = fsinfo.bounded(os.path.lexists, child, default=False)
         else:
             there = os.path.lexists(child)
+        gone = [*self._gone, (self.location, time.time())]
         self.open(up or "/", push=False, select=[os.path.basename(child)] if there else None)
+        self._gone = gone
         return False
+
+    def place_since(self, since: float) -> str:
+        """Le dossier affiché, ou celui qui l'était et a disparu depuis since (`Job.started`) : l'opération qui se
+        termine l'a peut-être déplacé. Vers un autre disque, les originaux partent un par un ; le panneau remonte
+        au dossier parent sans attendre la fin."""
+        return next((place for place, when in self._gone if when >= since), self.location)
 
     def _check_location(self):
         """Au clic dans le panneau : un parent renommé ou supprimé par un autre programme n'est pas vu
@@ -1279,13 +1290,14 @@ class Pane(Gtk.Box):
                 and not os.path.isdir(self.location)):
             GLib.idle_add(self._on_gone)
 
-    def follow_move(self, old: str, new: str):
-        """Un dossier affiché (ou un de ses parents) a été renommé / déplacé dans Odysseus : suivre."""
+    def follow_move(self, old: str, new: str, place: str = ""):
+        """Un dossier affiché (ou un de ses parents) a été renommé / déplacé dans Odysseus : suivre. place : voir
+        `place_since`."""
         if getattr(self, "_retired", False) or self.mode != "fs" or not self.location:
             return
-        old = old.rstrip("/")
-        if self.location == old or self.location.startswith(old + "/"):
-            self.open(new.rstrip("/") + self.location[len(old):], push=False)
+        old, place = old.rstrip("/"), place or self.location
+        if place == old or place.startswith(old + "/"):
+            self.open(new.rstrip("/") + place[len(old):], push=False)
 
     def _check_empty_page(self):
         self._empty_check_id = 0

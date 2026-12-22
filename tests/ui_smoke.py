@@ -406,16 +406,19 @@ def retour_a_sa_place(win):
     for mode in ("list", "grid"):
         win.activate_action("win.view-mode", GLib.Variant.new_string(mode))
         p.open(big)
-        yield pump(0.8)
+        yield Wait(5, until=lambda: not p.model.loading and p.model.get_n_items() == 300)
+        yield pump(0.3)
         p.select_names(["d250"])
-        yield pump(0.5)
+        yield Wait(5, until=lambda: p.active_view.get_vadjustment().get_value() > 100)     # machine chargée
+        yield pump(0.3)
         adj = p.active_view.get_vadjustment()
         left = adj.get_value()
         check(left > 100, f"{mode} : défilé jusqu'à d250 ({left:.0f})")
         p.open(os.path.join(big, "d250", "fond"))
         yield pump(0.6)
         win.activate_action("win.back", None)
-        yield pump(1.0)
+        yield Wait(5, until=lambda: abs(p.active_view.get_vadjustment().get_value() - left) < 2)
+        yield pump(0.3)
         adj = p.active_view.get_vadjustment()
         sel = [r.name for r in p.selected_recs()]
         check(p.location == big and sel == ["d250"], f"{mode} : retour, dossier visité sélectionné ({sel})")
@@ -2953,8 +2956,8 @@ def fusion_partielle_suivie(win):
         yield Wait(5, until=lambda: not pane.model.loading)
         win.run_transfer([a], dest, move=True)
         yield Wait(8, until=lambda: jobs[0].state not in ("pending", "running"))
-        yield Wait(5, until=lambda: pane.location != watched[1])
         there = [os.path.join(dest, "A", "Libre"), os.path.join(dest, "A", "Photos (2)"), watched[2]]
+        yield Wait(5, until=lambda: pane.location == there[1])       # il a pu remonter un instant au dossier parent
         check(pane.location == there[1], f"fusion : l'onglet suit le dossier renommé ({pane.location})")
         marks = [b.path for b in bookmarks.load()]
         check(all(d in marks for d in there) and not any(d in marks for d in watched[:2]),
@@ -2982,6 +2985,52 @@ def fusion_partielle_suivie(win):
         for b in bookmarks.load():
             if b.path and b.path.startswith(base):
                 bookmarks.toggle(b.path)
+        win.tab_view.close_page(win.tab_view.get_page(ws))
+    yield pump(0.3)
+
+
+@step
+def long_retrait_suivi(win):
+    """Vers un autre disque, les originaux partent un par un : le dossier affiché disparaît, puis ses parents, bien avant
+    la fin. L'onglet remonte, et le suit quand même à la fin (avant : il restait en haut)."""
+    from odysseus.backend import fileops
+    base = os.path.realpath(tempfile.mkdtemp(dir=D, prefix="long "))
+    shown, dest = os.path.join(base, "A", "Photos", "Été"), os.path.join(base, "dest")
+    os.makedirs(shown)
+    os.makedirs(os.path.join(dest, "A"))
+    open(os.path.join(shown, "f"), "w").close()
+    ws = win.new_tab(shown)
+    pane, up = ws.active, []
+    real, ask = fileops._prune_moved, win._ask_conflict
+
+    def prune(*a):
+        out = real(*a)
+        for _ in range(250):                  # dans le fil de l'opération : le panneau a le temps de remonter
+            if pane.location == base:
+                break
+            time.sleep(0.02)
+        up.append(pane.location)
+        return out
+    fileops._prune_moved = prune
+    win._ask_conflict = lambda *_a, **_k: ("merge", False)
+    try:
+        yield Wait(5, until=lambda: not pane.model.loading)
+        win.run_transfer([os.path.join(base, "A")], dest, move=True)
+        yield wait_jobs()
+        there = os.path.join(dest, "A", "Photos", "Été")
+        yield Wait(5, until=lambda: pane.location == there)
+        check((up, pane.location) == ([base], there), f"long retrait : l'onglet remonte puis suit ({up}, {pane.location})")
+
+        # disparu avant l'opération : ce n'est pas elle qui l'a déplacé, l'onglet reste où il est
+        shutil.rmtree(os.path.join(dest, "A"))
+        yield Wait(5, until=lambda: pane.location == dest)
+        os.makedirs(there)
+        win.run_transfer([os.path.join(dest, "A")], base, move=True)
+        yield wait_jobs()
+        yield pump(0.5)
+        check(os.path.isdir(shown) and pane.location == dest, f"homonyme recréé puis déplacé : pas suivi ({pane.location})")
+    finally:
+        fileops._prune_moved, win._ask_conflict = real, ask
         win.tab_view.close_page(win.tab_view.get_page(ws))
     yield pump(0.3)
 

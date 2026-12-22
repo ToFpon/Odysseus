@@ -10,10 +10,13 @@ import stat
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import bookmarks, fileops, folder_prefs, gioops  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
@@ -45,6 +48,99 @@ class Base(unittest.TestCase):
             j, [os.path.join(self.src, n) for n in names], self.dst, ask, move=move)).run_sync()
         self.assertEqual(job.state, "done", job.error)
         return job.result
+
+
+class Supports(Base):
+    """Déplacements vers un autre disque, une clé, un NAS, un téléphone."""
+
+    NAMES = ("Photos/a", "Photos/Été/b", "Photos/Été/c", "Photos/Hiver/d", "Photos/Hiver/loin/e")
+
+    def setUp(self):
+        super().setUp()
+        self.disk = tempfile.mkdtemp(dir="/dev/shm") if os.path.isdir("/dev/shm") else self.dst
+        self.addCleanup(shutil.rmtree, self.disk, True)
+
+    def fill(self):
+        for n in self.NAMES:
+            self.write("src", n, data=n)
+        os.makedirs(os.path.join(self.src, "Photos", "vide"), exist_ok=True)
+        os.symlink("a", os.path.join(self.src, "Photos", "lien"))
+
+    def content(self, top):
+        out = {}
+        for root, dirs, files in os.walk(top):
+            for n in dirs + files:
+                p = os.path.join(root, n)
+                out[p[len(top):]] = "-> " + os.readlink(p) if os.path.islink(p) else \
+                    None if os.path.isdir(p) else open(p).read()
+        return out
+
+    def stop(self, dest, names, at, just_before=lambda: None, answers=("merge", "skip"), by_question=False):
+        """Déplace names vers dest et annule au fichier n° at (ou à la question n° at)."""
+        real, seen = fileops._Copier.copy_file, []
+
+        def count(copier):
+            seen.append(1)
+            if len(seen) == at:
+                just_before()
+                if by_question:
+                    return "cancel", False
+                copier.job.cancel()
+
+        def copy_file(copier, *a):
+            if not by_question:
+                count(copier)
+            return real(copier, *a)
+
+        def ask(c):
+            if c.src_is_dir and c.dst_is_dir:
+                return answers[0], False
+            return by_question and count(None) or (answers[1], False)
+        job = Job("test", lambda j: fileops.transfer(j, [os.path.join(self.src, n) for n in names], dest, ask, move=True))
+        with mock.patch.object(fileops._Copier, "copy_file", copy_file):
+            return job.run_sync()
+
+    def support(self, kind, top=None):
+        """La destination (ou top) est un disque ordinaire, une clé FAT / NTFS, un NAS ou un téléphone."""
+        trust, real, top = {"clé": "loose", "NAS": "network"}.get(kind), fileops._trust, top or self.disk
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(fileops.fsinfo, "copies_by_gio", lambda _p: kind == "téléphone"))
+        stack.enter_context(mock.patch.object(
+            fileops, "_trust", lambda p: trust if trust and p.startswith(top) else real(p)))
+        return stack
+
+    def alter(self, path, what):
+        """Retouche path comme le ferait un autre programme."""
+        s = os.stat(path)
+        with open(path) as fh:
+            data = fh.read()
+        if not what:
+            return
+        if what == "retiré":
+            os.remove(path)
+        elif what == "dossier":
+            os.remove(path)
+            os.mkdir(path)
+        elif what == "droits":
+            os.chmod(path, 0o600)
+        elif what == "lien":                    # vers l'original : même contenu, mais ce n'est pas notre copie
+            os.remove(path)
+            os.symlink(path.replace(self.disk, self.src), path)
+        else:
+            with open(path, "w") as fh:
+                fh.write("Z" * s.st_size if "taille" in what else "" if what == "vidée" else data + " et la suite")
+            if "seconde" in what:               # outil qui « garde la date », sans les fractions
+                os.utime(path, (int(s.st_atime), int(s.st_mtime)))
+            elif "date" in what:
+                os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
+
+    @staticmethod
+    def too_late():
+        """Plus le temps de relire quoi que ce soit."""
+        def read(_a, _b, cancel):
+            cancel.cancel()
+            raise GLib.Error.new_literal(Gio.io_error_quark(), "délai", Gio.IOErrorEnum.CANCELLED)
+        return mock.patch.object(fileops, "same_bytes", read)
 
 
 class PruneTest(Base):
@@ -150,7 +246,7 @@ class PruneTest(Base):
 
     def gio(self, after, remote=False):
         """Déplacement par GIO (copie puis suppression) ; `after` est joué une fois la copie finie. remote : vu
-        comme un emplacement sans chemin local (Drive, admin://), vérifié par énumération."""
+        comme un emplacement sans chemin local (Drive, admin://), vérifié par énumération ; « source » : elle seule."""
         self.write("src", "A", "sous", "f")
         self.write("src", "A", "g")
         real = gioops._copy_tree
@@ -164,8 +260,10 @@ class PruneTest(Base):
             raise gioops.GLib.Error.new_literal(gioops.Gio.io_error_quark(), "récursif",
                                                 gioops.Gio.IOErrorEnum.WOULD_RECURSE)
         kind = type(gioops.gfile(self.d))
+        native = kind.is_native if not remote else \
+            lambda f: remote == "source" and not f.get_path().startswith(self.src)
         with mock.patch.object(gioops, "_copy_tree", copy), mock.patch.object(kind, "move", move, create=True), \
-                mock.patch.object(kind, "is_native", (lambda f: False) if remote else kind.is_native, create=True):
+                mock.patch.object(kind, "is_native", native, create=True):
             job = Job("test", lambda j: gioops.transfer(j, [os.path.join(self.src, "A")], self.dst, True)).run_sync()
         self.assertEqual(job.state, "done", job.error)
         return job.result
@@ -176,6 +274,22 @@ class PruneTest(Base):
             pair = (os.path.join(self.src, "A"), os.path.join(self.dst, "A"))
             self.assertEqual((res.moved, res.errors, os.listdir(self.src)), ([pair], [], []))
             shutil.rmtree(pair[1])
+
+    def test_gio_copy_cut_short(self):
+        """Un serveur annonce une autre taille que celle envoyée : ce n'est pas (ou plus) l'original."""
+        for remote, data in itertools.product((False, True), ("", "V2 plus longue")):
+            res = self.gio(lambda: self.write("dst", "A", "sous", "f", data=data), remote)
+            self.assertEqual(self.read("src", "A", "sous", "f"), "V1")
+            self.assertEqual([p for p, _m in res.errors], [os.path.join(self.src, "A", "sous", "f")])
+            shutil.rmtree(self.dst + "/A")
+
+    def test_gio_empty_folder_vanished(self):
+        for remote in (False, True):
+            os.makedirs(os.path.join(self.src, "A", "vide"), exist_ok=True)
+            res = self.gio(lambda: os.rmdir(os.path.join(self.dst, "A", "vide")), remote)
+            self.assertEqual(os.listdir(self.src + "/A"), ["vide"])
+            self.assertEqual([p for p, _m in res.errors], [os.path.join(self.src, "A", "vide")])
+            shutil.rmtree(self.dst + "/A")
 
     def test_gio_copy_vanished(self):
         for remote in (False, True):
@@ -206,6 +320,36 @@ class PruneTest(Base):
             self.assertEqual(self.read("src", "A", "vide"), "nouveau")
             self.assertEqual([p for p, _m in res.errors], [os.path.join(self.src, "A", "vide")])
             shutil.rmtree(self.dst + "/A")
+
+    def test_gio_copy_saved_while_the_originals_leave(self):
+        """Retirer d'un serveur les originaux un par un prend du temps : la copie de chacun est regardée juste avant."""
+        kind, late = type(gioops.gfile(self.d)), []
+        real = kind.delete
+
+        def delete(f, *a):
+            if not late:
+                late.extend(("g",) if f.get_basename() == "f" else ("sous", "f"))
+                self.write("dst", "A", *late, data="V2 plus longue")
+            return real(f, *a)
+        with mock.patch.object(kind, "delete", delete, create=True):
+            res = self.gio(lambda: None, "source")
+        self.assertEqual((self.read("src", "A", *late), self.read("dst", "A", *late)), ("V1", "V2 plus longue"))
+        self.assertEqual([p for p, _m in res.errors], [os.path.join(self.src, "A", *late)])
+
+    def test_gio_silent_while_the_originals_leave(self):
+        """Le serveur ne répond plus au deuxième retrait : on n'attend pas sans fin, et c'est dit une fois."""
+        kind, asked = type(gioops.gfile(self.d)), []
+        real = kind.delete
+
+        def delete(f, cancel):
+            asked.append(f.get_path())
+            while len(asked) > 1 and not cancel.is_cancelled():
+                time.sleep(0.01)
+            return real(f, cancel)
+        with mock.patch.object(kind, "delete", delete, create=True), mock.patch.object(gioops, "ANSWER_S", 0.2):
+            res = self.gio(lambda: None, "source")
+        self.assertEqual((len(asked), [old for old, _new in res.moved]), (2, asked[:1]))
+        self.assertEqual([(p, tr("Le support ne répond plus") in m) for p, m in res.errors], [(self.src + "/A", True)])
 
     def test_gio_unreadable_check_keeps_everything(self):
         with mock.patch.object(gioops, "_look", side_effect=OSError(5, "E/S")):
@@ -240,56 +384,9 @@ class PruneTest(Base):
         self.assertEqual(res.new_moves, [(os.path.join(self.src, "A", "sous"), os.path.join(self.dst, "A", "sous"))])
 
 
-class InterruptedMoveTest(Base):
+class InterruptedMoveTest(Supports):
     """Déplacement d'un dossier arrêté en route (autre disque, fusion) : l'original est encore entier, sa copie entamée
     ne doit pas traîner à destination. Avant, elle y restait, et Ctrl+Z défaisait l'opération d'AVANT."""
-
-    NAMES = ("Photos/a", "Photos/Été/b", "Photos/Été/c", "Photos/Hiver/d", "Photos/Hiver/loin/e")
-
-    def setUp(self):
-        super().setUp()
-        self.disk = tempfile.mkdtemp(dir="/dev/shm") if os.path.isdir("/dev/shm") else self.dst
-        self.addCleanup(shutil.rmtree, self.disk, True)
-
-    def fill(self):
-        for n in self.NAMES:
-            self.write("src", n, data=n)
-        os.makedirs(os.path.join(self.src, "Photos", "vide"), exist_ok=True)
-        os.symlink("a", os.path.join(self.src, "Photos", "lien"))
-
-    def content(self, top):
-        out = {}
-        for root, dirs, files in os.walk(top):
-            for n in dirs + files:
-                p = os.path.join(root, n)
-                out[p[len(top):]] = "-> " + os.readlink(p) if os.path.islink(p) else \
-                    None if os.path.isdir(p) else open(p).read()
-        return out
-
-    def stop(self, dest, names, at, just_before=lambda: None, answers=("merge", "skip"), by_question=False):
-        """Déplace names vers dest et annule au fichier n° at (ou à la question n° at)."""
-        real, seen = fileops._Copier.copy_file, []
-
-        def count(copier):
-            seen.append(1)
-            if len(seen) == at:
-                just_before()
-                if by_question:
-                    return "cancel", False
-                copier.job.cancel()
-
-        def copy_file(copier, *a):
-            if not by_question:
-                count(copier)
-            return real(copier, *a)
-
-        def ask(c):
-            if c.src_is_dir and c.dst_is_dir:
-                return answers[0], False
-            return by_question and count(None) or (answers[1], False)
-        job = Job("test", lambda j: fileops.transfer(j, [os.path.join(self.src, n) for n in names], dest, ask, move=True))
-        with mock.patch.object(fileops._Copier, "copy_file", copy_file):
-            return job.run_sync()
 
     def test_nothing_left_behind(self):
         for at in range(1, len(self.NAMES) + 1):
@@ -319,35 +416,6 @@ class InterruptedMoveTest(Base):
         self.assertEqual((self.content(self.src + "/Photos"), os.listdir(self.src)), (photos, ["Photos"]))
         self.assertEqual(self.content(self.disk), {"/Avant": None, "/Avant/x": "x"})
         self.assertEqual(job.partial.new_moves, [(self.src + "/Avant", self.disk + "/Avant")])
-
-    def support(self, kind):
-        """La destination est un disque ordinaire, une clé FAT / NTFS, un NAS ou un téléphone."""
-        trust, real = {"clé": "loose", "NAS": "network"}.get(kind), fileops._trust
-        stack = contextlib.ExitStack()
-        stack.enter_context(mock.patch.object(fileops.fsinfo, "copies_by_gio", lambda _p: kind == "téléphone"))
-        stack.enter_context(mock.patch.object(
-            fileops, "_trust", lambda p: trust if trust and p.startswith(self.disk) else real(p)))
-        return stack
-
-    def alter(self, path, what):
-        """Retouche path comme le ferait un autre programme."""
-        s = os.stat(path)
-        with open(path) as fh:
-            data = fh.read()
-        if what == "retiré":
-            os.remove(path)
-        elif what == "droits":
-            os.chmod(path, 0o600)
-        elif what == "lien":                    # vers l'original : même contenu, mais ce n'est pas notre copie
-            os.remove(path)
-            os.symlink(path.replace(self.disk, self.src), path)
-        else:
-            with open(path, "w") as fh:
-                fh.write("Z" * s.st_size if "taille" in what else data + " et la suite")
-            if "seconde" in what:               # outil qui « garde la date », sans les fractions
-                os.utime(path, (int(s.st_atime), int(s.st_mtime)))
-            elif "date" in what:
-                os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
 
     def test_what_changed_since_stays(self):
         """Une copie n'est retirée que si elle est encore identique à l'original, à l'octet près : sinon, c'est peut-être
@@ -379,20 +447,6 @@ class InterruptedMoveTest(Base):
                     self.assertEqual((left, told), ({}, []))
                 else:
                     self.assertEqual((left, told), ({first: got["there"]}, [self.disk + first]))
-
-    @staticmethod
-    def too_late(everywhere=False):
-        """Délai de relecture déjà passé ; everywhere : plus rien ne répond, suppressions comprises."""
-        real, seen = fileops._time_limit, []
-
-        @contextlib.contextmanager
-        def limit(seconds):
-            with real(seconds) as cancel:
-                if everywhere or not seen:
-                    cancel.cancel()
-                seen.append(1)
-                yield cancel
-        return mock.patch.object(fileops, "_time_limit", limit)
 
     def test_no_time_to_read_again(self):
         """Gros volumes : passé le délai, une clé ou un NAS se contentent de la taille et de la date exacte relevées en
@@ -507,31 +561,30 @@ class InterruptedMoveTest(Base):
                 shutil.rmtree(self.src), shutil.rmtree(self.disk)
                 self.fill(), os.mkdir(self.disk)
                 before = self.content(self.src)
-                for n in self.NAMES[:4]:
+                for n in self.NAMES:           # tous : on ne sait pas dans quel ordre un dossier est lu
                     self.write(self.disk, n, data="ancien")
                 with mock.patch.object(fileops, "_retire", lambda place: False):
                     job = self.stop(self.disk, ["Photos"], 3, answers=("merge", "replace"), by_question=by_question)
                 self.assertEqual((job.state, self.content(self.src)), ("cancelled", before))
                 there = self.content(self.disk)
-                self.assertEqual({there["/" + n] for n in self.NAMES[:4]} - {"ancien"} - set(self.NAMES), set())
-                new = [self.disk + "/" + n for n in self.NAMES[:4] if there["/" + n] != "ancien"]
+                self.assertEqual({there["/" + n] for n in self.NAMES} - {"ancien"} - set(self.NAMES), set())
+                new = [self.disk + "/" + n for n in self.NAMES if there["/" + n] != "ancien"]
                 self.assertEqual((len(new), sorted(p for p, _m in job.partial.errors)), (2, sorted(new)))
 
     def test_twins_without_trash(self):
         """Deux dossiers homonymes versés ensemble, « Remplacer », le second arrêté en route : ce qu'il avait remplacé
         n'était qu'un double (l'original du premier est toujours là), rien n'en reste."""
-        for n in ("A/P/a", "A/P/x", "B/P/b", "B/P/x", "B/P/z/c", "B/P/z/d"):
-            self.write("src", n, data=n)
-        second = self.content(self.src + "/B")
-        for at in (6, 5, 4):
+        names = ("A/P/a", "A/P/x", "A/P/y", "B/P/b", "B/P/x", "B/P/y", "B/P/z/c", "B/P/z/d")
+        for at in range(4, len(names) + 1):      # x et y : au dernier fichier, l'un des deux au moins a été remplacé
+            shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+            for n in names:
+                self.write("src", n, data=n)
+            second = self.content(self.src + "/B")
             with self.subTest(at=at), mock.patch.object(fileops, "_retire", lambda place: False):
                 job = self.stop(self.disk, ["A/P", "B/P"], at, answers=("merge", "replace"))
                 self.assertEqual((job.state, self.content(self.src + "/B")), ("cancelled", second))
-                every = {**self.content(self.disk), **self.content(self.src + "/A")}
-                self.assertEqual({c for c in every.values() if c}, {"A/P/a", "A/P/x"})
-                for p in self.content(self.disk):
-                    if p.count("/") == 2:
-                        shutil.move(self.disk + p, self.src + "/A/P")
+                every = [c for top in (self.disk, self.src + "/A") for c in self.content(top).values() if c]
+                self.assertEqual(sorted(every), list(names[:3]))          # chacun à un seul endroit
 
     def stop_gio(self, remote, at, just_before=lambda: None):
         """Déplace Photos vers dst par GIO (Drive, WebDAV, admin://) et annule au fichier n° at. remote : rien n'est
@@ -595,12 +648,12 @@ class InterruptedMoveTest(Base):
             with self.subTest(remote=remote):
                 real, got = gioops._state, []
 
-                def state(path, trust, copy=False):
-                    if copy and not got and not os.path.islink(path):
+                def state(path, trust):
+                    if not got and not os.path.islink(path):
                         got.append(path)
                         self.write(path, data="version de l'éditeur")
-                    return real(path, trust, copy)
-                with mock.patch.object(gioops, "_state", state), mock.patch.object(fileops, "SMALL", 0), \
+                    return real(path, trust)
+                with mock.patch.object(gioops, "_state", state), mock.patch.object(fileops, "SMALL", 1), \
                         mock.patch.object(kind, "is_native", lambda f: not remote or f.get_path().startswith(self.dst),
                                           create=True):
                     job = self.stop_gio(None, 4)
@@ -623,11 +676,333 @@ class InterruptedMoveTest(Base):
         def fill():
             real()
             os.mkdir(self.src + "/Photos/Vide")          # rien à relire là : c'est sa suppression qui attendrait
-        with self.too_late(everywhere=True), mock.patch.object(self, "fill", fill):
+        with mock.patch.object(fileops, "VERIFY_S", 0), mock.patch.object(self, "fill", fill):
             job = self.stop_gio(True, len(self.NAMES) + 1)
         told = dict(job.partial.errors)
         self.assertEqual((job.state, [p for p, m in told.items() if tr("Le support ne répond plus") in m]),
                          ("cancelled", [self.dst + "/Photos"]))
+
+
+    def test_gio_listing_refused(self):
+        """Serveur qui ne laisse pas lister son dossier : rien n'est vérifiable, donc tout reste, et tout est dit."""
+        def children(*_a):
+            raise GLib.Error.new_literal(Gio.io_error_quark(), "interdit", Gio.IOErrorEnum.PERMISSION_DENIED)
+        with mock.patch.object(gioops, "children", children):
+            job = self.stop_gio(True, 4)
+        left = [self.dst + p for p, c in self.content(self.dst).items() if c is not None]
+        self.assertEqual((job.state, len(left) >= 3), ("cancelled", True))
+        self.assertEqual(sorted(left), sorted(p for p, _m in job.partial.errors))
+
+
+class OriginalTest(Supports):
+    """Une fois la copie arrivée en entier, l'original n'est retiré que si elle est là et encore identique, quel que soit le
+    support (rapport de Codex, 22 décembre 2026) : une copie modifiée, vidée ou retirée pendant une question faisait
+    disparaître la version d'origine, sans un mot."""
+
+    CHANGES = ("même taille", "même taille, même date", "plus longue", "vidée", "retiré", "lien", "dossier")
+
+    def fill(self):
+        super().fill()
+        for n in self.NAMES:                   # d'il y a longtemps : une date remise au présent se voit
+            os.utime(os.path.join(self.src, n), (1e9, 1e9 + 0.25))
+        self.write("src", "Suite", "x")
+        self.write(self.disk, "Suite", "x", data="à moi")
+
+    def question(self, during, answer="skip"):
+        """Photos est copié en entier ; during() est joué pendant la question posée sur Suite/x."""
+        def ask(c):
+            if c.src_is_dir and c.dst_is_dir:
+                return "merge", False
+            time.sleep(0.005)
+            during()
+            return answer, False
+        return Job("test", lambda j: fileops.transfer(j, [self.src + "/Photos", self.src + "/Suite"], self.disk, ask,
+                                                      move=True)).run_sync()
+
+    def without_question(self, during):
+        """during() est joué quand vient le tour de Suite/y, Photos déjà copié ; aucune question."""
+        shutil.rmtree(self.disk + "/Suite")
+        real = fileops._Copier.copy_file
+
+        def copy_file(copier, src, *a):
+            if src.startswith(self.src + "/Suite"):
+                time.sleep(0.005)
+                during()
+            return real(copier, src, *a)
+        with mock.patch.object(fileops._Copier, "copy_file", copy_file):
+            return self.question(None)
+
+    def check(self, job, there, *hurt, state="done", message=""):
+        """Les seuls originaux gardés sont ceux de hurt, tels quels et signalés ; leurs copies sont restées comme there."""
+        self.assertEqual(job.state, state, job.error)
+        res = job.result or job.partial
+        left = {p: c for p, c in self.content(self.src).items() if c is not None and not p.startswith("/Suite")}
+        self.assertEqual(left, {"/" + n: n for n in hurt})
+        self.assertEqual(sorted(p for p, m in res.errors if message in m), sorted(f"{self.src}/{n}" for n in hurt))
+        now = self.content(self.disk)
+        self.assertEqual({n: now.get("/" + n) for n in there}, there)
+
+    def everywhere(self, play, changes=CHANGES, wanted=lambda kind, what: True):
+        """play(kind, what, change, there) pour chaque support et chaque changement d'une copie ; there : ce qu'elle est
+        devenue."""
+        for kind, what in itertools.product(("disque", "clé", "NAS", "téléphone"), changes):
+            with self.subTest(kind=kind, what=what):
+                if not wanted(kind, what):
+                    continue
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                os.mkdir(self.disk), self.fill()
+                there = {}
+
+                def change():
+                    self.alter(f"{self.disk}/{self.NAMES[1]}", what)
+                    there[self.NAMES[1]] = self.content(self.disk).get("/" + self.NAMES[1])
+                with self.support(kind):
+                    play(kind, what, change, there)
+
+    @staticmethod
+    def shows(kind, what):
+        """Ce changement se voit-il à l'état de la copie ? Limite connue : une question, elle, fait tout relire."""
+        return kind == "disque" or "même date" not in what and (kind != "téléphone" or "taille" not in what)
+
+    def test_copy_changed_during_a_question(self):
+        """Le tableau de Codex : rien de tout cela ne doit coûter l'original, « Annuler » compris."""
+        for answer, state in (("skip", "done"), ("cancel", "cancelled")):
+            self.everywhere(lambda _kind, _what, change, there: self.check(
+                self.question(change, answer), there, self.NAMES[1], state=state))
+
+    def test_same_content_still_leaves(self):
+        """Rien de changé, ou seulement ce qui ne compte pas : droits, date arrondie ou perdue par le support."""
+        for ask, hurry in itertools.product((self.question, self.without_question),
+                                            (contextlib.nullcontext, self.too_late)):
+            def play(kind, what, change, _there):
+                def touch():
+                    if what == "droits":
+                        change()
+                    elif what:
+                        for n in self.NAMES:
+                            os.utime(f"{self.disk}/{n}", (1e9, 1e9) if "arrondie" in what else None)
+                with hurry():
+                    self.check(ask(touch), {})
+            # date perdue, et plus le temps de relire : l'original resterait (test_no_time_to_read_again)
+            self.everywhere(play, ("", "droits", "date arrondie", "date perdue"), lambda kind, what: "date" not in what or
+                            kind != "disque" and (hurry is not self.too_late or kind == "téléphone" or "perdue" not in what))
+
+    def test_copy_changed_during_a_long_copy(self):
+        """Sans question, rien n'est relu d'office : l'état de la copie suffit à voir tout ce qui a changé de taille ou de
+        date (sur un téléphone : de taille)."""
+        self.everywhere(lambda _kind, _what, change, there: self.check(self.without_question(change), there, self.NAMES[1]),
+                        wanted=self.shows)
+
+    def test_no_time_to_read_again(self):
+        """Plus le temps de relire une copie qui n'est plus comme on l'a posée : dans le doute, l'original reste."""
+        def play(_kind, _what, change, there):
+            with self.too_late():
+                self.check(self.question(change), there, self.NAMES[1])
+        # disque, date remise : une question de droits, peut-être. Sans relire, on ne peut plus le dire
+        self.everywhere(play, wanted=lambda kind, what: self.shows(kind, what) and "même date" not in what)
+
+    def test_original_changed_on_a_usb_key(self):
+        """L'original est sur la clé ou le NAS, enregistré pendant la question, à la même taille et à la même date."""
+        for kind in ("clé", "NAS"):
+            with self.subTest(kind=kind):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                os.mkdir(self.disk), self.fill()
+                path = f"{self.src}/{self.NAMES[1]}"
+                with self.support(kind, self.src):
+                    job = self.question(lambda: self.alter(path, "même taille, même date"))
+                self.assertEqual((self.read(path), [p for p, _m in job.result.errors]),
+                                 ("Z" * len(self.NAMES[1].encode()), [path]))
+
+    def test_hard_links_are_read_again(self):
+        """Lien dur : son ctime ne prouve rien (retirer un nom change celui des autres)."""
+        self.fill()
+        os.link(f"{self.src}/{self.NAMES[0]}", f"{self.src}/{self.NAMES[0]}2")
+        job = self.question(lambda: None)
+        self.assertEqual((job.result.errors, os.path.exists(self.src + "/Photos")), ([], False))
+
+    def test_empty_folder_vanished(self):
+        """Dossier vide : aucun fichier n'atteste que sa copie est là."""
+        for kind in ("disque", "téléphone"):
+            for by_file in (False, True):
+                with self.subTest(kind=kind, by_file=by_file):
+                    shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                    os.mkdir(self.disk), self.fill()
+
+                    def change():
+                        os.rmdir(self.disk + "/Photos/vide")
+                        if by_file:
+                            self.write(self.disk, "Photos", "vide", data="autre chose")
+                    with self.support(kind):
+                        job = self.question(change)
+                    self.assertEqual([p for p, _m in job.result.errors], [self.src + "/Photos/vide"])
+                    self.assertTrue(os.path.isdir(self.src + "/Photos/vide"))
+
+    def test_phone_asked_once_per_folder(self):
+        """Téléphone, WebDAV : une énumération par dossier, jamais une question par fichier."""
+        self.fill()
+        real, asked = fileops.children, []
+
+        def children(folder, *a):
+            asked.append(os.path.relpath(folder.get_path(), self.disk))
+            return real(folder, *a)
+        with self.support("téléphone"), mock.patch.object(fileops, "children", children), \
+                mock.patch.object(fileops, "ask_state", None):
+            job = self.without_question(lambda: None)
+        self.check(job, {})
+        self.assertEqual(sorted(asked), sorted(["Photos", "Photos/Hiver", "Photos/Hiver/loin", "Photos/Été", "Suite"]))
+
+    def test_names_written_otherwise(self):
+        """iPhone, Mac : « é » revient décomposé, c'est bien notre copie. Deux noms qui ne diffèrent que par là : chacun
+        la sienne."""
+        real, nfd = fileops.children, unicodedata.normalize("NFD", "été")
+
+        def mac(folder, *a):
+            for info in real(folder, *a):
+                info.set_name(unicodedata.normalize("NFD", info.get_name()))
+                yield info
+        for names, children in ((("été",), mac), (("été", nfd), real)):
+            for n in names:
+                self.write("src", "Photos", n, data=n)
+            with self.support("téléphone"), mock.patch.object(fileops, "children", children), \
+                    mock.patch.object(fileops, "ask_state", None):
+                job = Job("test", lambda j: fileops.transfer(j, [self.src + "/Photos"], self.disk, None,
+                                                             move=True)).run_sync()
+            self.assertEqual((job.state, job.result.errors, os.listdir(self.src)), ("done", [], []))
+            shutil.rmtree(self.disk + "/Photos")
+
+    def test_phone_unplugged_or_silent(self):
+        """Il ne répond plus au moment de vérifier : tout reste, et c'est dit une fois par élément choisi, sans le
+        redemander pour chaque fichier."""
+        for code, told in ((Gio.IOErrorEnum.NOT_MOUNTED, "débranché"), (Gio.IOErrorEnum.CANCELLED,
+                                                                         tr("Le support ne répond plus"))):
+            with self.subTest(told=told):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                os.mkdir(self.disk), self.fill()
+                asked = []
+
+                def children(_folder, _seconds):
+                    asked.append(1)
+                    raise GLib.Error.new_literal(Gio.io_error_quark(), "débranché", code)
+                before = self.content(self.src)
+                with self.support("téléphone"), mock.patch.object(fileops, "children", children):
+                    job = self.without_question(lambda: None)
+                self.assertEqual((job.state, self.content(self.src), len(asked)), ("done", before, 1))
+                errors = [(p, m) for p, m in job.result.errors if told in m]
+                self.assertEqual([p for p, _m in errors], [self.src + "/Photos", self.src + "/Suite"])
+
+    def test_cancelled_as_the_phone_ends(self):
+        """« Annuler » à l'instant où GIO termine : le fichier est arrivé en entier. Un déplacement le retire, sauf s'il a
+        été retouché depuis ; une copie le garde, et Ctrl+Z le connaît."""
+        kind = type(Gio.File.new_for_path(self.d))
+        real = kind.copy
+        for move, what in itertools.product((True, False), ("", "même taille", "plus longue", "retiré")):
+            with self.subTest(move=move, what=what):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                os.mkdir(self.disk)
+                src, dst = self.write("src", "photo", data="V1"), self.disk + "/photo"
+
+                def copy(f, *a):
+                    out = real(f, *a)
+                    self.alter(dst, what)
+                    job.cancel()
+                    return out
+                job = Job("test", lambda j: fileops.transfer(j, [src], self.disk, None, move=move))
+                with self.support("téléphone"), mock.patch.object(kind, "copy", copy, create=True):
+                    job.run_sync()
+                there = {"": "V1", "même taille": "ZZ", "plus longue": "V1 et la suite", "retiré": None}[what]
+                kept = there if what in ("même taille", "plus longue") or not move else None
+                self.assertEqual((job.state, self.read(src), self.content(self.disk).get("/photo")),
+                                 ("cancelled", "V1", kept))
+                self.assertEqual([p for p, _m in job.partial.errors], [dst] if move and kept else [])
+                self.assertEqual(job.partial.new_items, [] if move else [dst])
+
+    def test_undo_to_another_disk(self):
+        """Annuler vers une clé ou un NAS : même règle."""
+        real, dst = fileops.flush_to_disk, self.disk + "/Photos"
+
+        def play(_kind, _what, change, _there):
+            def flush(path):
+                real(path)
+                if path == dst:
+                    time.sleep(0.005)
+                    change()
+            with mock.patch.object(fileops, "flush_to_disk", flush), self.assertRaises(OSError):
+                fileops.move_new(self.src + "/Photos", dst)
+            self.assertEqual(self.read("src", self.NAMES[1]), self.NAMES[1])
+        self.everywhere(play, wanted=lambda kind, what: kind != "téléphone" and self.shows(kind, what))
+
+    def test_undo_to_a_key_that_rounds_dates(self):
+        self.fill()
+        real, dst = fileops.flush_to_disk, self.disk + "/Photos"
+
+        def flush(path):
+            real(path)
+            for n in self.NAMES if path == dst else ():
+                os.utime(f"{self.disk}/{n}", (1e9, 1e9))
+        with self.support("clé"), mock.patch.object(fileops, "flush_to_disk", flush):
+            fileops.move_new(self.src + "/Photos", dst)
+        self.assertEqual((os.listdir(self.src), self.read(dst, "a")), (["Suite"], "Photos/a"))
+
+
+class SingleByGioTest(Supports):
+    """Un fichier seul déplacé vers un emplacement sans chemin local (Drive, WebDAV par son URI, admin://) : g_file_move
+    copiait puis supprimait l'original sans rien vérifier, sans avancement et sans pouvoir être annulé."""
+
+    def play(self, during=lambda: None, after=lambda: None, watch=None):
+        """during() est joué pendant la copie du premier ; after() juste après ; watch(job) à chaque avancement."""
+        self.write("src", "un")
+        self.write("src", "deux", data="2")
+        kind = type(Gio.File.new_for_path(self.d))
+        real = kind.copy
+
+        def copy(f, *a):
+            out = real(f, *a)
+            if f.get_basename() == "un":
+                during()
+            return out
+
+        def flush(path):
+            if path.endswith("/un"):
+                after()
+        job = Job("test", lambda j: gioops.transfer(j, [self.src + "/un", self.src + "/deux"], self.disk, True))
+        if watch:
+            job.subscribe(watch)
+        with mock.patch.object(kind, "copy", copy, create=True), mock.patch.object(gioops, "flush_to_disk", flush):
+            return job.run_sync()
+
+    def test_moved(self):
+        told = []
+        job = self.play(watch=lambda j: told.append((j.fraction, j.status)))
+        self.assertEqual((job.state, job.result.errors, os.listdir(self.src)), ("done", [], []))
+        self.assertEqual(self.content(self.disk), {"/un": "V1", "/deux": "2"})
+        self.assertEqual(sorted(job.result.moved), sorted((f"{self.src}/{n}", f"{self.disk}/{n}") for n in ("un", "deux")))
+        self.assertIn("deux (2 / 2)", [status for _f, status in told])
+        self.assertEqual([f for f, _s in told], sorted(f for f, _s in told))
+
+    def test_saved_while_it_was_sent(self):
+        job = self.play(lambda: self.write("src", "un", data="V2 plus longue"))
+        self.assertEqual(os.listdir(self.src), ["un"])
+        self.assertEqual((self.read("src", "un"), [p for p, _m in job.result.errors]),
+                         ("V2 plus longue", [self.src + "/un"]))
+
+    def test_copy_changed(self):
+        for what in ("même taille, même date", "vidée", "retiré"):
+            with self.subTest(what=what):
+                def change():
+                    time.sleep(0.005)
+                    self.alter(self.disk + "/un", what)
+                shutil.rmtree(self.disk), os.mkdir(self.disk)
+                job = self.play(after=change)
+                self.assertEqual(os.listdir(self.src), ["un"])
+                self.assertEqual((self.read("src", "un"), [p for p, _m in job.result.errors]), ("V1", [self.src + "/un"]))
+
+    def test_cancelled(self):
+        def watch(job):
+            if job.status.startswith("un"):
+                job.cancel()
+        job = self.play(watch=watch)
+        self.assertEqual((job.state, sorted(os.listdir(self.src)), os.listdir(self.disk)),
+                         ("cancelled", ["deux", "un"], []))
 
 
 class MergeModeTest(Base):

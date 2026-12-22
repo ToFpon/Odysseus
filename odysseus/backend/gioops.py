@@ -7,7 +7,7 @@ alors par Gio.File, et c'est le démon GVfs (root pour admin://) qui fait le tra
 
 from __future__ import annotations
 
-import errno
+import contextlib
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -16,8 +16,9 @@ from gi.repository import Gio, GLib
 
 from ..i18n import tr
 from .engine import Cancelled, Job
-from .fileops import (Leaving, Result, _real_location, _state, _trust, flush_to_disk, seal, snapshot, split_ext,
-                      take_back, untouched)
+from .fileops import (ANSWER_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Result, _io_code,
+                      _real_location, _state, _trust, arrived, ask_state, children, flush_to_disk, gio_state,
+                      same_state, seal, snapshot, split_ext, take_back, untouched, why)
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
 
@@ -126,10 +127,12 @@ def _size(info: Gio.FileInfo) -> int:
 class _Progress:
     """Avancement d'une copie par GIO : fichiers et octets, recensés d'abord (comme Nautilus). Avant, la
     barre n'avançait qu'à chaque élément du haut : un seul dossier = 0 % jusqu'à la fin (retour de Tof,
-    dossier Google Drive de 70 petits fichiers)."""
+    dossier Google Drive de 70 petits fichiers). part : (rang, nombre) de l'élément choisi, quand ils sont recensés
+    et déplacés l'un après l'autre."""
 
-    def __init__(self, job: Job):
+    def __init__(self, job: Job, part: tuple = (0, 1)):
         self.job = job
+        self.part = part
         self.total = 0
         self.files = 0
         self.done = 0
@@ -149,11 +152,10 @@ class _Progress:
         self._last = now
         if self.job.cancelled:
             self.cancellable.cancel()
+        before, parts = self.part
         frac = (self.done + current) / self.total if self.total else 0.0
-        self._frac = max(getattr(self, "_frac", 0.0), frac)      # jamais en arrière (déplacements recensés
-        frac = self._frac                                          # l'un après l'autre)
-        self.job.progress(frac, f"{name} ({min(self.done_files + 1, self.files)} / {self.files})"
-                          if self.files > 1 else name)
+        rank, count = (self.done_files + 1, self.files) if self.files > 1 else (before + 1, parts)
+        self.job.progress((before + frac) / parts, f"{name} ({min(rank, count)} / {count})" if count > 1 else name)
 
     def finished(self, size: int):
         self.done += size + FILE_WEIGHT
@@ -201,11 +203,10 @@ def _scan(job: Job, src: Gio.File, is_dir: bool, size: int, prog: _Progress, err
 class _Placed:
     """Un élément posé par une copie."""
     where: str                    # son chemin sous dst
-    state: Optional[tuple]        # ce qu'était la copie (`_look`) ; None : dossier
     copy: Gio.File
     origin: Gio.File
-    trust: str = ""               # copie locale : `fileops._trust` de son disque…
-    seal: Optional[tuple] = None  # … et son état précis, en la posant (`fileops.seal`)
+    seal: tuple                   # son état, en le posant (`fileops.seal`)
+    trust: str                    # ce que vaut cet état (`fileops._trust`) ; vide : ailleurs que sur un disque
 
 
 def _copy_tree(job: Job, src: Gio.File, dst: Gio.File, errors: Optional[list] = None,
@@ -225,53 +226,62 @@ def _key(rel: tuple) -> str:
     return "".join("/" + name for name in rel)
 
 
-def _look(root: Gio.File, copy: bool = False, cancel: Optional[Gio.Cancellable] = None) -> dict:
+def _look(root: Gio.File, info: Optional[Gio.FileInfo] = None, seconds: float = ANSWER_S) -> dict:
     """{chemin sous root : état}, à comparer avant de supprimer un original. Disque local : `snapshot`. Ailleurs
-    (Drive, WebDAV, admin://) : par énumération, une requête par DOSSIER et pas par fichier ; pour une copie, sa
-    présence seulement (taille et date peuvent être en retard sur le serveur), taille comprise sous admin://."""
+    (Drive, WebDAV, admin://) : `gio_state`, par énumération, une requête par DOSSIER et pas par fichier. info :
+    root, s'il vient d'être demandé."""
     if root.is_native():
-        return snapshot(root.get_path(), copy)
-    attrs = SCAN_ATTRS + ",time::modified,time::modified-usec,etag::value"
-
-    def state(info):
-        if info.get_file_type() == Gio.FileType.DIRECTORY:
-            return None
-        if copy:
-            return ("présent", _size(info) if root.has_uri_scheme("admin") else 0)
-        return (_size(info), info.get_attribute_as_string("time::modified"),
-                info.get_attribute_as_string("time::modified-usec"), info.get_attribute_as_string("etag::value"))
-    flags = Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS
-    out = {"": state(root.query_info(attrs, flags, cancel))}
-    pending = [(root, "")] if out[""] is None else []
+        return snapshot(root.get_path())
+    out = {"": gio_state(info) if info else ask_state(root)}
+    pending = [(root, "")] if out[""] == FOLDER else []
     while pending:
         folder, where = pending.pop()
-        en = folder.enumerate_children(attrs, flags, cancel)
-        try:
-            while (info := en.next_file(cancel)) is not None:
-                key = where + "/" + (info.get_attribute_string("standard::display-name") or info.get_name())
-                out[key] = state(info)
-                if out[key] is None:
-                    pending.append((folder.get_child(info.get_name()), key))
-        finally:
-            en.close(None)
+        for info in children(folder, seconds):
+            key = where + "/" + (info.get_attribute_string("standard::display-name") or info.get_name())
+            out[key] = gio_state(info)
+            if out[key] == FOLDER:
+                pending.append((folder.get_child(info.get_name()), key))
     return out
 
 
-def _try_look(root: Gio.File, copy: bool = False, cancel: Optional[Gio.Cancellable] = None) -> dict:
+def _try_look(root: Gio.File, info: Optional[Gio.FileInfo] = None) -> dict:
     try:
-        return _look(root, copy, cancel)
+        return _look(root, info)
     except (OSError, GLib.Error):
         return {}                     # pas de quoi vérifier : l'original restera
 
 
-def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, before: dict) -> tuple[list, list]:
+def _looker(dst: Gio.File, seconds: float = ANSWER_S):
+    """look(p, fresh) : ce qu'est maintenant une copie posée sous dst (voir `fileops.identical`)."""
+    there = None
+
+    def look(p: _Placed, fresh: bool) -> tuple:
+        nonlocal there
+        if p.trust:
+            return _state(p.copy.get_path(), p.trust)
+        if there is None:
+            try:
+                there = Listing(_look(dst, None, seconds))
+            except GLib.Error as e:
+                if _io_code(e) not in GONE:
+                    raise
+                there = Listing()         # dst a disparu, et tout avec lui
+        state = there[p.where]
+        return ask_state(p.copy) if fresh else state
+    return look
+
+
+def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, before: dict,
+                   patience: Patience) -> tuple[list, list]:
     """Déplacement par copie : retire ce qui a été COPIÉ, contenu avant dossier, si la source est restée la même
-    (`before`) et sa copie en place (`placed` : chemin relatif -> `_Placed`). Un fichier
+    (`before`) et sa copie aussi (`placed` : chemin relatif -> `_Placed`). Un fichier
     arrivé entre-temps dans le dossier n'a pas été copié : il reste, son dossier aussi. Renvoie (déplacés,
     erreurs) ; déplacés : (ancien, nouveau) des éléments les plus hauts vraiment partis, comme
-    `fileops._follow_copied`."""
-    errors, gone, blocked = [], set(), set()
-    now, there = _try_look(src), _try_look(dst, copy=True)
+    `fileops._follow_copied`. Lève une erreur, sans avoir rien retiré, si la source ou la destination ne répond plus."""
+    errors, gone, blocked, look = [], set(), set(), _looker(dst)
+    there = {rel: arrived(p.origin, p.copy, lambda fresh: look(p, fresh), p.seal, p.trust, patience)
+             for rel, p in placed.items()}
+    now = _look(src)                      # en dernier : relire une copie a pu prendre du temps
 
     def place(f):
         return f.get_path() or f.get_uri()
@@ -280,36 +290,32 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
         errors.append((place(child), message))
         blocked.update(rel[:n] for n in range(len(rel)))      # ses dossiers restent, sans une erreur chacun
     for child, rel, is_dir, _size_ in reversed(entries):
-        key = _key(rel)
-        if is_dir:
-            if rel in blocked:
-                continue
-            # un fichier a pris la place du dossier depuis : jamais copié, il ne doit pas partir
-            if not now or now.get(key) is not None:
-                keep(child, rel, tr("Modifié depuis : laissé tel quel"))
-                continue
-        elif now and key not in now:
+        key, p = _key(rel), placed.get(rel)
+        if rel in blocked:
+            continue
+        if key not in now:
             gone.add(rel)                 # retiré par un autre programme
             continue
-        elif key not in before or now.get(key) != before[key]:
+        if now[key] != before.get(key):
             keep(child, rel, tr("Modifié depuis : laissé tel quel"))
             continue
-        elif rel not in placed or there.get(placed[rel].where) != placed[rel].state:
+        # sur un disque, regardée à l'instant : retirer d'un serveur les originaux un par un prend du temps
+        if not there.get(rel) or p.trust and not same_state(p.copy.get_path(), (p.trust, there[rel])):
             keep(child, rel, tr("Sa copie a changé ou disparu : original gardé"))
             continue
         try:
-            if is_dir and src.is_native():
-                try:
-                    os.rmdir(child.get_path())        # refuse un fichier, même arrivé à l'instant
-                except OSError as e:
-                    if e.errno != errno.ENOENT:
-                        keep(child, rel, e.strerror or str(e))
-                        continue
+            if src.is_native():
+                # chacun refuse ce que l'autre retire : un fichier arrivé à l'instant à la place d'un dossier reste
+                (os.rmdir if is_dir else os.remove)(child.get_path())
             else:
-                child.delete(None)
-        except GLib.Error as e:
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
-                keep(child, rel, e.message)
+                with Patience(ANSWER_S) as limit:
+                    child.delete(limit)
+        except (OSError, GLib.Error) as e:
+            if _io_code(e) == Gio.IOErrorEnum.CANCELLED:             # serveur muet : inutile d'essayer un par un
+                keep(src, (), tr("{0} : original gardé").format(why(e)))
+                break
+            if _io_code(e) != Gio.IOErrorEnum.NOT_FOUND:
+                keep(child, rel, why(e))
                 continue
         gone.add(rel)
     moved = []
@@ -326,7 +332,10 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
 def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
     """Déplacement arrêté au milieu de src : l'original est encore entier, sa copie entamée est retirée, sauf ce qui
     n'est plus identique à l'original (`fileops.take_back`). Renvoie ce qui est resté [(emplacement, message)]."""
-    now = None
+    if not placed:
+        return []
+    now, top = None, placed[()].copy
+    look = _looker(top, VERIFY_S)
 
     def same(rel, cancel):
         p, key = placed[rel], _key(rel)
@@ -334,11 +343,12 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
         def intact():
             nonlocal now
             if now is None:                       # une fois pour tout le dossier, et seulement s'il le faut
-                now = _try_look(src, cancel=cancel)
+                now = _try_look(src)
             return key in now and now[key] == before.get(key)
-        return untouched(p.origin, p.copy, p.trust, p.seal, intact, not p.origin.is_native(), cancel)
-    items = [(p.copy, None if p.state is None else rel) for rel, p in placed.items()]
-    return take_back(items[0][0].get_path() or items[0][0].get_uri(), items, same) if items else []
+        return untouched(p.origin, p.copy, lambda fresh: look(p, fresh), p.seal, p.trust, intact,
+                         not p.origin.is_native(), cancel)
+    return take_back(top.get_path() or top.get_uri(),
+                     [(p.copy, None if p.seal == FOLDER else rel) for rel, p in placed.items()], same)
 
 
 def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors: Optional[list],
@@ -359,7 +369,7 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
             if is_dir:
                 target.make_directory(prog.cancellable)
                 made[rel] = target
-                placed[rel] = _Placed(where, None, target, child)
+                placed[rel] = _Placed(where, target, child, FOLDER, trust)
             else:
                 prog.step(label)
                 sent = [0]
@@ -373,25 +383,20 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                     # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
                     # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
                     if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
-                        try:
-                            target.delete(None)
-                        except GLib.Error:
-                            pass
+                        with contextlib.suppress(GLib.Error), Patience() as limit:
+                            target.delete(limit)
                     raise
                 prog.finished(size)
-                path = sealed = None
-                try:
-                    if target.is_native():
-                        path = target.get_path()
-                        state, seen = _state(path, trust, copy=True), _state(path, trust)
-                        # GIO écrit sous le vrai nom : une autre taille, quelqu'un a déjà enregistré par-dessus
-                        if not size or seen[0] == "lien" or seen[1] == size:
-                            sealed = seal(path, (trust, state), seen)
-                    else:
-                        state = ("présent", size if target.has_uri_scheme("admin") else 0)
-                except OSError:
-                    continue                      # déjà disparue : jamais tenue pour copiée
-                placed[rel] = _Placed(where, state, target, child, trust if path else "", sealed)
+                mark = ("fichier", size) if size else ("fichier",)      # ce qui a été envoyé (Drive : parfois inconnu)
+                if trust:
+                    try:
+                        seen = _state(target.get_path(), trust)
+                    except OSError:
+                        continue                  # déjà disparue : jamais tenue pour copiée
+                    # GIO écrit sous le vrai nom : une autre taille, quelqu'un a déjà enregistré par-dessus
+                    ours = seen[0] == "lien" or seen[:len(mark)] == mark
+                    mark = seal(target.get_path(), trust, seen) if ours else OTHER
+                placed[rel] = _Placed(where, target, child, mark, trust)
         except GLib.Error as e:
             job.check_cancel()                    # annulé : Cancelled, pas une erreur de plus
             if errors is None or not rel:
@@ -416,7 +421,6 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
     « nom (copie) », jamais d'écrasement."""
     res = job.partial = Result("move" if move else "copy")      # annulé : ce qui a déjà été fait est suivi
     folder = gfile(dest)
-    prog = _Progress(job)
     here, wanted = _where(folder, resolve=True), sources
     sources = []
     for s in wanted:
@@ -436,56 +440,52 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
         going = {_where(gfile(s)) for s in sources}
         sources = [s for s in sources if not any(up in going for up in _above(_where(gfile(s))))]
     if not move:
-        return _copy_all(job, sources, folder, prog, res)
-    for s in sources:
+        return _copy_all(job, sources, folder, _Progress(job), res)
+    patience = Patience()
+    for i, s in enumerate(sources):
         job.check_cancel()
-        src = gfile(s)
+        src, prog = gfile(s), _Progress(job, (i, len(sources)))
         try:
-            # une seule requête : vrai nom (Drive), type et taille
-            info = src.query_info("standard::display-name,standard::type,standard::size",
-                                  Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+            # une seule requête : vrai nom (Drive), type, taille, date
+            info = src.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
             name = (info.get_attribute_string("standard::display-name") if not src.is_native() else None) \
                 or src.get_basename() or "?"
             dst = unique_child(folder, name)
-            if move:
+            try:
+                # un simple renommage, ou rien : seul, GIO copie un fichier puis supprime l'original sans rien vérifier
+                # (la version enregistrée pendant l'envoi disparaissait), sans avancement et sans pouvoir être annulé
+                src.move(dst, Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE, None, None)
+            except GLib.Error as e:
+                if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE) and \
+                        not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
+                    raise
+                # autre système de fichiers : copier puis supprimer — l'original seulement si TOUT
+                # est arrivé ; sinon il reste, la copie partielle aussi (comme une copie)
+                missed, placed = [], {}
+                before = _try_look(src, info)
                 try:
-                    src.move(dst, Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None)
-                except GLib.Error as e:
-                    if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE) and \
-                            not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
-                        raise
-                    # autre système de fichiers : copier puis supprimer — l'original seulement si TOUT
-                    # est arrivé ; sinon il reste, la copie partielle aussi (comme une copie)
-                    missed, placed = [], {}
-                    before = _try_look(src)
-                    try:
-                        entries, placed = _copy_tree(job, src, dst, missed, prog, info, placed)
-                        job.check_cancel()                # au dernier fichier : rien n'est encore retiré
-                    except Cancelled:
-                        job.progress(0.0, tr("Retrait de la copie entamée…"))
-                        res.errors.extend(_withdraw(src, placed, before))
-                        raise
-                    if not missed and dst.is_native():
-                        try:
+                    entries, placed = _copy_tree(job, src, dst, missed, prog, info, placed)
+                    job.check_cancel()                # au dernier fichier : rien n'est encore retiré
+                except Cancelled:
+                    job.progress(0.0, tr("Retrait de la copie entamée…"))
+                    res.errors.extend(_withdraw(src, placed, before))
+                    raise
+                moved = []
+                try:
+                    if not missed:
+                        if len(entries) > 1:
+                            job.progress((i + 1) / len(sources), tr("Vérification des copies…"))
+                        if dst.is_native():
                             flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
-                        except OSError as e:
-                            missed.append((s, e.strerror or str(e)))
-                    if missed:
-                        res.errors.extend(missed)
-                        res.created.append(dst.get_path() or dst.get_uri())
-                        continue
-                    moved, errors = _remove_copied(src, dst, entries, placed, before)
-                    res.moved.extend(moved)
-                    res.errors.extend(errors)
-                    if errors:
-                        res.created.append(dst.get_path() or dst.get_uri())
-                    continue
-                res.moved.append((s, dst.get_path() or dst.get_uri()))
-            else:
-                missed = []
-                _copy_tree(job, src, dst, missed, prog, info)
+                        moved, missed = _remove_copied(src, dst, entries, placed, before, patience)
+                except (OSError, GLib.Error) as e:
+                    missed = [(s, tr("{0} : original gardé").format(why(e)))]
+                res.moved.extend(moved)
                 res.errors.extend(missed)
-                res.created.append(dst.get_path() or dst.get_uri())
+                if missed:
+                    res.created.append(dst.get_path() or dst.get_uri())
+                continue
+            res.moved.append((s, dst.get_path() or dst.get_uri()))
         except GLib.Error as e:
             res.errors.append((s, e.message))
     job.progress(1.0, "")

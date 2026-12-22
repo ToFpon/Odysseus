@@ -172,39 +172,50 @@ changer. Règles : un déplacement ne supprime à la source que ce qui a été c
 `fsync` des fichiers puis du dossier, puis échange (`_swap_into`) ; l'ancien reste si ça échoue.
 Dossier remplacé : `renameat2(RENAME_EXCHANGE)` (ctypes, `_exchange`), le nom visé existe à tout
 instant ; repli en deux renommages là où ce n'est pas géré (FAT, FUSE : testé sur ntfs-3g).
-Déplacer par copie (fusion, autre disque) — rapport de Codex, décembre 2026, `tests/test_move_safety.py` : une
-question sur l'élément suivant peut rester ouverte longtemps après la copie du premier. `_Copier.copied` = source →
-`_Copied` (place de la copie, état de la source AVANT lecture, état de la copie) ; `_prune_moved` revérifie les deux
-juste avant chaque suppression : source enregistrée depuis, ou copie disparue / changée → l'original reste, erreur
-signalée. `_trust` : inode et ctime seulement sur un disque ordinaire (pas FAT, NTFS, FUSE, réseau) ; liens durs : pas de
-ctime. Copie par GIO (téléphone, WebDAV) : copie non relue (une requête chacune). Même règle dans `move_new` (annuler vers
-un autre disque) par `snapshot` : source ET copie. Contrôle et suppression restent deux opérations.
-Déplacement par GIO (admin://, Drive, WebDAV) : `gioops._look` avant la copie puis avant la suppression, des deux côtés —
-local par `snapshot`, distant par énumération (une requête par DOSSIER, jamais par fichier ; copie distante : présence
-seulement). Vérification impossible → tout reste. `_remove_copied` rend les seuls éléments partis (`res.moved`).
-Essayé sur un vrai WebDAV (wsgidav + gvfsd sous dbus-run-session).
+Déplacer par copie (fusion, autre disque) — rapports de Codex, décembre 2026, `tests/test_move_safety.py`. RÈGLE, dans les deux
+sens : ni l'original (`arrived`) ni la copie d'un déplacement arrêté (`untouched`) n'est supprimé si les deux ne sont plus
+IDENTIQUES. `_Copier.copied` = source → `_Copied` (place de la copie, état de la source AVANT lecture, SCEAU de la copie = son
+état en la posant, `seal`). Le sceau tient → rien à relire ; il a changé → le contenu décide, à l'octet près (`identical` →
+`same_bytes`, par GIO : ça s'interrompt) : copie modifiée, vidée, disparue → l'original reste, erreur signalée ; ses droits
+seuls ont changé → il part. `_prune_moved` contrôle juste avant CHAQUE suppression, l'original en dernier (relire prend du temps).
+Ce que vaut un sceau (`_trust`) : « firm » (disque ordinaire), une preuve, ctime compris (il change même si la date est
+remise ; liens durs : pas de ctime, relus) ; « loose » (FAT, NTFS, FUSE) et « network », taille et date exactes, un indice ; vide (téléphone,
+WebDAV, Drive : vus par GIO), la taille envoyée, presque rien. D'où `_Copier.read_again` : une question restée ouverte (« Remplacer ? »
+sur l'élément suivant) laisse le temps de retoucher ce qui est déjà copié → relu avant de retirer les originaux, sauf preuve des
+deux côtés, au plus aussi longtemps que la question a duré (2 à 20 s ; au-delà, le sceau décide). Sans question, aucune relecture d'office : pas
+une requête par fichier sur WebDAV. Limites : sans question, même taille ET date remise à l'identique (clé, NAS), même taille
+(téléphone, serveur) ne se voient pas ; contrôle et suppression restent deux opérations.
+Téléphone, serveur : une énumération par DOSSIER (`children`, `Listing` : iPhone et Mac décomposent « é »), tout est réglé à la fin (un dossier
+relu une fois), jamais une question par fichier (GVfs relit chaque fois tout le dossier du téléphone) ; débranché ou muet
+(`ANSWER_S`, 120 s : un serveur modeste est lent à lister) → tout reste, dit une fois par élément choisi, sans redemander (`lost`).
+Même règle dans `move_new` (annuler vers un autre disque) et par GIO (admin://, Drive, WebDAV : `gioops._look` par énumération,
+`_remove_copied` rend les seuls éléments partis, `res.moved`). Fichier SEUL par GIO : `NO_FALLBACK_FOR_MOVE`, puis notre copie —
+sinon GIO copie et supprime l'original sans rien vérifier (version enregistrée pendant l'envoi perdue), sans avancement ni « Annuler ».
+`_gio_copy` : annulé à l'instant où GIO termine → `withdraw` décide (avant : copie effacée même modifiée) ; une copie simple la garde.
+Limite : serveur figé EN PLEINE copie, « Annuler » attend qu'il réponde. Tableau de Codex (support × changement) : `OriginalTest`, `SingleByGioTest`.
+Vrais essais : WebDAV (wsgidav + gvfsd sous dbus-run-session), NTFS, ext4 ; pas de vrai téléphone ni de Drive ici.
 Déplacement arrêté au milieu d'un dossier (bouton, « Annuler » à une question, Quitter ; demande de Tof) : son original est
 encore entier, la copie entamée est retirée (`_Copier.withdraw`, `gioops._withdraw` → `take_back`), ce qu'elle avait
 remplacé revient de la corbeille ; sans corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste
 déplacé (Ctrl+Z le ramène). Avant : copie partielle laissée sur la clé, anciens fichiers à la corbeille, et Ctrl+Z défaisait
 l'opération d'AVANT. Une COPIE annulée garde ce qui est déjà copié (entrée d'annulation), comme Nautilus.
-RÈGLE (rapport de Codex, décembre 2026) : une copie n'est retirée que si elle est encore IDENTIQUE À L'ORIGINAL, à l'octet
-près (`untouched` → `same_content`, par GIO : ça s'interrompt). Taille et date ne prouvent rien : un document modifié à destination
-pendant que le reste se copiait disparaissait à l'annulation (même taille sur un téléphone ou une clé FAT / NTFS, n'importe
-quelle modification sur un NAS, WebDAV, Drive). Disque ordinaire : `seal` = état de la copie sous son vrai nom, ctime compris
-(il change même si la date est remise) → une preuve, pas de relecture, sauf jusqu'à 1 Mio (le ctime n'avance que toutes les
-4 ms avant Linux 6.13). `VERIFY_S` : 20 s de relecture en tout ; au-delà, clé et NAS → taille et date EXACTE relevées en posant
-la copie (une date remise à la seconde seulement est donc vue), téléphone, WebDAV et Drive → la copie reste. Limite
-connue : plus de 20 s à relire, même taille ET date remise à l'identique (FAT32 : à 2 s près). GIO écrit sous le vrai nom : une autre taille que l'annoncée = déjà enregistrée par quelqu'un, pas de `seal`.
+Copie retirée seulement si elle est encore l'original (`untouched`) : un document modifié à destination pendant que le reste se
+copiait disparaissait à l'annulation. Disque ordinaire : le sceau suffit, sauf jusqu'à 1 Mio (le ctime n'avance que toutes les
+4 ms avant Linux 6.13) ; ailleurs, relue. `VERIFY_S` : 20 s de relecture en tout ; au-delà, clé et NAS → taille et date EXACTE du sceau
+(une date remise à la seconde seulement est donc vue), téléphone, WebDAV et Drive → la copie reste. Limite connue : plus de
+20 s à relire, même taille ET date remise à l'identique (FAT32 : à 2 s près). GIO écrit sous le vrai nom : une autre taille que
+l'annoncée = déjà enregistrée par quelqu'un, `OTHER` à la place du sceau.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie
 cachée de « Remplacer », ancien dossier : `discard` (avant : « Échec » et dossier `.odysseus-copie-…` laissé). PAS de droits
 posés à la fin seulement : un arrêt brutal laisserait ouverts des dossiers privés. Déplacement mené à terme : une erreur par fichier
 qui ne peut pas partir, le reste part. Essayé sur de vrais WebDAV (wsgidav, chemin FUSE et URI, serveur figé) et NTFS
-(ntfs-3g) ; fusefat perd la date en renommant et n'ajoute rien en fin de fichier : ne pas y tester ça. Testeur aléatoire
-(quelqu'un retouche la destination, arrêt n'importe quand) : 4 800 essais, aucune perte ; 27 en 15 s sur l'ancien code. Voir
-`InterruptedMoveTest`, `test_interrupted_move_gives_everything_back`, `deplacement_annule_en_route` d'ui_smoke.
+(ntfs-3g) ; fusefat perd la date en renommant et n'ajoute rien en fin de fichier : ne pas y tester ça. Testeurs aléatoires
+(quelqu'un retouche la destination, déplacement arrêté ou mené à terme) : plus de 10 000 essais, aucune perte
+hors des limites ci-dessus ; avant, 220 sur 783. Voir `InterruptedMoveTest`, `test_interrupted_move_gives_everything_back`, `deplacement_annule_en_route` d'ui_smoke.
+Un test ne doit pas dépendre de l'ordre où le disque rend les noms (deux tests y passaient par chance) : suite repassée avec
+`os.scandir` / `os.listdir` triés, à l'envers et au hasard.
 Pile Rétablir : `undo` y réserve une entrée VIDE (`pending`), remplie à la fin par ce qui a vraiment été annulé
 (`_moved_by`, opération arrêtée comprise). L'entrée entière posée d'avance faisait emporter par Ctrl+Maj+Z un nouveau
 fichier au nom repris (`test_folder_selection.test_redo_only_what_was_undone`).
@@ -213,6 +224,9 @@ Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là gard
 déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après
 une opération annulée (`_run`). Avant : fusion partielle = signet cassé, « Photos (2) » = signet vers l'homonyme.
 Voir `fusion_partielle_suivie` d'ui_smoke.
+Onglet ouvert sur un dossier déplacé par copie : la surveillance le voit disparaître avant la fin, le panneau remonte au parent et
+ne suivait plus rien → `Pane._gone` (dossiers disparus et quand, oubliés dès qu'on ouvre autre chose) et `place_since(job.started)`,
+lus par `_follow_moves` à la fin. Disparu AVANT l'opération : pas suivi (un homonyme recréé peut être déplacé). Voir `long_retrait_suivi`.
 Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un élément est un `fileops.Place` (str + de quoi le
 reconnaître), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer). DEUX contrôles
 SÉPARÉS (principe de Codex), pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) :

@@ -961,7 +961,7 @@ class FileActions:
                     self._push_undo(entry)
                 if job.partial.kind in ("move", "rename"):      # signets, réglages : ce qui est parti est suivi
                     self._update_searches(job.partial)
-                    self._follow_moves(job.partial)
+                    self._follow_moves(job.partial, job.started)
                 if job.partial.errors:                          # copie entamée qui n'a pas pu être retirée…
                     self._show_errors(job.title, job.partial.errors, tr("{0} : annulé").format(job.title))
             if job.state == "done":
@@ -987,7 +987,7 @@ class FileActions:
                     self._select_created(res)
                     self._update_searches(res)
                     if res.kind in ("move", "rename"):
-                        self._follow_moves(res)
+                        self._follow_moves(res, job.started)
                     if res.kind in ("trash", "delete", "restore", "move"):
                         self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant
                 if on_done:
@@ -1017,7 +1017,7 @@ class FileActions:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
         alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
-    def _follow_moves(self, res: fileops.Result):
+    def _follow_moves(self, res: fileops.Result, since: float = float("inf")):
         folders = [(s, d) for s, d in res.new_moves if getattr(s, "folder", None)]
         if res.back:
             folder_prefs.unmerge(folders)
@@ -1032,13 +1032,14 @@ class FileActions:
         for pane in self.all_panes():
             if pane.mode != "fs" or not pane.location:
                 continue
-            src = pane.location.rstrip("/")
+            place = pane.place_since(since)
+            src = place.rstrip("/")
             while src:
                 if src in moves:
                     dst = moves[src]
                     # Aucun stat sur un partage réseau depuis le fil principal.
                     if fsinfo.is_network(dst) or "://" in dst or os.path.isdir(dst):
-                        pane.follow_move(src, dst)
+                        pane.follow_move(src, dst, place)
                     break
                 src = os.path.dirname(src).rstrip("/")
 
