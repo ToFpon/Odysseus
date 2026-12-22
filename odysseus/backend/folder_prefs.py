@@ -60,7 +60,7 @@ def _moves(pairs) -> dict:
     return {s.rstrip("/"): d.rstrip("/") for s, d in pairs if s.startswith("/") and d.startswith("/")}
 
 
-def _new_path(path: str, moves: dict) -> str:
+def new_path(path: str, moves: dict) -> str:
     """Où est `path` après ces déplacements : la source la plus précise décide seule ; inchangé sinon."""
     src = path
     while src and src not in ("/", "//"):  # dirname("//") reste "//" sous Linux
@@ -79,7 +79,7 @@ def rekey(data: dict, pairs: Iterable[tuple[str, str]]) -> bool:
         return False
     out = []
     for path in list(data):
-        new = _new_path(path, moves)
+        new = new_path(path, moves)
         if new != path:
             out.append((new, data.pop(path)))
     for path, value in out:
