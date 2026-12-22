@@ -216,7 +216,12 @@ seule fois (déplacer, corbeille, supprimer, GIO) ; sauf si ce dossier est déj�
 Signets, étoiles, réglages JSON d'un dossier retiré par une fusion : `folder_prefs.merge` (avant `follow`) les passe à la
 destination si elle n'en a pas et note sur la `Place` ce qui était à lui (`marks`) ; `unmerge` le lui rend — inverser les
 chemins ne suffit pas, plusieurs sources arrivent au même endroit. Réglages GVfs (couleur, emblèmes) : `Place.prefs`,
-remis par `restore_folder`. Testé : `test_marks_*`, `test_undo_merge_gives_colour_back`. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
+remis par `restore_folder`. `merge` cherche aussi les homonymes venus avec un PARENT (A/P -> C/P emmène A/P/D) ; destination
+remplacée depuis (`replaced`) : elle garde ses signets et réglages, le dossier recréé reprend ceux notés.
+GVfs ignore « déplacé » si le dossier PARENT de l'ancien chemin a disparu : contenu d'un dossier fusionné annoncé avant de
+retirer celui-ci (`_prune_moved.announce`), sinon un sous-dossier perdait sa couleur dès la fusion.
+Lien symbolique disparu sur le chemin du retour : refus (`remake_home`), jamais un vrai dossier avec les droits 0777 du lien.
+Testé : `test_marks_*`, `test_undo_leaves_marks_of_a_foreign_folder`, `test_undo_does_not_turn_a_link_into_a_folder`, `test_undo_merge_gives_colour_back`. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
 droits (`remake_home`).
 Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;
 `_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700

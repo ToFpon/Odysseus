@@ -504,6 +504,24 @@ class FolderPrefsFollowTest(unittest.TestCase):
         self.assertEqual((self.icon(self.a), self.icon(f"{self.d}/dest/Rouge")), ("folder-red", "folder-blue"))
         self.assertEqual(folder_colors.read(self.a)["emblems"], ["emblem-new"])
 
+    def test_undo_nested_homonyms_give_colours_back(self):
+        """Homonymes fusionnés un étage plus bas : chacun retrouve sa couleur."""
+        from odysseus.ui import actions_files
+        for there in ("", "P"):
+            top = f"{self.d}/{there or 'vide'}"
+            a, b = f"{top}/A/P/D", f"{top}/B/P/D"
+            for d, colour in ((a, "red"), (b, "blue")):
+                write(f"{d}/{colour}.txt", "x")
+                self.paint(d, colour)
+            os.makedirs(f"{top}/C/{there}")
+            res = fileops.transfer(Job("t", None), [f"{top}/A/P", f"{top}/B/P"], f"{top}/C",
+                                   lambda c: ("merge", False), move=True)
+            fileops.mark_places(res)
+            self.assertEqual(self.icon(f"{top}/C/P/D"), "folder-red")
+            back = fileops.Result("move")
+            actions_files._replay_moves(Job("t", None), back, res.new_moves, back=True)
+            self.assertEqual((self.icon(a), self.icon(b), back.errors), ("folder-red", "folder-blue", []))
+
     def test_merge_by_copy_keeps_destination(self):
         os.makedirs(f"{self.d}/dest/Rouge")
         self.paint(f"{self.d}/dest/Rouge", "blue")

@@ -311,6 +311,25 @@ class StarredTest(unittest.TestCase):
                 folder_prefs.unmerge(folders)
             self.assertEqual(s.starred_uris(), before)
 
+    def test_star_of_nested_homonyms(self):
+        """A/P et B/P fusionnés dans C, D étoilé dans les deux : chacun retrouve son étoile à l'annulation."""
+        from unittest import mock
+        from odysseus.backend import folder_prefs
+        s = self.s
+        a, b, c = [self.p("Docs", n, "P") for n in "ABC"]
+        for d in (f"{a}/D", f"{b}/D", f"{c}/D"):
+            os.makedirs(d)
+        s.star([f"{a}/D", f"{b}/D"])
+        before = set(s.starred_uris())
+        folders = [(fileops.folder_place(b), c), (fileops.folder_place(f"{b}/D"), f"{c}/D")]
+        with mock.patch.object(bookmarks, "BOOKMARKS_FILE", self.p("bookmarks")):
+            folder_prefs.merge(folders, [(a, c)])
+            s.moved([(a, c)])
+            self.assertEqual(s.starred_uris(), {s.uri_of(f"{c}/D")})
+            folder_prefs.unmerge(folders)
+            s.moved([(c, a)])
+        self.assertEqual(s.starred_uris(), before)
+
     def test_nautilus_schema(self):
         """Même schéma que Nautilus : la copie embarquée est identique à son ontologie."""
         s = self.s

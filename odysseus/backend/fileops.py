@@ -242,6 +242,14 @@ def check_folder(path: str) -> None:
         raise _foreign()
 
 
+def replaced(path: str) -> bool:
+    """Un autre élément a pris la place de celui-ci (faux s'il a simplement disparu)."""
+    try:
+        return not _is(path, getattr(path, "ident", None))
+    except OSError:
+        return False
+
+
 def only_ours(paths: list, res: "Result") -> list:
     """Les chemins qui désignent encore nos éléments ; les autres sont notés dans res.errors."""
     out = []
@@ -257,6 +265,10 @@ def only_ours(paths: list, res: "Result") -> list:
 def folder_place(path: str, prefs: bool = False) -> Place:
     """Dossier source sur le point d'être vidé par une fusion : ce qu'il faut pour le recréer à l'identique."""
     s = os.lstat(path)
+    if st.S_ISLNK(s.st_mode):            # lien : reconnu, jamais recréé (folder reste vide, voir remake_home)
+        out = Place(path)
+        out.ident = _identity(s)
+        return out
     attrs = {}
     try:
         for name in os.listxattr(path):              # ACL comprises
@@ -283,6 +295,9 @@ def remake_home(path: str) -> None:
     if home is None:
         os.makedirs(where, exist_ok=True)
         return
+    if home.folder is None:
+        # un vrai dossier à sa place prendrait les droits du lien (0777) et séparerait son contenu du dossier visé
+        raise OSError(0, tr("Le lien symbolique « {0} » n'existe plus : laissé en place").format(os.path.basename(home)))
     remake_home(home)
     os.mkdir(where, 0o700)
     renewed(home.ident, where)
@@ -397,6 +412,7 @@ class _Copied:
     dst_state: Optional[tuple] = None     # None : copie non vérifiable (téléphone, WebDAV)
     folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
     ident: Optional[tuple] = None         # identité de la source (_ident), si elle est sûre
+    told: bool = False                    # déplacement déjà annoncé à GVfs (couleur, emblèmes)
 
 
 def _trust(path: str) -> str:
@@ -1126,16 +1142,29 @@ def _swap_into(new: str, dst: str):
     _remove(aside)
 
 
-def _prune_moved(src: str, copied: dict) -> list:
+def _prune_moved(src: str, copied: dict, made=()) -> list:
     """Après un déplacement par copie : retire de la source ce qui a été copié, et seulement ça.
     Les éléments ignorés (conflit « ignorer ») ou en erreur restent à la source avec leurs dossiers.
     Une question sur l'élément suivant peut rester ouverte longtemps après la copie : la source enregistrée
     depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)]."""
     kept = []
+    gone: dict = {}              # dossier -> éléments qui viennent d'en partir
+
+    def announce(folder: str):
+        """Dossier fusionné, sur le point d'être retiré : prévenir GVfs MAINTENANT de ce qui en est parti. Il ne
+        retrouve plus un chemin dont le dossier parent a disparu : couleurs et emblèmes du contenu étaient perdus."""
+        if copied[folder].folder is None:
+            return
+        for path in gone.get(folder, ()):
+            c = copied[path]
+            if c.folder is None and c.dst in made and not c.told:
+                folder_prefs.moved(path, c.dst)
+                c.told = True
 
     def left(path: str):
         """path vient de partir : sa fiche dans l'historique, s'il en a une, suit sa copie."""
         c = copied[path]
+        gone.setdefault(os.path.dirname(path), []).append(path)
         who = _known.get(c.ident) if c.ident else None
         if who is not None:
             retired(who) if c.folder is not None else renewed(who, c.dst)
@@ -1174,12 +1203,14 @@ def _prune_moved(src: str, copied: dict) -> list:
                     remove(p)
             elif p in copied:
                 try:
+                    announce(p)
                     os.rmdir(p)          # seulement s'il est vide : rien d'ignoré dedans
                     left(p)
                 except OSError:
                     pass
     if src in copied:
         try:
+            announce(src)
             os.rmdir(src)
             left(src)
         except OSError:
@@ -1211,7 +1242,8 @@ def _follow_copied(copier: "_Copier") -> tuple[list, list, list]:
             if c.dst != expected:
                 folder_prefs.moved(expected, c.dst)
         elif c.dst in copier.made:
-            folder_prefs.moved(path, c.dst)
+            if not c.told:
+                folder_prefs.moved(path, c.dst)
             carried = True
         else:
             merged.append(path)
@@ -1465,7 +1497,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             flush_to_disk(batch[-1][1])
             for s_, _final in batch:
                 try:
-                    copier.errors.extend(_prune_moved(s_, copier.copied))
+                    copier.errors.extend(_prune_moved(s_, copier.copied, copier.made))
                 except OSError as e:
                     copier.errors.append((s_, e.strerror or str(e)))
         try:

@@ -6128,3 +6128,6 @@ msgstr "Another item has taken this name since: left as is"
 
 msgid "Contient encore un élément qui n'a pas pu revenir : laissé en place"
 msgstr "Still contains an item that could not be moved back: left in place"
+
+msgid "Le lien symbolique « {0} » n'existe plus : laissé en place"
+msgstr "The symbolic link “{0}” no longer exists: left in place"
