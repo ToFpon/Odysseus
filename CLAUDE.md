@@ -50,6 +50,8 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   d'« Annuler », un clic trop tardif ouvrait un journal modal). Après une question : `RESHOW_AFTER_QUESTION_MS`. Les
   redessins forcés de la fenêtre du dessous essayés en novembre n'y faisaient RIEN (5 fantômes sur 10 avec, 4 sans) :
   retirés. Invisible sous Xvfb seul et sous openbox → `tests/ui_wm.py` ; et `dialogues_fenetres` d'ui_smoke.
+  VALIDÉ chez Tof (2.9.15, son Zorin et son Pixel : « tout est nickel ») ; la seconde « Terminé » en vert (classe
+  `success` de `JobRow`) lui plaît : la garder.
   Question « Remplacer ? » (`_ask_conflict`, posée depuis le fil de la tâche) : attente par tranches de 0,25 s ; la
   tâche annulée pendant que la boîte est ouverte (Quitter annule tout) rend « cancel » tout de suite et la boîte est
   fermée (avant : tâche « en cours » jusqu'à la réponse). Issue ToFpon/Odysseus#83, étape `points_faibles_83`.
