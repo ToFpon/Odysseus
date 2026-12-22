@@ -6158,3 +6158,9 @@ msgstr "The previous item cannot be brought back: copy left at the destination"
 
 msgid "L'ancien élément reste à la corbeille : sa place est prise"
 msgstr "The previous item stays in the trash: its place is taken"
+
+msgid "Vérification des copies…"
+msgstr "Checking the copies…"
+
+msgid "{0} : original gardé"
+msgstr "{0}: original kept"
