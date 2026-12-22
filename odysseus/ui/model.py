@@ -267,6 +267,11 @@ class DirModel(GObject.Object, Gio.ListModel):
             return
         self._rescan_quiet()
 
+    @property
+    def rereading(self) -> bool:
+        """Une relecture discrète est en cours."""
+        return self._quiet_scan or self._quiet_again
+
     def _quiet_followup(self):
         if self._quiet_again and not self.loading and not self._quiet_scan and self.location and not self.static:
             self._quiet_again = False

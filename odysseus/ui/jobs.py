@@ -9,7 +9,7 @@ from gi.repository import Adw, GLib, GObject, Gtk
 
 from ..backend.engine import Job
 from ..i18n import tr
-from .common import DialogWindow, copy_to_clipboard, open_folder, repaint_parent_on_close, shown, toast
+from .common import DialogWindow, copy_to_clipboard, open_folder, shown, toast
 
 
 class JobManager(GObject.Object):
@@ -72,6 +72,8 @@ manager = JobManager()
 
 # fenêtre de progression remontrée après une question : animation de fermeture finie (GNOME ~250 ms)
 RESHOW_AFTER_QUESTION_MS = 600
+# une fois montrée, elle reste au moins ce temps : une opération finie à cet instant n'en faisait qu'un éclair
+MIN_SHOWN_S = 0.9
 
 STATE_ICONS = {
     "pending": "content-loading-symbolic",
@@ -134,6 +136,14 @@ class JobRow(Gtk.ListBoxRow):
             self.add_css_class("error")
         elif j.state == "done":
             self.add_css_class("success")
+
+    def finish(self):
+        """Finie, montrée encore un instant : rien ne bouge sous la souris (« Journal » prenait la place d'« Annuler »,
+        et le clic visé une seconde trop tard ouvrait une fenêtre)."""
+        self.update()
+        self.bar.set_visible(True)
+        self.cancel_btn.set_visible(True)
+        self.cancel_btn.set_sensitive(False)
 
     def _show_log(self, *_):
         j = self.job
@@ -306,7 +316,6 @@ class ProgressWindow(Adw.Window):
     def __init__(self, parent: Gtk.Window):
         super().__init__(title=tr("Opérations en cours"), default_width=460, transient_for=parent,
                          hide_on_close=True, resizable=True)
-        repaint_parent_on_close(self)          # cachée pendant une question : pas de fantôme
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar())
         self.list = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE,
@@ -318,6 +327,9 @@ class ProgressWindow(Adw.Window):
         self.rows: dict[int, JobRow] = {}
         self._questions = 0          # questions (conflit…) ouvertes : la fenêtre s'efface devant elles
         self._reshow = 0
+        self._shown_at = 0.0
+        self._later = 0
+        self.connect("map", lambda *_: setattr(self, "_shown_at", time.monotonic()))
         self._mine: set = set()      # opérations de SA fenêtre (watch) : pas celles des autres fenêtres
         # débranchée avec sa fenêtre (sinon reconstruite à chaque opération pour une fenêtre disparue)
         self._hid = manager.connect("changed", lambda *_: self.refresh())
@@ -333,21 +345,41 @@ class ProgressWindow(Adw.Window):
         if self._hid:
             manager.disconnect(self._hid)
             self._hid = 0
-        if self._reshow:
-            GLib.source_remove(self._reshow)
-            self._reshow = 0
+        for source in (self._reshow, self._later):
+            if source:
+                GLib.source_remove(source)
+        self._reshow = self._later = 0
         self.destroy()
+
+    def _hide(self):
+        """Cachée, et sa fenêtre X détruite (la prochaine fois, elle en reçoit une neuve). set_visible(False) seul,
+        juste après present(), la laissait à l'écran : Mutter (X11) l'affiche APRÈS son retrait, jamais dessinée. On y
+        voit ce que le serveur X y copie, un morceau d'écran (coin du bureau, question à moitié), jusqu'à l'opération
+        suivante. Vu deux fois chez Tof ; reproduit sous Mutter : tests/ui_wm.py."""
+        self.set_visible(False)
+        self.unrealize()
+
+    def _just_shown(self) -> bool:
+        """Montrée depuis moins de MIN_SHOWN_S : elle reste encore, et refresh est rappelé à temps."""
+        left = self._shown_at + MIN_SHOWN_S - time.monotonic()
+        if left <= 0:
+            return False
+        if not self._later:
+            def again():
+                self._later = 0
+                self.refresh()
+                return False
+            self._later = GLib.timeout_add(int(left * 1000) + 1, again)
+        return True
 
     def question_opened(self):
         """Une question « Remplacer ? » s'ouvre : sinon cette fenêtre passerait devant elle."""
         self._questions += 1
-        self.set_visible(False)
+        self._hide()
 
     def question_closed(self):
-        """Remontrée seulement une fois l'animation de fermeture de la question finie. Présentée dans le même
-        instant (la réponse arrive AVANT la fermeture), puis souvent recachée aussitôt (une fusion va vite),
-        elle laissait le gestionnaire de fenêtres bloqué sur une image de la question à moitié repliée par-
-        dessus la liste (vu chez Tof, surtout après « Fusionner », thème transparent sous X11)."""
+        """Remontrée seulement une fois la question refermée (la réponse arrive AVANT la fermeture) : une fusion est
+        souvent finie avant, et la fenêtre n'a pas à revenir pour un instant."""
         self._questions = max(self._questions - 1, 0)
         if self._dead:
             return
@@ -380,6 +412,10 @@ class ProgressWindow(Adw.Window):
             self._mine.clear()
             # une question restée ouverte pour une opération annulée ne doit pas la cacher pour toujours
             self._questions = 0
+            if self.get_visible() and self._just_shown():
+                for row in self.rows.values():      # « terminé », le temps d'être vue
+                    row.finish()
+                return
         ids = {id(j) for j in running}
         count = len(self.rows)
         for jid in list(self.rows):
@@ -393,7 +429,7 @@ class ProgressWindow(Adw.Window):
                 self.list.append(row)
             row.update()
         if not running and self.get_visible():
-            self.set_visible(False)
+            self._hide()
         elif len(self.rows) != count or not self.get_visible():
             self._fit()
 

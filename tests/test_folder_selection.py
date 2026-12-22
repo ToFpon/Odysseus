@@ -136,7 +136,7 @@ class FolderSelectionTest(unittest.TestCase):
             model=SimpleNamespace(loading=False, items=list(recs), _monitor=object()),
             current_dir=lambda: loc,
             selected_recs=lambda: list(recs),
-            select_names=lambda names: self.log.append(("select", list(names))),
+            select_soon=lambda names, _delay=300: self.log.append(("select", list(names))),
             place_since=lambda _since: loc,
             follow_move=lambda old, new, _place="": self.log.append(("follow", old, new)),
             open=lambda target, **_kw: self.log.append(("open", target)),

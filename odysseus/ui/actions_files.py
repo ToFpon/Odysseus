@@ -437,6 +437,12 @@ def _rename_to(now: str, then: str) -> str:
     return fileops.placed(str(then))
 
 
+def _away(path: str) -> bool:
+    """Ailleurs que sur un disque d'ici : téléphone, partage réseau, Google Drive, admin://… Une question peut y attendre
+    longtemps (un téléphone ne répond à rien tant qu'un envoi n'est pas fini) : jamais depuis le fil principal."""
+    return "://" in path or fsinfo.is_network(path)
+
+
 def _trash_ours(job, paths: list):
     """À la corbeille, sauf ce qui n'est plus l'élément posé par l'opération."""
     kept = fileops.Result("trash")
@@ -549,6 +555,20 @@ class FileActions:
     def _names(pane) -> set:
         """Noms déjà pris dans un dossier sans chemin local : Google Drive accepte deux éléments du même titre."""
         return {r.name for r in pane.model.all}
+
+    def _names_in(self, folder: str) -> set:
+        """Noms d'un dossier de téléphone ou de partage, sans l'interroger : ceux qu'un panneau montre (sinon une lecture,
+        0,3 s au plus). Une question par lettre tapée dans « Renommer » figeait la fenêtre jusqu'à la fin de l'envoi en
+        cours. L'opération elle-même refuse un nom pris."""
+        for p in self.all_panes():
+            if p.view_mode == "columns" and p.miller is not None:
+                shown_here = [(c.path, c.model) for c in p.miller.columns]
+            else:
+                shown_here = [(p.current_dir(), p.model)] if p.mode in ("fs", "remote") else []
+            for path, model in shown_here:
+                if path == folder and not model.loading:
+                    return {r.name for r in model.all}
+        return set(fsinfo.bounded(os.listdir, folder, default=()))
 
     def _sel_locs(self) -> list[str]:
         """Sélection en chemins, ou en URI pour les éléments sans chemin local."""
@@ -1002,16 +1022,25 @@ class FileActions:
         self._watch_progress(job)
         return job
 
-    def _by_gio(self, title: str, call, old: str = ""):
-        """Créer, ou renommer old, là où il n'y a pas de chemin local (Google Drive, admin://…) ; call() rend la place
-        obtenue. Dans un fil : la fenêtre se figeait tant que le service n'avait pas répondu."""
-        def work(_job):
+    def _make_away(self, title: str, call, old: str = ""):
+        """Créer, ou renommer old, ailleurs que sur un disque d'ici (`_away`) ; call() rend la place obtenue. Dans un
+        fil : la fenêtre se figeait tant que le support n'avait pas répondu."""
+        def work(job):
             try:
                 place = call()
             except GLib.Error as e:
                 raise ToolError(fileops.why(e)) from None
-            return fileops.Result("rename", moved=[(old, place)]) if old else fileops.Result("create", created=[place])
-        self._run(title, work, undo=lambda r: ("rename", *r.moved[0]) if old else ("create", list(r.created)))
+            # partial : fait quand même si « Annuler » est arrivé pendant l'attente — Ctrl+Z doit défaire CECI
+            job.partial = (fileops.Result("rename", moved=[(old, place)]) if old else
+                           fileops.Result("create", created=[place]))
+            return job.partial
+
+        def select(job):
+            place = job.result.moved[0][1] if old else job.result.created[0]
+            if place.startswith("/"):
+                self._select_in_folder(os.path.dirname(place), [os.path.basename(place)])
+        self._run(title, work, undo=lambda r: ("rename", *r.moved[0]) if old else ("create", list(r.created)),
+                  on_done=select)
 
     def _show_errors(self, title, errors, heading=""):
         text = "\n".join(f"{item_name(p)} : {m}" for p, m in errors[:15])
@@ -1067,7 +1096,7 @@ class FileActions:
         folder_prefs.follow([(old, new)])
         if starred.available():
             starred.moved([(old, new)])
-        if os.path.isdir(new):
+        if _away(new) or os.path.isdir(new):
             for p in self.all_panes():
                 p.follow_move(old, new)
 
@@ -1077,17 +1106,14 @@ class FileActions:
         folder = os.path.dirname(res.created[0])
         for p in self.all_panes():
             if p.mode == "fs" and p.location == folder:
-                names = [os.path.basename(c) for c in res.created if os.path.dirname(c) == folder]
-                p.model.connect_once_ready(lambda p=p, n=names: p.select_names(n)) if p.model.loading \
-                    else GLib.timeout_add(400, lambda p=p, n=names: (p.select_names(n), False)[1])
+                p.select_soon([os.path.basename(c) for c in res.created if os.path.dirname(c) == folder], 400)
 
     def _select_in_folder(self, folder: str, names: list[str]):
         if not folder or not names:
             return
         for p in self.all_panes():
             if p.mode in ("fs", "remote") and p.current_dir() == folder:
-                p.model.connect_once_ready(lambda p=p, n=list(names): p.select_names(n)) if p.model.loading \
-                    else GLib.timeout_add(300, lambda p=p, n=list(names): (p.select_names(n), False)[1])
+                p.select_soon(list(names))
 
     def run_transfer(self, paths: list[str], dest: str, move: bool = False):
         """Copie ou déplace vers dest : chemins ou URI. Dès qu'il y a une URI (Google Drive, admin://…), par GIO :
@@ -1124,6 +1150,8 @@ class FileActions:
         sur laquelle poser la question (la fenêtre d'archive), sinon celle-ci. title_of : chemin d'une vidéo / d'un
         morceau — son titre enregistré, lu dans un fil, est proposé (« Utiliser le titre : « X » », demande de Tof :
         F2 sur UN fichier n'avait pas la balise [Titre] du renommage multiple)."""
+        if folder and _away(folder):
+            taken, folder = self._names_in(folder), ""
         row = Adw.EntryRow(title=tr("Nom"), text=shown(initial))
         box = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         box.append(row)
@@ -1154,7 +1182,7 @@ class FileActions:
             if folder and text != same and os.path.lexists(os.path.join(folder, text)) \
                     and not _case_only(folder, text, same):
                 return tr("« {0} » existe déjà").format(text)
-            if taken is not None and text != same and text in taken:      # noms dans une archive
+            if taken is not None and text != same and text in taken:      # archive, téléphone, partage, Drive
                 return tr("« {0} » existe déjà").format(text)
             return ""
 
@@ -1238,14 +1266,17 @@ class FileActions:
         if not rec.path:
             if rec.uri and p.mode == "remote":
                 def apply_gio(new):
-                    self._by_gio(tr("Renommage"), lambda: gioops.spot(gioops.rename(rec.uri, new), new),
-                                 gioops.spot(rec.uri, rec.name))
+                    self._make_away(tr("Renommage"), lambda: gioops.spot(gioops.rename(rec.uri, new), new),
+                                    gioops.spot(rec.uri, rec.name))
                 self.ask_name(tr("Renommer"), rec.name, tr("Renommer"), apply_gio, select_stem=not rec.is_dir,
                               current=rec.name, taken=self._names(p))
             return
         folder = os.path.dirname(rec.path)
 
         def apply(new):
+            if _away(folder):
+                self._make_away(tr("Renommage"), lambda: fileops.rename(rec.path, new), rec.path)
+                return
             try:
                 target = fileops.rename(rec.path, new)
             except (OSError, Exception) as e:  # noqa: BLE001
@@ -1254,25 +1285,29 @@ class FileActions:
             self._push_undo(("rename", rec.path, fileops.placed(target)))
             folder_prefs.follow([(rec.path, target)])
             self._update_searches(moved=[(rec.path, target)])
-            self._refresh_devices()      # téléphone (pas de surveillance), partage réseau : nouveau nom affiché
             if starred.available():
                 starred.moved([(rec.path, target)])
             if rec.is_dir:
                 for other in self.all_panes():           # panneaux ouverts dans ce dossier : suivre
                     other.follow_move(rec.path, target)
-            p.model.connect_once_ready(lambda: p.select_names([new])) if p.model.loading else \
-                GLib.timeout_add(300, lambda: (p.select_names([new]), False)[1])
+            p.select_soon([new])
         self.ask_name(tr("Renommer"), rec.name, tr("Renommer"), apply, folder, select_stem=not rec.is_dir,
                       current=rec.name, title_of="" if rec.is_dir else rec.path)
 
     def batch_rename(self, sel):
         """Plusieurs éléments : le dialogue « Renommer » de Nautilus (modèle, rechercher / remplacer)."""
-        items = []
+        items, known = [], {}
         for r in sel:
-            try:
-                mtime = os.lstat(r.path).st_mtime
-            except OSError:
-                mtime = 0.0
+            folder = os.path.dirname(r.path)
+            if _away(folder):
+                mtime = r.mtime
+                if folder not in known:
+                    known[folder] = self._names_in(folder)
+            else:
+                try:
+                    mtime = os.lstat(r.path).st_mtime
+                except OSError:
+                    mtime = 0.0
             items.append(batchrename.Item(r.path, is_dir=r.is_dir, mtime=mtime))
 
         def apply(pairs):
@@ -1287,7 +1322,7 @@ class FileActions:
                 return res
             self._run(tr("Renommage"), work,
                       undo=lambda r: ("batch-rename", list(r.moved)) if r.moved else None)
-        BatchRenameDialog(self, items, apply).present()
+        BatchRenameDialog(self, items, apply, known).present()
 
     def _refresh_devices(self):
         """Après nos propres opérations, les dossiers que personne ne surveille pour nous sont relus, dans TOUTES
@@ -1324,12 +1359,13 @@ class FileActions:
             self.new_folder_in_archive(p)
             return
         folder = p.current_dir()
-        if not folder and (far := self._gio_dir()):
-            def make_gio(name):
-                self._by_gio(tr("Nouveau dossier"), lambda: gioops.make_folder(far, name))
-            taken = self._names(p)
+        where = folder or self._gio_dir()
+        if where and _away(where):
+            create = fileops.make_folder if folder else gioops.make_folder
+            taken = self._names_in(folder) if folder else self._names(p)
             self.ask_name(tr("Nouveau dossier"), fileops.unique_name("", tr("Nouveau dossier"), True, taken=taken),
-                          tr("Créer"), make_gio, select_stem=False, taken=taken)
+                          tr("Créer"), lambda name: self._make_away(tr("Nouveau dossier"), lambda: create(where, name)),
+                          select_stem=False, taken=taken)
             return
         if not folder:
             return
@@ -1341,8 +1377,7 @@ class FileActions:
                 alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
                 return
             self._push_undo(("create", [fileops.placed(path)]))
-            self._refresh_devices()
-            GLib.timeout_add(300, lambda: (p.select_names([name]), False)[1])
+            p.select_soon([name])
         self.ask_name(tr("Nouveau dossier"), fileops.unique_name(folder, tr("Nouveau dossier"), True),
                       tr("Créer"), make, folder, select_stem=False)
 
@@ -1358,19 +1393,27 @@ class FileActions:
             return
         paths = [r.path for r in sel]
         base = common_folder_name(sel) or tr("Nouveau dossier")
-        initial = fileops.unique_name(folder, base, True)
+        initial = fileops.unique_name(folder, base, True, taken=self._names_in(folder) if _away(folder) else None)
 
         def make(name):
-            try:
+            dest = ""
+
+            def create():
+                nonlocal dest
                 dest = fileops.placed(fileops.make_folder(folder, name))
-            except (OSError, ToolError) as e:
-                alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
-                return
+            if not _away(folder):              # ailleurs : dans le fil de l'opération
+                try:
+                    create()
+                except (OSError, ToolError) as e:
+                    alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
+                    return
             n = len(paths)
             title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n).format(n)
                      + " → " + name)
 
             def work(j):
+                if not dest:
+                    create()
                 try:
                     fileops.check_folder(dest)
                     return fileops.transfer(j, paths, dest, self._ask_conflict, move=True)
@@ -1395,17 +1438,17 @@ class FileActions:
         # même règle que « Nouveau dossier » : aussi dans une recherche (dossier de départ) et un smb://
         # ouvert par son URI (chemin FUSE) — avant, rien ne se passait, sans message
         folder = p.current_dir()
-        if not folder and (far := self._gio_dir()):
-            def make_gio(name):
-                self._by_gio(tr("Nouveau document"), lambda: gioops.make_file(far, name, template or None))
-            taken = self._names(p)
-            initial = os.path.basename(template) if template else tr("Nouveau document.txt")
-            self.ask_name(tr("Nouveau document"), fileops.unique_name("", initial, taken=taken), tr("Créer"), make_gio,
+        where = folder or self._gio_dir()
+        initial = os.path.basename(template) if template else tr("Nouveau document.txt")
+        if where and _away(where):
+            create = fileops.make_file if folder else gioops.make_file
+            taken = self._names_in(folder) if folder else self._names(p)
+            self.ask_name(tr("Nouveau document"), fileops.unique_name("", initial, taken=taken), tr("Créer"),
+                          lambda name: self._make_away(tr("Nouveau document"), lambda: create(where, name, template)),
                           taken=taken)
             return
         if not folder:
             return
-        initial = os.path.basename(template) if template else tr("Nouveau document.txt")
         initial = fileops.unique_name(folder, initial)
 
         def make(name):
@@ -1415,8 +1458,7 @@ class FileActions:
                 alert(self, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
                 return
             self._push_undo(("create", [fileops.placed(path)]))
-            self._refresh_devices()
-            GLib.timeout_add(300, lambda: (p.select_names([name]), False)[1])
+            p.select_soon([name])
         self.ask_name(tr("Nouveau document"), initial, tr("Créer"), make, folder)
 
     def new_from_template(self, path: str):
@@ -1786,13 +1828,8 @@ class FileActions:
             self._batch_rename_steps(entry[1], redo=True)
         elif kind == "rename":
             _k, old, new = entry
-            try:
-                now = _rename_to(old, new)
-                self._push_undo((kind, old if "://" in old else str(old), now), keep_redo=True)
-                self._follow_rename(old, new)
-                self._refresh_devices()
-            except (OSError, ToolError, GLib.Error) as e:
-                alert(self, tr("Rétablissement impossible"), fileops.why(e))
+            self._rename_again(old, new, lambda now: self._push_undo((kind, old if "://" in old else str(old), now),
+                                                                     keep_redo=True), tr("Rétablissement impossible"))
         elif kind == "move":
             pairs = entry[1]
 
@@ -1878,6 +1915,32 @@ class FileActions:
                     self._push_undo((kind, back), keep_redo=True)
             self._run(tr("Restauration depuis la corbeille"), work, on_done=redone)
 
+    def _rename_again(self, now: str, then: str, done, failure: str, refused=lambda: None):
+        """Annuler, rétablir un renommage : now reprend le nom qu'il a en then, dans un fil si ça peut attendre (`_away`).
+        done(sa place), ou refused() et le message."""
+        got = []
+
+        def work(_job=None):
+            try:
+                got.append(_rename_to(now, then))
+            except GLib.Error as e:
+                raise ToolError(fileops.why(e)) from None
+
+        def over(_job=None):
+            if not got:
+                refused()
+                return
+            done(got[0])                       # « Annuler » arrivé trop tard compris : c'est fait
+            self._follow_rename(now, then)
+        if _away(now):
+            self._run(tr("Renommage"), work, on_done=over, on_failure=over)
+            return
+        try:
+            work()
+        except (OSError, ToolError) as e:
+            alert(self, failure, fileops.why(e))
+        over()
+
     def _undo_entry(self, entry):
         """Bouton « Annuler » d'une notification : annule CETTE opération, seulement si elle est encore
         la dernière (avant : le sommet de la pile — un renommage fait entre-temps, ou une copie finie
@@ -1899,6 +1962,8 @@ class FileActions:
             pending = (kind, [])
         elif kind == "folder-selection":
             pending = ("folder-selection", entry[1], [])
+        elif kind == "rename":
+            pending = ("rename", "", "")
         else:
             pending = entry
         self.redo_stack.append(pending)
@@ -1913,15 +1978,11 @@ class FileActions:
             self._batch_rename_steps(entry[1], redo=False)
         elif kind == "rename":
             _k, old, new = entry
-            try:
-                self._set_redo(pending, (kind, _rename_to(new, old), new if "://" in new else str(new)))
+
+            def undone(place):
+                self._set_redo(pending, (kind, place, new if "://" in new else str(new)))
                 toast(self, tr("Renommage annulé"))
-                self._follow_rename(new, old)
-                self._refresh_devices()
-            except (OSError, ToolError, GLib.Error) as e:
-                self.redo_stack.pop()
-                self._update_undo_actions()
-                alert(self, tr("Annulation impossible"), fileops.why(e))
+            self._rename_again(new, old, undone, tr("Annulation impossible"), lambda: self._drop_redo(pending))
         elif kind == "move":
             pairs = entry[1]
             replaced = entry[2] if len(entry) > 2 else []

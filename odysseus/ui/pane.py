@@ -1584,6 +1584,24 @@ class Pane(Gtk.Box):
         if first >= 0:
             self.scroll_to(first)
 
+    def select_soon(self, names: list[str], delay: int = 300):
+        """Sélectionne ce qui vient d'être créé, copié ou renommé. La liste l'apprend un peu après (surveillance) ; pour
+        un téléphone ou un partage, à la fin d'une relecture qui peut durer : attendue 5 s environ."""
+        if self.model.loading:
+            self.model.connect_once_ready(lambda: self.select_names(names))
+            return
+        place, left = self.location, 16
+
+        def attempt():
+            nonlocal left
+            left -= 1
+            if left and names and self.model.rereading and self.model.find_name(names[0]) < 0:
+                return True
+            if self.location == place:
+                self.select_names(names)
+            return False
+        GLib.timeout_add(delay, attempt)
+
     def _on_zoom_scroll(self, ctrl, _dx, dy):
         if not ctrl.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
             return False

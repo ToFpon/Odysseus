@@ -156,51 +156,6 @@ def dialog_parent(widget) -> Optional[Gtk.Window]:
     return root if isinstance(root, Gtk.Window) else None
 
 
-def repaint_parent_on_close(win: Gtk.Window):
-    """Fenêtre posée sur une autre (question, dialogue, progression) qui se ferme ou se cache : la fenêtre
-    de dessous se redessine en entier, tout de suite puis une fois l'animation de fermeture passée. Avec un
-    thème transparent / flouté, le gestionnaire de fenêtres gardait sinon l'image de la boîte fermée par-
-    dessus la liste (« fantôme » à moitié effacé après « Fusionner », vu chez Tof)."""
-    def repaint(*_):
-        parent = win.get_transient_for()
-        if parent is None:
-            return False
-        # 0 et 250 ms ne suffisaient pas toujours (encore vu chez Tof, plus rarement) : l'animation de
-        # fermeture du gestionnaire de fenêtres peut durer plus longtemps
-        for delay in (0, 250, 700, 1500):
-            GLib.timeout_add(delay, lambda p=parent: (force_redraw(p), False)[1])
-        return False
-    win.connect("unmap", repaint)
-
-
-def force_redraw(win: Gtk.Window):
-    """Fenêtre réellement redessinée en entier. queue_draw() ne suffit pas : GTK 4 compare la nouvelle image
-    à la précédente (diff des nœuds de rendu) et ne renvoie au compositeur que ce qui a CHANGÉ — rien, si la
-    liste n'a pas bougé : l'image fantôme de la boîte fermée restait. Le contenu passe une image à une opacité
-    de 254/255 (invisible ; GTK garde l'opacité sur 255 niveaux, 0,999 était arrondi à 1 et ne changeait rien)
-    puis revient : deux images différentes, toute la fenêtre est renvoyée."""
-    if not win.get_mapped() or getattr(win, "_odysseus_nudged", False):
-        return
-    nudged = []
-    child = win.get_first_child()
-    while child is not None:
-        if child.get_opacity() == 1.0:
-            child.set_opacity(254 / 255)
-            nudged.append(child)
-        child = child.get_next_sibling()
-    if not nudged:
-        win.queue_draw()
-        return
-    win._odysseus_nudged = True
-
-    def restore():
-        for c in nudged:
-            c.set_opacity(1.0)
-        win._odysseus_nudged = False
-        return False
-    GLib.timeout_add(60, restore)
-
-
 class DialogWindow(Adw.Window):
     """Remplace Adw.Dialog (même usage : title, content_width/height, set_child, present(parent),
     close, signal « closed », Échap pour fermer), en fenêtre modale."""
@@ -211,7 +166,6 @@ class DialogWindow(Adw.Window):
         super().__init__(title=title, modal=True, **kw)
         self.set_default_size(content_width, content_height)
         self.connect("close-request", self._on_close_request)
-        repaint_parent_on_close(self)
         keys = Gtk.ShortcutController()
         keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("Escape"),
                                        action=Gtk.CallbackAction.new(lambda *_: (self.close(), True)[1])))
@@ -250,7 +204,6 @@ class AlertDialog(Adw.MessageDialog):
         super().__init__(heading=heading, body=body or "", modal=True, **kw)
         if len(heading) + len(body or "") > 50:
             self.set_default_size(600, -1)       # texte sur peu de lignes, comme chez Nautilus
-        repaint_parent_on_close(self)
 
     @classmethod
     def new(cls, heading: str, body: Optional[str] = None) -> "AlertDialog":
