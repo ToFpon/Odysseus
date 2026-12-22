@@ -184,11 +184,26 @@ local par `snapshot`, distant par énumération (une requête par DOSSIER, jamai
 seulement). Vérification impossible → tout reste. `_remove_copied` rend les seuls éléments partis (`res.moved`).
 Essayé sur un vrai WebDAV (wsgidav + gvfsd sous dbus-run-session).
 Déplacement arrêté au milieu d'un dossier (bouton, « Annuler » à une question, Quitter ; demande de Tof) : son original est
-encore entier, la copie entamée est retirée (`_Copier.withdraw` → `_prune_moved(back=True)`, mêmes contrôles dans l'autre
-sens : original et copie inchangés, sinon la copie reste), ce qu'elle avait remplacé revient de la corbeille ; sans
-corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste déplacé (Ctrl+Z le ramène). Avant : copie
-partielle laissée sur la clé, anciens fichiers à la corbeille, et Ctrl+Z défaisait l'opération d'AVANT. Par GIO :
-`gioops._withdraw`. Une COPIE annulée garde ce qui est déjà copié (entrée d'annulation), comme Nautilus. Voir
+encore entier, la copie entamée est retirée (`_Copier.withdraw`, `gioops._withdraw` → `take_back`), ce qu'elle avait
+remplacé revient de la corbeille ; sans corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste
+déplacé (Ctrl+Z le ramène). Avant : copie partielle laissée sur la clé, anciens fichiers à la corbeille, et Ctrl+Z défaisait
+l'opération d'AVANT. Une COPIE annulée garde ce qui est déjà copié (entrée d'annulation), comme Nautilus.
+RÈGLE (rapport de Codex, décembre 2026) : une copie n'est retirée que si elle est encore IDENTIQUE À L'ORIGINAL, à l'octet
+près (`untouched` → `same_content`, par GIO : ça s'interrompt). Taille et date ne prouvent rien : un document modifié à destination
+pendant que le reste se copiait disparaissait à l'annulation (même taille sur un téléphone ou une clé FAT / NTFS, n'importe
+quelle modification sur un NAS, WebDAV, Drive). Disque ordinaire : `seal` = état de la copie sous son vrai nom, ctime compris
+(il change même si la date est remise) → une preuve, pas de relecture, sauf jusqu'à 1 Mio (le ctime n'avance que toutes les
+4 ms avant Linux 6.13). `VERIFY_S` : 20 s de relecture en tout ; au-delà, clé et NAS → taille et date EXACTE relevées en posant
+la copie (une date remise à la seconde seulement est donc vue), téléphone, WebDAV et Drive → la copie reste. Limite
+connue : plus de 20 s à relire, même taille ET date remise à l'identique (FAT32 : à 2 s près). GIO écrit sous le vrai nom : une autre taille que l'annoncée = déjà enregistrée par quelqu'un, pas de `seal`.
+Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
+Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
+Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie
+cachée de « Remplacer », ancien dossier : `discard` (avant : « Échec » et dossier `.odysseus-copie-…` laissé). PAS de droits
+posés à la fin seulement : un arrêt brutal laisserait ouverts des dossiers privés. Déplacement mené à terme : une erreur par fichier
+qui ne peut pas partir, le reste part. Essayé sur de vrais WebDAV (wsgidav, chemin FUSE et URI, serveur figé) et NTFS
+(ntfs-3g) ; fusefat perd la date en renommant et n'ajoute rien en fin de fichier : ne pas y tester ça. Testeur aléatoire
+(quelqu'un retouche la destination, arrêt n'importe quand) : 4 800 essais, aucune perte ; 27 en 15 s sur l'ancien code. Voir
 `InterruptedMoveTest`, `test_interrupted_move_gives_everything_back`, `deplacement_annule_en_route` d'ui_smoke.
 Pile Rétablir : `undo` y réserve une entrée VIDE (`pending`), remplie à la fin par ce qui a vraiment été annulé
 (`_moved_by`, opération arrêtée comprise). L'entrée entière posée d'avance faisait emporter par Ctrl+Maj+Z un nouveau

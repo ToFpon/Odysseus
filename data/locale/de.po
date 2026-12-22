@@ -6199,3 +6199,21 @@ msgstr "Der Ordner „{0}“ ist nicht mehr derselbe: an Ort und Stelle belassen
 
 msgid "Retrait de la copie entamée…"
 msgstr "Unvollständige Kopie wird entfernt …"
+
+msgid "Copie différente de l'original : laissée à destination"
+msgstr "Die Kopie weicht vom Original ab: am Ziel belassen"
+
+msgid "Copie impossible à vérifier : laissée à destination"
+msgstr "Die Kopie konnte nicht überprüft werden: am Ziel belassen"
+
+msgid "{0} : copie laissée à destination"
+msgstr "{0}: Kopie am Ziel belassen"
+
+msgid "Le support ne répond plus"
+msgstr "Das Gerät antwortet nicht mehr"
+
+msgid "L'ancien élément ne peut pas revenir : copie laissée à destination"
+msgstr "Das vorherige Element kann nicht wiederhergestellt werden: Kopie am Ziel belassen"
+
+msgid "L'ancien élément reste à la corbeille : sa place est prise"
+msgstr "Das vorherige Element bleibt im Papierkorb: Sein Platz ist belegt"

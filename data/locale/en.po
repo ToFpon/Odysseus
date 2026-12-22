@@ -6140,3 +6140,21 @@ msgstr "The folder “{0}” is no longer the same one: left in place"
 
 msgid "Retrait de la copie entamée…"
 msgstr "Removing the unfinished copy…"
+
+msgid "Copie différente de l'original : laissée à destination"
+msgstr "The copy differs from the original: left at the destination"
+
+msgid "Copie impossible à vérifier : laissée à destination"
+msgstr "The copy could not be checked: left at the destination"
+
+msgid "{0} : copie laissée à destination"
+msgstr "{0}: copy left at the destination"
+
+msgid "Le support ne répond plus"
+msgstr "The device is no longer responding"
+
+msgid "L'ancien élément ne peut pas revenir : copie laissée à destination"
+msgstr "The previous item cannot be brought back: copy left at the destination"
+
+msgid "L'ancien élément reste à la corbeille : sa place est prise"
+msgstr "The previous item stays in the trash: its place is taken"
