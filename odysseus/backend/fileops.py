@@ -73,10 +73,12 @@ class Place(str):
     """Chemin gardé dans l'historique. ident : la fiche de l'élément qu'on y a mis — Ctrl+Z ne
     doit pas emporter un nouveau document qui a repris ce nom ; None là où l'inode n'est pas sûr (FAT, FUSE,
     réseau). folder : pour un dossier, ce qu'il faut pour le recréer (droits, dates…). home : le dossier qui le
-    contient (`folder_place`), pour le reconnaître, ou le recréer avec ses droits s'il a disparu."""
+    contient (`folder_place`), pour le reconnaître, ou le recréer avec ses droits s'il a disparu. merged : parti d'un
+    dossier fusionné dans un autre ; il n'est rendu, ou versé de nouveau, qu'entre ces deux dossiers-là."""
     ident: Optional[Identity] = None
     folder: Optional[tuple] = None
     home: Optional["Place"] = None
+    merged: bool = False
 
 
 class Identity:
@@ -136,20 +138,25 @@ def _ident(s: os.stat_result) -> tuple:
 
 
 def _home(path: str, homes: Optional[dict]) -> tuple:
-    """(_trust, dossier qui contient path), retenus dans homes le temps d'une opération."""
+    """(_trust, dossier qui contient path), retenus dans homes le temps d'une opération. Chaque dossier connaît le
+    sien (`home`), jusqu'en haut : plusieurs disparus à la fois sont recréés chacun avec ses droits."""
+    homes = {} if homes is None else homes
     where = os.path.dirname(path.rstrip("/"))
-    got = (homes or {}).get(where)
-    if got is None:
-        trust, home = _trust(where), None
+    up = [where]
+    while up[-1] not in homes and os.path.dirname(up[-1]) != up[-1]:
+        up.append(os.path.dirname(up[-1]))
+    for folder in reversed(up):
+        if folder in homes:
+            continue
+        trust, home = _trust(folder), None
         if trust == "firm":
             try:
-                home = folder_place(where)
+                home = folder_place(folder)
+                home.home = homes.get(os.path.dirname(folder), (None, None))[1] if folder != "/" else None
             except OSError:
                 pass
-        got = (trust, home)
-        if homes is not None:
-            homes[where] = got
-    return got
+        homes[folder] = (trust, home)
+    return homes[where]
 
 
 def vacant(path: str, homes: Optional[dict] = None) -> str:
@@ -268,7 +275,7 @@ def remake_home(path: str) -> None:
     if home is None:
         os.makedirs(where, exist_ok=True)
         return
-    os.makedirs(os.path.dirname(where), exist_ok=True)
+    remake_home(home)
     os.mkdir(where, 0o700)
     renewed(home.ident, where)
     restore_folder(home)
@@ -438,6 +445,7 @@ class _Copier:
         self.current = ""
         self.copied: dict = {}       # sources copiées avec succès -> _Copied, dossier avant son contenu
         self._trusts: dict = {}      # périphérique -> _trust
+        self.homes: dict = {}        # voir _home
         self.created_here: set = set()   # destinations créées par cette opération (casefold)
         self.windows = False         # destination FAT / exFAT / NTFS : noms et casse « à la Windows »
         self.fat = False             # FAT32 : 4 Go maximum par fichier
@@ -501,8 +509,11 @@ class _Copier:
         return self._trusts[dev], _state(path, self._trusts[dev], copy)
 
     def _made(self, src: str, dst: str):
-        if os.path.dirname(dst) not in self.made:
-            self.roots.append((src, placed(dst)))      # l'identité maintenant : une question peut suivre
+        up = self.copied.get(os.path.dirname(src))
+        # deux dossiers de même nom déplacés ensemble : celui de A est créé, celui de B versé dedans — ce qui
+        # vient de B y retourne, même si le dossier d'arrivée est à nous
+        if os.path.dirname(dst) not in self.made or (up is not None and up.folder is not None):
+            self.roots.append((src, placed(dst, self.homes)))      # l'identité maintenant : une question peut suivre
         self.made.add(dst)
 
     def _created(self, dst: str):
@@ -698,7 +709,7 @@ class _Copier:
                     except FileExistsError:
                         raise _Taken(dst) from None
                 merged = existed and self.move
-                self.copied[src] = _Copied(placed(dst) if merged else dst,
+                self.copied[src] = _Copied(placed(dst, self.homes) if merged else dst,
                                            folder=folder_place(src) if merged else None)
                 self._created(dst)
                 if not existed:
@@ -1180,8 +1191,10 @@ def _follow_copied(copier: "_Copier") -> tuple[list, list, list]:
             tops.append((path, c.dst))
         if c.dst != expected:
             moved.append((path, c.dst))
-        carried = up is not None and up[1]
-        if carried:
+        carried = up is not None and up[1] and c.folder is None
+        if c.folder is not None:                 # même dans un dossier créé à l'instant par un homonyme
+            merged.append(path)
+        elif carried:
             if c.dst != expected:
                 folder_prefs.moved(expected, c.dst)
         elif c.dst in copier.made:
@@ -1281,7 +1294,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                     folder_prefs.moved(src, dst)
                     res.moved.append((src, dst))
                     res.created.append(dst)
-                    direct.append((src, placed(dst)))
+                    direct.append((src, placed(dst, copier.homes)))
                 except OSError as e:
                     res.errors.append((dst, e.strerror or str(e)))
                 return
@@ -1299,7 +1312,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
         folder_prefs.moved(src, dst)
         res.moved.append((src, dst))
         res.created.append(dst)
-        direct.append((src, placed(dst)))
+        direct.append((src, placed(dst, copier.homes)))
         return
     res.errors.append((src, os.strerror(errno.EEXIST)))     # nom refusé sans fin (voir _Copier.place)
 
@@ -1322,6 +1335,18 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
     since = _trash_stamp()
     homes: dict = {}
     origins = {s: vacant(s, homes) for s in sources} if move else {}
+
+    def origin(s: str) -> str:
+        """Place quittée par s, avec le dossier où le remettre : tel qu'avant l'opération, même vidé puis retiré."""
+        if s in origins:
+            return origins[s]
+        out = s if isinstance(s, Place) else Place(s)
+        up = copier.copied.get(os.path.dirname(s))
+        if up is not None and up.folder is not None:
+            out.home, out.merged = up.folder, True
+        else:
+            out.home = _home(s, homes)[1]
+        return out
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
     finally:
@@ -1333,7 +1358,10 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         res.new_items = [d for _s, d in direct] + [d for _s, d in copier.roots]
         if move:
             for folder, _d in folders:
-                folder.home = getattr(origins.get(folder), "home", None)
+                if folder in origins:
+                    folder.home = origins[folder].home
+                else:
+                    origin(folder)
             res.new_moves = folders + direct
             for s_, d in copier.roots:
                 if not os.path.lexists(s_):
@@ -1343,7 +1371,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     # est parti, élément par élément — avant, l'annulation devenait celle d'une COPIE et
                     # mettait à la corbeille les seuls exemplaires des fichiers déplacés
                     res.new_moves.extend(t for t in tops if t[0].startswith(s_.rstrip("/") + "/"))
-        res.new_moves = [(s if getattr(s, "folder", None) else origins.get(s, s), d) for s, d in res.new_moves]
+        res.new_moves = [(s if getattr(s, "folder", None) else origin(s), d) for s, d in res.new_moves]
         if copier.replaced:
             res.replaced = trashed_uris(job, copier.replaced, since)
         job.partial = res
