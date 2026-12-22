@@ -227,7 +227,7 @@ class FolderPanel(Gtk.Box):
             except Exception as e:  # noqa: BLE001
                 alert(self.win, tr("Création impossible"), getattr(e, "strerror", None) or str(e))
                 return
-            host._push_undo(("create", [path]))
+            host._push_undo(("create", [fileops.placed(path)]))
             if folder == self.path:
                 self._select_after = name
                 self.refresh()

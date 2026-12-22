@@ -68,6 +68,104 @@ class Result:
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
 
 
+class Place(str):
+    """Chemin gardé dans l'historique. ident : (périphérique, inode, type) de l'élément qu'on y a mis — Ctrl+Z ne
+    doit pas emporter un nouveau document qui a repris ce nom ; None là où l'inode n'est pas sûr (FAT, FUSE,
+    réseau). folder : dossier source retiré par une fusion, ce qu'il faut pour le recréer (droits, dates…)."""
+    ident: Optional[tuple] = None
+    folder: Optional[tuple] = None
+
+
+def placed(path: str, trusts: Optional[dict] = None) -> str:
+    """path avec l'identité de l'élément qui s'y trouve. Aucun appel système sur un partage réseau."""
+    if isinstance(path, Place) or not path.startswith("/"):
+        return path
+    where = os.path.dirname(path.rstrip("/"))
+    trust = (trusts or {}).get(where) or _trust(where)
+    if trusts is not None:
+        trusts[where] = trust
+    out = Place(path)
+    if trust == "firm":
+        try:
+            s = os.lstat(path)
+            out.ident = (s.st_dev, s.st_ino, st.S_IFMT(s.st_mode))
+        except OSError:
+            pass
+    return out
+
+
+def mark_places(res) -> None:
+    """Identité de tout ce qu'une opération vient de poser, pour son entrée d'annulation (dans son fil)."""
+    if not isinstance(res, Result) or res.kind == "delete":
+        return
+    trusts: dict = {}
+    for items in (res.created, res.new_items):
+        items[:] = [placed(p, trusts) for p in items]
+    for pairs in (res.moved, res.new_moves):
+        pairs[:] = [(s, placed(d, trusts)) for s, d in pairs]
+
+
+def check_ours(path: str) -> None:
+    """Refuse (OSError) si path désigne maintenant un autre élément que celui qu'on y avait mis. Un document
+    ENREGISTRÉ depuis a souvent un nouvel inode (écrit à côté puis renommé) : c'est toujours lui, sauf si
+    l'original est encore là, dans le même dossier, sous un autre nom (copie de secours « ~ » mise à part)."""
+    ident = getattr(path, "ident", None)
+    if ident is None:
+        return
+    try:
+        s = os.lstat(path)
+    except OSError:
+        return                       # absent : l'opération le dira
+    kind = st.S_IFMT(s.st_mode)
+    if s.st_dev != ident[0] or (s.st_dev, s.st_ino, kind) == ident:
+        return                       # même élément, ou disque remonté : numéro de périphérique changé
+    if kind == ident[2] and not st.S_ISDIR(kind):
+        folder, name = os.path.split(path)
+        with os.scandir(folder) as it:
+            others = {e.name for e in it if e.inode() == ident[1]} - {name, name + "~", name + ".bak"}
+        if not others:
+            return
+    raise OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
+
+
+def only_ours(paths: list, res: "Result") -> list:
+    """Les chemins qui désignent encore nos éléments ; les autres sont notés dans res.errors."""
+    out = []
+    for p in paths:
+        try:
+            check_ours(p)
+            out.append(p)
+        except OSError as e:
+            res.errors.append((p, e.strerror or str(e)))
+    return out
+
+
+def folder_place(path: str) -> Place:
+    """Dossier source sur le point d'être vidé par une fusion : ce qu'il faut pour le recréer à l'identique."""
+    s = os.lstat(path)
+    attrs = {}
+    try:
+        for name in os.listxattr(path):              # ACL comprises
+            attrs[name] = os.getxattr(path, name)
+    except OSError:
+        pass
+    out = Place(path)
+    out.folder = (st.S_IMODE(s.st_mode), (s.st_atime_ns, s.st_mtime_ns), s.st_gid, attrs)
+    return out
+
+
+def restore_folder(place: Place) -> None:
+    """Droits, attributs et dates d'un dossier recréé (en 0700) par l'annulation, son contenu revenu."""
+    mode, times, gid, attrs = place.folder
+    steps = [lambda: os.chown(place, -1, gid)] if os.lstat(place).st_gid != gid else []
+    steps += [lambda n=n, v=v: os.setxattr(place, n, v) for n, v in attrs.items()]
+    for step in steps + [lambda: os.chmod(place, mode), lambda: os.utime(place, ns=times)]:
+        try:
+            step()
+        except OSError:
+            pass
+
+
 # ---------------------------------------------------------------------------
 # Noms
 # ---------------------------------------------------------------------------
@@ -157,6 +255,7 @@ class _Copied:
     dst: str
     src_state: Optional[tuple] = None     # (_trust, _state) ; None : dossier
     dst_state: Optional[tuple] = None     # None : copie non vérifiable (téléphone, WebDAV)
+    folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
 
 
 def _trust(path: str) -> str:
@@ -282,7 +381,7 @@ class _Copier:
 
     def _made(self, src: str, dst: str):
         if os.path.dirname(dst) not in self.made:
-            self.roots.append((src, dst))
+            self.roots.append((src, placed(dst)))      # l'identité maintenant : une question peut suivre
         self.made.add(dst)
 
     def _created(self, dst: str):
@@ -477,7 +576,7 @@ class _Copier:
                         os.mkdir(dst)
                     except FileExistsError:
                         raise _Taken(dst) from None
-                self.copied[src] = _Copied(dst)
+                self.copied[src] = _Copied(dst, folder=folder_place(src) if existed and self.move else None)
                 self._created(dst)
                 if not existed:
                     self._made(src, dst)
@@ -921,10 +1020,11 @@ def _prune_moved(src: str, copied: dict) -> list:
     return kept
 
 
-def _follow_copied(copier: "_Copier") -> tuple[list, list]:
+def _follow_copied(copier: "_Copier") -> tuple[list, list, list]:
     """Déplacement par copie : où est vraiment chaque élément parti. Renvoie (moved, tops) — moved : les
     correspondances à suivre (signets, étoiles, réglages), un élément n'y est que si celle de son dossier ne
-    suffit pas (dossier resté, élément renommé) ; tops : les plus hauts éléments partis, à ramener par Ctrl+Z.
+    suffit pas (dossier resté, élément renommé) ; tops : les plus hauts éléments partis, à ramener par Ctrl+Z ;
+    folders : dossiers sources retirés par une fusion (vides compris), à recréer par Ctrl+Z.
     Prévient aussi GVfs (couleur, emblèmes) ; dans une fusion, la destination garde ses réglages."""
     gone: dict = {}              # source partie -> (destination, réglages déjà emportés avec son dossier)
     moved, tops, merged = [], [], []
@@ -949,7 +1049,8 @@ def _follow_copied(copier: "_Copier") -> tuple[list, list]:
         gone[path] = (c.dst, carried)
     for path in reversed(merged):
         folder_prefs.removed(path)
-    return moved, tops
+    return moved, tops, [(copier.copied[p].folder, copier.copied[p].dst) for p in merged
+                         if copier.copied[p].folder is not None]
 
 
 def _remove(path: str):
@@ -1037,7 +1138,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                     folder_prefs.moved(src, dst)
                     res.moved.append((src, dst))
                     res.created.append(dst)
-                    direct.append((src, dst))
+                    direct.append((src, placed(dst)))
                 except OSError as e:
                     res.errors.append((dst, e.strerror or str(e)))
                 return
@@ -1055,7 +1156,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
         folder_prefs.moved(src, dst)
         res.moved.append((src, dst))
         res.created.append(dst)
-        direct.append((src, dst))
+        direct.append((src, placed(dst)))
         return
     res.errors.append((src, os.strerror(errno.EEXIST)))     # nom refusé sans fin (voir _Copier.place)
 
@@ -1079,14 +1180,14 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
     finally:
-        parts, tops = _follow_copied(copier) if move else ([], [])
+        parts, tops, folders = _follow_copied(copier) if move else ([], [], [])
         res.moved.extend(parts)
         folder_prefs.settle()
         # annulé en cours de route aussi : ce qui a été fait reste annulable (job.partial), sinon
         # Ctrl+Z défaisait l'opération D'AVANT (audit de novembre 2026)
         res.new_items = [d for _s, d in direct] + [d for _s, d in copier.roots]
         if move:
-            res.new_moves = list(direct)
+            res.new_moves = folders + direct
             for s_, d in copier.roots:
                 if not os.path.lexists(s_):
                     res.new_moves.append((s_, d))

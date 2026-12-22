@@ -7,6 +7,7 @@ alors par Gio.File, et c'est le démon GVfs (root pour admin://) qui fait le tra
 
 from __future__ import annotations
 
+import errno
 import os
 from typing import Optional
 
@@ -260,6 +261,10 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
         if is_dir:
             if rel in blocked:
                 continue
+            # un fichier a pris la place du dossier depuis : jamais copié, il ne doit pas partir
+            if not now or now.get(key) is not None:
+                keep(child, rel, tr("Modifié depuis : laissé tel quel"))
+                continue
         elif now and key not in now:
             gone.add(rel)                 # retiré par un autre programme
             continue
@@ -270,7 +275,15 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
             keep(child, rel, tr("Sa copie a changé ou disparu : original gardé"))
             continue
         try:
-            child.delete(None)
+            if is_dir and src.is_native():
+                try:
+                    os.rmdir(child.get_path())        # refuse un fichier, même arrivé à l'instant
+                except OSError as e:
+                    if e.errno != errno.ENOENT:
+                        keep(child, rel, e.strerror or str(e))
+                        continue
+            else:
+                child.delete(None)
         except GLib.Error as e:
             if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
                 keep(child, rel, e.message)

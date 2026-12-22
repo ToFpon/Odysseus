@@ -6181,3 +6181,6 @@ msgstr "Video des bewegten Fotos"
 
 msgid "Sa copie a changé ou disparu : original gardé"
 msgstr "Die Kopie wurde geändert oder ist verschwunden: Original behalten"
+
+msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
+msgstr "Ein anderes Element trägt inzwischen diesen Namen: unverändert gelassen"
