@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from odysseus.backend import archive, formats, tools  # noqa: E402
+from odysseus.backend import archive, fileops, formats, tools  # noqa: E402
 from odysseus.backend.engine import Job, PasswordRequired  # noqa: E402
 
 
@@ -431,6 +431,57 @@ class BackendTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o600, real_name)
             os.remove(link)
             os.remove(real)
+
+    def test_edit_swaps_at_the_end(self):
+        """7-Zip supprimait l'ancienne archive, puis renommait la nouvelle : courant coupé entre les deux, plus rien sous
+        ce nom ; et la version enregistrée entre-temps par un autre programme disparaissait."""
+        folder, d, b = (os.path.join(self.root, n) for n in ("lots", "d", "b.txt"))
+        old = os.path.join(self.root, "avant", "d")
+        for f in (folder + "/lot", b, d + "/a", d + "/b", old + "/a", old + "/c"):
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, "w") as fh:
+                fh.write(f)
+        os.remove(folder + "/lot")
+        os.utime(old + "/a", (1700000000, 1700000000))
+
+        def update(mode):
+            return lambda j, x: archive.create(j, [d], x, archive.CreateOptions(fmt=x.rsplit(".", 1)[1],
+                                                                                update_mode=mode))
+        changes = [(lambda j, x: archive.add_to_archive(j, x, [b]), "b.txt d/a d/c"),
+                   (lambda j, x: archive.add_to_archive(j, x, [b], "sous"), "d/a d/c sous/b.txt"),
+                   (lambda j, x: archive.rename_in_archive(j, x, "d/a", "d/z"), "d/c d/z"),
+                   (lambda j, x: archive.delete_from_archive(j, x, ["d/a"]), "d/c"),
+                   (lambda j, x: archive.new_folder_in_archive(j, x, "neuf"), "d/a d/c"),
+                   (update("add"), "d/a d/b d/c"), (update("update"), "d/a d/b d/c"),
+                   (update("sync"), "d/a d/b"), (update("fresh"), "d/a d/c")]
+
+        def read(path):
+            with open(path, "rb") as fh:
+                return fh.read()
+        other, tool = b"enregistree par un autre programme", Job.run_tool
+
+        def saved_meanwhile(job, *args, **kw):
+            out = tool(job, *args, **kw)
+            with open(lot, "wb") as fh:
+                fh.write(other)
+            return out
+        for ext in ("zip", "7z", "tar"):
+            for i, (change, names) in enumerate(changes):
+                with self.subTest(ext=ext, change=i):
+                    lot = os.path.join(folder, "lot." + ext)
+                    self._seven("a", lot, old)
+                    before = read(lot)
+                    with mock.patch.object(fileops, "swap_in", side_effect=OSError(5, "coupure")):
+                        self.assertEqual(Job("", lambda j: change(j, lot)).run_sync().error, "coupure")
+                    self.assertEqual((read(lot) == before, os.listdir(folder)), (True, ["lot." + ext]))
+                    run(lambda j: change(j, lot))
+                    entries = archive.list_archive(lot).entries
+                    self.assertEqual(" ".join(sorted(e.path for e in entries if not e.is_dir)), names)
+                    self.assertEqual("neuf" in [e.path for e in entries], i == 4)
+                    with mock.patch.object(Job, "run_tool", saved_meanwhile):
+                        self.assertEqual(Job("", lambda j: change(j, lot)).run_sync().state, "failed")
+                    self.assertEqual((read(lot), os.listdir(folder)), (other, ["lot." + ext]))
+                    os.remove(lot)
 
     def test_add_to_protected_archive(self):
         """Sans mot de passe, le fichier ajouté à une archive protégée y était rangé EN CLAIR, sans rien dire ;

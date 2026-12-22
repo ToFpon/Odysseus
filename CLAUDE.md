@@ -50,6 +50,8 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   d'« Annuler », un clic trop tardif ouvrait un journal modal). Après une question : `RESHOW_AFTER_QUESTION_MS`. Les
   redessins forcés de la fenêtre du dessous essayés en novembre n'y faisaient RIEN (5 fantômes sur 10 avec, 4 sans) :
   retirés. Invisible sous Xvfb seul et sous openbox → `tests/ui_wm.py` ; et `dialogues_fenetres` d'ui_smoke.
+  VALIDÉ chez Tof (2.9.15, son Zorin et son Pixel : « tout est nickel ») ; la seconde « Terminé » en vert (classe
+  `success` de `JobRow`) lui plaît : la garder.
   Question « Remplacer ? » (`_ask_conflict`, posée depuis le fil de la tâche) : attente par tranches de 0,25 s ; la
   tâche annulée pendant que la boîte est ouverte (Quitter annule tout) rend « cancel » tout de suite et la boîte est
   fermée (avant : tâche « en cours » jusqu'à la réponse). Issue ToFpon/Odysseus#83, étape `points_faibles_83`.
@@ -179,7 +181,9 @@ serveur en mémoire — www.googleapis.com détourné dans un espace de montage 
 première lecture. OneDrive : pas de faux serveur, même code.
 Partages réseau (`tests/fake_share.py`, sans root ni paquet de plus) : de VRAIS gvfsd-dav / gvfsd-ftp et leur chemin FUSE devant un
 petit serveur WebDAV ou FTP d'ici, qui refuse les envois (`room`) ou les fait attendre (`slow`). `test_shares` (cas dans
-`share_cases.py`) ; le même fichier imite un téléphone et des inodes oubliés dans un dossier ordinaire.
+`share_cases.py`) ; le même fichier imite un téléphone, un fichier de NAS ouvert sur un autre PC et des inodes oubliés dans un
+dossier ordinaire. SFTP (`Sftp`) : le VRAI gvfsd-sftp sans serveur SSH — « ssh » est un script du test, qui lance le sftp-server
+d'OpenSSH derrière `relay` ; `refuse(2, 3)` refuse les 2e et 3e renommages (sauté si openssh-sftp-server manque).
 
 `tests/test_destructive.py` : remplacer, fusionner, annuler, déplacer entre deux systèmes de fichiers,
 liens symboliques, corbeille — sur un arbre jetable, avec un dossier « précieux » qui ne doit jamais
@@ -460,7 +464,10 @@ Découpage annulé ou interrompu : morceaux retirés (`split_file.discard`), l'a
 (`CreateSafetyTest`).
 
 Modifier une archive par 7-Zip (ajout, suppression, renommage, nouveau dossier, mise à jour) : TOUJOURS par `_edit`.
-7-Zip écrit une nouvelle archive et la renomme par-dessus : ouverte par un lien, le lien devenait une copie et la
+De lui-même, 7-Zip écrit une nouvelle archive, SUPPRIME l'ancienne, puis renomme la nouvelle : courant coupé, serveur qui
+refuse, archive ouverte sur un autre PC → plus rien sous ce nom ; enregistrée entre-temps par un autre programme → sa version
+perdue. `_edit` lui fait écrire la nouvelle à côté (`-u- -u!NOUVELLE` ; « -uq0!… » pour synchroniser), fsync, puis `swap_in`
+(`test_edit_swaps_at_the_end`). Ouverte par un lien, le lien devenait une copie et la
 vraie archive restait telle quelle ; une archive 0600 devenait 0644 (umask + chmod). Vrai nom sans extension : point
 final, sinon 7-Zip crée « nom.zip » à côté. Ajout à une archive protégée : `_check_password` d'abord — sans mot de
 passe le fichier était rangé EN CLAIR, avec un mot de passe mal tapé il était chiffré avec la faute de frappe ;
@@ -566,6 +573,17 @@ Le contrôle « modifié depuis » est DANS `swap_in`, après l'envoi, juste ava
 sous les vrais noms dans notre dossier caché (`transfer(ours=True)`), 3 fois plus vite qu'avant ; pas la place ici
 (`_fits_here`) : directement sur SMB / SFTP. Liens refusés par le support : signalés sans cible, le reste est extrait. Samba
 ignore la casse : « a » et « A » d'une même archive → « a (2) » (`_both` ; avant : « annulée » par personne).
+REMPLACER un fichier sur SMB, SFTP, AFP, ou sur un NAS monté par fstab (`fsinfo.removes_first`) : la bibliothèque de Samba,
+GVfs (gvfsbackendsftp.c, `move_lstat_reply`) et le noyau (`cifs_rename2`, dès que le serveur refuse) SUPPRIMENT l'ancien, puis
+renomment le nouveau. Photo ouverte sur un autre PC, renommage refusé, connexion coupée entre les deux : ancien ET nouveau
+perdus (2.9.15 et avant ; piste donnée par Codex, prouvé sur un vrai Samba : pivoter, F8, étiquettes, PDF ; et sur un vrai sshd ;
+« Remplacer » : l'ancien seul, la source restait).
+→ `_swap_into` : l'ancien mis de côté sous un nom caché, le nouveau prend son nom, et SEULEMENT ensuite l'ancien part ; refusé,
+tout est remis, sinon l'erreur dit le nom caché. Ouvert ailleurs : renommer est permis, `.odysseus-ancien-…` part de lui-même
+quand l'autre PC le referme (même chose que sur un disque : ce que l'autre y écrirait encore est perdu). WebDAV, FTP, NFS : un
+seul renommage, fait par le serveur. Filet pour tous les partages (`swap_in`, `untouched`) : échange raté et original plus
+vérifiable → notre copie va dans le dossier personnel, et c'est dit. Jamais d'`os.replace` direct sur un fichier de
+l'utilisateur. Voir `SftpTest`, `OpenElsewhereTest`. cifs du noyau : lu dans ses sources, pas essayé (pas de module ici).
 Ctrl+Z d'un déplacement (`move_new`, autre disque) : par `_Copier` (`_copy_whole`), plus par shutil — rien ne revenait sur un
 partage (droits refusés), ni avancement ni « Annuler » vers une clé.
 Limite : gvfsd-ftp ne sait pas se déplacer dans un fichier lu : image, PDF ou archive RANGÉS sur un FTP → à copier ici d'abord.
@@ -658,6 +676,9 @@ en tri par taille / durée : `value_arrived`. Lecture en deux temps (> 4000) seu
 type devinait le type avant le stat) ; tri demandé pendant les stat → retrié à la fin. Clic différé : la position
 suit les insertions. Recherche : la vue n'est plus ramenée au meilleur résultat à chaque lot. Colonnes : F5 garde
 le chemin sélectionné, colonnes retirées = surveillance arrêtée (`MillerView.stop`, fuite inotify).
+Élément choisi, puis supprimé (Suppr, autre programme) : le modèle n'annonce pas de changement de sélection, seulement des lignes
+en moins → `Pane._chosen` comparé après coup (`_check_empty_page`) ; avant, l'encart du bas disait encore « « x » sélectionné », et
+l'aperçu F4 montrait le fichier parti (`selection_disparue` d'ui_smoke).
 Fils : `workers.Pool` garde TOUS les rappels d'une clé (ligne relue pendant le calcul : nombre d'éléments vide pour
 toujours) et prévient `dropped` d'une tâche retirée ; recherche dans le contenu (`search.run`) : stderr lu à part
 (au-delà de 64 Ko de « Permission non accordée », grep et nous nous attendions à vie), « Arrêter » tue le groupe de
@@ -858,8 +879,8 @@ au `strace`, 120 appels dans le scénario du test). Comme Nautilus : le nom est 
 l'opération se fait dans un fil (`_away` : téléphone, partage, Drive, admin:// ; `_make_away`, `_rename_again`) — c'est elle
 qui refuse un nom pris entre-temps. Sélection après coup : `Pane.select_soon`. Testé : `telephone_occupe` d'ui_smoke (chaque appel
 système attend la fin d'un « envoi », ceux du fil principal sont comptés).
-Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; F2 et « Pivoter » en copie VALIDÉS chez Tof
-sur son Pixel 8a, 2.9.14 ; remplacer l'original sur place : pas encore essayé sur un vrai) : par le
+Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; VALIDÉ chez Tof sur son Pixel 8a : F2 et
+« Pivoter » en copie, 2.9.14, « Pivoter » en remplaçant l'original, 2.9.15) : par le
 chemin FUSE, c'est un « déplacement » ; GVfs SUPPRIME d'abord la destination, puis Android refuse (« déjà dans ce dossier ») :
 pivoter une photo sur place la faisait disparaître, F2 échouait. `_rename_new` → `_rename_on_device` (GIO, comme Nautilus),
 seulement si les deux chemins sont dans CE téléphone (sinon c'est le fichier d'ici qui était renommé) ;

@@ -1,4 +1,4 @@
-"""Partages réseau de GVfs (WebDAV, FTP) : de vrais démons devant un serveur d'essai (`fake_share`). Un envoi que le
+"""Partages réseau de GVfs (WebDAV, FTP, SFTP) : de vrais démons devant un serveur d'essai (`fake_share`). Ce que le
 serveur refuse ne doit jamais coûter un original. Lancé par test_shares.py dans un processus à part, avec son bus."""
 
 import os
@@ -56,7 +56,8 @@ class OnShare:
 
     @classmethod
     def setUpClass(cls):
-        cls.share = fake_share.Share(cls.kind, tempfile.mkdtemp(dir=BASE))
+        root = tempfile.mkdtemp(dir=BASE)
+        cls.share = fake_share.Sftp(root) if cls.kind == "sftp" else fake_share.Share(cls.kind, root)
         for name in unittest.defaultTestLoader.getTestCaseNames(cls):
             os.mkdir(os.path.join(cls.share.root, name))
         cls.share.mount()
@@ -85,6 +86,10 @@ class OnShare:
         """Ce qui est sur le serveur : {chemin: taille}."""
         return {os.path.relpath(os.path.join(root, n), self.there): os.path.getsize(os.path.join(root, n))
                 for root, _dirs, names in os.walk(self.there) for n in names}
+
+
+class AnswersLate(OnShare):
+    """WebDAV, FTP : le serveur n'accepte ou ne refuse un fichier qu'à la fin de l'envoi."""
 
     def test_refused_copy_and_move(self):
         """Une copie tronquée ou absente était « réussie » (FTP), et le déplacement retirait l'original."""
@@ -164,11 +169,78 @@ class OnShare:
                 self.assertEqual(self.tree(), {})
 
 
-class FtpTest(OnShare, unittest.TestCase):
+class FtpTest(AnswersLate, unittest.TestCase):
     kind = "ftp"
 
 
-class DavTest(OnShare, unittest.TestCase):
+@unittest.skipUnless(os.path.exists(fake_share.SFTP_SERVER) and os.path.exists(fake_share.GVFSD + "-sftp"),
+                     "openssh-sftp-server ou gvfsd-sftp absent")
+class SftpTest(OnShare, unittest.TestCase):
+    """Remplacer un fichier d'un partage SFTP (ou SMB, AFP) : GVfs, la bibliothèque de Samba et 7-Zip SUPPRIMENT l'ancien,
+    puis renomment le nouveau. Renommage refusé, connexion coupée entre les deux : les deux versions étaient perdues."""
+
+    kind = "sftp"
+
+    def content(self, folder: str) -> dict:
+        out = {}
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), "rb") as f:
+                out[name] = f.read()
+            if out[name].startswith(b"PK"):
+                with zipfile.ZipFile(os.path.join(folder, name)) as z:
+                    out[name] = b"zip " + b" ".join(sorted(n.encode() for n in z.namelist()))
+        return out
+
+    def test_refused_rename(self):
+        """Le renommage n° 1, 2, 3… est refusé, ou tous à partir de là : reste l'ancien ou le nouveau, entier ;
+        s'il n'est plus sous son nom, l'erreur dit où il est."""
+        chat, chien, replace = b"un chat\n", b"un chien\n", ("replace", True)
+        new = write(self.here + "/note.txt", chien)
+        lot = windows_zip(self.here + "/lot.zip", {"note.txt": chien})
+
+        def text(j, there):
+            return search.apply_replace(search.Query(pattern="chat", folder=there),
+                                        {there + "/note.txt": {1: "un chat"}}, "chien", backup=False)[2]
+
+        def extract(j, there):
+            archive.extract(j, lot, archive.ExtractOptions(dest=there, overwrite="overwrite", subfolder="never"))
+        changes = [
+            (text, "note.txt", chat, chien), (extract, "note.txt", chat, chien),
+            (lambda j, there: fileops.transfer(j, [new], there, lambda c: replace), "note.txt", chat, chien),
+            (lambda j, there: fileops.transfer(j, [write(self.here + "/d/note.txt", chien)], there, lambda c: replace,
+                                               True), "note.txt", chat, chien),
+            (lambda j, there: archive.add_to_archive(j, there + "/lot.zip", [new]),
+             "lot.zip", b"zip a.txt", b"zip a.txt note.txt"),
+            (lambda j, there: archive.rename_in_archive(j, there + "/lot.zip", "a.txt", "b.txt"),
+             "lot.zip", b"zip a.txt", b"zip b.txt")]
+        for i, (n, ranks) in enumerate((n, ranks) for n in range(len(changes)) for ranks in (
+                (1,), (2,), (3,), (4,), (1, 2, 3, 4, 5, 6), (2, 3, 4, 5, 6), (3, 4, 5, 6), ())):
+            with self.subTest(change=n, ranks=ranks):
+                change, name, before, after = changes[n]
+                there = f"{self.there}/{i}"
+                write(f"{there}/{name}", chat)
+                if name == "lot.zip":
+                    windows_zip(f"{there}/{name}", {"a.txt": b"a"})
+                self.share.refuse(*ranks)
+                job = Job("essai", lambda j: change(j, f"{self.far}/{i}")).run_sync()
+                self.share.sane()
+                files, said = self.content(there), job.error or str(getattr(job.result, "errors", job.result) or "")
+                if files.get(name) in (before, after):
+                    self.assertEqual(list(files), [name], said)
+                    self.assertEqual(files[name] == after, not said, said)
+                else:                                       # l'ancien est à côté…
+                    self.assertGreater(len(ranks), 1)
+                    self.assertIn(next(n for n, data in files.items() if data == before), said)
+                    if change == text:                      # … et le nouveau ici : il n'existe nulle part ailleurs
+                        mine = os.path.join(os.environ["HOME"], name)
+                        self.assertIn(mine, said)
+                        with open(mine, "rb") as f:
+                            self.assertEqual(f.read(), after)
+                        os.remove(mine)
+                shutil.rmtree(there)
+
+
+class DavTest(AnswersLate, unittest.TestCase):
     kind = "dav"
 
     def test_refused_change_keeps_archive(self):

@@ -123,7 +123,7 @@ class Pane(Gtk.Box):
         self.selection.connect("selection-changed", lambda *_: self._on_selection())
         self.model.connect("state", self._on_state)
         self.model.connect("reset", lambda *_: self._on_reset())
-        self._empty_check_id = 0
+        self._empty_check_id = self._chosen = 0          # _chosen : nombre d'éléments choisis, annoncé
         self.model.connect("items-changed", self._on_items_changed)
         self.model.connect("gone", lambda *_: GLib.idle_add(self._on_gone))
 
@@ -1301,7 +1301,11 @@ class Pane(Gtk.Box):
 
     def _check_empty_page(self):
         self._empty_check_id = 0
-        if self.model.loading or self.mode == "search" or self.get_root() is None:
+        if self.model.loading or self.get_root() is None:
+            return False
+        if self._chosen != self.selection.bits.get_size():      # supprimé : l'encart et l'aperçu le gardaient
+            self._on_selection()
+        if self.mode == "search":
             return False
         empty_shown = self.stack.get_visible_child_name() == "empty"
         if empty_shown == bool(self.model.items):
@@ -1439,6 +1443,7 @@ class Pane(Gtk.Box):
     # Sélection
     # ------------------------------------------------------------------
     def _on_selection(self):
+        self._chosen = self.selection.bits.get_size()
         self._update_floating()
         if self.mode == "archive":
             self.drag.queue(self._drag_items)

@@ -743,9 +743,10 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
 
 
 def _drop(work: str):
-    """Retire une sortie de travail (nom unique, à nous) ; volumes compris s'ils ont été faits ici pour un partage."""
+    """Retire une sortie de travail (nom unique, à nous) ; volumes compris s'ils ont été faits ici pour un partage.
+    Serveur débranché : elle y reste, et l'erreur à dire est celle d'avant."""
     from .fileops import WORK_DIR
-    if os.path.lexists(work):
+    with contextlib.suppress(OSError):
         os.remove(work)
     if os.path.dirname(work) == WORK_DIR:
         for volume in glob.glob(glob.escape(work) + ".*"):
@@ -1476,29 +1477,43 @@ def _stage_tree(src: str, dst: str):
 
 
 def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cwd: Optional[str] = None) -> str:
-    """Modification par 7-Zip, qui écrit une NOUVELLE archive puis la renomme par-dessus l'ancienne :
-    - ouverte par un lien, c'est la vraie archive qu'on lui donne (sinon le lien devenait une copie modifiée et la
+    """Modification par 7-Zip, qui écrit la NOUVELLE archive à côté (-u-!) ; c'est nous qui l'échangeons avec l'ancienne.
+    De lui-même il SUPPRIME l'ancienne, puis renomme la nouvelle : coupure de courant, serveur qui refuse, archive
+    ouverte sur un autre PC (Samba), il ne restait rien sous ce nom.
+    - ouverte par un lien, c'est la vraie archive qui change (sinon le lien devenait une copie modifiée et la
       vraie archive restait telle quelle) ;
     - droits d'origine gardés, dès l'écriture (umask) : une archive privée devenait lisible par tous.
     command(chemin réel) rend les arguments ; un « -t » y est ajouté si le vrai nom n'a pas la même extension."""
-    real = os.path.realpath(archive)
+    from .fileops import _fsync_dir, _tmp_name, swap_in
+    original = Original.read(archive)
+    real, folder = original.target, os.path.dirname(original.target)
     mode = stat.S_IMODE(os.stat(real).st_mode)
     ext = formats.split_archive_name(os.path.basename(archive))[1]
 
-    def run(step: Job, path: str) -> str:
+    def run(step: Job, path: str, new: str = "") -> str:
         # nom sans extension : 7-Zip en ajouterait une (« sauvegarde.zip », nouvelle archive) ; un point final l'évite
         argv = [_7z()] + command(path if "." in os.path.basename(path) else path + ".")
         if formats.split_archive_name(os.path.basename(path))[1] != ext and not any(a.startswith("-t") for a in argv[:3]):
             argv.insert(2, "-t" + ext)
+        if new:
+            what = next((a for a in argv[:4] if a.startswith("-u")), "-u")       # « -uq0 » : synchroniser
+            argv = [a for a in argv[:4] if a != what] + argv[4:]
+            argv[2:2] = ["-u-", f"{what}!{new}"]
         return step.run_tool(argv, cwd=cwd, label=label, umask=0o777 & ~mode)
     if fsinfo.answers_late(real):
-        # 7-Zip SUPPRIME l'ancienne archive avant de renommer la nouvelle : refusée par le serveur, il ne restait rien
-        return _on_copy(job, archive, run)
+        return _on_copy(job, archive, run)         # WebDAV, FTP : un envoi refusé ne se saurait pas
+    new = _tmp_name(folder, "archive") + ("." + ext if ext else "")
     try:
-        return run(job, real)
+        text = run(job, real, new)
+        if stat.S_IMODE(os.stat(new).st_mode) != mode:
+            os.chmod(new, mode)
+        with open(new, "rb") as fh:
+            os.fsync(fh.fileno())
+        swap_in(new, original, archive, job)
+        _fsync_dir(folder)
+        return text
     finally:
-        if stat.S_IMODE(os.stat(real).st_mode) != mode:
-            os.chmod(real, mode)
+        _drop(new)
 
 
 def _on_copy(job: Job, archive: str, change: Callable[[Job, str], str]) -> str:
