@@ -96,6 +96,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.16" date="2026-12-22">
+      <description>
+        <ul>
+          <li>File on a NAS that is open on another PC: changing it (photo, tags, PDF, text) can no longer make it disappear</li>
+          <li>NAS or SFTP server cut off at the wrong moment: the old file stays in place, or a message says where the files are</li>
+          <li>Changing an archive: the old one stays in place until the new one is complete, even if the power is cut</li>
+          <li>Image tools: when an image cannot be processed, the reason is shown</li>
+          <li>The bottom of the window no longer shows a file that was just deleted as selected</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.15" date="2026-12-22">
       <description>
         <ul>

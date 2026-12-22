@@ -1,3 +1,18 @@
+odysseus (2.9.16~noble1) noble; urgency=medium
+
+  * Fichier d'un NAS ouvert sur un autre PC : le modifier (photo,
+    étiquettes, PDF, texte) ne peut plus le faire disparaître.
+  * NAS ou serveur SFTP coupé au mauvais moment : l'ancien fichier reste
+    en place, ou un message dit où sont les fichiers.
+  * Modifier une archive : l'ancienne reste en place tant que la
+    nouvelle n'est pas complète, même si le courant est coupé.
+  * Outils image : quand une image ne peut pas être traitée, la raison
+    est affichée.
+  * Le bas de la fenêtre n'annonce plus comme sélectionné un fichier qui
+    vient d'être supprimé.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 23:11:10 +0000
+
 odysseus (2.9.15~noble1) noble; urgency=medium
 
   * Un morceau d'écran ne reste plus affiché au milieu de la fenêtre
