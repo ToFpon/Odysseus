@@ -6164,3 +6164,6 @@ msgstr "Entre um arquivo e sua versão no arquivo compactado, esta atualização
 #: odysseus/backend/photometa.py
 msgid "vidéo de la photo animée"
 msgstr "vídeo da foto em movimento"
+
+msgid "Sa copie a changé ou disparu : original gardé"
+msgstr "A cópia mudou ou desapareceu: original mantido"

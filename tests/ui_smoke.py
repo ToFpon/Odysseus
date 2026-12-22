@@ -2930,6 +2930,63 @@ def onglets_permutation(win):
 
 
 @step
+def fusion_partielle_suivie(win):
+    """Fusion en partie ignorée, renommée puis annulée : onglet, tri et signet suivent chaque dossier à sa
+    vraie place (avant : dossier déplacé mais signet cassé, ou signet vers l'homonyme déjà là)."""
+    from odysseus.backend import bookmarks, folder_sort
+    base = os.path.realpath(tempfile.mkdtemp(dir=D, prefix="fusion "))
+    a, dest = os.path.join(base, "A"), os.path.join(base, "dest")
+    for d in ("A/Photos", "A/Libre", "A/Pris", "dest/A/Photos", "dest/A/Pris"):
+        os.makedirs(os.path.join(base, d))
+        open(os.path.join(base, d, "f"), "w").close()
+    watched = [os.path.join(a, n) for n in ("Libre", "Photos", "Pris")]
+    for d in watched:
+        bookmarks.toggle(d)
+        folder_sort.save(d, "size", True)
+    ws = win.new_tab(watched[1])
+    pane = ws.active
+    answers = {"A": "merge", "Libre": "merge", "Photos": "rename", "Pris": "skip"}
+    real, run, jobs = win._ask_conflict, win._run, []
+    win._run = lambda *a_, **k: jobs.append(run(*a_, **k))
+    win._ask_conflict = lambda c, *a_, **k: (answers[os.path.basename(c.src)], False)
+    try:
+        yield Wait(5, until=lambda: not pane.model.loading)
+        win.run_transfer([a], dest, move=True)
+        yield Wait(8, until=lambda: jobs[0].state not in ("pending", "running"))
+        yield Wait(5, until=lambda: pane.location != watched[1])
+        there = [os.path.join(dest, "A", "Libre"), os.path.join(dest, "A", "Photos (2)"), watched[2]]
+        check(pane.location == there[1], f"fusion : l'onglet suit le dossier renommé ({pane.location})")
+        marks = [b.path for b in bookmarks.load()]
+        check(all(d in marks for d in there) and not any(d in marks for d in watched[:2]),
+              f"fusion : chaque signet à sa vraie place ({marks})")
+        check([folder_sort.get(d) for d in there] == [("size", True)] * 3, "fusion : le tri suit aussi")
+
+        # annulée en cours : ce qui est déjà parti est suivi
+        c = os.path.join(base, "C")
+        os.makedirs(os.path.join(c, "Seul"))
+        os.makedirs(os.path.join(dest, "C"))
+        for d in (os.path.join(base, "Z"), os.path.join(dest, "Z")):
+            os.makedirs(d)
+            open(os.path.join(d, "f"), "w").close()
+        bookmarks.toggle(os.path.join(c, "Seul"))
+        win._ask_conflict = lambda k, *a_, **kw: ("merge" if k.src_is_dir else "cancel", False)
+        win.run_transfer([c, os.path.join(base, "Z")], dest, move=True)
+        yield Wait(8, until=lambda: jobs[1].state == "cancelled")
+        yield pump(0.5)
+        marks = [b.path for b in bookmarks.load()]
+        check(jobs[1].state == "cancelled" and os.path.join(dest, "C", "Seul") in marks and not os.path.exists(c),
+              f"déplacement annulé : signet du dossier déjà parti suivi ({marks})")
+    finally:
+        win._ask_conflict = real
+        del win._run
+        for b in bookmarks.load():
+            if b.path and b.path.startswith(base):
+                bookmarks.toggle(b.path)
+        win.tab_view.close_page(win.tab_view.get_page(ws))
+    yield pump(0.3)
+
+
+@step
 def renommage_multiple(win):
     """Plusieurs éléments + F2 : le dialogue « Renommer » de Nautilus (modèle, numérotation, rechercher /
     remplacer, conflits), renommage en une opération, Ctrl+Z / Ctrl+Maj+Z."""

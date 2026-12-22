@@ -86,7 +86,7 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   `test_bookmarks_private_temp`.
   Dossier renommé ou déplacé : ses signets le suivent (`bookmarks.moved`, appelé par `folder_prefs.follow`), comme
   dans Nautilus ; avant, le signet disparaissait. Voir `test_bookmarks_follow_moved_folder`.
-  Dans `folder_prefs._new_path`, arrêter la remontée à `//` aussi. Un signet `file:////home/tof/Photos`
+  Dans `folder_prefs.new_path`, arrêter la remontée à `//` aussi. Un signet `file:////home/tof/Photos`
   suffit à figer le fil principal au renommage d’un autre dossier car `dirname("//") == "//"`.
   Voir `MiscTest.test_bookmarks_double_slash_root`. Même boucle en tapant « //serveur/partage » dans la barre de
   chemin ou en ligne de commande (`Pane.open` ramène « // » à « / », `app._inside_archive`) ; testé dans `navigation`.
@@ -172,6 +172,18 @@ changer. Règles : un déplacement ne supprime à la source que ce qui a été c
 `fsync` des fichiers puis du dossier, puis échange (`_swap_into`) ; l'ancien reste si ça échoue.
 Dossier remplacé : `renameat2(RENAME_EXCHANGE)` (ctypes, `_exchange`), le nom visé existe à tout
 instant ; repli en deux renommages là où ce n'est pas géré (FAT, FUSE : testé sur ntfs-3g).
+Déplacer par copie (fusion, autre disque) — rapport de Codex, décembre 2026, `tests/test_move_safety.py` : une
+question sur l'élément suivant peut rester ouverte longtemps après la copie du premier. `_Copier.copied` = source →
+`_Copied` (place de la copie, état de la source AVANT lecture, état de la copie) ; `_prune_moved` revérifie les deux
+juste avant chaque suppression : source enregistrée depuis, ou copie disparue / changée → l'original reste, erreur
+signalée. `_trust` : inode et ctime seulement sur un disque ordinaire (pas FAT, NTFS, FUSE, réseau) ; liens durs : pas de
+ctime. Copie par GIO (téléphone, WebDAV) : copie non relue (une requête chacune). Même règle dans `move_new` (annuler vers
+un autre disque) et `gioops._remove_copied`, par `snapshot`. Contrôle et suppression restent deux opérations.
+Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là garde ses droits et sa date.
+`Result.moved` d'un déplacement = correspondances exactes (`_follow_copied` : une par élément parti dont la place ne se
+déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après
+une opération annulée (`_run`). Avant : fusion partielle = signet cassé, « Photos (2) » = signet vers l'homonyme.
+Voir `fusion_partielle_suivie` d'ui_smoke.
 Annulation testée en annulant après N octets copiés (pas de délai fixe : la copie va trop vite).
 Dans `_Copier._replace`, vérifier aussi l’annulation après `copy_tree`, avant de toucher à la destination.
 Elle peut arriver pendant le dernier `copystat` du dossier. Oublier alors les entrées temporaires de
@@ -365,7 +377,7 @@ Audit de novembre 2026 (agents, corrigé, tests `AuditFileopsTest` / `AuditArchi
 courte vers un autre disque complétée (boucle sur `os.write`) + taille vérifiée avant de poser le fichier ;
 « Remplacer » sur FAT note le nom (`_created`, sinon la casse suivante écrasait) ; nouveau dossier créé
 en exclusif (`copy_tree(fresh=True)` → `_Taken`, deux copies ne fusionnent plus) ; déplacement en partie
-raté : l'annulation ramène les éléments partis (`_moved_parts`), jamais « annuler une copie » (corbeille) ;
+raté : l'annulation ramène les éléments partis (`_follow_copied`), jamais « annuler une copie » (corbeille) ;
 `move_new` vers un autre disque sans `shutil.move` (nom caché, mise sur disque, puis suppression) ; EXDEV
 sur un même st_dev (bind, mergerfs) → copie. Archives, « supprimer après » : rien n'est supprimé avec des
 exclusions / options 7-Zip, en « Rafraîchir », ou si l'archive est dans un dossier compressé

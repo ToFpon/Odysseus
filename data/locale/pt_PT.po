@@ -5774,3 +5774,6 @@ msgstr "Entre um ficheiro e a sua versão no arquivo, esta atualização mantém
 #: odysseus/backend/photometa.py
 msgid "vidéo de la photo animée"
 msgstr "vídeo da fotografia com movimento"
+
+msgid "Sa copie a changé ou disparu : original gardé"
+msgstr "A cópia mudou ou desapareceu: original mantido"

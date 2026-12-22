@@ -164,7 +164,7 @@ def move(target: str, index: int, path: str = BOOKMARKS_FILE):
 def moved(pairs: list[tuple[str, str]], path: Optional[str] = None):
     """Dossiers renommés ou déplacés : leurs signets, et ceux de leur contenu, les suivent (place et nom choisi
     gardés). Avant, le signet visait l'ancien nom et disparaissait de la barre latérale."""
-    from .folder_prefs import _moves, _new_path
+    from .folder_prefs import _moves, new_path
     path = path or BOOKMARKS_FILE
     moves = _moves(pairs)
     if not moves:
@@ -173,7 +173,7 @@ def moved(pairs: list[tuple[str, str]], path: Optional[str] = None):
     out, changed = [], []
     for b in items:
         old = b.path.rstrip("/") if b.path else ""
-        new = _new_path(old, moves)
+        new = new_path(old, moves)
         if new != old:
             b = Bookmark(to_uri(new), b.label)
             changed.append(b)

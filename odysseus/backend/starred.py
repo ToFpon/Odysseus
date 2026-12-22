@@ -24,6 +24,8 @@ from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
+from . import folder_prefs
+
 NAUTILUS_ONTOLOGY = "/usr/share/nautilus/ontology"
 # data/ à côté du paquet odysseus (comme app.DATA_DIR) : copie de l'ontologie de Nautilus 46
 BUNDLED_ONTOLOGY = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -247,22 +249,14 @@ def moved(pairs: list[tuple[str, str]]) -> bool:
         # Les destinations sont déjà finales. Pour un favori sous plusieurs sources
         # imbriquées, seule la source la plus précise doit le déplacer.
         old, new = [], []
-        remaining = {uri: Gio.File.new_for_uri(uri) for uri in current}
-        for src, dst in sorted(pairs, key=lambda pair: len(os.path.abspath(pair[0])), reverse=True):
-            s, d = Gio.File.new_for_path(src), Gio.File.new_for_path(dst)
-            for uri, f in list(remaining.items()):
-                if f.equal(s):
-                    target = d
-                else:
-                    rel = s.get_relative_path(f)
-                    if rel is None:
-                        continue
-                    target = d.resolve_relative_path(rel)
-                del remaining[uri]
+        moves = {os.path.abspath(s): os.path.abspath(d) for s, d in pairs
+                 if s.startswith("/") and d.startswith("/")}
+        for uri in current:
+            path = Gio.File.new_for_uri(uri).get_path()
+            target = folder_prefs.new_path(path, moves) if path else path
+            if target != path:
                 old.append(uri)
-                new.append(target.get_uri())
-            if not remaining:
-                break
+                new.append(Gio.File.new_for_path(target).get_uri())
         if not old:
             return False
         ok = _update("DELETE DATA { " + _triples(old) + " } ; INSERT DATA { " + _triples(new) + " }")

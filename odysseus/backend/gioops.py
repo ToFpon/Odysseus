@@ -14,7 +14,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import tr
 from .engine import Job
-from .fileops import Result, _real_location, flush_to_disk, split_ext
+from .fileops import Result, _real_location, flush_to_disk, snapshot, split_ext
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
 
@@ -198,11 +198,23 @@ def _copy_tree(job: Job, src: Gio.File, dst: Gio.File, errors: Optional[list] = 
     return entries
 
 
-def _remove_copied(entries: list) -> list:
+def _remove_copied(entries: list, before: Optional[dict] = None) -> list:
     """Déplacement par copie : retire ce qui a été COPIÉ, contenu avant dossier. Un fichier arrivé entre-temps
-    dans le dossier n'a pas été copié : il reste, son dossier aussi. Renvoie les erreurs."""
+    dans le dossier n'a pas été copié : il reste, son dossier aussi. before (`snapshot`, source locale) : un
+    fichier enregistré depuis sa copie reste. Renvoie les erreurs."""
     errors = []
-    for child, _rel, _is_dir, _size_ in reversed(entries):
+    now = {}
+    if before is not None:
+        try:
+            now = snapshot(entries[0][0].get_path())
+        except OSError:
+            pass
+    for child, _rel, is_dir, _size_ in reversed(entries):
+        path = child.get_path()
+        if before is not None and not is_dir and (path not in before or now.get(path) != before[path]):
+            if os.path.lexists(path):
+                errors.append((path, tr("Modifié depuis : laissé tel quel")))
+            continue
         try:
             child.delete(None)
         except GLib.Error as e:
@@ -300,6 +312,12 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                     # autre système de fichiers : copier puis supprimer — l'original seulement si TOUT
                     # est arrivé ; sinon il reste, la copie partielle aussi (comme une copie)
                     missed = []
+                    before = None
+                    if src.is_native() and "://" not in s:
+                        try:
+                            before = snapshot(s)
+                        except OSError:
+                            before = {}                   # pas de quoi vérifier : l'original reste
                     entries = _copy_tree(job, src, dst, missed, prog, info)
                     if not missed and dst.is_native():
                         try:
@@ -310,7 +328,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                         res.errors.extend(missed)
                         res.created.append(dst.get_path() or dst.get_uri())
                         continue
-                    res.errors.extend(_remove_copied(entries))
+                    res.errors.extend(_remove_copied(entries, before))
                 res.moved.append((s, dst.get_path() or dst.get_uri()))
             else:
                 missed = []

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import itertools
 import os
 import secrets
 import shutil
@@ -150,6 +151,56 @@ def measure(job: Optional[Job], paths: list[str]) -> tuple[int, int]:
 # Copie / déplacement
 # ---------------------------------------------------------------------------
 
+@dataclass
+class _Copied:
+    """Un élément copié : ce qu'était la source, où est sa copie et ce qu'elle était (déplacement seulement)."""
+    dst: str
+    src_state: Optional[tuple] = None     # (_trust, _state) ; None : dossier
+    dst_state: Optional[tuple] = None     # None : copie non vérifiable (téléphone, WebDAV)
+
+
+def _trust(path: str) -> str:
+    """Ce que valent les métadonnées de ce support. « firm » : inode et dates sûrs. « loose » : FAT, NTFS, FUSE
+    (inodes instables, dates arrondies). « network » : la taille même peut être en retard."""
+    if fsinfo.is_network(path):
+        return "network"
+    kind = fsinfo.fs_type(path)
+    return "loose" if not kind or kind in fsinfo.WINDOWS_LIKE or kind.startswith("fuse") else "firm"
+
+
+def _state(path: str, trust: str, copy: bool = False) -> tuple:
+    """État d'un fichier ou d'un lien, à comparer plus tard. copy : état d'une copie (son ctime change quand elle
+    reçoit son nom ; sur les autres supports, seules la présence et la taille sont fiables)."""
+    s = os.lstat(path)
+    if st.S_ISLNK(s.st_mode):
+        return ("lien", os.readlink(path))
+    kind = st.S_IFMT(s.st_mode)
+    if copy and trust != "firm":
+        return (kind, s.st_size) if trust == "loose" else (kind,)
+    if trust != "firm":
+        return (kind, s.st_size, s.st_mtime_ns)
+    # liens durs : retirer un nom change le ctime des autres
+    ctime = 0 if copy or s.st_nlink > 1 else s.st_ctime_ns
+    return (kind, s.st_size, s.st_mtime_ns, s.st_ino, ctime)
+
+
+def snapshot(path: str) -> dict:
+    """État de tout ce que contient path : comparé avant de supprimer un original copié d'un bloc."""
+    trust = _trust(path)
+    if os.path.islink(path) or not os.path.isdir(path):
+        return {path: _state(path, trust)}
+
+    def unreadable(e):
+        raise e
+    out = {}
+    for root, dirs, files in os.walk(path, onerror=unreadable):
+        out[root] = None
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
+            p = os.path.join(root, name)
+            out[p] = _state(p, trust)
+    return out
+
+
 class _Copier:
     def __init__(self, job: Job, ask: Asker, total: int, files: int, move: bool):
         self.job = job
@@ -164,7 +215,8 @@ class _Copier:
         self.started = time.monotonic()
         self._last = 0.0
         self.current = ""
-        self.copied: set = set()     # sources (fichiers, liens) copiées avec succès
+        self.copied: dict = {}       # sources copiées avec succès -> _Copied, dossier avant son contenu
+        self._trusts: dict = {}      # périphérique -> _trust
         self.created_here: set = set()   # destinations créées par cette opération (casefold)
         self.windows = False         # destination FAT / exFAT / NTFS : noms et casse « à la Windows »
         self.fat = False             # FAT32 : 4 Go maximum par fichier
@@ -218,6 +270,15 @@ class _Copier:
             self._names[folder] = names
         return names.get(name.casefold())
 
+    def _look(self, path: str, copy: bool = False) -> Optional[tuple]:
+        """(_trust, _state) pour un déplacement ; une copie simple ne supprimera rien : rien à retenir."""
+        if not self.move:
+            return None
+        dev = os.lstat(path).st_dev
+        if dev not in self._trusts:
+            self._trusts[dev] = _trust(path)
+        return self._trusts[dev], _state(path, self._trusts[dev], copy)
+
     def _made(self, src: str, dst: str):
         if os.path.dirname(dst) not in self.made:
             self.roots.append((src, dst))
@@ -260,6 +321,7 @@ class _Copier:
             raise _Taken(dst)
         tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
         tmp_created = False
+        src_state = self._look(src)      # avant la lecture : modifié pendant ou après, il restera
         try:
             with open(src, "rb") as fin:
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.S_IMODE(s.st_mode) | 0o200)
@@ -315,6 +377,7 @@ class _Copier:
                 shutil.copystat(src, tmp)
             except OSError:
                 pass
+            dst_state = self._look(tmp, copy=True)
             self.job.check_cancel()        # annulé pendant la mise sur disque : rien n'est posé
             try:
                 _rename_new(tmp, dst)
@@ -330,7 +393,7 @@ class _Copier:
                     pass
             raise
         self.done_files += 1
-        self.copied.add(src)
+        self.copied[src] = _Copied(dst, src_state, dst_state)
         self._created(dst)
         self._made(src, dst)
 
@@ -341,6 +404,7 @@ class _Copier:
         fsrc, fdst = Gio.File.new_for_path(src), Gio.File.new_for_path(dst)
         cancel = Gio.Cancellable()
         base = self.done
+        src_state = self._look(src)
 
         def progress(current, _total, *_):
             self.done = base + current
@@ -374,7 +438,8 @@ class _Copier:
             raise Cancelled()
         self.done = base + os.lstat(src).st_size
         self.done_files += 1
-        self.copied.add(src)
+        # copie non relue : chaque vérification serait une requête à l'appareil ou au serveur
+        self.copied[src] = _Copied(dst, src_state)
         self._created(dst)
         self._made(src, dst)
 
@@ -389,8 +454,9 @@ class _Copier:
             return
         try:
             if st.S_ISLNK(s.st_mode):
+                target = os.readlink(src)
                 try:
-                    os.symlink(os.readlink(src), dst)
+                    os.symlink(target, dst)
                 except FileExistsError:
                     raise _Taken(dst) from None
                 except OSError as e:
@@ -398,7 +464,7 @@ class _Copier:
                         raise OSError(e.errno, tr("les liens symboliques ne peuvent pas être copiés sur ce support"))
                     raise
                 self.done_files += 1
-                self.copied.add(src)
+                self.copied[src] = _Copied(dst, ("firm", ("lien", target)), ("firm", ("lien", target)))
                 self._created(dst)
                 self._made(src, dst)
             elif st.S_ISDIR(s.st_mode):
@@ -410,7 +476,7 @@ class _Copier:
                         os.mkdir(dst)
                     except FileExistsError:
                         raise _Taken(dst) from None
-                self.copied.add(src)
+                self.copied[src] = _Copied(dst)
                 self._created(dst)
                 if not existed:
                     self._made(src, dst)
@@ -422,10 +488,11 @@ class _Copier:
                     # même temps — sa création exclusive refuse alors le nom (_Taken) et place revérifie
                     self.place(os.path.join(src, name), child_dst, nested=True,
                                known_free=not existed and not self.windows)
-                try:
-                    shutil.copystat(src, dst)
-                except OSError:
-                    pass
+                if not existed:          # fusion : le dossier déjà là garde ses droits et sa date
+                    try:
+                        shutil.copystat(src, dst)
+                    except OSError:
+                        pass
             elif st.S_ISREG(s.st_mode):
                 self.copy_file(src, dst, s)
             else:
@@ -500,6 +567,7 @@ class _Copier:
         tmp = _tmp_name(os.path.dirname(dst), "copie")
         before = len(self.errors)
         roots_before = len(self.roots)
+        copied_before = len(self.copied)
         self.sync = True
         try:
             self.copy_tree(src, tmp)
@@ -530,6 +598,9 @@ class _Copier:
                 _swap_into(tmp, dst)
             _fsync_dir(os.path.dirname(dst))
             del self.roots[roots_before:]          # ce qui était sous le nom temporaire
+            for c in itertools.islice(reversed(self.copied.values()), len(self.copied) - copied_before):
+                if c.dst == tmp or c.dst.startswith(tmp + "/"):
+                    c.dst = dst + c.dst[len(tmp):]
             self._made(src, dst)
             # FAT / NTFS : un second élément qui ne diffère que par la casse sera renommé, pas posé
             # par-dessus celui-ci (il écrasait A avec B, puis A était supprimé de la source)
@@ -547,7 +618,7 @@ class _Copier:
         Sans ça, un déplacement supprimerait ensuite de la source des fichiers qui n'existent plus
         nulle part (_prune_moved ne retire que ce qui est dans « copied »)."""
         prefix = src.rstrip("/") + "/"
-        self.copied = {p for p in self.copied if p != src and not p.startswith(prefix)}
+        self.copied = {p: c for p, c in self.copied.items() if p != src and not p.startswith(prefix)}
         del self.roots[roots_before:]
 
 
@@ -690,6 +761,11 @@ def move_new(src: str, dst: str):
         # sur disque, pose sans écraser, puis seulement l'original retiré. shutil.move écrivait sous
         # le vrai nom (fichier tronqué si le disque est plein) et supprimait sans mise sur disque.
         tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
+        before = snapshot(src)
+
+        def unchanged():
+            if snapshot(src) != before:
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"))
         try:
             if os.path.isdir(src) and not os.path.islink(src):
                 shutil.copytree(src, tmp, symlinks=True)
@@ -698,12 +774,14 @@ def move_new(src: str, dst: str):
             else:
                 shutil.copy2(src, tmp)
             flush_to_disk(tmp)
+            unchanged()
             _rename_new(tmp, dst)
         except BaseException:
             if os.path.lexists(tmp):
                 _remove(tmp)
             raise
         flush_to_disk(dst)
+        unchanged()              # enregistré à l'instant : les deux restent
         _remove(src)
         folder_prefs.moved(src, dst)
 
@@ -781,23 +859,44 @@ def _swap_into(new: str, dst: str):
     _remove(aside)
 
 
-def _prune_moved(src: str, copied: set):
+def _prune_moved(src: str, copied: dict) -> list:
     """Après un déplacement par copie : retire de la source ce qui a été copié, et seulement ça.
-    Les éléments ignorés (conflit « ignorer ») ou en erreur restent à la source avec leurs dossiers."""
+    Les éléments ignorés (conflit « ignorer ») ou en erreur restent à la source avec leurs dossiers.
+    Une question sur l'élément suivant peut rester ouverte longtemps après la copie : la source enregistrée
+    depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)]."""
+    kept = []
+
+    def same(path: str, look: tuple, copy: bool = False) -> bool:
+        trust, state = look
+        try:
+            now = _state(path, trust, copy)
+        except OSError:
+            return False
+        # ctime noté 0 (liens durs) : l'autre nom vient d'être retiré, celui-ci est maintenant seul
+        return now == state or (len(state) == 5 and state[4] == 0 and now[:4] == state[:4])
+
+    def remove(path: str):
+        c = copied[path]
+        if c.src_state is None or not same(path, c.src_state):
+            kept.append((path, tr("Modifié depuis : laissé tel quel")))
+        elif c.dst_state is not None and not same(c.dst, c.dst_state, copy=True):
+            kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
+        else:
+            os.remove(path)
     if os.path.islink(src) or not os.path.isdir(src):
-        if src in copied:
-            os.remove(src)
-        return
+        if src in copied and os.path.lexists(src):
+            remove(src)
+        return kept
     for root, dirs, files in os.walk(src, topdown=False):
         for name in files:
             p = os.path.join(root, name)
             if p in copied:
-                os.remove(p)
+                remove(p)
         for name in dirs:
             p = os.path.join(root, name)
             if os.path.islink(p):
                 if p in copied:
-                    os.remove(p)
+                    remove(p)
             elif p in copied:
                 try:
                     os.rmdir(p)          # seulement s'il est vide : rien d'ignoré dedans
@@ -808,6 +907,38 @@ def _prune_moved(src: str, copied: set):
             os.rmdir(src)
         except OSError:
             pass
+    return kept
+
+
+def _follow_copied(copier: "_Copier") -> tuple[list, list]:
+    """Déplacement par copie : où est vraiment chaque élément parti. Renvoie (moved, tops) — moved : les
+    correspondances à suivre (signets, étoiles, réglages), un élément n'y est que si celle de son dossier ne
+    suffit pas (dossier resté, élément renommé) ; tops : les plus hauts éléments partis, à ramener par Ctrl+Z.
+    Prévient aussi GVfs (couleur, emblèmes) ; dans une fusion, la destination garde ses réglages."""
+    gone: dict = {}              # source partie -> (destination, réglages déjà emportés avec son dossier)
+    moved, tops, merged = [], [], []
+    for path, c in copier.copied.items():
+        up = gone.get(os.path.dirname(path))
+        if up is None and os.path.lexists(path):
+            continue
+        expected = os.path.join(up[0], os.path.basename(path)) if up else None
+        if up is None:
+            tops.append((path, c.dst))
+        if c.dst != expected:
+            moved.append((path, c.dst))
+        carried = up is not None and up[1]
+        if carried:
+            if c.dst != expected:
+                folder_prefs.moved(expected, c.dst)
+        elif c.dst in copier.made:
+            folder_prefs.moved(path, c.dst)
+            carried = True
+        else:
+            merged.append(path)
+        gone[path] = (c.dst, carried)
+    for path in reversed(merged):
+        folder_prefs.removed(path)
+    return moved, tops
 
 
 def _remove(path: str):
@@ -937,6 +1068,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
     finally:
+        parts, tops = _follow_copied(copier) if move else ([], [])
+        res.moved.extend(parts)
         folder_prefs.settle()
         # annulé en cours de route aussi : ce qui a été fait reste annulable (job.partial), sinon
         # Ctrl+Z défaisait l'opération D'AVANT (audit de novembre 2026)
@@ -950,7 +1083,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     # dossier en partie déplacé (un élément refusé est resté) : annuler doit ramener ce qui
                     # est parti, élément par élément — avant, l'annulation devenait celle d'une COPIE et
                     # mettait à la corbeille les seuls exemplaires des fichiers déplacés
-                    res.new_moves.extend(_moved_parts(s_, d))
+                    res.new_moves.extend(t for t in tops if t[0].startswith(s_.rstrip("/") + "/"))
         if copier.replaced:
             res.replaced = trashed_uris(job, copier.replaced, since)
         job.partial = res
@@ -1008,15 +1141,9 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             batch = pending.copy()
             pending.clear()
             flush_to_disk(batch[-1][1])
-            for s_, final_ in batch:
+            for s_, _final in batch:
                 try:
-                    _prune_moved(s_, copier.copied)
-                    if not os.path.lexists(s_):
-                        res.moved.append((s_, final_))
-                        if final_ in copier.made:
-                            folder_prefs.moved(s_, final_)
-                        else:                              # fusion : la destination garde ses réglages
-                            folder_prefs.removed(s_)
+                    copier.errors.extend(_prune_moved(s_, copier.copied))
                 except OSError as e:
                     copier.errors.append((s_, e.strerror or str(e)))
         try:
@@ -1037,27 +1164,6 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         finally:
             settle()          # annulation, erreur : les éléments entièrement copiés sont bien déplacés
         copier.tick(force=True)
-
-
-def _moved_parts(src_root: str, dst_root: str) -> list:
-    """(source, destination) des éléments réellement partis d'un dossier dont la source reste :
-    les plus hauts dont la source n'existe plus."""
-    out = []
-    stack = [(src_root, dst_root)]
-    while stack:
-        s_dir, d_dir = stack.pop()
-        try:
-            names = os.listdir(d_dir)
-        except OSError:
-            continue
-        for name in names:
-            s_x, d_x = os.path.join(s_dir, name), os.path.join(d_dir, name)
-            if not os.path.lexists(s_x):
-                out.append((s_x, d_x))
-            elif os.path.isdir(s_x) and not os.path.islink(s_x) and os.path.isdir(d_x) \
-                    and not os.path.islink(d_x):
-                stack.append((s_x, d_x))
-    return out
 
 
 def _raise_partial(res: Result):

@@ -827,6 +827,9 @@ class FileActions:
                 entry = undo(job.partial)
                 if entry:
                     self._push_undo(entry)
+                if job.partial.kind in ("move", "rename"):      # signets, réglages : ce qui est parti est suivi
+                    self._update_searches(job.partial)
+                    self._follow_moves(job.partial)
             if job.state == "done":
                 res = job.result
                 pushed = False
