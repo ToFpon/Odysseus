@@ -281,6 +281,12 @@ def _case_only(folder: str, text: str, same: Optional[str]) -> bool:
         return False
 
 
+def _moved_by(job) -> list:
+    """(ancien, nouveau) de ce qu'une opération a vraiment déplacé, finie ou arrêtée en route."""
+    res = job.result if isinstance(job.result, fileops.Result) else getattr(job, "partial", None)
+    return list(res.moved) if isinstance(res, fileops.Result) else []
+
+
 def _put_back_replaced(job, res, replaced: dict):
     """Annulation d'un « Remplacer » : les éléments remplacés sortent de la corbeille, à leur place
     (le nouvel élément vient d'en partir)."""
@@ -821,10 +827,10 @@ class FileActions:
              on_failure=None):
         def done(job):
             self._refresh_devices()      # même annulée ou en erreur : une partie a peut-être changé
-            if job.state == "cancelled" and undo is not None and isinstance(job.partial, fileops.Result):
+            if job.state == "cancelled" and isinstance(job.partial, fileops.Result):
                 # « Annuler » pendant l'opération : ce qui a déjà été fait reste annulable par Ctrl+Z
                 # (avant : aucune entrée, et Ctrl+Z défaisait l'opération d'AVANT)
-                entry = undo(job.partial)
+                entry = undo(job.partial) if undo is not None else None
                 if entry:
                     self._push_undo(entry)
                 if job.partial.kind in ("move", "rename"):      # signets, réglages : ce qui est parti est suivi
@@ -1518,7 +1524,7 @@ class FileActions:
         if not self.redo_stack:
             return False
         top = self.redo_stack[-1]
-        return top != ("trash", []) and not (top[0] == "folder-selection" and not top[2])
+        return bool(top[2] if top[0] == "folder-selection" else top[1])
 
     def _update_undo_actions(self):
         for name, stack in (("undo", self.undo_stack), ("redo", self.redo_stack)):
@@ -1646,6 +1652,7 @@ class FileActions:
 
             def work(j):
                 res = fileops.Result("move")
+                j.partial = res
                 for src, dst in pairs:
                     j.check_cancel()
                     try:
@@ -1660,11 +1667,11 @@ class FileActions:
                 return res
 
             def redone(j):
-                # n'annuler ensuite que ce qui a réellement bougé
-                moved = list(j.result.moved) if isinstance(j.result, fileops.Result) else []
+                # n'annuler ensuite que ce qui a réellement bougé, opération arrêtée en route comprise
+                moved = _moved_by(j)
                 if moved:
                     self._push_undo(("move", moved), keep_redo=True)
-            self._run(tr("Déplacement"), work, on_done=redone)
+            self._run(tr("Déplacement"), work, on_done=redone, on_failure=redone)
         elif kind == "folder-selection":
             _k, created_dir, pairs, identity = entry
 
@@ -1759,8 +1766,10 @@ class FileActions:
             return
         entry = self.undo_stack.pop()
         kind = entry[0]
-        if kind == "trash":
-            pending = ("trash", [])
+        # place réservée, sans rien à rejouer : l'entrée de rétablissement est faite à la fin, avec ce qui a
+        # VRAIMENT été annulé (avant : l'entrée entière, et Ctrl+Maj+Z emportait un nouveau fichier du même nom)
+        if kind in ("trash", "move", "copy", "create"):
+            pending = (kind, [])
         elif kind == "folder-selection":
             pending = ("folder-selection", entry[1], [])
         else:
@@ -1789,9 +1798,11 @@ class FileActions:
                 alert(self, tr("Annulation impossible"), getattr(e, "strerror", None) or str(e))
         elif kind == "move":
             pairs = entry[1]
+            replaced = entry[2] if len(entry) > 2 else {}
 
             def work(j):
                 res = fileops.Result("move")
+                j.partial = res
                 for src, dst in pairs:
                     j.check_cancel()
                     try:
@@ -1805,10 +1816,14 @@ class FileActions:
                         res.errors.append((dst, e.strerror or str(e)))
                 _put_back_replaced(j, res, replaced)
                 return res
-            replaced = entry[2] if len(entry) > 2 else {}
-            if replaced:
-                self._drop_redo(entry)             # un remplacement ne se rejoue pas
-            self._run(tr("Annulation du déplacement"), work)
+
+            def undone_move(j):
+                forward = [(src, dst) for dst, src in _moved_by(j)]
+                if forward and not replaced:       # un remplacement ne se rejoue pas
+                    self._set_redo(pending, ("move", forward))
+                else:
+                    self._drop_redo(pending)
+            self._run(tr("Annulation du déplacement"), work, on_done=undone_move, on_failure=undone_move)
         elif kind == "folder-selection":
             _k, created_dir, pairs, replaced, identity = entry
             removed = False
@@ -1908,13 +1923,14 @@ class FileActions:
                     # support sans corbeille : rien n'a été retiré, on le dit et on propose de supprimer
                     self._offer_delete(res.no_trash)
                 if res is None or replaced or not res.trashed:
-                    self._drop_redo(entry)             # rien à rétablir (ou un remplacement)
+                    self._drop_redo(pending)           # rien à rétablir (ou un remplacement)
                 else:
-                    self._set_redo(entry, (kind, entry[1], {}, dict(res.trash_uris)))
+                    self._set_redo(pending, (kind, list(res.trashed), {}, dict(res.trash_uris)))
             if paths or replaced:
-                self._run(tr("Annulation : mise à la corbeille"), work_copy, on_done=undone)
+                self._run(tr("Annulation : mise à la corbeille"), work_copy, on_done=undone,
+                          on_failure=lambda j: self._drop_redo(pending))
             else:
-                self._drop_redo(entry)
+                self._drop_redo(pending)
 
     def _drop_redo(self, entry):
         self.redo_stack[:] = [e for e in self.redo_stack if e is not entry]

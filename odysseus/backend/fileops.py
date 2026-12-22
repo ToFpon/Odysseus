@@ -184,20 +184,21 @@ def _state(path: str, trust: str, copy: bool = False) -> tuple:
     return (kind, s.st_size, s.st_mtime_ns, s.st_ino, ctime)
 
 
-def snapshot(path: str) -> dict:
-    """État de tout ce que contient path : comparé avant de supprimer un original copié d'un bloc."""
+def snapshot(path: str, copy: bool = False) -> dict:
+    """{chemin sous path (« » : lui-même, « /a/b ») : état} de tout ce que contient path, comparé avant de
+    supprimer un original copié d'un bloc. copy : path est cette copie (`_state`)."""
     trust = _trust(path)
     if os.path.islink(path) or not os.path.isdir(path):
-        return {path: _state(path, trust)}
+        return {"": _state(path, trust, copy)}
 
     def unreadable(e):
         raise e
     out = {}
     for root, dirs, files in os.walk(path, onerror=unreadable):
-        out[root] = None
+        out[root[len(path):]] = None
         for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
             p = os.path.join(root, name)
-            out[p] = _state(p, trust)
+            out[p[len(path):]] = _state(p, trust, copy)
     return out
 
 
@@ -761,11 +762,18 @@ def move_new(src: str, dst: str):
         # sur disque, pose sans écraser, puis seulement l'original retiré. shutil.move écrivait sous
         # le vrai nom (fichier tronqué si le disque est plein) et supprimait sans mise sur disque.
         tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
+        src = src.rstrip("/")
         before = snapshot(src)
 
         def unchanged():
             if snapshot(src) != before:
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+
+        def copy_there() -> bool:
+            try:
+                return posed.items() <= snapshot(dst, copy=True).items()     # un ajout dedans ne gêne pas
+            except OSError:
+                return False
         try:
             if os.path.isdir(src) and not os.path.islink(src):
                 shutil.copytree(src, tmp, symlinks=True)
@@ -775,6 +783,7 @@ def move_new(src: str, dst: str):
                 shutil.copy2(src, tmp)
             flush_to_disk(tmp)
             unchanged()
+            posed = snapshot(tmp, copy=True)
             _rename_new(tmp, dst)
         except BaseException:
             if os.path.lexists(tmp):
@@ -782,6 +791,8 @@ def move_new(src: str, dst: str):
             raise
         flush_to_disk(dst)
         unchanged()              # enregistré à l'instant : les deux restent
+        if not copy_there():
+            raise OSError(0, tr("Sa copie a changé ou disparu : original gardé"))
         _remove(src)
         folder_prefs.moved(src, dst)
 
