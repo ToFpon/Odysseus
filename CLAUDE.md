@@ -1518,7 +1518,8 @@ fenêtre de recherche dans le contenu.
   plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
   gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.
   `fsinfo.mount_point(URI)` = le service : un nom demandé à Google (`bounded`) rendait muets les dossiers du disque en attendant.
-  Testé : `test_drive`, `google_drive` d'ui_smoke, `GioOnlyTest`.
+  Testé : `test_drive`, `google_drive` d'ui_smoke, `GioOnlyTest` ; VALIDÉ chez Tof sur un vrai compte Google, avant la 2.9.14
+  (« ça fonctionne parfaitement »). OneDrive : jamais essayé.
   `gioops.transfer` (`test_gio_transfer`) : un dossier déposé ou collé dans lui-même est refusé (`_where`, admin://
   compris) — copié dans son sous-dossier puis « l'original » supprimé, TOUT disparaissait ; coupé-collé au même endroit :
   rien. Déplacer par copie : mise sur disque, puis retrait des seuls éléments copiés (`_remove_copied`), jamais
