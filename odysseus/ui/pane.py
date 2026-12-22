@@ -600,6 +600,8 @@ class Pane(Gtk.Box):
             self._open_uri(loc, push, select)
             return True
         loc = os.path.abspath(loc)
+        if loc.startswith("//"):
+            loc = loc[1:]                   # abspath garde « // » (« //serveur/partage ») : dirname y tournait sans fin
         if fsinfo.is_gio_only(loc):
             # Google Drive / OneDrive : parcourus par GIO (vrais noms), jamais par le chemin FUSE
             uri = Gio.File.new_for_path(loc).get_uri()

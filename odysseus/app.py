@@ -30,7 +30,7 @@ def _cwd() -> str:
 def _inside_archive(path: str) -> bool:
     """« /chemin/archive.7z/dossier » : chemin dans une archive, ouvert par le panneau."""
     probe = os.path.dirname(path)
-    while probe and probe != "/":
+    while probe and probe not in ("/", "//"):      # dirname("//") reste "//" : boucle sans fin
         if os.path.isfile(probe):
             return True
         probe = os.path.dirname(probe)

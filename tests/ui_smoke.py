@@ -373,6 +373,13 @@ def navigation(win):
     check(p.location == os.path.join(D, "dossier A"), "précédent")
     win.activate_action("win.back", None)
     yield pump(0.4)
+    # « // » en tête (habitude de Windows : « //serveur/partage ») : l'application se figeait pour de bon
+    from odysseus.app import _inside_archive
+    check(not p.open("//serveur-absent/partage") and not _inside_archive("//serveur-absent/partage"),
+          "« //serveur/partage » : introuvable, sans figer")
+    p.open("/" + D)
+    yield pump(0.4)
+    check(p.location == D, f"« // » en tête ramené à « / » ({p.location})")
     # boutons latéraux de la souris (8 / 9)
     before = p.location
     p.open(os.path.join(D, "dossier B"))

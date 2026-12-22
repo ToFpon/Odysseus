@@ -88,7 +88,8 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   dans Nautilus ; avant, le signet disparaissait. Voir `test_bookmarks_follow_moved_folder`.
   Dans `folder_prefs._new_path`, arrêter la remontée à `//` aussi. Un signet `file:////home/tof/Photos`
   suffit à figer le fil principal au renommage d’un autre dossier car `dirname("//") == "//"`.
-  Voir `MiscTest.test_bookmarks_double_slash_root`.
+  Voir `MiscTest.test_bookmarks_double_slash_root`. Même boucle en tapant « //serveur/partage » dans la barre de
+  chemin ou en ligne de commande (`Pane.open` ramène « // » à « / », `app._inside_archive`) ; testé dans `navigation`.
   Si `bookmarks` est un lien symbolique (dotfiles), écrire le temporaire à côté de `original.target`,
   conserver les droits de la cible et remplacer celle-ci après `original.check(path)` sur le chemin
   initial. Un lien cassé reste protégé par `_rename_new`. Voir `MiscTest.test_bookmarks_symlink`.
