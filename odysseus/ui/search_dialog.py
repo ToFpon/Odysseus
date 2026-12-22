@@ -19,6 +19,9 @@ from ..i18n import ntr, tr
 from .common import alert, choose_folder, copy_to_clipboard, focus_later, open_with_default, popup_menu, toast
 
 
+SHOWN = 1000                         # caractères montrés par ligne
+
+
 class ResultItem(GObject.Object):
     __gtype_name__ = "OdysseusSearchResult"
 
@@ -180,13 +183,13 @@ class ContentSearchWindow(Adw.Window):
         name.set_text(rel)
         name.set_tooltip_text(it.m.path)
         line.set_text(str(it.m.line))
-        old.set_text(it.m.text.strip())
+        old.set_text(it.m.text[:SHOWN].strip())      # la ligne entière d'un fichier minifié : des Mo dans l'étiquette
         if rep:
             old.add_css_class("diff-old")
         else:
             old.remove_css_class("diff-old")
         new.set_visible(rep)
-        new.set_text((it.after or "").strip())
+        new.set_text((it.after or "")[:SHOWN].strip())
 
     def _toggle_all(self, c):
         for i in range(self.store.get_n_items()):

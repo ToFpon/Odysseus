@@ -336,6 +336,11 @@ Remplacer dans les fichiers (F8) : `apply_replace` reçoit {ligne: texte montré
 depuis l'aperçu (lignes décalées : une autre ligne était modifiée) ; texte de remplacement = celui de l'aperçu, bouton
 grisé s'il change ; « \r » final hors du remplacement (`_subn`) ; `check_replacement` avant de lancer (une erreur dans le
 fil laissait « Recherche en cours… » pour toujours) ; `ResultItem.after` : None = recherche, "" = ligne vidée.
+  Rapport de Codex (décembre 2026 ; `SearchFilterRgTest`, `SearchFilterGrepTest`) : « .secret.txt » et « b.log » proposés
+  malgré « txt » sans « Fichiers cachés » — rg : la DERNIÈRE règle --glob gagne (exclusions à la fin) ; grep : --include
+  d'abord ; et `search._wanted` a le dernier mot dans `run`, quel que soit l'outil. `preview_replace` met la ligne ENTIÈRE
+  dans `m.text` (ripgrep coupe à 400 colonnes) et `_same_line` compare exactement : une fin de ligne changée depuis
+  l'aperçu passait. BOM mis à part à la lecture, remis à l'écriture. rg `--crlf` : « chat$ » dans un fichier Windows.
 Page Corbeille, supprimer définitivement : `delete` sur l'élément entier, jamais sur son contenu — GVfs le refuse, un
 dossier non vide n'était jamais supprimé (`corbeille_colonnes` d'ui_smoke, sous GVfs).
 

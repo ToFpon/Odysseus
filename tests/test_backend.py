@@ -568,6 +568,88 @@ class SearchAudit2026Test(unittest.TestCase):
             self.assertEqual(f.read(), "X\n")
 
 
+class SearchFilterRgTest(unittest.TestCase):
+    """Rapport de Codex (décembre 2026) : filtre d'extension, fichiers cachés, ligne longue changée après l'aperçu,
+    BOM — avec rg, puis avec grep (classe suivante)."""
+    TOOL = "rg"
+
+    def setUp(self):
+        from unittest import mock
+        if not shutil.which(self.TOOL):
+            self.skipTest(f"{self.TOOL} absent")
+        p = mock.patch.object(search, "tool", lambda: self.TOOL)
+        p.start()
+        self.addCleanup(p.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = self.tmp.name
+
+    def write(self, name, data="chat\n"):
+        p = os.path.join(self.d, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode())
+        return p
+
+    def find(self, pattern="chat", folder=None, **kw):
+        q, found = search.Query(pattern=pattern, folder=folder or self.d, **kw), []
+        search.run(q, found.extend, lambda: False)
+        return q, found
+
+    def names(self, folder=None, **kw):
+        return sorted(os.path.relpath(m.path, folder or self.d) for m in self.find(folder=folder, **kw)[1])
+
+    def test_extension_and_hidden(self):
+        for n in ("a.txt", "b.log", "file.md", ".secret.txt", ".cache/c.txt", "normal/.notes.txt", "normal/d.txt",
+                  ".rep.txt/e.txt", "node_modules/f.txt", "sanspoint"):
+            self.write(n)
+        plain = ["a.txt", "b.log", "file.md", "normal/d.txt", "sanspoint"]
+        dots = [".cache/c.txt", ".rep.txt/e.txt", ".secret.txt", "normal/.notes.txt"]
+        self.assertEqual(self.names(), plain)
+        self.assertEqual(self.names(exts="txt"), ["a.txt", "normal/d.txt"])
+        self.assertEqual(self.names(exts="txt, md"), ["a.txt", "file.md", "normal/d.txt"])
+        self.assertEqual(self.names(hidden=True), sorted(plain + dots))
+        self.assertEqual(self.names(exts="txt", hidden=True), sorted(["a.txt", "normal/d.txt"] + dots))
+        self.assertEqual(self.names(exts="txt", recursive=False), ["a.txt"])
+        self.assertEqual(self.names(exts="txt", recursive=False, hidden=True), [".secret.txt", "a.txt"])
+
+    def test_hidden_folder_chosen_on_purpose(self):
+        self.write(".config/a.txt")
+        self.write(".config/.b.txt")
+        self.write(".config/sous/c.txt")
+        self.assertEqual(self.names(folder=os.path.join(self.d, ".config"), exts="txt"), ["a.txt", "sous/c.txt"])
+
+    def test_long_line_changed_after_preview(self):
+        p = self.write("long.txt", "x" * 450 + " chat\n")
+        q, found = self.find()
+        shown = search.preview_replace(q, found, "chien")
+        self.assertEqual(len(shown), 1)
+        changed = "x" * 450 + " chat chat\n"
+        self.write("long.txt", changed)
+        res = search.apply_replace(q, {p: {m.line: m.text for m, _a in shown}}, "chien", backup=False)
+        with open(p) as f:
+            self.assertEqual(f.read(), changed)
+        self.assertEqual((res[0], [e[0] for e in res[2]]), (0, [p]))
+
+    def test_bom_kept_and_anchored(self):
+        for pattern in ("^chat", "^.*chat", "chat$"):
+            for end in (b"\n", b"\r\n"):
+                p = self.write("bom.txt", b"\xef\xbb\xbfchat" + end + b"fin" + end)
+                q, found = self.find(pattern, regex=True)
+                if self.TOOL == "grep" and (pattern == "^chat" or pattern == "chat$" and end == b"\r\n"):
+                    continue                 # grep ne voit pas le début derrière le BOM, ni la fin devant « \r »
+                shown = search.preview_replace(q, found, "chien")
+                self.assertEqual([a.rstrip("\r") for _m, a in shown], ["chien"], (pattern, end))
+                res = search.apply_replace(q, {p: {m.line: m.text for m, _a in shown}}, "chien", backup=False)
+                with open(p, "rb") as f:
+                    self.assertEqual(f.read(), b"\xef\xbb\xbfchien" + end + b"fin" + end, (pattern, end))
+                self.assertEqual(res, (1, 1, []))
+
+
+class SearchFilterGrepTest(SearchFilterRgTest):
+    TOOL = "grep"
+
+
 class ReplaceTest(unittest.TestCase):
     """Rechercher / remplacer (retours de l'agent de test)."""
 
@@ -615,7 +697,7 @@ class ReplaceTest(unittest.TestCase):
         found = []
         search.run(q, found.extend, lambda: False)
         targets = {}
-        for m in found:
+        for m, _after in search.preview_replace(q, found, "BAR"):
             targets.setdefault(m.path, {})[m.line] = m.text
         with open(p, "w") as f:
             f.write("foo a garder\nfoo a changer\nfin\n")
