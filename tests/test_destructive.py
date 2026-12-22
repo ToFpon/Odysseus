@@ -945,6 +945,26 @@ class FatKeyTest(unittest.TestCase):
         self.assertEqual(tree(self.key), {"rapport_ v2_.txt": b"r", "dossier_": "<dossier>",
                                           os.path.join("dossier_", "a_b.txt"): b"ab", "fin": b"f"})
 
+    def test_interrupted_move_leaves_nothing(self):
+        """Déplacement d'un dossier arrêté en route : la clé est rendue comme elle était, noms changés compris."""
+        for n in ("a", "sous: titre/b?.txt", "sous: titre/Photo.jpg", "sous: titre/photo.jpg", "fin./c"):
+            write(os.path.join(self.src, "album", n), n)
+        write(os.path.join(self.key, "ancien.txt"), "là")
+        before, there, real = tree(self.src), tree(self.key), fileops._Copier.copy_file
+        for at in range(1, 6):
+            seen = []
+
+            def copy_file(copier, *a):
+                seen.append(1)
+                if len(seen) == at:
+                    copier.job.cancel()
+                return real(copier, *a)
+            with mock.patch.object(fileops._Copier, "copy_file", copy_file):
+                j = self.copy(["album"], move=True)
+            self.assertEqual((j.state, tree(self.src), tree(self.key)), ("cancelled", before, there))
+        self.assertEqual(self.copy(["album"], move=True).state, "done")
+        self.assertEqual((tree(self.src), len(tree(self.key))), ({}, len(before) + 1))
+
     def test_key_reached_through_symlink(self):
         """Clé atteinte par un lien (« ~/Clé → /media/… ») : reconnue comme FAT quand même."""
         link = os.path.join(self.d, "lien-cle")

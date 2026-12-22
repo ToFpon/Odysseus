@@ -6196,3 +6196,6 @@ msgstr "Die symbolische Verknüpfung „{0}“ führt nicht mehr zum selben Ordn
 
 msgid "Le dossier « {0} » n'est plus le même : laissé en place"
 msgstr "Der Ordner „{0}“ ist nicht mehr derselbe: an Ort und Stelle belassen"
+
+msgid "Retrait de la copie entamée…"
+msgstr "Unvollständige Kopie wird entfernt …"

@@ -5792,3 +5792,6 @@ msgstr "A ligação simbólica “{0}” já não leva à mesma pasta: mantido n
 
 msgid "Le dossier « {0} » n'est plus le même : laissé en place"
 msgstr "A pasta “{0}” já não é a mesma: mantido no lugar"
+
+msgid "Retrait de la copie entamée…"
+msgstr "A remover a cópia incompleta…"

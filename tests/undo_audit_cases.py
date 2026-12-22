@@ -209,6 +209,53 @@ class UndoAuditTest(unittest.TestCase):
                     self.assertEqual(tree(), before)
                     self.assertEqual([e for e in LOG if e[0] == "alert"], [])
 
+    def test_interrupted_move_gives_everything_back(self):
+        """Déplacement arrêté à n'importe quel moment (bouton, ou « Annuler » à une question) : ce que la copie entamée
+        avait remplacé revient de la corbeille, Ctrl+Z ramène ce qui était déjà arrivé en entier, et rien d'autre n'a bougé.
+        Avant : la copie restait à destination, l'ancien à la corbeille, et Ctrl+Z défaisait l'opération d'avant."""
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        real, stops = fileops._Copier.copy_file, 0
+
+        def tree():
+            return {f"{d}/{n}": read(f"{d}/{n}") for d, ds, fs in os.walk(self.d) for n in ds + fs}
+        for folders, sources, dest in (("merge", ["A/P"], "D"), ("merge", ["A/P", "B/P", "C/P"], "D"),
+                                       ("replace", ["A/P/s", "B/P/s"], "D/P"), ("merge", ["A/P", "B/P"], "vide"),
+                                       ("merge", ["A/P", "B/P/x", "B/P"], "D"), ("merge", ["A/x", "B/x", "A/P"], "D")):
+            for by_question in (False, True):
+                for at in range(1, 20):
+                    shutil.rmtree(self.d)
+                    for p in ("A/x", "B/x", "D/x", "A/P/x", "A/P/a", "A/P/s/x", "A/P/s/a", "B/P/x", "B/P/b", "B/P/s/x",
+                              "C/P/x", "D/P/x", "D/P/d", "D/P/s/x", "D/P/s/d"):
+                        write(f"{self.d}/{p}", p)
+                    os.mkdir(f"{self.d}/vide")
+                    before, w, seen, previous = tree(), Win(), [], ("rename", "/avant", "/après")
+
+                    def stop():
+                        seen.append(1)
+                        return len(seen) == at
+
+                    def copy_file(copier, *a):
+                        if not by_question and stop():
+                            copier.job.cancel()
+                        return real(copier, *a)
+                    w._ask_conflict = lambda c: ("cancel" if by_question and stop() else
+                                                 folders if c.src_is_dir and c.dst_is_dir else "replace", False)
+                    w._push_undo(previous)
+                    LOG.clear()
+                    with mock.patch.object(fileops._Copier, "copy_file", copy_file):
+                        w.run_transfer([f"{self.d}/{s}" for s in sources], f"{self.d}/{dest}", move=True)
+                    if self.mgr.current.state != "cancelled":
+                        break
+                    with self.subTest(folders=folders, sources=sources, dest=dest, by_question=by_question, at=at):
+                        stops += 1
+                        if len(w.undo_stack) > 1:
+                            w.undo()
+                        self.assertEqual(w.undo_stack, [previous])
+                        self.assertEqual(tree(), before)
+                        self.assertEqual([e for e in LOG if e[0] == "alert"], [])
+        self.assertGreater(stops, 40)
+
     def test_undo_trash_checks_the_folder(self):
         """Annuler une mise à la corbeille suit la même règle que les déplacements : dossier disparu recréé avec SES
         droits (0700 revenait en 0755), dossier remplacé ou lien redirigé refusés."""

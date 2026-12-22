@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import errno
 import os
+from collections import Counter
 from typing import Optional
 
 from gi.repository import Gio, GLib
 
 from ..i18n import tr
-from .engine import Job
+from .engine import Cancelled, Job
 from .fileops import Leaving, Result, _real_location, flush_to_disk, snapshot, split_ext
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
@@ -196,15 +197,16 @@ def _scan(job: Job, src: Gio.File, is_dir: bool, size: int, prog: _Progress, err
 
 
 def _copy_tree(job: Job, src: Gio.File, dst: Gio.File, errors: Optional[list] = None,
-               prog: Optional[_Progress] = None, info: Optional[Gio.FileInfo] = None) -> tuple[list, dict]:
+               prog: Optional[_Progress] = None, info: Optional[Gio.FileInfo] = None,
+               placed: Optional[dict] = None) -> tuple[list, dict]:
     """Copie src (fichier ou dossier) vers dst. Avec `errors`, un élément du dossier qui échoue y est noté
     (chemin, message) et la copie continue avec les autres ; sans, la première erreur remonte. Renvoie les
-    éléments recensés et ceux qui ont été posés (`_copy_entries`)."""
+    éléments recensés et ceux qui ont été posés (`_copy_entries`) ; placed : ces derniers, au fil de la copie."""
     prog = prog or _Progress(job)
     if info is None:
         info = src.query_info("standard::type,standard::size", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
     entries = _scan(job, src, info.get_file_type() == Gio.FileType.DIRECTORY, _size(info), prog, errors)
-    return entries, _copy_entries(job, src, dst, entries, errors, prog)
+    return entries, _copy_entries(job, src, dst, entries, errors, prog, placed)
 
 
 def _key(rel: tuple) -> str:
@@ -309,11 +311,31 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
     return moved, errors
 
 
+def _withdraw(src: Gio.File, dst: Gio.File, placed: dict, before: dict):
+    """Déplacement arrêté au milieu de src : l'original est encore entier, sa copie entamée est retirée. Reste ce qui a
+    changé depuis, d'un côté ou de l'autre, et tout dossier où il est arrivé autre chose."""
+    now, there = _try_look(src), _try_look(dst, copy=True)
+    inside = Counter(where.rpartition("/")[0] for where in there if where)
+    for rel, (where, state, target) in reversed(placed.items()):        # contenu avant dossier
+        key = _key(rel)
+        if where not in there or there[where] != state or key not in now or now[key] != before.get(key) or \
+                state is None and inside[where]:
+            continue
+        try:
+            if state is None and target.is_native():
+                os.rmdir(target.get_path())
+            else:
+                target.delete(None)
+        except (OSError, GLib.Error):
+            continue
+        inside[where.rpartition("/")[0]] -= 1
+
+
 def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors: Optional[list],
-                  prog: _Progress) -> dict:
+                  prog: _Progress, placed: Optional[dict] = None) -> dict:
     """Renvoie ce qui a été posé : {chemin relatif : (chemin sous dst, état de la copie, copie)}."""
     made = {(): dst}
-    placed: dict = {}
+    placed = {} if placed is None else placed
     for child, rel, is_dir, size in entries:
         job.check_cancel()
         parent = made.get(rel[:-1]) if rel else None
@@ -416,9 +438,15 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                         raise
                     # autre système de fichiers : copier puis supprimer — l'original seulement si TOUT
                     # est arrivé ; sinon il reste, la copie partielle aussi (comme une copie)
-                    missed = []
+                    missed, placed = [], {}
                     before = _try_look(src)
-                    entries, placed = _copy_tree(job, src, dst, missed, prog, info)
+                    try:
+                        entries, placed = _copy_tree(job, src, dst, missed, prog, info, placed)
+                        job.check_cancel()                # au dernier fichier : rien n'est encore retiré
+                    except Cancelled:
+                        job.progress(0.0, tr("Retrait de la copie entamée…"))
+                        _withdraw(src, dst, placed, before)
+                        raise
                     if not missed and dst.is_native():
                         try:
                             flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
