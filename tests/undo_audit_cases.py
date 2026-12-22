@@ -253,7 +253,10 @@ class UndoAuditTest(unittest.TestCase):
                             w.undo()
                         self.assertEqual(w.undo_stack, [previous])
                         self.assertEqual(tree(), before)
-                        self.assertEqual([e for e in LOG if e[0] == "alert"], [])
+                        # seul mot à dire : un homonyme resté chez lui, l'autre avait déjà pris la place de sa copie
+                        told = [line for e in LOG if e[0] == "alert" for line in e[2].splitlines()]
+                        self.assertEqual([m for m in told if not m.endswith(tr(
+                            "Sa copie a changé ou disparu : original gardé")) or len(sources) == 1], [])
         self.assertGreater(stops, 40)
 
     def test_undo_trash_checks_the_folder(self):

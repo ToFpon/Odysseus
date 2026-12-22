@@ -539,9 +539,7 @@ class FileActions:
     def _run_gio(self, title: str, func):
         p = self.pane
 
-        def done(job):
-            if isinstance(job.result, fileops.Result) and job.result.errors:
-                self._show_errors(job.title, job.result.errors)
+        def done(job):                       # erreurs déjà montrées par _run
             for pane in self.all_panes():
                 if pane.mode == "remote":
                     pane.model.reload_quiet()
@@ -964,6 +962,8 @@ class FileActions:
                 if job.partial.kind in ("move", "rename"):      # signets, réglages : ce qui est parti est suivi
                     self._update_searches(job.partial)
                     self._follow_moves(job.partial)
+                if job.partial.errors:                          # copie entamée qui n'a pas pu être retirée…
+                    self._show_errors(job.title, job.partial.errors, tr("{0} : annulé").format(job.title))
             if job.state == "done":
                 res = job.result
                 pushed = False
@@ -1009,13 +1009,13 @@ class FileActions:
         self._watch_progress(job)
         return job
 
-    def _show_errors(self, title, errors):
+    def _show_errors(self, title, errors, heading=""):
         def name(p):        # URI Google Drive : vrai nom s'il a été lu (sinon l'identifiant)
             return (scanner.display_name(p) if "://" in p else None) or os.path.basename(p.rstrip("/")) or p
         text = "\n".join(f"{name(p)} : {m}" for p, m in errors[:15])
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
-        alert(self, tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
+        alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
     def _follow_moves(self, res: fileops.Result):
         folders = [(s, d) for s, d in res.new_moves if getattr(s, "folder", None)]

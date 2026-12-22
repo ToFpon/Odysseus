@@ -2989,7 +2989,8 @@ def fusion_partielle_suivie(win):
 @step
 def deplacement_annule_en_route(win):
     """Déplacement d'un dossier vers un autre disque annulé au milieu : la copie entamée disparaît de la clé (et de la
-    vue, même ouverte dedans), l'original est complet, Ctrl+Z ne touche pas à l'opération d'avant."""
+    vue, même ouverte dedans), l'original est complet, Ctrl+Z ne touche pas à l'opération d'avant. Ce qui a été modifié
+    sur la clé entre-temps y reste, et c'est dit."""
     from odysseus.backend import fileops
     if not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
         print("- pas de second disque : étape sautée")
@@ -3011,24 +3012,44 @@ def deplacement_annule_en_route(win):
     pane, inside = (ws.active for ws in tabs)
     try:
         yield Wait(5, until=lambda: not pane.model.loading and not inside.model.loading)
-        win.run_transfer([os.path.join(base, "Photos")], key, move=True)
-        jobs[0].subscribe(lambda j: said.append(j.status))
-        yield Wait(8, until=lambda: "Photos" in [r.name for r in pane.model.items])
-        inside.open(os.path.join(key, "Photos"))
-        yield Wait(8, until=lambda: sum(len(f) for _r, _d, f in os.walk(key)) >= 8)
-        check(jobs[0].state == "running" and inside.location == os.path.join(key, "Photos"),
-              "déplacement en route, dossier d'arrivée ouvert")
-        jobs[0].cancel()
-        yield Wait(8, until=lambda: jobs[0].state == "cancelled")
-        yield Wait(5, until=lambda: not [r.name for r in pane.model.items] and inside.location == key)
-        check(jobs[0].state == "cancelled" and os.listdir(key) == [],
-              f"annulé : plus rien sur la clé ({os.listdir(key)})")
-        check(not [r.name for r in pane.model.items], "annulé : la vue de la clé est vide")
-        check(inside.location == key, f"annulé : le dossier retiré n'est plus ouvert ({inside.location})")
-        check(sorted(os.path.relpath(os.path.join(r, n), os.path.join(base, "Photos"))
-                     for r, _d, f in os.walk(os.path.join(base, "Photos")) for n in f) == sorted(names),
-              "annulé : l'original est complet")
-        check(win.undo_stack == stack, "annulé : rien à défaire, l'opération d'avant reste la dernière")
+        for touched in (False, True):
+            before = Gtk.Window.list_toplevels()
+            win.run_transfer([os.path.join(base, "Photos")], key, move=True)
+            job = jobs[-1]
+            job.subscribe(lambda j: said.append(j.status))
+            yield Wait(8, until=lambda: "Photos" in [r.name for r in pane.model.items])
+            inside.open(os.path.join(key, "Photos"))
+            yield Wait(8, until=lambda: sum(len(f) for _r, _d, f in os.walk(key)) >= 8)
+            check(job.state == "running" and inside.location == os.path.join(key, "Photos"),
+                  "déplacement en route, dossier d'arrivée ouvert")
+            there = [os.path.join(r, n) for r, _d, f in os.walk(key) for n in f if not n.startswith(".")]
+            if touched:                        # le travail de quelqu'un, dans la copie : même taille, même date
+                s = os.stat(there[0])
+                with open(there[0], "r+b") as fh:
+                    fh.write(b"V2")
+                os.utime(there[0], ns=(s.st_atime_ns, s.st_mtime_ns))
+            job.cancel()
+            yield Wait(8, until=lambda: job.state == "cancelled")
+            left = there[:1] if touched else []
+            yield Wait(5, until=lambda: [r.name for r in pane.model.items] == ["Photos"] * len(left) and
+                       inside.location == (os.path.join(key, "Photos") if left else key))
+            now = [os.path.join(r, n) for r, _d, f in os.walk(key) for n in f]
+            check(job.state == "cancelled" and now == left and (left or os.listdir(key) == []),
+                  f"annulé : plus rien sur la clé, sauf ce qui y a été modifié ({touched}, {now})")
+            check([r.name for r in pane.model.items] == ["Photos"] * len(left), "annulé : la vue de la clé suit")
+            check(inside.location == (os.path.join(key, "Photos") if left else key),
+                  f"annulé : le dossier retiré n'est plus ouvert ({inside.location})")
+            check(sorted(os.path.relpath(os.path.join(r, n), os.path.join(base, "Photos"))
+                         for r, _d, f in os.walk(os.path.join(base, "Photos")) for n in f) == sorted(names),
+                  "annulé : l'original est complet")
+            check(win.undo_stack == stack, "annulé : rien à défaire, l'opération d'avant reste la dernière")
+            alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+            told = [(w.get_heading(), w.get_body()) for w in alerts]
+            check(told == [(tr("{0} : annulé").format(job.title), os.path.basename(there[0]) + " : " + tr(
+                "Copie différente de l'original : laissée à destination"))] * len(left),
+                f"annulé : ce qui reste sur la clé est signalé, une fois ({told})")
+            for w in alerts:
+                w.close()
         check(tr("Retrait de la copie entamée…") in said, "annulé : la progression dit ce qu'elle fait")
     finally:
         fileops._Copier.copy_file = real

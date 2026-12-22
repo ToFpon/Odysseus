@@ -6185,3 +6185,21 @@ msgstr "A pasta “{0}” não é mais a mesma: mantido no lugar"
 
 msgid "Retrait de la copie entamée…"
 msgstr "Removendo a cópia incompleta…"
+
+msgid "Copie différente de l'original : laissée à destination"
+msgstr "A cópia é diferente do original: deixada no destino"
+
+msgid "Copie impossible à vérifier : laissée à destination"
+msgstr "Não foi possível verificar a cópia: deixada no destino"
+
+msgid "{0} : copie laissée à destination"
+msgstr "{0}: cópia deixada no destino"
+
+msgid "Le support ne répond plus"
+msgstr "O dispositivo não está mais respondendo"
+
+msgid "L'ancien élément ne peut pas revenir : copie laissée à destination"
+msgstr "O item anterior não pode ser recuperado: cópia deixada no destino"
+
+msgid "L'ancien élément reste à la corbeille : sa place est prise"
+msgstr "O item anterior permanece na lixeira: o lugar dele está ocupado"

@@ -9,6 +9,7 @@ la tâche (elle attend la réponse de l'interface).
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import itertools
@@ -17,6 +18,7 @@ import secrets
 import shutil
 import stat as st
 import struct
+import threading
 import time
 import weakref
 from dataclasses import dataclass, field
@@ -489,7 +491,8 @@ class _Copied:
     """Un élément copié : ce qu'était la source, où est sa copie et ce qu'elle était (déplacement seulement)."""
     dst: str
     src_state: Optional[tuple] = None     # (_trust, _state) ; None : dossier
-    dst_state: Optional[tuple] = None     # None : copie non vérifiable (téléphone, WebDAV)
+    dst_state: Optional[tuple] = None     # None : copie non relue (téléphone, WebDAV)
+    seal: Optional[tuple] = None          # son état précis, en la posant (`seal`)
     folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
     ident: Optional[tuple] = None         # identité de la source (_ident), si elle est sûre
     told: bool = False                    # déplacement déjà annoncé à GVfs (couleur, emblèmes)
@@ -519,6 +522,210 @@ def _state(path: str, trust: str, copy: bool = False) -> tuple:
     # liens durs : retirer un nom change le ctime des autres
     ctime = 0 if copy or s.st_nlink > 1 else s.st_ctime_ns
     return (kind, s.st_size, s.st_mtime_ns, s.st_ino, ctime)
+
+
+def same_state(path: str, look: tuple, copy: bool = False) -> bool:
+    """path est-il encore comme on l'a vu ? look : (_trust, _state) d'alors."""
+    trust, state = look
+    try:
+        now = _state(path, trust, copy)
+    except OSError:
+        return False
+    # ctime noté 0 (liens durs) : l'autre nom vient d'être retiré, celui-ci est maintenant seul
+    return now == state or (len(state) == 5 and state[4] == 0 and now[:4] == state[:4])
+
+
+def seal(path: str, look: Optional[tuple], seen: Optional[tuple]) -> Optional[tuple]:
+    """État précis d'une copie telle que nous venons de la poser. Disque ordinaire, une preuve : relevé sous son vrai nom,
+    avec son ctime, qui change à chaque écriture même si la date est remise ensuite. Ailleurs, un indice : seen, sa taille
+    et sa date juste avant de recevoir ce nom (sur un NAS, chaque regard est une requête). look : (_trust, _state)."""
+    if look is None or look[0] != "firm":
+        return seen
+    try:
+        now = _state(path, "firm")
+    except OSError:
+        return None
+    return now if now[:4] == look[1][:4] and now[-1] else None
+
+
+VERIFY_S = 20                 # copie entamée à retirer : relue pendant ce temps au plus, pour tout le retrait
+SMALL = 1024 * 1024
+
+
+def same_content(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> Optional[bool]:
+    """L'original a et sa copie b sont-ils encore identiques, à l'octet près ? None : impossible à dire (illisible, plus
+    le temps). b disparue : vrai, rien n'est à garder. Par GIO : un téléphone, un serveur muet s'interrompent aussi."""
+    def look(f):
+        info = f.query_info("standard::type,standard::size,standard::symlink-target",
+                            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancel)
+        size = info.get_attribute_uint64("standard::size") if info.has_attribute("standard::size") else None
+        return info.get_file_type(), info.get_attribute_byte_string("standard::symlink-target"), size
+
+    def blocks(f):
+        stream = f.read(cancel)
+        try:
+            while data := stream.read_bytes(SMALL, cancel).get_data():
+                yield data
+        finally:
+            with contextlib.suppress(GLib.Error):
+                stream.close(cancel)             # serveur muet : on n'attend pas non plus sa réponse ici
+    try:
+        kind2, target2, size2 = look(b)
+    except (GLib.Error, UnicodeError) as e:
+        return True if _io_code(e) == Gio.IOErrorEnum.NOT_FOUND else None
+    try:
+        kind, target, size = look(a)
+        if kind != kind2 or kind == Gio.FileType.SYMBOLIC_LINK:
+            return kind == kind2 and target == target2
+        if kind != Gio.FileType.REGULAR or None not in (size, size2) and size != size2:
+            return False
+        one = two = b""
+        with contextlib.closing(blocks(a)) as left, contextlib.closing(blocks(b)) as right:
+            while True:
+                one, two = one or next(left, b""), two or next(right, b"")
+                n = min(len(one), len(two))      # un flux rend ce qu'il a : pas forcément la même longueur
+                if not n or one[:n] != two[:n]:
+                    return not one and not two
+                one, two = one[n:], two[n:]
+    except (GLib.Error, UnicodeError):
+        return None
+
+
+def untouched(origin: Gio.File, copy: Gio.File, trust: str, seal: Optional[tuple], intact: Callable[[], bool], far: bool,
+              cancel: Gio.Cancellable) -> Optional[bool]:
+    """Une copie posée par nous est-elle encore l'original (None : impossible à dire) ? trust : ce que valent les
+    métadonnées de son support (« » : rien, téléphone ou serveur) ; seal : son état en la posant (`seal`) ; intact() :
+    l'original, lui, n'a pas changé ; far : le relire passe par le réseau."""
+    def glance():
+        try:
+            return _state(copy.get_path(), trust) if trust else None
+        except OSError:
+            return None
+    before = glance()
+    same = seal is not None and before == seal and intact()
+    # avant Linux 6.13, le ctime n'avance que toutes les 4 ms : un petit fichier est relu quand même
+    if same and trust == "firm" and (seal[0] == "lien" or seal[1] > SMALL or far):
+        return True
+    verdict = same_content(origin, copy, cancel)
+    if verdict is None:                          # illisible, ou plus le temps de tout relire (gros volumes)
+        return same and (trust == "firm" or cancel.is_cancelled()) or None
+    after = glance()                             # enregistrée pendant qu'on la relisait ?
+    return verdict and (after is None or after == before)
+
+
+def _io_code(e: Exception) -> Optional[int]:
+    """Gio.IOErrorEnum d'une erreur de GIO ou du système."""
+    if isinstance(e, OSError):
+        return Gio.io_error_from_errno(e.errno or 0)
+    return e.code if isinstance(e, GLib.Error) and e.domain == GLib.quark_to_string(Gio.io_error_quark()) else None
+
+
+@contextlib.contextmanager
+def _time_limit(seconds: float):
+    """Gio.Cancellable qui se déclenche tout seul."""
+    cancel = Gio.Cancellable()
+    timer = threading.Timer(seconds, cancel.cancel)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield cancel
+    finally:
+        timer.cancel()
+
+
+def take_back(top: str, items: list, same: Callable) -> list:
+    """Déplacement arrêté en route : l'original est encore entier, sa copie entamée (top) est retirée — sauf ce qui n'est
+    plus identique à l'original : modifié depuis, c'est peut-être le seul exemplaire de ce travail. items : [(copie,
+    clé)…], dossier avant son contenu ; clé None : dossier créé par la copie, retiré seulement s'il est vide. same(clé,
+    cancel) : la copie est-elle encore l'original (None : impossible à dire) ? Renvoie ce qui est resté [(chemin,
+    message)]."""
+    kept, full, opened = [], set(), {}
+    ours = {copy.get_path() for copy, key in items if key is None}
+    io = Gio.IOErrorEnum
+
+    def delete(f: Gio.File, folder: bool):
+        if not f.is_native():
+            with _time_limit(VERIFY_S) as limit:             # serveur muet : on n'attend pas sans fin
+                f.delete(limit)              # GIO refuse un dossier qui n'est pas vide (téléphones et WebDAV compris)
+            return
+        path, act = f.get_path(), os.rmdir if folder else os.remove
+        try:
+            act(path)
+        except PermissionError:
+            up = os.path.dirname(path)
+            if up not in ours:
+                raise
+            # dossier en lecture seule : il a déjà reçu les droits de l'original. Rouvert le temps d'en sortir le contenu
+            chmod_nofollow(up, lambda s: opened.setdefault(up, st.S_IMODE(s.st_mode)) | 0o700)
+            act(path)
+    with _time_limit(VERIFY_S) as cancel:
+        for copy, key in reversed(items):
+            where = copy.get_path() or copy.get_uri()
+            if key is None and where in full:
+                continue
+            message = ""
+            try:
+                verdict = key is None or same(key, cancel)
+                if verdict:
+                    delete(copy, key is None)
+                else:
+                    message = tr("Copie différente de l'original : laissée à destination") if verdict is False else \
+                        tr("Copie impossible à vérifier : laissée à destination")
+            except (OSError, GLib.Error) as e:
+                code = _io_code(e)
+                if code == io.NOT_FOUND or key is None and code in (io.NOT_EMPTY, io.EXISTS, io.NOT_DIRECTORY):
+                    continue                 # rien à retirer, ou quelque chose d'autre s'y trouve
+                # Traducteurs : « {0} : copie laissée à destination » : {0} est une erreur du système
+                message = tr("{0} : copie laissée à destination").format(
+                    tr("Le support ne répond plus") if code == io.CANCELLED else
+                    getattr(e, "strerror", None) or getattr(e, "message", None) or str(e))
+                if code not in (io.PERMISSION_DENIED, io.BUSY):
+                    # clé passée en lecture seule, retirée, serveur parti : inutile d'essayer un par un
+                    kept.append((top, message))
+                    break
+            if message:
+                kept.append((where, message))
+                full.update(_ancestors(where))
+    for folder, mode in opened.items():
+        try:
+            chmod_nofollow(folder, lambda s: mode)           # encore là : il garde les droits de l'original
+        except OSError:
+            pass
+    return kept[::-1]
+
+
+def chmod_nofollow(path: str, mode_of, dir_fd=None) -> bool:
+    """chmod SANS JAMAIS suivre un lien, même posé entre la vérification et le changement (audit 2026 : un
+    membre du groupe remplaçait un sous-dossier par un lien vers ~/.ssh pendant le parcours, qui en faisait du
+    0777). L'élément est ouvert en O_PATH|O_NOFOLLOW, vérifié par fstat, changé par /proc/self/fd (os.chmod
+    n'a pas follow_symlinks=False sous Linux). `mode_of(st)` donne le mode voulu, ou None pour ne rien faire.
+    Renvoie False si c'est un lien (laissé tel quel)."""
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+    try:
+        s = os.fstat(fd)
+        if st.S_ISLNK(s.st_mode):
+            return False
+        mode = mode_of(s)
+        if mode is not None and mode != st.S_IMODE(s.st_mode):
+            os.chmod(f"/proc/self/fd/{fd}", mode)
+        return True
+    finally:
+        os.close(fd)
+
+
+def discard(path: str):
+    """Retire pour de bon, dossiers en lecture seule compris : une copie cachée abandonnée a déjà reçu les droits de
+    l'original, rmtree s'y arrêtait et elle restait à destination, invisible."""
+    def reopen(folder):
+        chmod_nofollow(folder, lambda s: st.S_IMODE(s.st_mode) | 0o700 if st.S_ISDIR(s.st_mode) else None)
+    try:
+        _remove(path)
+    except PermissionError:
+        reopen(path)
+        for root, dirs, _files in os.walk(path):
+            for name in dirs:
+                reopen(os.path.join(root, name))
+        _remove(path)
 
 
 def snapshot(path: str, copy: bool = False) -> dict:
@@ -721,6 +928,7 @@ class _Copier:
             except OSError:
                 pass
             dst_state = self._look(tmp, copy=True)
+            seen = dst_state and _state(tmp, dst_state[0])
             self.job.check_cancel()        # annulé pendant la mise sur disque : rien n'est posé
             try:
                 _rename_new(tmp, dst)
@@ -736,7 +944,7 @@ class _Copier:
                     pass
             raise
         self.done_files += 1
-        self.copied[src] = _Copied(dst, src_state, dst_state)
+        self.copied[src] = _Copied(dst, src_state, dst_state, seal(dst, dst_state, seen))
         self._created(dst)
         self._made(src, dst)
 
@@ -807,7 +1015,7 @@ class _Copier:
                         raise OSError(e.errno, tr("les liens symboliques ne peuvent pas être copiés sur ce support"))
                     raise
                 self.done_files += 1
-                self.copied[src] = _Copied(dst, ("firm", ("lien", target)), ("firm", ("lien", target)))
+                self.copied[src] = _Copied(dst, ("firm", ("lien", target)), ("firm", ("lien", target)), ("lien", target))
                 self._created(dst)
                 self._made(src, dst)
             elif st.S_ISDIR(s.st_mode):
@@ -927,14 +1135,12 @@ class _Copier:
             self.job.check_cancel()
         except BaseException:
             self._forget(src, roots_before)
-            if os.path.lexists(tmp):
-                _remove(tmp)
+            self._drop(tmp)
             raise
         finally:
             self.sync = False
         if len(self.errors) != before or not os.path.lexists(tmp):
-            if os.path.lexists(tmp):
-                _remove(tmp)
+            self._drop(tmp)
             self._forget(src, roots_before)
             return None
         try:
@@ -956,7 +1162,9 @@ class _Copier:
                 self.roots = [r for r in self.roots if r[1] != dst and not r[1].startswith(dst + "/")]
             for c in itertools.islice(reversed(self.copied.values()), len(self.copied) - copied_before):
                 c.over = not thrown if twin is None else twin.over
-                if c.dst == tmp or c.dst.startswith(tmp + "/"):
+                if c.dst == tmp:
+                    c.dst, c.seal = dst, seal(dst, c.dst_state, c.seal)
+                elif c.dst.startswith(tmp + "/"):
                     c.dst = dst + c.dst[len(tmp):]
             self._made(src, dst)
             # FAT / NTFS : un second élément qui ne diffère que par la casse sera renommé, pas posé
@@ -964,11 +1172,18 @@ class _Copier:
             self._created(dst)
         except OSError as e:
             self.errors.append((dst, e.strerror or str(e)))
-            if os.path.lexists(tmp):
-                _remove(tmp)
+            self._drop(tmp)
             self._forget(src, roots_before)
             return None
         return dst
+
+    def _drop(self, tmp: str):
+        """Copie cachée abandonnée. Si elle résiste, elle est au moins signalée, et l'annulation reste une annulation."""
+        try:
+            if os.path.lexists(tmp):
+                discard(tmp)
+        except OSError as e:
+            self.errors.append((tmp, e.strerror or str(e)))
 
     def _twin(self, dst: str) -> Optional[_Copied]:
         """La copie, posée en dst par cette opération même, d'un homonyme encore à sa place : annuler n'a alors rien à
@@ -978,23 +1193,37 @@ class _Copier:
 
     def withdraw(self, src: str):
         """Déplacement arrêté au milieu de src : l'original est encore entier, sa copie entamée ne sert plus à rien. Elle
-        est retirée (`_prune_moved`, back), et ce qu'elle avait remplacé revient de la corbeille."""
+        est retirée (`take_back`), et ce qu'elle avait remplacé revient de la corbeille. Ce qui reste est signalé."""
         prefix = src.rstrip("/") + "/"
-        mine = {p: str(c.dst) for p, c in self.copied.items() if p == src or p.startswith(prefix)}
+        mine = {p: c for p, c in self.copied.items() if p == src or p.startswith(prefix)}
         if not mine:
             return
         self.job.progress(0.0, tr("Retrait de la copie entamée…"))
-        _prune_moved(src, self.copied, back=True)
+        items = [(Gio.File.new_for_path(c.dst), None if c.src_state is None else p) for p, c in mine.items()
+                 if c.folder is None and not c.over]
+
+        def same(p, cancel):
+            c = mine[p]
+            return untouched(Gio.File.new_for_path(p), Gio.File.new_for_path(c.dst), c.dst_state[0] if c.dst_state else "",
+                             c.seal, lambda: same_state(p, c.src_state), c.src_state[0] == "network", cancel)
+        kept = take_back(next(iter(mine.values())).dst, items, same)
+        # support sans corbeille : retirée, elle laisserait une place vide — ni l'ancien, ni le nouveau
+        kept.extend((c.dst, tr("L'ancien élément ne peut pas revenir : copie laissée à destination"))
+                    for p, c in mine.items() if c.over and not getattr(mine.get(os.path.dirname(p)), "over", False))
         # le dernier parti de chaque endroit ; toujours occupé (copie modifiée depuis) : l'ancien reste à la corbeille
-        places = set(mine.values())
-        old = {str(o): o for o in self.replaced if o in places and not os.path.lexists(o)}
+        places = {str(c.dst) for c in mine.values()}
+        old = {str(o): o for o in self.replaced if o in places}
+        kept.extend((o, tr("L'ancien élément reste à la corbeille : sa place est prise"))
+                    for o in old if os.path.lexists(o))
+        old = {o: place for o, place in old.items() if not os.path.lexists(o)}
         if old:
             self.replaced = [o for o in self.replaced if old.get(str(o)) is not o]
             job = Job(self.job.title, None)      # le nôtre est annulé, il s'arrêterait aussitôt
             uris = trashed_uris(job, list(old.values()), self.since)
-            restore_trashed_uris(job, dict(zip(old.values(), uris)), partial_ok=True)
+            kept += restore_trashed_uris(job, dict(zip(old.values(), uris)), partial_ok=True).errors
         self.copied = {p: c for p, c in self.copied.items() if p not in mine}
         self.roots = [r for r in self.roots if r[0] not in mine]
+        self.errors = [e for e in self.errors if e[0] != src and not e[0].startswith(prefix)] + kept
 
     def _forget(self, src: str, roots_before: int):
         """Remplacement abandonné : la copie temporaire est jetée, donc rien de src n'a été copié.
@@ -1169,7 +1398,7 @@ def move_new(src: str, dst: str):
             _rename_new(tmp, dst)
         except BaseException:
             if os.path.lexists(tmp):
-                _remove(tmp)
+                discard(tmp)
             raise
         flush_to_disk(dst)
         unchanged()              # enregistré à l'instant : les deux restent
@@ -1178,7 +1407,7 @@ def move_new(src: str, dst: str):
         tracked = []
         if _known and _trust(src) == "firm":
             tracked = [(who, dst + key) for key in before if (who := _known.get(_ident(src + key)))]
-        _remove(src)
+        discard(src)
         for who, new in tracked:
             renewed(who, new)
         folder_prefs.moved(src, dst)
@@ -1264,7 +1493,7 @@ def _swap_into(new: str, dst: str):
         os.replace(new, dst)
         return
     if _exchange(new, dst):
-        _remove(new)
+        discard(new)
         return
     aside = _tmp_name(os.path.dirname(dst), "ancien")
     os.rename(dst, aside)
@@ -1273,15 +1502,14 @@ def _swap_into(new: str, dst: str):
     except OSError:
         os.rename(aside, dst)
         raise
-    _remove(aside)
+    discard(aside)
 
 
-def _prune_moved(src: str, copied: dict, made=(), back: bool = False) -> list:
+def _prune_moved(src: str, copied: dict, made=()) -> list:
     """Après un déplacement par copie : retire de la source ce qui a été copié, et seulement ça.
     Les éléments ignorés (conflit « ignorer ») ou en erreur restent à la source avec leurs dossiers.
     Une question sur l'élément suivant peut rester ouverte longtemps après la copie : la source enregistrée
-    depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)].
-    back : l'inverse, avec les mêmes contrôles — la copie est retirée, l'original gardé (`_Copier.withdraw`)."""
+    depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)]."""
     kept = []
     gone: dict = {}              # dossier -> éléments qui viennent d'en partir
 
@@ -1304,42 +1532,28 @@ def _prune_moved(src: str, copied: dict, made=(), back: bool = False) -> list:
         if who is not None:
             retired(who) if c.folder is not None else renewed(who, c.dst)
 
-    def same(path: str, look: tuple, copy: bool = False) -> bool:
-        trust, state = look
-        try:
-            now = _state(path, trust, copy)
-        except OSError:
-            return False
-        # ctime noté 0 (liens durs) : l'autre nom vient d'être retiré, celui-ci est maintenant seul
-        return now == state or (len(state) == 5 and state[4] == 0 and now[:4] == state[:4])
-
     def remove(path: str):
         c = copied[path]
-        look = c.dst_state
-        if back and look is None and c.src_state is not None:
-            look = ("loose", c.src_state[1][:2])         # envoyée par GIO, jamais relue : sa taille au moins
-        if c.src_state is None or not same(path, c.src_state):
+        if c.src_state is None or not same_state(path, c.src_state):
             kept.append((path, tr("Modifié depuis : laissé tel quel")))
-        elif look is not None and not same(c.dst, look, copy=True):
+        elif c.dst_state is not None and not same_state(c.dst, c.dst_state, copy=True):
             kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
-        elif not back:
-            os.remove(path)
-            left(path)
-        elif not c.over:                 # sinon l'endroit resterait vide : ni l'ancien, ni le nouveau
+        else:
             try:
-                os.remove(c.dst)
-            except OSError as e:
+                os.remove(path)
+            except PermissionError as e:             # dossier en lecture seule : les autres partent quand même
                 kept.append((path, e.strerror or str(e)))
+            else:
+                left(path)
 
     def rmdir(path: str):
         """Seulement s'il est vide : rien d'ignoré dedans, rien de nouveau."""
         try:
-            if not back:
-                announce(path)
-                os.rmdir(path)
-                left(path)
-            elif copied[path].folder is None:        # créé par la copie ; fusionné, il était là avant
-                os.rmdir(copied[path].dst)
+            announce(path)
+            os.rmdir(path)
+            left(path)
+        except PermissionError as e:
+            kept.append((path, e.strerror or str(e)))
         except OSError:
             pass
     if os.path.islink(src) or not os.path.isdir(src):
@@ -1655,8 +1869,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     twins.add(id(home))
                 res.replaced.append((home, uri))
             res.new_moves = [(s, d) for s, d in res.new_moves if id(s) not in twins]
+        res.errors.extend(copier.errors)
         job.partial = res
-    res.errors.extend(copier.errors)
     _raise_partial(res)
     return res
 
