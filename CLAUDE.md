@@ -183,6 +183,13 @@ Déplacement par GIO (admin://, Drive, WebDAV) : `gioops._look` avant la copie p
 local par `snapshot`, distant par énumération (une requête par DOSSIER, jamais par fichier ; copie distante : présence
 seulement). Vérification impossible → tout reste. `_remove_copied` rend les seuls éléments partis (`res.moved`).
 Essayé sur un vrai WebDAV (wsgidav + gvfsd sous dbus-run-session).
+Déplacement arrêté au milieu d'un dossier (bouton, « Annuler » à une question, Quitter ; demande de Tof) : son original est
+encore entier, la copie entamée est retirée (`_Copier.withdraw` → `_prune_moved(back=True)`, mêmes contrôles dans l'autre
+sens : original et copie inchangés, sinon la copie reste), ce qu'elle avait remplacé revient de la corbeille ; sans
+corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste déplacé (Ctrl+Z le ramène). Avant : copie
+partielle laissée sur la clé, anciens fichiers à la corbeille, et Ctrl+Z défaisait l'opération d'AVANT. Par GIO :
+`gioops._withdraw`. Une COPIE annulée garde ce qui est déjà copié (entrée d'annulation), comme Nautilus. Voir
+`InterruptedMoveTest`, `test_interrupted_move_gives_everything_back`, `deplacement_annule_en_route` d'ui_smoke.
 Pile Rétablir : `undo` y réserve une entrée VIDE (`pending`), remplie à la fin par ce qui a vraiment été annulé
 (`_moved_by`, opération arrêtée comprise). L'entrée entière posée d'avance faisait emporter par Ctrl+Maj+Z un nouveau
 fichier au nom repris (`test_folder_selection.test_redo_only_what_was_undone`).

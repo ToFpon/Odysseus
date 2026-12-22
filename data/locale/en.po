@@ -6137,3 +6137,6 @@ msgstr "The symbolic link “{0}” no longer leads to the same folder: left in 
 
 msgid "Le dossier « {0} » n'est plus le même : laissé en place"
 msgstr "The folder “{0}” is no longer the same one: left in place"
+
+msgid "Retrait de la copie entamée…"
+msgstr "Removing the unfinished copy…"

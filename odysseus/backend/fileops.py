@@ -493,6 +493,7 @@ class _Copied:
     folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
     ident: Optional[tuple] = None         # identité de la source (_ident), si elle est sûre
     told: bool = False                    # déplacement déjà annoncé à GVfs (couleur, emblèmes)
+    over: bool = False                    # a remplacé un élément pour de bon (support sans corbeille)
 
 
 def _trust(path: str) -> str:
@@ -565,6 +566,7 @@ class _Copier:
         self.made: set = set()       # destinations créées (chemins exacts)
         self.roots: list = []        # (source, destination) des créations dont le parent existait
         self.replaced: list = []     # éléments remplacés, mis à la corbeille (voir Result.replaced)
+        self.since = _trash_stamp()
 
     def tick(self, force: bool = False):
         now = time.monotonic()
@@ -911,6 +913,7 @@ class _Copier:
             except OSError as e:
                 self.errors.append((src, e.strerror or str(e)))
                 return None
+            self.copied[src].over = True
             return dst
         tmp = _tmp_name(os.path.dirname(dst), "copie")
         before = len(self.errors)
@@ -936,8 +939,9 @@ class _Copier:
             return None
         try:
             old, twin = placed(dst, self.homes), self._twin(dst)
-            if _retire(old):
-                if not twin:
+            thrown = _retire(old)
+            if thrown:
+                if twin is None:
                     self.replaced.append(old)
                 try:
                     _rename_new(tmp, dst)
@@ -948,9 +952,10 @@ class _Copier:
                 _swap_into(tmp, dst)
             _fsync_dir(os.path.dirname(dst))
             del self.roots[roots_before:]          # ce qui était sous le nom temporaire
-            if twin:
+            if twin is not None:
                 self.roots = [r for r in self.roots if r[1] != dst and not r[1].startswith(dst + "/")]
             for c in itertools.islice(reversed(self.copied.values()), len(self.copied) - copied_before):
+                c.over = not thrown if twin is None else twin.over
                 if c.dst == tmp or c.dst.startswith(tmp + "/"):
                     c.dst = dst + c.dst[len(tmp):]
             self._made(src, dst)
@@ -965,11 +970,31 @@ class _Copier:
             return None
         return dst
 
-    def _twin(self, dst: str) -> bool:
-        """dst est-il la copie, posée par cette opération même, d'un homonyme encore à sa place ? Annuler n'a alors
-        rien à remettre."""
+    def _twin(self, dst: str) -> Optional[_Copied]:
+        """La copie, posée en dst par cette opération même, d'un homonyme encore à sa place : annuler n'a alors rien à
+        remettre."""
         src = next((s for s, c in reversed(self.copied.items()) if c.dst == dst), None) if dst in self.made else None
-        return src is not None and os.path.lexists(src)
+        return self.copied[src] if src is not None and os.path.lexists(src) else None
+
+    def withdraw(self, src: str):
+        """Déplacement arrêté au milieu de src : l'original est encore entier, sa copie entamée ne sert plus à rien. Elle
+        est retirée (`_prune_moved`, back), et ce qu'elle avait remplacé revient de la corbeille."""
+        prefix = src.rstrip("/") + "/"
+        mine = {p: str(c.dst) for p, c in self.copied.items() if p == src or p.startswith(prefix)}
+        if not mine:
+            return
+        self.job.progress(0.0, tr("Retrait de la copie entamée…"))
+        _prune_moved(src, self.copied, back=True)
+        # le dernier parti de chaque endroit ; toujours occupé (copie modifiée depuis) : l'ancien reste à la corbeille
+        places = set(mine.values())
+        old = {str(o): o for o in self.replaced if o in places and not os.path.lexists(o)}
+        if old:
+            self.replaced = [o for o in self.replaced if old.get(str(o)) is not o]
+            job = Job(self.job.title, None)      # le nôtre est annulé, il s'arrêterait aussitôt
+            uris = trashed_uris(job, list(old.values()), self.since)
+            restore_trashed_uris(job, dict(zip(old.values(), uris)), partial_ok=True)
+        self.copied = {p: c for p, c in self.copied.items() if p not in mine}
+        self.roots = [r for r in self.roots if r[0] not in mine]
 
     def _forget(self, src: str, roots_before: int):
         """Remplacement abandonné : la copie temporaire est jetée, donc rien de src n'a été copié.
@@ -1251,11 +1276,12 @@ def _swap_into(new: str, dst: str):
     _remove(aside)
 
 
-def _prune_moved(src: str, copied: dict, made=()) -> list:
+def _prune_moved(src: str, copied: dict, made=(), back: bool = False) -> list:
     """Après un déplacement par copie : retire de la source ce qui a été copié, et seulement ça.
     Les éléments ignorés (conflit « ignorer ») ou en erreur restent à la source avec leurs dossiers.
     Une question sur l'élément suivant peut rester ouverte longtemps après la copie : la source enregistrée
-    depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)]."""
+    depuis, ou dont la copie a disparu ou changé, reste aussi. Renvoie ces refus [(chemin, message)].
+    back : l'inverse, avec les mêmes contrôles — la copie est retirée, l'original gardé (`_Copier.withdraw`)."""
     kept = []
     gone: dict = {}              # dossier -> éléments qui viennent d'en partir
 
@@ -1289,13 +1315,33 @@ def _prune_moved(src: str, copied: dict, made=()) -> list:
 
     def remove(path: str):
         c = copied[path]
+        look = c.dst_state
+        if back and look is None and c.src_state is not None:
+            look = ("loose", c.src_state[1][:2])         # envoyée par GIO, jamais relue : sa taille au moins
         if c.src_state is None or not same(path, c.src_state):
             kept.append((path, tr("Modifié depuis : laissé tel quel")))
-        elif c.dst_state is not None and not same(c.dst, c.dst_state, copy=True):
+        elif look is not None and not same(c.dst, look, copy=True):
             kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
-        else:
+        elif not back:
             os.remove(path)
             left(path)
+        elif not c.over:                 # sinon l'endroit resterait vide : ni l'ancien, ni le nouveau
+            try:
+                os.remove(c.dst)
+            except OSError as e:
+                kept.append((path, e.strerror or str(e)))
+
+    def rmdir(path: str):
+        """Seulement s'il est vide : rien d'ignoré dedans, rien de nouveau."""
+        try:
+            if not back:
+                announce(path)
+                os.rmdir(path)
+                left(path)
+            elif copied[path].folder is None:        # créé par la copie ; fusionné, il était là avant
+                os.rmdir(copied[path].dst)
+        except OSError:
+            pass
     if os.path.islink(src) or not os.path.isdir(src):
         if src in copied and os.path.lexists(src):
             remove(src)
@@ -1311,19 +1357,9 @@ def _prune_moved(src: str, copied: dict, made=()) -> list:
                 if p in copied:
                     remove(p)
             elif p in copied:
-                try:
-                    announce(p)
-                    os.rmdir(p)          # seulement s'il est vide : rien d'ignoré dedans
-                    left(p)
-                except OSError:
-                    pass
+                rmdir(p)
     if src in copied:
-        try:
-            announce(src)
-            os.rmdir(src)
-            left(src)
-        except OSError:
-            pass
+        rmdir(src)
     return kept
 
 
@@ -1561,7 +1597,6 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         raise ToolError(e.strerror or str(e))
     direct = []                    # déplacements par simple renommage : (ancien, nouveau)
     copier = _Copier(job, ask, 0, 0, move)
-    since = _trash_stamp()
     homes: dict = {}
     origins = {s: vacant(s, homes) for s in sources} if move else {}
 
@@ -1608,7 +1643,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     res.new_moves.extend(t for t in tops if t[0].startswith(s_.rstrip("/") + "/"))
         res.new_moves = [(s if getattr(s, "folder", None) else origin(s), d) for s, d in res.new_moves]
         if copier.replaced:
-            uris = trashed_uris(job, copier.replaced, since)
+            uris = trashed_uris(job, copier.replaced, copier.since)
             # des homonymes déplacés ensemble au même endroit : posé, puis remplacé à son tour, le premier n'y est plus —
             # de la corbeille, il rentre directement chez lui
             came = {d.ident: s for s, d in res.new_moves if getattr(d, "ident", None) is not None}
@@ -1683,11 +1718,16 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         try:
             for src, dst, merge in to_copy:
                 job.check_cancel()
-                if merge:
-                    copier.copy_tree(src, dst)
-                    final = dst
-                else:
-                    final = copier.place(src, dst)
+                try:
+                    if merge:
+                        copier.copy_tree(src, dst)
+                        final = dst
+                    else:
+                        final = copier.place(src, dst)
+                except Cancelled:
+                    if move:
+                        copier.withdraw(src)
+                    raise
                 if final is None:
                     continue
                 res.created.append(final)

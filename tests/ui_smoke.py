@@ -2987,6 +2987,59 @@ def fusion_partielle_suivie(win):
 
 
 @step
+def deplacement_annule_en_route(win):
+    """Déplacement d'un dossier vers un autre disque annulé au milieu : la copie entamée disparaît de la clé (et de la
+    vue, même ouverte dedans), l'original est complet, Ctrl+Z ne touche pas à l'opération d'avant."""
+    from odysseus.backend import fileops
+    if not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
+        print("- pas de second disque : étape sautée")
+        return
+    base, key = tempfile.mkdtemp(dir=D, prefix="annule "), tempfile.mkdtemp(dir="/dev/shm")
+    names = [f"{d}/{i:02}" for d in ("Été", "Hiver") for i in range(15)]
+    for n in names:
+        os.makedirs(os.path.dirname(os.path.join(base, "Photos", n)), exist_ok=True)
+        with open(os.path.join(base, "Photos", n), "w") as fh:
+            fh.write(n)
+    real, run, jobs = fileops._Copier.copy_file, win._run, []
+
+    def slow(copier, *a):
+        time.sleep(0.05)
+        return real(copier, *a)
+    fileops._Copier.copy_file = slow
+    win._run = lambda *a_, **k: jobs.append(run(*a_, **k))
+    tabs, said, stack = [win.new_tab(key), win.new_tab(key)], [], list(win.undo_stack)
+    pane, inside = (ws.active for ws in tabs)
+    try:
+        yield Wait(5, until=lambda: not pane.model.loading and not inside.model.loading)
+        win.run_transfer([os.path.join(base, "Photos")], key, move=True)
+        jobs[0].subscribe(lambda j: said.append(j.status))
+        yield Wait(8, until=lambda: "Photos" in [r.name for r in pane.model.items])
+        inside.open(os.path.join(key, "Photos"))
+        yield Wait(8, until=lambda: sum(len(f) for _r, _d, f in os.walk(key)) >= 8)
+        check(jobs[0].state == "running" and inside.location == os.path.join(key, "Photos"),
+              "déplacement en route, dossier d'arrivée ouvert")
+        jobs[0].cancel()
+        yield Wait(8, until=lambda: jobs[0].state == "cancelled")
+        yield Wait(5, until=lambda: not [r.name for r in pane.model.items] and inside.location == key)
+        check(jobs[0].state == "cancelled" and os.listdir(key) == [],
+              f"annulé : plus rien sur la clé ({os.listdir(key)})")
+        check(not [r.name for r in pane.model.items], "annulé : la vue de la clé est vide")
+        check(inside.location == key, f"annulé : le dossier retiré n'est plus ouvert ({inside.location})")
+        check(sorted(os.path.relpath(os.path.join(r, n), os.path.join(base, "Photos"))
+                     for r, _d, f in os.walk(os.path.join(base, "Photos")) for n in f) == sorted(names),
+              "annulé : l'original est complet")
+        check(win.undo_stack == stack, "annulé : rien à défaire, l'opération d'avant reste la dernière")
+        check(tr("Retrait de la copie entamée…") in said, "annulé : la progression dit ce qu'elle fait")
+    finally:
+        fileops._Copier.copy_file = real
+        del win._run
+        for ws in tabs:
+            win.tab_view.close_page(win.tab_view.get_page(ws))
+        shutil.rmtree(key, ignore_errors=True)
+    yield pump(0.3)
+
+
+@step
 def renommage_multiple(win):
     """Plusieurs éléments + F2 : le dialogue « Renommer » de Nautilus (modèle, numérotation, rechercher /
     remplacer, conflits), renommage en une opération, Ctrl+Z / Ctrl+Maj+Z."""
