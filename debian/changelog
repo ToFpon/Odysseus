@@ -1,3 +1,22 @@
+odysseus (2.9.12~noble1) noble; urgency=medium
+
+  * Fusionner des dossiers garde la couleur et les emblèmes des
+    sous-dossiers déplacés.
+  * Fusion annulée : signets, favoris, tri, colonnes, vue et couleurs
+    reviennent chacun à leur dossier d'origine, même entre dossiers du
+    même nom.
+  * Dossier et son contenu sélectionnés ensemble (résultats de
+    recherche) : plus d'erreur ni de fichier en double vers un autre
+    disque.
+  * Annuler plusieurs déplacements les défait dans le bon ordre ; un
+    élément qui n'a pas pu revenir n'est plus emporté avec un autre
+    dossier.
+  * Annuler recrée les dossiers disparus avec leurs droits, et ne
+    remplace plus un lien symbolique supprimé par un dossier ouvert
+    à tous.
+
+ -- Tof <nourpon@gmail.com>  Tue, 22 Dec 2026 10:18:17 +0000
+
 odysseus (2.9.11~noble1) noble; urgency=medium
 
   * Annuler et rétablir : un nouveau document qui a repris le nom d'un
