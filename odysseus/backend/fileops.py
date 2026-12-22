@@ -66,6 +66,7 @@ class Result:
     # « Remplacer » : l'élément remplacé part à la CORBEILLE (avant : supprimé pour de bon, et Ctrl+Z
     # retirait le nouveau sans rien remettre — destination vide). Chemin -> URI trash:/// pour l'annuler.
     replaced: dict = field(default_factory=dict)
+    back: bool = False                               # annulation : new_moves est défait, pas fait
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
 
 
@@ -79,6 +80,8 @@ class Place(str):
     folder: Optional[tuple] = None
     home: Optional["Place"] = None
     merged: bool = False
+    prefs: object = None             # réglages GVfs du dossier retiré (couleur, emblèmes, tri…), à lui rendre
+    marks: Optional[dict] = None     # signet, étoile, réglages partis vers la destination (folder_prefs.merge)
 
 
 class Identity:
@@ -251,7 +254,7 @@ def only_ours(paths: list, res: "Result") -> list:
     return out
 
 
-def folder_place(path: str) -> Place:
+def folder_place(path: str, prefs: bool = False) -> Place:
     """Dossier source sur le point d'être vidé par une fusion : ce qu'il faut pour le recréer à l'identique."""
     s = os.lstat(path)
     attrs = {}
@@ -263,6 +266,11 @@ def folder_place(path: str) -> Place:
     out = Place(path)
     if _trust(path) == "firm":
         out.ident = _identity(s)
+    if prefs:
+        try:
+            out.prefs = Gio.File.new_for_path(path).query_info("metadata::*", Gio.FileQueryInfoFlags.NONE, None)
+        except GLib.Error:
+            pass
     out.folder = (st.S_IMODE(s.st_mode), (s.st_atime_ns, s.st_mtime_ns), s.st_gid, attrs)
     return out
 
@@ -284,6 +292,11 @@ def remake_home(path: str) -> None:
 def restore_folder(place: Place) -> None:
     """Droits, attributs et dates d'un dossier recréé (en 0700) par l'annulation, son contenu revenu."""
     mode, times, gid, attrs = place.folder
+    if place.prefs is not None and place.prefs.list_attributes("metadata"):
+        try:
+            Gio.File.new_for_path(place).set_attributes_from_info(place.prefs, Gio.FileQueryInfoFlags.NONE, None)
+        except GLib.Error:
+            pass
     steps = [lambda: os.chown(place, -1, gid)] if os.lstat(place).st_gid != gid else []
     steps += [lambda n=n, v=v: os.setxattr(place, n, v) for n, v in attrs.items()]
     for step in steps + [lambda: os.chmod(place, mode), lambda: os.utime(place, ns=times)]:
@@ -710,7 +723,7 @@ class _Copier:
                         raise _Taken(dst) from None
                 merged = existed and self.move
                 self.copied[src] = _Copied(placed(dst, self.homes) if merged else dst,
-                                           folder=folder_place(src) if merged else None)
+                                           folder=folder_place(src, prefs=True) if merged else None)
                 self._created(dst)
                 if not existed:
                     self._made(src, dst)
@@ -1317,6 +1330,24 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
     res.errors.append((src, os.strerror(errno.EEXIST)))     # nom refusé sans fin (voir _Copier.place)
 
 
+def top_sources(paths: list, stays: Callable[[str], bool] = lambda loc: False) -> list:
+    """Sans les éléments dont un dossier parent est choisi aussi (résultats de recherche) : ils partent avec lui.
+    Traités à part, ils n'existaient plus à leur tour, ou arrivaient en double sur un autre disque. stays(chemin
+    réel) : ce dossier-là ne bougera pas, son contenu choisi est traité pour lui-même."""
+    where = [(p, _real_location(p)) for p in paths]
+    tops = {loc for p, loc in where if not stays(loc)}
+    out, seen = [], set()
+    for p, loc in where:
+        up = os.path.dirname(loc)
+        while up not in tops and up not in ("/", "//", ""):
+            up = os.path.dirname(up)
+        if up in tops and up != loc or loc in seen:
+            continue
+        seen.add(loc)
+        out.append(p)
+    return out
+
+
 def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool = False) -> Result:
     """Copie ou déplace des éléments dans dest_dir."""
     res = Result("move" if move else "copy")
@@ -1326,6 +1357,9 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         # un lien symbolique est copié / déplacé comme lien : le poser dans le dossier qu'il vise est permis
         if os.path.isdir(s) and not os.path.islink(s) and _is_inside(dest_dir, s):
             raise ToolError(tr("Impossible de copier « {0} » dans lui-même").format(os.path.basename(s)))
+    if move:
+        here = os.path.realpath(dest_dir)
+        sources = top_sources(sources, stays=lambda loc: os.path.dirname(loc) == here)
     try:
         dest_dev = os.stat(dest_dir).st_dev
     except OSError as e:
@@ -1467,6 +1501,7 @@ def _raise_partial(res: Result):
 
 def trash(job: Job, paths: list[str]) -> Result:
     res = Result("trash")
+    paths = top_sources(paths)
     since = _trash_stamp()
     try:
         for i, p in enumerate(paths):
@@ -1490,6 +1525,7 @@ def trash(job: Job, paths: list[str]) -> Result:
 
 def delete(job: Job, paths: list[str]) -> Result:
     res = Result("delete")
+    paths = top_sources(paths)
     total, files = measure(job, paths)
     done = 0
     for p in paths:

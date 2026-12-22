@@ -6184,3 +6184,6 @@ msgstr "Die Kopie wurde geändert oder ist verschwunden: Original behalten"
 
 msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
 msgstr "Ein anderes Element trägt inzwischen diesen Namen: unverändert gelassen"
+
+msgid "Contient encore un élément qui n'a pas pu revenir : laissé en place"
+msgstr "Enthält noch ein Element, das nicht zurückkehren konnte: an Ort und Stelle belassen"

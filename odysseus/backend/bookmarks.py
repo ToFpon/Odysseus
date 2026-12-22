@@ -183,3 +183,24 @@ def moved(pairs: list[tuple[str, str]], path: Optional[str] = None):
     # fusion : le dossier d'arrivée avait déjà son signet
     kept = {b.path.rstrip("/") for b in out if b.path and not any(b is c for c in changed)}
     _save([b for b in out if not any(b is c for c in changed) or b.path not in kept], path, original)
+
+
+def at(paths) -> dict:
+    """{chemin: (nom choisi, rang)} des signets sur ces dossiers (folder_prefs.merge)."""
+    wanted = {p.rstrip("/"): p for p in paths}
+    out: dict = {}
+    for i, b in enumerate(load(BOOKMARKS_FILE, for_update=True)):
+        p = wanted.get(b.path.rstrip("/")) if b.path else None
+        if p is not None:
+            out.setdefault(p, (b.label, i))
+    return out
+
+
+def put(changes: dict):
+    """Pose ({chemin: (nom, rang)}) ou retire (None) des signets, en une seule écriture."""
+    items, original = _for_update(BOOKMARKS_FILE)
+    gone = {p.rstrip("/") for p in changes}
+    items = [b for b in items if not b.path or b.path.rstrip("/") not in gone]
+    for p, value in sorted(((p, v) for p, v in changes.items() if v), key=lambda c: c[1][1]):
+        items.insert(min(value[1], len(items)), Bookmark(to_uri(p), value[0]))
+    _save(items, BOOKMARKS_FILE, original)

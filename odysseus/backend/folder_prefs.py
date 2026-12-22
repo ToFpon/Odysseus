@@ -96,3 +96,99 @@ def follow(pairs: list[tuple[str, str]]):
         bookmarks.moved(pairs)
     except OSError:
         pass        # signets illisibles, en lecture seule ou enregistrés par un autre programme au même instant
+
+
+# ---------------------------------------------------------------------------
+# Fusion : une seule destination pour plusieurs dossiers. Les correspondances de chemins ne se renversent pas
+# (deux signets sur C/P : lequel venait de B/P ?), il faut retenir d'où vient quoi.
+# ---------------------------------------------------------------------------
+
+def _stores() -> list:
+    """(nom, lire(chemins) -> {chemin: valeur}, écrire({chemin: valeur ou None}))."""
+    from . import bookmarks, folder_colors, folder_columns, folder_sort, folder_view, starred
+
+    def table(load, save):
+        def read(paths):
+            data = load()
+            return {p: data[p] for p in paths if p in data}
+
+        def write(changes):
+            data = load()
+            for p, value in changes.items():
+                if value is None:
+                    data.pop(p, None)
+                else:
+                    data[p] = value
+            save()
+        return read, write
+
+    def write_stars(changes):
+        off, on = [p for p, v in changes.items() if v is None], [p for p, v in changes.items() if v]
+        if off:
+            starred.unstar(off)
+        if on:
+            starred.star(on)
+    out = [(m.__name__.rsplit(".", 1)[-1], *table(m._fb, m._fb_save))
+           for m in (folder_colors, folder_columns, folder_sort)]
+    out.append(("folder_view", *table(folder_view._load, lambda: folder_view._write(folder_view._load()))))
+    if starred.available():
+        starred.reload()
+        out.append(("starred", lambda paths: {p: True for p in paths if starred.cached_starred(p)}, write_stars))
+    out.append(("bookmarks", bookmarks.at, bookmarks.put))
+    return out
+
+
+def _edit(paths, change):
+    """change(nom, état) modifie l'état {chemin: valeur} de chaque sorte de réglage ; seul ce qui change est écrit."""
+    for name, read, write in _stores():
+        try:
+            before = read(paths)
+            state = dict(before)
+            change(name, state)
+            changes = {p: state.get(p) for p in paths if state.get(p) != before.get(p)}
+            if changes:
+                write(changes)
+        except OSError:
+            pass                    # signets illisibles ou enregistrés par un autre programme au même instant
+
+
+def merge(folders: list, moved: list):
+    """Dossiers retirés par une fusion [(Place, destination)…], AVANT `follow` : signet, étoile et réglages passent à
+    la destination si elle n'en a pas, et la Place retient ce qui était à elle. moved : les autres déplacements."""
+    if not folders:
+        return
+    ours = {str(s) for s, _d in folders}
+    others: dict = {}
+    for s, d in moved:
+        if s not in ours:
+            others.setdefault(d, []).append(str(s))
+    for src, _d in folders:
+        src.marks = {}
+
+    def change(name, state):
+        for src, dst in folders:
+            s, d = str(src), str(dst)
+            value = state.pop(s, None)
+            if value is None:
+                continue
+            had = d in state or any(o in state for o in others.get(d, ()))
+            src.marks[name] = (value, had)
+            if not had:
+                state[d] = value
+    _edit([*ours, *{str(d) for _s, d in folders}, *(o for v in others.values() for o in v)], change)
+
+
+def unmerge(folders: list):
+    """L'inverse, AVANT `follow` : chaque dossier recréé reprend ce qui était à lui. Ce qu'il avait donné à la
+    destination lui revient tel qu'il est aujourd'hui (signet renommé), ou pas du tout s'il a été retiré depuis."""
+    folders = [(s, d) for s, d in folders if s.marks]
+
+    def change(name, state):
+        for src, dst in folders:
+            value, had = src.marks.get(name, (None, True))
+            if not had:
+                value = state.pop(str(dst), None)
+            if value is not None:
+                state[str(src)] = value
+    if folders:
+        _edit([*{str(p) for pair in folders for p in pair}], change)
