@@ -648,14 +648,18 @@ def dialog_shell(title: str, action_label: str, width: int = 560, height: int = 
     return dialog, page, action
 
 
+def item_name(place: str) -> str:
+    """Nom d'un élément, chemin ou URI : celui de Google Drive s'il a été lu (sinon son identifiant)."""
+    return (scanner.display_name(place) if "://" in place else None) or os.path.basename(place.rstrip("/")) or place
+
+
 def describe_paths(paths: list[str]) -> str:
     if not paths:
         return tr("Aucun élément")
     if len(paths) == 1:
-        return os.path.basename(paths[0].rstrip("/")) or paths[0]
+        return item_name(paths[0])
     n = len(paths) - 1
-    return ntr("{name} et {n} autre", "{name} et {n} autres", n).format(
-        name=os.path.basename(paths[0].rstrip("/")), n=n)
+    return ntr("{name} et {n} autre", "{name} et {n} autres", n).format(name=item_name(paths[0]), n=n)
 
 
 # Mois abrégés comme dans Nautilus (indépendants de la locale C du processus)

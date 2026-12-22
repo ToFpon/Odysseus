@@ -3890,7 +3890,7 @@ def corbeille_colonnes(win):
     before = list(p.model.all)
     signals = []
     hid = p.model.connect("items-changed", lambda _m, a, r, ad: signals.append((a, r, ad)))
-    p.model.reload_quiet()
+    p.model._reload_quiet()
     yield pump(1.2)
     p.model.disconnect(hid)
     check(not signals and len(p.model.all) == len(before) and all(x is y for x, y in zip(p.model.all, before)),
@@ -4280,8 +4280,9 @@ def compteur_corbeille(win):
     files, info = os.path.join(trash, "files"), os.path.join(trash, "info")
     os.makedirs(files, exist_ok=True)
     os.makedirs(info, exist_ok=True)
+    sb._trash_n = None                   # celui d'avant peut dater d'une corbeille qui n'existait pas encore
     sb.refresh_trash_count()
-    yield Wait(5, until=lambda: getattr(sb, "_trash_n", None) is not None and sb._trash_monitors)
+    yield Wait(5, until=lambda: sb._trash_n is not None and sb._trash_monitors)
     base = sb._trash_n
     made = []
     for i in range(2):
@@ -4306,6 +4307,21 @@ def compteur_corbeille(win):
     yield Wait(5, until=lambda: sb._trash_n == base)
     check(sb._trash_n == base and (row.count.get_visible() == bool(base)),
           f"corbeille vidée ailleurs : compteur à jour ({sb._trash_n})")
+    # « Remplacer » sur un disque sans corbeille : elle est créée à l'instant, rien ne la surveillait encore
+    shutil.rmtree(trash)
+    yield Wait(5, until=lambda: sb._trash_n == 0 and not sb._trash_monitors)
+    new, old = os.path.join(TMP, "compteur-neuf"), os.path.join(TMP, "compteur-ancien")
+    for folder, text in ((new, "neuf"), (old, "ancien")):
+        os.makedirs(folder)
+        with open(os.path.join(folder, "lettre.txt"), "w") as fh:
+            fh.write(text)
+    ask, win._ask_conflict = win._ask_conflict, lambda _c, **_k: ("replace", True)
+    win.run_transfer([os.path.join(new, "lettre.txt")], old, move=False)
+    yield Wait(6, until=lambda: sb._trash_n == 1)
+    win._ask_conflict = ask
+    check(sb._trash_n == 1 and os.listdir(files) == ["lettre.txt"],
+          f"« Remplacer » : l'ancien est compté dans la corbeille ({sb._trash_n})")
+    shutil.rmtree(trash)
 
 
 @step
@@ -4444,6 +4460,15 @@ def google_drive(win):
         yield Wait(10, until=lambda: settled() and "spotlight.timer" in shown_in(right))
         check("spotlight.timer" in DRIVE.tree(folder) and not os.path.exists(os.path.join(here, "spotlight.timer")),
               "Déplacer → : arrivé sur Drive, et parti d'ici")
+        # Ctrl+Z (avant : il défaisait l'opération d'avant, sans un mot), puis Ctrl+Maj+Z
+        win.undo()
+        yield Wait(10, until=lambda: settled() and "spotlight.timer" in shown_in(left))
+        check("spotlight.timer" not in DRIVE.tree(folder) and os.path.exists(os.path.join(here, "spotlight.timer")),
+              "Ctrl+Z : revenu de Drive")
+        win.redo()
+        yield Wait(10, until=lambda: settled() and "spotlight.timer" in shown_in(right))
+        check("spotlight.timer" in DRIVE.tree(folder) and not os.path.exists(os.path.join(here, "spotlight.timer")),
+              "Ctrl+Maj+Z : reparti sur Drive")
         # menu contextuel, « Déplacer vers… », dans la vraie boîte de choix : elle s'ouvre sur l'autre panneau
         act(left, "Lot", "move-to")
         yield Wait(5, until=lambda: window(Gtk.FileChooserDialog))
@@ -4455,6 +4480,7 @@ def google_drive(win):
         yield Wait(10, until=lambda: settled() and "Lot" in shown_in(right))
         check(DRIVE.tree(folder).get("Lot/a.txt") == b"Lot/a.txt" and not os.path.exists(os.path.join(here, "Lot")),
               "Déplacer vers… : dossier et contenu sur Drive, partis d'ici")
+        titles = [t for t in titles if "→" in t]
         check(len(titles) == 3 and all(t.endswith(" → Boulot") for t in titles),
               f"opérations nommées d'après le vrai dossier ({titles})")
         # glisser d'ici vers une ligne de Drive
@@ -4480,6 +4506,41 @@ def google_drive(win):
         yield Wait(10, until=lambda: settled() and "Rapport.txt" in shown_in(left))
         check(os.path.exists(os.path.join(here, "Rapport.txt")) and "Rapport.txt" not in DRIVE.tree(folder),
               "Drive → ici : déplacé")
+        # renommer et créer là-bas : sans figer la fenêtre, et Ctrl+Z les défait
+        def field(widget):
+            if isinstance(widget, Adw.EntryRow):
+                return widget
+            c, found = widget.get_first_child(), None
+            while c is not None and found is None:
+                c, found = c.get_next_sibling(), field(c)
+            return found
+
+        def answer(text, response):
+            dlg = window(Adw.MessageDialog)
+            if text:
+                field(dlg).set_text(text)
+            dlg.response(response)
+            dlg.close()
+        act(right, "seul.txt", "rename")
+        yield Wait(5, until=lambda: window(Adw.MessageDialog))
+        answer("unique.txt", "ok")
+        yield Wait(10, until=lambda: settled() and "unique.txt" in shown_in(right))
+        check("unique.txt" in DRIVE.tree(folder), "renommer sur Drive")
+        win.undo()
+        yield Wait(10, until=lambda: settled() and "seul.txt" in shown_in(right))
+        check("seul.txt" in DRIVE.tree(folder) and "unique.txt" not in DRIVE.tree(folder), "Ctrl+Z : son nom rendu")
+        win.activate_action("win.new-folder", None)
+        yield Wait(5, until=lambda: window(Adw.MessageDialog))
+        answer("Tiroir", "ok")
+        yield Wait(10, until=lambda: settled() and "Tiroir" in shown_in(right))
+        check("Tiroir" in DRIVE.tree(folder), "Nouveau dossier sur Drive")
+        win.undo()
+        yield Wait(5, until=lambda: window(Adw.MessageDialog))
+        body = window(Adw.MessageDialog).get_body()
+        answer("", "delete")
+        yield Wait(10, until=lambda: settled() and "Tiroir" not in shown_in(right))
+        check(body.startswith("Tiroir\n") and "Tiroir" not in DRIVE.tree(folder),
+              f"Ctrl+Z : pas de corbeille là-bas, la suppression est proposée ({body!r})")
         # le menu ne propose que ce qui marche là-bas
         ws.set_active(right)
         tools = ("compress", "extract-here", "browse-archive", "make-link", "terminal-selected", "trash", "checksums",

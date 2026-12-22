@@ -1508,6 +1508,10 @@ fenêtre de recherche dans le contenu.
   Élément créé par son titre : adresse « volatile », un raccourci vers son identifiant, pris pour un lien → depuis les contrôles de la
   2.9.13, l'original d'un déplacement vers Drive n'était JAMAIS retiré → `gioops._real` après chaque création (aucune requête). Tout
   est désigné par l'identifiant (`_under`), jamais par le titre : Drive accepte deux éléments du même titre côte à côte.
+  Ctrl+Z / Ctrl+Maj+Z (avant : c'était l'opération D'AVANT qui était défaite, sans un mot) : les entrées ordinaires, avec des URI
+  (`gioops.spot` = `Place` + son titre, que l'adresse ne dit pas) ; déplacements rejoués par `gioops.replay`, aiguillé par
+  `_replay_moves` ; copie, création là-bas : suppression proposée (`_offer_delete`, pas de corbeille par GIO) ; déplacement resté
+  incomplet : sa copie seule (`new_items`). Créer et renommer se font dans un fil (`FileActions._by_gio`) : la fenêtre se figeait.
   Aucun OUTIL (archives, PDF, images, listes de lecture…) ne lit ni n'écrit sur Drive : par le chemin FUSE, un envoi refusé (espace
   plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
   gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.

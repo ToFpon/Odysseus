@@ -18,9 +18,10 @@ from gi.repository import Gio, GLib
 from ..i18n import tr
 from . import fsinfo, scanner
 from .engine import Cancelled, Job
-from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Result,
-                      _io_code, _real_location, _state, _trust, arrived, ask_state, children, flush_to_disk, gio_state,
-                      interruption, same_state, seal, snapshot, split_ext, take_back, untouched, why)
+from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Place, Result,
+                      _io_code, _real_location, _state, _trust, arrived, ask_state, check_ours, children, flush_to_disk,
+                      gio_state, interruption, placed as marked, remake_home, same_state, seal, snapshot, split_ext,
+                      take_back, untouched, vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
@@ -51,6 +52,15 @@ def _real(f: Gio.File) -> Gio.File:
         f = f.resolve_relative_path(target)
     scanner.remember_name(f.get_uri(), info.get_attribute_string("standard::display-name") or "")
     return f
+
+
+def spot(loc: str, title: str = "") -> str:
+    """Emplacement gardé pour Ctrl+Z, avec son nom : l'adresse d'un élément de Google Drive ne le dit pas."""
+    if "://" not in loc:
+        return loc
+    out = Place(loc)
+    out.title = title or scanner.display_name(loc) or gfile(loc).get_basename() or ""
+    return out
 
 
 def source_name(f: Gio.File) -> str:
@@ -439,9 +449,9 @@ def delete_tree(f: Gio.File):
     f.delete(None)
 
 
-def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Result:
+def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title: str = "") -> Result:
     """Copie ou déplace (chemins ou URI) dans dest (chemin ou URI). En cas de nom déjà pris :
-    « nom (copie) », jamais d'écrasement."""
+    « nom (copie) », jamais d'écrasement. title : le nom à lui donner là-bas, sinon le sien."""
     res = job.partial = Result("move" if move else "copy")      # annulé : ce qui a déjà été fait est suivi
     folder = _real(gfile(dest))         # dossier créé à l'instant dans la boîte de choix : connu par son seul titre
     here, wanted = _where(folder, resolve=True), sources
@@ -473,7 +483,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
             info = src.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
             name = (info.get_attribute_string("standard::display-name") if not src.is_native() else None) \
                 or src.get_basename() or "?"
-            dst = unique_child(folder, name)
+            dst = unique_child(folder, title or name)
             try:
                 # un simple renommage, ou rien : seul, GIO copie un fichier puis supprime l'original sans rien vérifier
                 # (la version enregistrée pendant l'envoi disparaissait), sans avancement et sans pouvoir être annulé
@@ -505,15 +515,50 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                     missed = [(s, tr("{0} : original gardé").format(why(e)))]
                 res.moved.extend(moved)
                 res.errors.extend(missed)
-                if missed:
-                    res.created.append(place(dst))
+                res.created.append(place(dst))
+                if not moved:
+                    res.new_items.append(place(dst))      # incomplet, l'original est resté : Ctrl+Z retire la copie
+                names, gone = {place(p.origin): rel[-1] for rel, p in placed.items() if rel}, {a for a, _b in moved}
+                res.new_moves.extend((vacant(spot(a, names.get(a, name))), spot(b)) for a, b in moved
+                                     if not any(up in gone for up in _above(a)))
                 continue
-            res.moved.append((s, place(_real(dst))))
+            res.created.append(place(_real(dst)))
+            res.moved.append((s, res.created[-1]))
+            res.new_moves.append((vacant(spot(s, name)), spot(res.created[-1])))
         except GLib.Error as e:
             job.check_cancel()
             res.errors.append((s, e.message))
     job.progress(1.0, "")
     return res
+
+
+def replay(job: Job, res: Result, pairs: list, back: bool):
+    """Annuler (back) ou rétablir des déplacements faits par GIO [(place quittée, place d'arrivée)] : chaque élément
+    retourne dans le dossier qu'il a quitté, sous son nom, « (copie) » si un autre l'a pris. res.new_moves reçoit ce qui
+    a vraiment été fait, dans l'ordre et le sens d'origine : l'entrée de l'autre pile."""
+    res.back = back
+    for i, pair in enumerate(reversed(pairs) if back else pairs):
+        job.check_cancel()
+        old, new = reversed(pair) if back else pair
+        step = job.part(i / len(pairs), 1 / len(pairs))
+        try:
+            check_ours(old)
+            if "://" not in new:
+                remake_home(new)
+            transfer(step, [str(old)], place(gfile(new).get_parent()), True,
+                     getattr(new, "title", "") or os.path.basename(new))
+        except (OSError, GLib.Error) as e:
+            res.errors.append((old, why(e)))
+        finally:
+            if step.partial is not None:
+                res.errors += step.partial.errors
+                res.moved += step.partial.moved
+                res.created += step.partial.created
+                for left, there in step.partial.new_moves:
+                    if back:
+                        res.new_moves.insert(0, (marked(there), left))
+                    else:
+                        res.new_moves.append((left, there))
 
 
 def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, res: Result) -> Result:
@@ -538,13 +583,16 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
         job.check_cancel()
         name = (info.get_attribute_string("standard::display-name") if not src.is_native() else None) \
             or src.get_basename() or "?"
+        placed: dict = {}
         try:
-            dst = unique_child(folder, name)
-            placed = _copy_entries(job, src, dst, entries, missed, prog)
-            res.created.append(place(placed[()].copy if placed else dst))
+            _copy_entries(job, src, unique_child(folder, name), entries, missed, prog, placed)
         except GLib.Error as e:
             res.errors.append((s, e.message))
-        res.errors.extend(missed)
+        finally:                                  # arrêtée en route : ce qui est arrivé reste, et s'annule
+            if placed:
+                res.created.append(place(placed[()].copy))
+                res.new_items.append(res.created[-1])
+            res.errors.extend(missed)
     job.progress(1.0, "")
     return res
 

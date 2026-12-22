@@ -74,7 +74,19 @@ class DriveTest(unittest.TestCase):
         job = Job("essai", lambda j: gioops.transfer(j, sources, dest, move=move))
         start(job)
         job.run_sync()
-        return job, job.result or job.partial
+        res = job.result or job.partial
+        fileops.mark_places(res)                 # comme l'application, une fois l'opération finie
+        return job, res
+
+    def replay(self, moves, back=True):
+        """Ctrl+Z (back) ou Ctrl+Maj+Z."""
+        def work(job):
+            job.partial = fileops.Result("move")
+            gioops.replay(job, job.partial, moves, back)
+            fileops.mark_places(job.partial)
+        job = Job("essai", work).run_sync()
+        self.assertEqual(job.state, "done", job.error)
+        return job.partial
 
     # -- d'ici vers Drive
     def test_move(self):
@@ -114,6 +126,7 @@ class DriveTest(unittest.TestCase):
         finally:
             DRIVE.refuse = False
         self.assertEqual((self.local(), self.there(), res.moved), (files, {}, []))
+        self.assertEqual([scanner.display_name(u) for u in res.new_items], ["Lot"], "le dossier resté là-bas : Ctrl+Z")
         self.assertEqual(sorted(os.path.basename(p) for p, _m in res.errors), ["a.txt", "b.txt", "seul.txt"])
 
     def test_saved_meanwhile(self):
@@ -222,6 +235,55 @@ class DriveTest(unittest.TestCase):
         with self.subTest("dans lui-même"):
             _job, res = self.go([DRIVE.uri(self.folder, two)], res.moved[0][1])
             self.assertEqual((len(res.errors), self.there()), (1, {"Deux/note.txt": b"note"}))
+
+    # -- Ctrl+Z, Ctrl+Maj+Z (avant : c'est l'opération d'avant qui était défaite)
+    def test_undo_and_redo(self):
+        """Dans les deux sens et dans Drive : chaque élément retrouve son dossier et son nom."""
+        files = {"Lot/a.txt": b"a", "Lot/sous/b.txt": b"b", "note.txt": b"d'ici"}
+        sources, other = self.put(files), DRIVE.add("Autre", self.folder)
+        DRIVE.add("note.txt", self.folder, b"de Drive")
+        title = DRIVE.add("Budget.ods", other, b"budget")
+        for name, sources, dest in (("d'ici vers Drive", sources, self.uri),
+                                    ("de Drive vers ici", [DRIVE.uri(self.folder, other, title)], self.here),
+                                    ("dans Drive", [DRIVE.uri(self.folder, other)], None)):
+            with self.subTest(name):
+                before = self.local(), self.there()
+                if dest is None:
+                    dest = DRIVE.uri(self.folder, DRIVE.add("Tiroir", self.folder))
+                    before = self.local(), self.there()
+                _job, res = self.go(sources, dest)
+                after = self.local(), self.there()
+                self.assertEqual((res.errors, len(res.new_moves), len(res.created)), ([], len(sources), len(sources)))
+                self.assertNotEqual(before, after)
+                for _n in range(2):
+                    res = self.replay(res.new_moves)
+                    self.assertEqual((res.errors, self.local(), self.there()), ([], *before))
+                    res = self.replay(res.new_moves, back=False)
+                    self.assertEqual((res.errors, self.local(), self.there()), ([], *after))
+                self.assertEqual(self.replay(res.new_moves).errors, [])
+
+    def test_undo_leaves_a_stranger(self):
+        """Un autre fichier a pris le nom de celui qu'on avait fait venir : il ne part pas sur Drive à sa place."""
+        note = DRIVE.add("note.txt", self.folder, b"note")
+        _job, res = self.go([DRIVE.uri(self.folder, note)], self.here)
+        os.rename(self.here + "/note.txt", self.here + "/ancienne.txt")
+        self.put({"note.txt": b"tout neuf"})
+        res = self.replay(res.new_moves)
+        self.assertEqual(([os.path.basename(p) for p, _m in res.errors], res.new_moves), (["note.txt"], []))
+        self.assertEqual((self.local(), self.there()), ({"ancienne.txt": b"note", "note.txt": b"tout neuf"}, {}))
+
+    def test_undo_refused(self):
+        """Espace plein au retour : l'élément reste ici, et peut encore repartir."""
+        note = DRIVE.add("note.txt", self.folder, b"note")
+        _job, res = self.go([DRIVE.uri(self.folder, note)], self.here)
+        DRIVE.refuse = True
+        try:
+            back = self.replay(res.new_moves)
+        finally:
+            DRIVE.refuse = False
+        self.assertEqual((len(back.errors), back.new_moves), (1, []))
+        self.assertEqual((self.local(), self.there()), ({"note.txt": b"note"}, {}))
+        self.assertEqual((self.replay(res.new_moves).errors, self.there()), ([], {"note.txt": b"note"}))
 
     def test_create_and_rename(self):
         """Document vide : Drive répondait « Error writing file » alors qu'il venait de le créer."""

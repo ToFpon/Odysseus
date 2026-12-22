@@ -214,7 +214,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.listing(drive, query)
         elif path == "/drive/v2/files":
             meta = json.loads(body)
-            self.store(drive, None, meta, meta.get("mimeType", ""), None if meta.get("mimeType") == FOLDER else b"")
+            kind = meta.get("mimeType") or "application/octet-stream"          # jamais vide, comme chez Google
+            self.store(drive, None, meta, kind, None if kind == FOLDER else b"")
         else:
             m = re.fullmatch(r"/drive/v2/files/([^/]+)(/copy|/parents/([^/]+))?", path)
             f = drive.files.get(drive.root if m[1] == "root" else m[1]) if m else None

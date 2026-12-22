@@ -19,7 +19,7 @@ from ..i18n import ntr, tr
 from ..settings import settings
 from . import clipboard
 from .batch_rename import BatchRenameDialog
-from .common import (AlertDialog, alert, choose_folder, copy_to_clipboard, describe_paths, full_date,
+from .common import (AlertDialog, alert, choose_folder, copy_to_clipboard, describe_paths, full_date, item_name,
                      launch_default, launch_defaults, name_order, open_with_default, shown, toast)
 from .jobs import ProgressWindow, finished_toast, manager
 
@@ -296,6 +296,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
     contrôles SÉPARÉS : l'élément qu'on reprend (`check_ours`) et le dossier où on le remet (`remake_home`) — remplacé
     par un autre depuis, rien n'y est versé. replaced (annuler) : ce que l'opération avait remplacé
     (`Result.replaced`)."""
+    if any("://" in place for pair in pairs for place in pair):       # Google Drive, admin://…
+        return gioops.replay(job, res, pairs, back)
     folders = [p for p in pairs if getattr(p[0], "folder", None)]
     items = [p for p in pairs if not getattr(p[0], "folder", None)]
     made, again, barred = [], [], set()
@@ -423,6 +425,16 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
     finally:
         for src in reversed(made):
             fileops.restore_folder(src)
+
+
+def _rename_to(now: str, then: str) -> str:
+    """Rend à un élément le nom qu'il a en then (annuler, rétablir un renommage) ; renvoie sa place. Sans jamais
+    écraser un élément créé entre-temps sous ce nom."""
+    if "://" in now:
+        return gioops.spot(gioops.rename(now, then.title), then.title)
+    fileops.check_ours(now)
+    fileops.rename(now, os.path.basename(then))
+    return fileops.placed(str(then))
 
 
 def _trash_ours(job, paths: list):
@@ -935,6 +947,7 @@ class FileActions:
              on_failure=None):
         def done(job):
             self._refresh_devices()      # même annulée ou en erreur : une partie a peut-être changé
+            self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant (« Remplacer » compris)
             if job.state == "cancelled" and isinstance(job.partial, fileops.Result):
                 # « Annuler » pendant l'opération : ce qui a déjà été fait reste annulable par Ctrl+Z
                 # (avant : aucune entrée, et Ctrl+Z défaisait l'opération d'AVANT)
@@ -964,14 +977,12 @@ class FileActions:
                     # l'opération d'avant (étiquettes toutes en échec, sauvegarde impossible…)
                     if res.kind in ("trash", "move", "rename", "tags", "photo") and pushed:
                         toast(self, msg, tr("Annuler"), lambda e=entry: self._undo_entry(e), timeout=6)
-                    elif res.kind not in ("copy", "move"):
+                    elif res.kind not in ("copy", "move", "create"):
                         toast(self, msg)
                     self._select_created(res)
                     self._update_searches(res)
                     if res.kind in ("move", "rename"):
                         self._follow_moves(res, job.started)
-                    if res.kind in ("trash", "delete", "restore", "move"):
-                        self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant
                 if on_done:
                     on_done(job)
             else:
@@ -991,10 +1002,19 @@ class FileActions:
         self._watch_progress(job)
         return job
 
+    def _by_gio(self, title: str, call, old: str = ""):
+        """Créer, ou renommer old, là où il n'y a pas de chemin local (Google Drive, admin://…) ; call() rend la place
+        obtenue. Dans un fil : la fenêtre se figeait tant que le service n'avait pas répondu."""
+        def work(_job):
+            try:
+                place = call()
+            except GLib.Error as e:
+                raise ToolError(fileops.why(e)) from None
+            return fileops.Result("rename", moved=[(old, place)]) if old else fileops.Result("create", created=[place])
+        self._run(title, work, undo=lambda r: ("rename", *r.moved[0]) if old else ("create", list(r.created)))
+
     def _show_errors(self, title, errors, heading=""):
-        def name(p):        # URI Google Drive : vrai nom s'il a été lu (sinon l'identifiant)
-            return (scanner.display_name(p) if "://" in p else None) or os.path.basename(p.rstrip("/")) or p
-        text = "\n".join(f"{name(p)} : {m}" for p, m in errors[:15])
+        text = "\n".join(f"{item_name(p)} : {m}" for p, m in errors[:15])
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
         alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
@@ -1081,15 +1101,16 @@ class FileActions:
             os.path.basename(dest.rstrip("/")) or dest
         if name:
             title += " → " + name
-        if "://" in dest or any("://" in p for p in paths):
-            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move))
-            return
         # seulement ce qui a été créé / déplacé : dans un dossier fusionné, pas ce qu'il contenait déjà
         # un déplacement ne s'annule jamais comme une copie (corbeille) : ses fichiers n'existent plus
         # qu'à la destination
         # 3e élément : éléments remplacés (à la corbeille), remis à leur place par l'annulation
         undo = (lambda r: (("move", list(r.new_moves), list(r.replaced)) if r.new_moves else None) if move else
                 (("copy", list(r.new_items), list(r.replaced)) if r.new_items else None))
+        if "://" in dest or any("://" in p for p in paths):
+            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move),
+                      undo=lambda r: undo(r) or (("copy", list(r.new_items)) if r.new_items else None))
+            return
         self._run(title, lambda j: fileops.transfer(j, paths, dest, self._ask_conflict, move=move), dest,
                   undo=undo)
 
@@ -1217,13 +1238,8 @@ class FileActions:
         if not rec.path:
             if rec.uri and p.mode == "remote":
                 def apply_gio(new):
-                    try:
-                        gioops.rename(rec.uri, new)
-                    except GLib.Error as e:
-                        alert(self, tr("Renommage impossible"), e.message)
-                        return
-                    p.model.reload_quiet()
-                    self._refresh_devices()            # le même smb:// affiché dans une autre fenêtre
+                    self._by_gio(tr("Renommage"), lambda: gioops.spot(gioops.rename(rec.uri, new), new),
+                                 gioops.spot(rec.uri, rec.name))
                 self.ask_name(tr("Renommer"), rec.name, tr("Renommer"), apply_gio, select_stem=not rec.is_dir,
                               current=rec.name, taken=self._names(p))
             return
@@ -1308,14 +1324,9 @@ class FileActions:
             self.new_folder_in_archive(p)
             return
         folder = p.current_dir()
-        if not folder and self._gio_dir():
+        if not folder and (far := self._gio_dir()):
             def make_gio(name):
-                try:
-                    gioops.make_folder(self._gio_dir(), name)
-                except GLib.Error as e:
-                    alert(self, tr("Création impossible"), e.message)
-                    return
-                p.model.reload_quiet()
+                self._by_gio(tr("Nouveau dossier"), lambda: gioops.make_folder(far, name))
             taken = self._names(p)
             self.ask_name(tr("Nouveau dossier"), fileops.unique_name("", tr("Nouveau dossier"), True, taken=taken),
                           tr("Créer"), make_gio, select_stem=False, taken=taken)
@@ -1384,14 +1395,9 @@ class FileActions:
         # même règle que « Nouveau dossier » : aussi dans une recherche (dossier de départ) et un smb://
         # ouvert par son URI (chemin FUSE) — avant, rien ne se passait, sans message
         folder = p.current_dir()
-        if not folder and self._gio_dir():
+        if not folder and (far := self._gio_dir()):
             def make_gio(name):
-                try:
-                    gioops.make_file(self._gio_dir(), name, template or None)
-                except GLib.Error as e:
-                    alert(self, tr("Création impossible"), e.message)
-                    return
-                p.model.reload_quiet()
+                self._by_gio(tr("Nouveau document"), lambda: gioops.make_file(far, name, template or None))
             taken = self._names(p)
             initial = os.path.basename(template) if template else tr("Nouveau document.txt")
             self.ask_name(tr("Nouveau document"), fileops.unique_name("", initial, taken=taken), tr("Créer"), make_gio,
@@ -1468,8 +1474,9 @@ class FileActions:
               describe_paths(left) + "\n" + tr("Ce support n'a pas de corbeille."),
               responses=(("cancel", tr("Annuler")), ("delete", tr("Supprimer"))), destructive="delete",
               default="cancel",
-              callback=lambda r: r == "delete" and self._run(tr("Suppression définitive"),
-                                                             lambda j: fileops.delete(j, left)))
+              callback=lambda r: r == "delete" and self._run(
+                  tr("Suppression définitive"),
+                  lambda j: (gioops if any("://" in p for p in left) else fileops).delete(j, left)))
 
     def delete(self):
         p = self.pane
@@ -1780,13 +1787,12 @@ class FileActions:
         elif kind == "rename":
             _k, old, new = entry
             try:
-                fileops.check_ours(old)
-                fileops.rename(old, os.path.basename(new))
-                self._push_undo((kind, str(old), fileops.placed(str(new))), keep_redo=True)
+                now = _rename_to(old, new)
+                self._push_undo((kind, old if "://" in old else str(old), now), keep_redo=True)
                 self._follow_rename(old, new)
                 self._refresh_devices()
-            except (OSError, ToolError) as e:
-                alert(self, tr("Rétablissement impossible"), getattr(e, "strerror", None) or str(e))
+            except (OSError, ToolError, GLib.Error) as e:
+                alert(self, tr("Rétablissement impossible"), fileops.why(e))
         elif kind == "move":
             pairs = entry[1]
 
@@ -1908,17 +1914,14 @@ class FileActions:
         elif kind == "rename":
             _k, old, new = entry
             try:
-                # fileops.rename refuse d'écraser un élément créé entre-temps sous l'ancien nom
-                fileops.check_ours(new)
-                fileops.rename(new, os.path.basename(old))
-                self._set_redo(pending, (kind, fileops.placed(str(old)), str(new)))
+                self._set_redo(pending, (kind, _rename_to(new, old), new if "://" in new else str(new)))
                 toast(self, tr("Renommage annulé"))
                 self._follow_rename(new, old)
                 self._refresh_devices()
-            except (OSError, ToolError) as e:
+            except (OSError, ToolError, GLib.Error) as e:
                 self.redo_stack.pop()
                 self._update_undo_actions()
-                alert(self, tr("Annulation impossible"), getattr(e, "strerror", None) or str(e))
+                alert(self, tr("Annulation impossible"), fileops.why(e))
         elif kind == "move":
             pairs = entry[1]
             replaced = entry[2] if len(entry) > 2 else []
@@ -2005,6 +2008,9 @@ class FileActions:
                     self._drop_redo(pending)
             self._run(tr("Restauration depuis la corbeille"), work_trash, on_done=restored,
                       on_failure=lambda j: self._drop_redo(pending))
+        elif kind in ("copy", "create") and any("://" in p for p in entry[1]):
+            self._drop_redo(pending)
+            self._offer_delete(entry[1])             # pas de corbeille par GIO : supprimer, si l'on veut
         elif kind in ("copy", "create"):
             paths = [p for p in entry[1] if os.path.lexists(p)]
             replaced = entry[2] if len(entry) > 2 else []

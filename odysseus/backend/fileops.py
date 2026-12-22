@@ -87,6 +87,7 @@ class Place(str):
     merged: bool = False
     real: str = ""                   # dossier : où menait son chemin, liens suivis ; ident est la fiche de CELUI-LÀ
     link: bool = False               # et si c'était un lien symbolique (jamais recréé)
+    title: str = ""                  # son nom, là où l'adresse ne le dit pas (URI de Google Drive ; voir gioops.spot)
     prefs: object = None             # réglages GVfs du dossier retiré (couleur, emblèmes, tri…), à lui rendre
     marks: Optional[dict] = None     # signet, étoile, réglages partis vers la destination (folder_prefs.merge)
 
