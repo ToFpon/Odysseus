@@ -889,6 +889,22 @@ class MiscTest(unittest.TestCase):
                 self.assertIsNotNone(error)
                 self.assertEqual(list(Path(d).iterdir()), [path])
 
+    def test_bookmarks_double_slash_root(self):
+        """Un signet en // ne doit pas bloquer le suivi des autres sur le fil principal."""
+        import subprocess
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "bookmarks")
+            first = bookmarks.to_uri("//home/tof/Photos") + " Photos"
+            path.write_text(first + "\nfile:///m/A Docs\n", encoding="utf-8")
+            # Isoler la boucle éventuelle pour ne pas suspendre la suite.
+            code = ("import sys; from odysseus.backend import bookmarks; "
+                    "bookmarks.moved([('/m/A', '/m/B')], sys.argv[1])")
+            subprocess.run([sys.executable, "-c", code, str(path)], cwd=Path(__file__).resolve().parents[1],
+                           check=True, timeout=5)
+            self.assertEqual(path.read_text(encoding="utf-8").splitlines(), [first, "file:///m/B Docs"])
+
     def test_bookmarks_follow_moved_folder(self):
         """Dossier renommé ou déplacé : son signet (et ceux de l'intérieur) le suivent, comme dans Nautilus."""
         from unittest import mock
