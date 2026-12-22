@@ -203,7 +203,8 @@ def conflicts(items: list[Item], new_names: dict[str, str],
     present: dict[str, set] = {}
     for it in items:
         if it.folder not in present:
-            folded_of[it.folder] = fsinfo.is_windows_like(os.path.realpath(it.folder or "."))
+            folded_of[it.folder] = fsinfo.is_windows_like(it.folder if fsinfo.is_network(it.folder)
+                                                          else os.path.realpath(it.folder or "."))
             try:
                 names = listdir(it.folder or ".")
             except OSError:

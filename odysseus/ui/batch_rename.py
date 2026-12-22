@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Callable, Optional
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
 
@@ -43,7 +43,9 @@ def dialog_title(items: list[br.Item]) -> str:
 
 
 class BatchRenameDialog(Adw.Window):
-    def __init__(self, parent: Gtk.Window, items: list[br.Item], on_apply: Callable[[list], None]):
+    def __init__(self, parent: Gtk.Window, items: list[br.Item], on_apply: Callable[[list], None],
+                 known: Optional[dict] = None):
+        """known : {dossier: noms} d'un téléphone ou d'un partage, déjà lus (aucune question depuis le fil principal)."""
         super().__init__(title=dialog_title(items), modal=True, transient_for=parent, destroy_with_parent=True,
                          default_width=640, default_height=563)
         self.items = items
@@ -57,7 +59,7 @@ class BatchRenameDialog(Adw.Window):
         self._meta_ready = False
         self._update_id = 0
         # contenu des dossiers lu une fois (comme Nautilus) : les conflits se calculent sans disque
-        self._listing: dict[str, list] = {}
+        self._listing: dict = dict(known or {})
         for it in items:
             if it.folder not in self._listing:
                 try:

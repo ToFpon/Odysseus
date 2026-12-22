@@ -572,6 +572,148 @@ def telephone_mtp(win):
 
 
 @step
+def telephone_occupe(win):
+    """Un téléphone ne répond à rien tant qu'un envoi n'est pas fini (GVfs garde son verrou). « Renommer » l'interrogeait
+    depuis le fil principal, une fois par lettre tapée : fenêtre figée jusqu'à la fin. Imité : un dossier « téléphone »
+    dont les appels système attendent `free` ; ceux du fil principal sont notés — il ne doit y en avoir aucun."""
+    from odysseus.backend import fsinfo
+    phone = os.path.join(TMP, "telephone-occupe")
+    os.makedirs(phone)
+    for n in ("a.jpg", "b.jpg", "c.jpg", "d.jpg"):
+        with open(os.path.join(phone, n), "w") as f:
+            f.write(n)
+    saved = fsinfo.is_gvfs_device, fsinfo.is_network
+    fsinfo.is_gvfs_device = lambda path: bool(path) and path.startswith(phone)
+    fsinfo.is_network = lambda path: bool(path) and (path.startswith(phone) or saved[1](path))
+    free, asked, real, box = threading.Event(), [], {}, {}
+    free.set()
+
+    def spy(name):
+        real[name] = getattr(os, name)
+
+        def call(path=".", *a, **k):
+            if isinstance(path, str) and path.startswith(phone):
+                if threading.current_thread() is threading.main_thread():
+                    asked.append((box.get("step"), name))
+                else:
+                    free.wait(10)
+            return real[name](path, *a, **k)
+        setattr(os, name, call)
+    for name in ("stat", "lstat", "listdir", "scandir", "mkdir", "rename", "open", "access", "readlink"):
+        spy(name)
+    p = win.pane
+
+    def names():
+        return sorted(r.name for r in p.model.all)
+
+    def ask(action, *texts):
+        """Ouvre la boîte du nom, tape chaque texte lettre par lettre ; box["ok"] : ce qu'elle en a pensé. Valide."""
+        def entry(w):
+            if isinstance(w, Adw.EntryRow):
+                return w
+            c = w.get_first_child()
+            while c is not None and (r := entry(c)) is None:
+                c = c.get_next_sibling()
+            return r if c is not None else None
+        box["step"], box["ok"] = action, []
+        before = list(Gtk.Window.list_toplevels())
+        win.activate_action(action, None)
+        yield pump(0.4)
+        d = next(w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog))
+        for text in texts:
+            for i in range(1, len(text) + 1):
+                entry(d).set_text(text[:i])
+            box["ok"].append(d.get_response_enabled("ok"))
+        d.response("ok")
+        d.close()
+        yield pump(0.3)
+    try:
+        p.open(phone)
+        yield Wait(5, until=lambda: len(p.model.all) == 4)
+        yield pump(0.3)
+        p.select_names(["a.jpg"])
+        free.clear()                                # un envoi commence : le téléphone ne répond plus
+        yield from ask("win.rename", "b.jpg", "vacances.jpg")
+        check(box["ok"] == [False, True], f"téléphone occupé : nom déjà pris vu dans la liste affichée ({box['ok']})")
+        check("a.jpg" in real["listdir"](phone) and manager.running, "le renommage attend son tour, dans un fil")
+        free.set()
+        yield Wait(8, until=lambda: "vacances.jpg" in names() and p.selected_recs())
+        check([r.name for r in p.selected_recs()] == ["vacances.jpg"], "puis il est fait, l'élément sélectionné")
+        for action, name in (("win.undo", "a.jpg"), ("win.redo", "vacances.jpg"), ("win.undo", "a.jpg")):
+            box["step"] = action
+            win.activate_action(action, None)
+            yield Wait(8, until=lambda n=name: n in names() and not manager.running)
+            check(name in names() and len(names()) == 4, f"{action} : {names()}")
+        # « Annuler » pendant l'attente : trop tard pour l'arrêter, mais Ctrl+Z défait bien CE renommage-là
+        for action, name in (("win.rename", "tard.jpg"), ("win.undo", "a.jpg"), ("win.redo", "tard.jpg")):
+            free.clear()
+            if action == "win.rename":
+                p.select_names(["a.jpg"])
+                yield from ask(action, name)
+            else:
+                win.activate_action(action, None)
+                yield pump(0.3)
+            for job in list(manager.running):
+                job.cancel()
+            free.set()
+            yield Wait(8, until=lambda n=name: n in names() and not manager.running)
+            check(name in names() and len(names()) == 4, f"{action}, annulé trop tard : {names()}")
+        box["step"] = "win.undo"
+        win.activate_action("win.undo", None)
+        yield Wait(8, until=lambda: "a.jpg" in names() and not manager.running)
+        check("a.jpg" in names(), f"l'historique suit : Ctrl+Z défait le dernier renommage ({names()})")
+        # arrivé sur le téléphone depuis la lecture : absent de la liste, c'est l'opération qui refuse
+        with open(os.path.join(phone, "pris.jpg"), "w") as f:
+            f.write("nouveau")
+        p.select_names(["b.jpg"])
+        before = list(Gtk.Window.list_toplevels())
+        yield from ask("win.rename", "pris.jpg")
+        yield wait_jobs()
+        yield pump(0.4)
+        said = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+        check(len(said) == 1 and "pris.jpg" in said[0].get_body() and "b.jpg" in real["listdir"](phone),
+              f"nom pris entre-temps : refusé, avec un message ({[w.get_body() for w in said]})")
+        with open(os.path.join(phone, "pris.jpg")) as f:
+            check(f.read() == "nouveau", "et rien n'est écrasé")
+        _close_alerts()
+        yield from ask("win.new-folder", "a.jpg", "Photos")
+        check(box["ok"] == [False, True], "nouveau dossier : nom déjà pris refusé")
+        yield Wait(8, until=lambda: "Photos" in names() and p.selected_recs())
+        check([r.name for r in p.selected_recs()] == ["Photos"], "nouveau dossier créé et sélectionné")
+        yield from ask("win.new-empty-file", "notes.txt")
+        yield Wait(8, until=lambda: "notes.txt" in names())
+        p.select_names(["c.jpg", "d.jpg"])
+        yield from ask("win.new-folder-with-selection", "Vrac")
+        yield Wait(8, until=lambda: "Vrac" in names() and "d.jpg" not in names())
+        check(sorted(real["listdir"](os.path.join(phone, "Vrac"))) == ["c.jpg", "d.jpg"], "dossier avec la sélection")
+        box["step"] = "renommage multiple"
+        p.select_names(["a.jpg", "b.jpg"])
+        before = list(Gtk.Window.list_toplevels())
+        win.activate_action("win.rename", None)
+        yield pump(0.8)
+        d = next(w for w in Gtk.Window.list_toplevels() if w not in before and type(w).__name__ == "BatchRenameDialog")
+        d.replace_mode.set_active(True)
+        d.find_entry.set_text("a.jpg")
+        d.replace_entry.set_text("pris.jpg")
+        yield pump(0.3)
+        check(d.problems and not d.rename_button.get_sensitive(), "renommage multiple : conflit vu dans la liste")
+        d.replace_entry.set_text("z.jpg")
+        yield pump(0.3)
+        d._apply()
+        yield Wait(8, until=lambda: "z.jpg" in names())
+        check("z.jpg" in names() and "b.jpg" in names(), f"renommage multiple fait ({names()})")
+        check(not asked, f"le téléphone n'est jamais interrogé depuis le fil principal ({len(asked)} fois : "
+              f"{sorted(set(asked), key=str)})")
+    finally:
+        free.set()
+        for name, fn in real.items():
+            setattr(os, name, fn)
+        fsinfo.is_gvfs_device, fsinfo.is_network = saved
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+
+
+@step
 def nas_releve(win):
     """NAS (retour d'un utilisateur) : photos copiées d'une fenêtre vers le NAS ouvert dans une AUTRE fenêtre,
     absentes jusqu'à F5 ; supprimée, la photo restait affichée. inotify ne voit rien de ce que GIO fait sur un
@@ -1882,7 +2024,7 @@ def extractions_un_seul_toast(win):
 def corbeille(win):
     p = win.pane
     p.open(D)
-    yield pump(0.5)
+    yield Wait(10, until=lambda: not p.model.loading)
     p.model.select_names(["fichier 7.txt"])
     win.activate_action("win.trash", None)
     yield wait_jobs()
@@ -2197,15 +2339,15 @@ def dialogues_fenetres(win):
     yield pump(0.4)
     q = [w for w in opened(before) if w is not pw]
     check(len(q) == 1 and not pw.get_visible(), "« Remplacer ? » : la fenêtre de progression s'efface")
+    check(not pw.get_realized(), "effacée pour de bon : sa fenêtre X est détruite (Mutter pouvait la laisser là)")
     for w in q:
         w.response("skip")
     yield pump(0.3)
     check(replies == ["skip"], f"réponse transmise ({replies})")
     pw.set_visible(False)
 
-    # opération en cours : la fenêtre de progression ne revient qu'après l'animation de fermeture de la
-    # question (présentée dans le même instant, le gestionnaire de fenêtres gardait une image de la question
-    # à moitié repliée par-dessus la liste, vu chez Tof après « Fusionner »)
+    # opération en cours : la fenêtre de progression ne revient qu'après la fermeture de la question (présentée dans le
+    # même instant puis recachée, elle restait à l'écran avec une image de la question, vu chez Tof après « Fusionner »)
     import threading
     from odysseus.ui.jobs import RESHOW_AFTER_QUESTION_MS, manager
     gate = threading.Event()
@@ -2227,8 +2369,25 @@ def dialogues_fenetres(win):
     check(pw.get_visible(), "puis remontrée, l'animation de fermeture passée")
     gate.set()
     yield Wait(5, until=lambda: job.state == "done")
-    yield pump(0.3)
-    check(not pw.get_visible(), "opération finie : progression cachée")
+    yield Wait(3, until=lambda: not pw.get_visible())
+    check(not pw.get_visible() and not pw.get_realized(), "opération finie : progression cachée, fenêtre X détruite")
+
+    # opération finie à peine la fenêtre apparue (photo de 1,7 Mo vers un téléphone, chez Tof) : cachée aussitôt, elle
+    # restait à l'écran, jamais dessinée (sous Mutter : tests/ui_wm.py) ; elle reste maintenant le temps d'être vue
+    gate = threading.Event()
+    job = manager.submit("copie courte", lambda j: gate.wait(20))
+    job.file_operation = True
+    pw.watch(job, 0.1)
+    yield Wait(3, until=pw.get_visible)
+    gate.set()
+    yield Wait(5, until=lambda: job.state == "done")
+    yield pump(0.1)
+    row = pw.rows.get(id(job))
+    check(pw.get_visible() and row is not None, "copie finie à peine la fenêtre montrée : pas un éclair")
+    check(row is not None and row.cancel_btn.get_visible() and not row.cancel_btn.get_sensitive(),
+          "« Annuler » reste en place, grisé : « Journal » ne glisse pas sous la souris")
+    yield Wait(3, until=lambda: not pw.get_visible())
+    check(not pw.get_visible() and not pw.get_realized() and not pw.rows, "puis elle s'en va")
 
 
 @step

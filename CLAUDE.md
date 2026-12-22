@@ -38,18 +38,18 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   Adw.Dialog, même usage), `Adw.PreferencesWindow`, `Adw.AboutWindow`. Jamais Adw.Dialog /
   Adw.AlertDialog (feuilles dessinées dans la fenêtre). Libellés des confirmations : ceux de Nautilus.
   La fenêtre de progression s'efface pendant une question « Remplacer ? ».
-  Boîte fermée / fenêtre cachée (AlertDialog, DialogWindow, ProgressWindow) : `common.repaint_parent_on_close`
-  — la fenêtre de dessous est redessinée (tout de suite et 250 ms après) ; avec un thème transparent / flouté
-  (X11, Zorin de Tof), l'image de la question fermée restait par-dessus la liste après « Fusionner », en fin
-  d'opération. Validé chez Tof : une dizaine d'essais, plus de fantôme. Revu ensuite (plus rare, toujours là) :
-  `queue_draw()` ne suffit pas, GTK 4 ne renvoie au compositeur que ce qui a CHANGÉ (diff des nœuds de rendu)
-  → `common.force_redraw` : contenu à l'opacité 254/255 une image puis 1 (0,999 est arrondi à 1 : GTK garde
-  l'opacité sur 255 niveaux), à 0, 250, 700 et 1500 ms. Ça n'a PAS suffi : le fantôme est coupé en bas (bouton
-  « Fusionner » à moitié), c'est une image de l'ANIMATION de fermeture (la boîte rattachée se replie vers le haut)
-  restée sur l'écran du gestionnaire de fenêtres. Cause probable : la fenêtre de progression était présentée
-  dans le même instant (la réponse arrive avant la fermeture) puis souvent recachée aussitôt (fusion rapide).
-  `ProgressWindow.question_closed` la remontre après `RESHOW_AFTER_QUESTION_MS` (600 ms), si l'opération tourne
-  encore ; testé dans `dialogues_fenetres` d'ui_smoke.
+  « Fantôme » de la fenêtre de progression (vu chez Tof : question « Fusionner » coupée en bas, puis, en copiant une photo
+  vers son téléphone, un coin de son écran au milieu de la fenêtre, jusqu'à l'ouverture d'une autre). Cause prouvée sous le
+  VRAI Mutter : `set_visible(False)` juste après `present()` (opération finie à l'instant où la fenêtre apparaît, question
+  qui s'ouvre). Mutter (X11) traite la demande d'affichage APRÈS le retrait : la fenêtre reste, GTK la croit cachée, elle
+  n'est jamais dessinée, et montre ce que le serveur X y a copié — l'écran à la place où elle est née (0,0 la première
+  fois, sinon là où était la question). → `ProgressWindow._hide` : `set_visible(False)` + `unrealize()`, la fenêtre X est
+  détruite, plus rien ne peut rester. C'est la SEULE fenêtre d'Odysseus cachée au lieu d'être détruite : toute autre qui
+  le serait un jour a besoin de la même chose. Montrée, elle reste au moins `MIN_SHOWN_S` (0,9 s), « Terminé » : sinon un
+  éclair d'une image ; pendant ce temps rien ne bouge sous la souris (`JobRow.finish` : « Journal » glissait à la place
+  d'« Annuler », un clic trop tardif ouvrait un journal modal). Après une question : `RESHOW_AFTER_QUESTION_MS`. Les
+  redessins forcés de la fenêtre du dessous essayés en novembre n'y faisaient RIEN (5 fantômes sur 10 avec, 4 sans) :
+  retirés. Invisible sous Xvfb seul et sous openbox → `tests/ui_wm.py` ; et `dialogues_fenetres` d'ui_smoke.
   Question « Remplacer ? » (`_ask_conflict`, posée depuis le fil de la tâche) : attente par tranches de 0,25 s ; la
   tâche annulée pendant que la boîte est ouverte (Quitter annule tout) rend « cancel » tout de suite et la boîte est
   fermée (avant : tâche « en cours » jusqu'à la réponse). Issue ToFpon/Odysseus#83, étape `points_faibles_83`.
@@ -159,7 +159,14 @@ LANGUAGE=en xvfb-run -a python3.12 tests/ui_smoke.py
 LANGUAGE=de xvfb-run -a python3.12 tests/ui_smoke.py
 xvfb-run -a -s "-screen 0 1600x1000x24" python3.12 tests/ui_mouse.py   # vrais clics (xdotool)
 ODYSSEUS_UI_GVFS=1 dbus-run-session -- xvfb-run -a python3.12 tests/ui_smoke.py   # + corbeille GVfs
+xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- python3.12 tests/ui_wm.py   # sous Mutter (apt install mutter)
 ```
+
+Vrai bureau dans le bac à sable (GNOME 46, X11, celui de Tof) : `mutter --x11 --sm-disable` sous `dbus-run-session` et Xvfb ;
+GNOME Shell COMPLET aussi (`gnome-shell --x11 --sm-disable`, barre, dock, animations), avec un bus « système » à lui
+(`dbus-daemon` sur une adresse à part, DBUS_SYSTEM_BUS_ADDRESS) et Échap deux fois pour quitter la vue d'ensemble. À sortir dès
+qu'un défaut parle de fenêtres, de fantômes ou de focus. Juger sur les PIXELS (`import -window root`), filmer par `ffmpeg -f
+x11grab`, et cliquer pour de vrai (xdotool) : c'est là qu'on a vu un clic perdu que tous les autres tests laissaient passer.
 
 Avec `ODYSSEUS_UI_GVFS=1`, ui_smoke lance lui-même gvfsd sur son HOME jetable (un gvfsd lancé à part
 garde le vrai HOME et montre la vraie corbeille) ; sans, les étapes qui lisent trash:/// sont sautées.
@@ -833,7 +840,7 @@ Audit « rendu » (décembre 2026, 5 agents : menus, CSS / thème, fenêtres, vu
 - Toast de fin (`jobs.finished_toast`) : réussite sans texte = pas de toast (l'appelant montre son bilan : alerte
   « Compression terminée ») ; avant, un toast au titre vide. Même issue.
 - LAISSÉS (mineurs) : coins arrondis des miniatures (Gtk.Image : sans effet visible en paysage), hauteur de
-  l'aperçu figée à l'ouverture, `force_redraw` sur minuteur, `refresh_rows` sur tous les Entry créés.
+  l'aperçu figée à l'ouverture, `refresh_rows` sur tous les Entry créés.
 
 Téléphone / appareil photo (MTP, PTP, iPhone ; `fsinfo.is_gvfs_device`) : l'appareil ne traite qu'UNE demande à
 la fois. Retour d'un utilisateur (Pixel 7, Odysseus 2.0.4) : en entrant dans DCIM, fenêtre figée, « Forcer à
@@ -842,9 +849,17 @@ quitter ou attendre » ; pas reproduit chez Tof (Pixel 8a, peu de photos). Cause
 des sous-dossiers (Camera : des milliers de photos) occupait l'appareil → le fil principal attendait derrière.
 Maintenant : aucune surveillance sur ces appareils (inotify n'y voit de toute façon rien venu de l'appareil, ni
 nos copies faites par GIO), aucun comptage des sous-dossiers (case vide), et après chacune de nos opérations les
-panneaux qui affichent un appareil sont relus (`ActionsFiles._refresh_devices` : fin de `_run`, nouveau dossier,
-nouveau document). Testé : `telephone_mtp` d'ui_smoke (dossier déclaré « téléphone »).
-Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; pas essayé sur un vrai) : par le
+panneaux qui affichent un appareil sont relus (`ActionsFiles._refresh_devices`, à la fin de `_run`).
+Testé : `telephone_mtp` d'ui_smoke (dossier déclaré « téléphone »).
+Renommer, « Nouveau dossier », « Nouveau document », renommage multiple, Ctrl+Z d'un renommage : JAMAIS une question au téléphone
+depuis le fil principal. GVfs garde son verrou pendant tout un envoi (`do_push`), et un nom absent lui fait relire chaque
+dossier du chemin : F2 pendant la copie d'une vidéo = fenêtre figée jusqu'à la fin (une question par lettre tapée ; relevé
+au `strace`, 120 appels dans le scénario du test). Comme Nautilus : le nom est comparé à la liste affichée (`_names_in`), et
+l'opération se fait dans un fil (`_away` : téléphone, partage, Drive, admin:// ; `_make_away`, `_rename_again`) — c'est elle
+qui refuse un nom pris entre-temps. Sélection après coup : `Pane.select_soon`. Testé : `telephone_occupe` d'ui_smoke (chaque appel
+système attend la fin d'un « envoi », ceux du fil principal sont comptés).
+Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; F2 et « Pivoter » en copie VALIDÉS chez Tof
+sur son Pixel 8a, 2.9.14 ; remplacer l'original sur place : pas encore essayé sur un vrai) : par le
 chemin FUSE, c'est un « déplacement » ; GVfs SUPPRIME d'abord la destination, puis Android refuse (« déjà dans ce dossier ») :
 pivoter une photo sur place la faisait disparaître, F2 échouait. `_rename_new` → `_rename_on_device` (GIO, comme Nautilus),
 seulement si les deux chemins sont dans CE téléphone (sinon c'est le fichier d'ici qui était renommé) ;
@@ -1513,7 +1528,8 @@ fenêtre de recherche dans le contenu.
   Ctrl+Z / Ctrl+Maj+Z (avant : c'était l'opération D'AVANT qui était défaite, sans un mot) : les entrées ordinaires, avec des URI
   (`gioops.spot` = `Place` + son titre, que l'adresse ne dit pas) ; déplacements rejoués par `gioops.replay`, aiguillé par
   `_replay_moves` ; copie, création là-bas : suppression proposée (`_offer_delete`, pas de corbeille par GIO) ; déplacement resté
-  incomplet : sa copie seule (`new_items`). Créer et renommer se font dans un fil (`FileActions._by_gio`) : la fenêtre se figeait.
+  incomplet : sa copie seule (`new_items`). Créer, renommer et annuler un renommage se font dans un fil (`_make_away`,
+  `_rename_again`) : la fenêtre se figeait.
   Aucun OUTIL (archives, PDF, images, listes de lecture…) ne lit ni n'écrit sur Drive : par le chemin FUSE, un envoi refusé (espace
   plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
   gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.

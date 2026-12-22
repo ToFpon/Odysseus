@@ -1508,7 +1508,7 @@ def _rename_on_device(src: str, dst: str):
         new = os.path.join(os.path.dirname(path), name)
         if new == path:
             return path
-        if os.path.lexists(new):
+        if new != dst and os.path.lexists(new):          # dst : déjà vérifié (chaque question lui fait relire le dossier)
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), new)
         try:
             return Gio.File.new_for_path(path).set_display_name(name, None).get_path() or new
@@ -2543,7 +2543,8 @@ def rename(path: str, new_name: str) -> str:
         _rename_case_only(path, target)
         folder_prefs.moved(path, target)
         return target
-    if os.path.lexists(target) and os.path.realpath(target) != os.path.realpath(path):
+    if not fsinfo.is_gvfs_device(target) and os.path.lexists(target) \
+            and os.path.realpath(target) != os.path.realpath(path):
         raise ToolError(tr("« {0} » existe déjà").format(new_name))
     # le nom a pu être pris depuis les vérifications ci-dessus : _rename_new ne l'écrase jamais
     try:
