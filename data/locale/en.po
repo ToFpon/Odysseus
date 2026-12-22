@@ -6125,3 +6125,6 @@ msgstr "Its copy has changed or disappeared: original kept"
 
 msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
 msgstr "Another item has taken this name since: left as is"
+
+msgid "Contient encore un élément qui n'a pas pu revenir : laissé en place"
+msgstr "Still contains an item that could not be moved back: left in place"

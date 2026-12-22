@@ -209,7 +209,14 @@ dans l'ordre : A/P et B/P déplacés ensemble vers C (le second versé dans le p
 vient de B reste une racine à part (`_made`), B/P un dossier fusionné (`_follow_copied`).
 Fusion annulée / rétablie : les DEUX dossiers doivent être les mêmes, sinon rien n'y est versé, recréé ni retiré
 (`check_folder`, `barred`) ; fusion partielle comprise (`Place.merged` : éléments partis d'un dossier fusionné, même s'il
-reste). `Place.home` s'enchaîne jusqu'en haut : plusieurs dossiers disparus sont recréés chacun avec ses droits. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
+reste). `Place.home` s'enchaîne jusqu'en haut : plusieurs dossiers disparus sont recréés chacun avec ses droits.
+Annuler : un dossier d'arrivée qui contient encore un élément refusé reste en place (`full`), sinon il l'emportait chez lui.
+Sources imbriquées (dossier + son contenu, résultats de recherche) : `top_sources`, le contenu part avec son dossier, une
+seule fois (déplacer, corbeille, supprimer, GIO) ; sauf si ce dossier est déjà à destination.
+Signets, étoiles, réglages JSON d'un dossier retiré par une fusion : `folder_prefs.merge` (avant `follow`) les passe à la
+destination si elle n'en a pas et note sur la `Place` ce qui était à lui (`marks`) ; `unmerge` le lui rend — inverser les
+chemins ne suffit pas, plusieurs sources arrivent au même endroit. Réglages GVfs (couleur, emblèmes) : `Place.prefs`,
+remis par `restore_folder`. Testé : `test_marks_*`, `test_undo_merge_gives_colour_back`. Déplacement ordinaire : par chemin, comme Nautilus ; dossier parent disparu → recréé avec ses
 droits (`remake_home`).
 Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, destination) en tête de `new_moves` ;
 `_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700

@@ -6170,3 +6170,6 @@ msgstr "A cópia mudou ou desapareceu: original mantido"
 
 msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
 msgstr "Outro item passou a usar este nome: mantido como está"
+
+msgid "Contient encore un élément qui n'a pas pu revenir : laissé en place"
+msgstr "Ainda contém um item que não pôde voltar: mantido no lugar"

@@ -491,6 +491,19 @@ class FolderPrefsFollowTest(unittest.TestCase):
         self.assertEqual(self.icon(f"{self.d}/dest/Rouge"), "folder-blue")
         self.assertFalse(os.path.exists(self.a))
 
+    def test_undo_merge_gives_colour_back(self):
+        """Fusion annulée : le dossier recréé retrouve sa couleur, celle de la destination ne change pas."""
+        from odysseus.ui import actions_files
+        os.makedirs(f"{self.d}/dest/Rouge")
+        self.paint(f"{self.d}/dest/Rouge", "blue")
+        write(f"{self.a}/x.txt", "x")
+        res = fileops.transfer(Job("t", None), [self.a], f"{self.d}/dest", lambda c: ("merge", False), move=True)
+        self.assertFalse(os.path.exists(self.a))
+        back = fileops.Result("move")
+        actions_files._replay_moves(Job("t", None), back, res.new_moves, back=True)
+        self.assertEqual((self.icon(self.a), self.icon(f"{self.d}/dest/Rouge")), ("folder-red", "folder-blue"))
+        self.assertEqual(folder_colors.read(self.a)["emblems"], ["emblem-new"])
+
     def test_merge_by_copy_keeps_destination(self):
         os.makedirs(f"{self.d}/dest/Rouge")
         self.paint(f"{self.d}/dest/Rouge", "blue")

@@ -293,6 +293,24 @@ class StarredTest(unittest.TestCase):
         self.assertTrue(s.moved(back[::-1]))  # parent en premier au retour
         self.assertEqual(s.starred_uris(), {s.uri_of(photo), s.uri_of(self.p("Docs", "a b.txt"))})
 
+    def test_star_returns_after_merge(self):
+        """Fusion puis annulation : chaque dossier recréé retrouve son étoile, la destination la sienne."""
+        from unittest import mock
+        from odysseus.backend import folder_prefs
+        s = self.s
+        a, b, c = [self.p("Docs", n, "P") for n in "ABC"]
+        for had in (False, True):
+            for d in (a, b, c):
+                os.makedirs(d, exist_ok=True)
+            s.star([a, b] + ([c] if had else []))
+            before = set(s.starred_uris())
+            folders = [(fileops.folder_place(a), c), (fileops.folder_place(b), c)]
+            with mock.patch.object(bookmarks, "BOOKMARKS_FILE", self.p("bookmarks")):
+                folder_prefs.merge(folders, [])
+                self.assertEqual(s.starred_uris(), {s.uri_of(c)})
+                folder_prefs.unmerge(folders)
+            self.assertEqual(s.starred_uris(), before)
+
     def test_nautilus_schema(self):
         """Même schéma que Nautilus : la copie embarquée est identique à son ontologie."""
         s = self.s

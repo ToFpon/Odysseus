@@ -51,6 +51,15 @@ def _where(f: Gio.File, resolve: bool = False) -> str:
     return os.path.realpath(path) if resolve else _real_location(path)
 
 
+def _above(where: str) -> list:
+    """Dossiers qui contiennent cet emplacement (`_where`), du plus proche au plus haut."""
+    out = []
+    while "/" in where.rstrip("/"):
+        where = where.rstrip("/").rsplit("/", 1)[0]
+        out.append(where)
+    return out
+
+
 def valid_name(name: str, folder: Gio.File) -> str:
     """Un titre Google Drive / OneDrive peut contenir « / » (« Budget 2025/2026.ods ») ou valoir « .. » :
     pris tel quel comme nom, la copie partait dans un sous-dossier ou AU-DESSUS de la destination (un
@@ -378,6 +387,9 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                 os.path.basename(me) if "://" not in me else scanner_name(s) or os.path.basename(me))))
         elif not (move and os.path.dirname(me) == here):      # couper puis coller au même endroit : rien
             sources.append(s)
+    if move:                      # un élément dont le dossier part aussi part avec lui (fileops.top_sources)
+        going = {_where(gfile(s)) for s in sources}
+        sources = [s for s in sources if not any(up in going for up in _above(_where(gfile(s))))]
     if not move:
         return _copy_all(job, sources, folder, prog, res)
     for s in sources:

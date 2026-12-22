@@ -299,6 +299,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
     made, again, barred = [], [], set()
     waiting = {} if back else {str(src): (src, dst) for src, dst in folders}
     homes: dict = {}
+    full: set = set()                # annuler : dossiers d'arrivée où quelque chose est resté
+    res.back = back
 
     def refuse(src, where, e):
         barred.add(str(src))
@@ -337,7 +339,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
             try:
                 fileops.check_folder(src)
                 fileops.check_folder(dst)
-                now = fileops.folder_place(str(src))     # ses droits d'aujourd'hui, avant de le vider
+                now = fileops.folder_place(str(src), prefs=True)     # ses droits d'aujourd'hui, avant de le vider
                 now.home, now.merged = src.home, src.merged
                 again.append((now, dst))
             except OSError as e:
@@ -354,7 +356,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                 fileops.remake_home(src)
                 os.mkdir(src, 0o700)             # jamais plus ouvert que l'original, même un instant
                 now = fileops.placed(str(src), homes)
-                now.folder, now.merged = src.folder, src.merged
+                now.folder, now.merged, now.prefs, now.marks = src.folder, src.merged, src.prefs, src.marks
                 fileops.renewed(src.ident, src)
                 now.ident = src.ident or now.ident
                 made.append(now)
@@ -368,8 +370,13 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
             enter(os.path.dirname(src))
             old, new = (dst, src) if back else (src, dst)
             if is_barred(src) or not check_home(src, new):
+                if os.path.lexists(old):
+                    full.update(parents(old))
                 continue
             try:
+                if back and str(old) in full:
+                    # le ramener emporterait chez lui un élément qui vient d'ailleurs et n'a pas pu y retourner
+                    raise OSError(0, tr("Contient encore un élément qui n'a pas pu revenir : laissé en place"))
                 fileops.check_ours(old)
                 if os.path.lexists(new):
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
@@ -387,6 +394,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None):
                     res.new_moves.append((left, now))
             except OSError as e:
                 res.errors.append((old, e.strerror or str(e)))
+                if os.path.lexists(old):
+                    full.update(parents(old))
         for path in sorted(waiting):
             enter(path)
         for src, dst in reversed(again):
@@ -1016,6 +1025,11 @@ class FileActions:
         alert(self, tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
     def _follow_moves(self, res: fileops.Result):
+        folders = [(s, d) for s, d in res.new_moves if getattr(s, "folder", None)]
+        if res.back:
+            folder_prefs.unmerge(folders)
+        else:
+            folder_prefs.merge(folders, res.moved)
         folder_prefs.follow(list(res.moved))        # tri, colonnes, vue : avant de rouvrir le dossier
         if res.moved and starred.available():
             starred.moved(list(res.moved))          # comme Nautilus : l'étoile suit l'élément
