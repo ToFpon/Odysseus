@@ -46,6 +46,16 @@ class GioTransferTest(unittest.TestCase):
         self.assertEqual(job.state, "done", job.error)
         return job.result
 
+    def test_link_and_what_it_leads_to(self):
+        """Un lien et un fichier choisi à travers lui : les deux arrivent, quel que soit l'ordre."""
+        for order in (1, -1):
+            src = self.file("A/Privé/document")
+            os.symlink("Privé", f"{self.d}/A/Alias")
+            os.mkdir(f"{self.d}/B")
+            self.go([f"{self.d}/A/Alias", f"{self.d}/A/Alias/document"][::order], f"{self.d}/B", True)
+            self.assertEqual((os.path.lexists(src), sorted(os.listdir(f"{self.d}/B"))), (False, ["Alias", "document"]))
+            shutil.rmtree(f"{self.d}/A"), shutil.rmtree(f"{self.d}/B")
+
     def test_folder_into_itself_refused(self):
         """Avant : copié dans son sous-dossier, puis « l'original » supprimé — donc tout, copie comprise."""
         self.file("A/B/dedans.txt")

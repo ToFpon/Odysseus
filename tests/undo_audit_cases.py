@@ -152,6 +152,18 @@ class UndoAuditTest(unittest.TestCase):
         a.undo()                                    # avant : remettait celui de B (le plus récent)
         self.assertEqual(read(f"{self.d}/rapport.txt"), "A")
 
+    def test_undo_trash_of_a_link_and_what_it_leads_to(self):
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        w = Win()
+        write(f"{self.d}/Privé/document", "d")
+        os.symlink("Privé", f"{self.d}/Alias")
+        w._trash_paths([f"{self.d}/Alias", f"{self.d}/Alias/document"])
+        self.assertEqual((os.listdir(self.d), os.listdir(f"{self.d}/Privé")), (["Privé"], []))
+        w.undo()
+        self.assertTrue(os.path.islink(f"{self.d}/Alias"))
+        self.assertEqual(read(f"{self.d}/Alias/document"), "d")
+
     def test_undo_trash_uri_reused_in_another_folder(self):
         if not gvfs():
             self.skipTest("corbeille GVfs (dbus-run-session)")

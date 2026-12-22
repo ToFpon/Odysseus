@@ -80,6 +80,7 @@ class Place(str):
     folder: Optional[tuple] = None
     home: Optional["Place"] = None
     merged: bool = False
+    link: Optional[tuple] = None     # lien symbolique vers un dossier : (chemin réel, fiche du dossier visé)
     prefs: object = None             # réglages GVfs du dossier retiré (couleur, emblèmes, tri…), à lui rendre
     marks: Optional[dict] = None     # signet, étoile, réglages partis vers la destination (folder_prefs.merge)
 
@@ -153,6 +154,8 @@ def _home(path: str, homes: Optional[dict]) -> tuple:
             continue
         trust, home = _trust(folder), None
         if trust == "firm":
+            trust = _trust(os.path.realpath(folder))     # atteint par un lien : ce que vaut le disque où il mène
+        if trust == "firm":
             try:
                 home = folder_place(folder)
                 home.home = homes.get(os.path.dirname(folder), (None, None))[1] if folder != "/" else None
@@ -215,11 +218,14 @@ def check_ours(path: str) -> None:
     secours « ~ » mise à part)."""
     ident, home = getattr(path, "ident", None), getattr(path, "home", None)
     try:
-        if _is(path, ident):
+        if _still(path):
             return
+        if ident is None:
+            raise _foreign()
         ident = ident.root()
         now = ident.now
-        if not ident.gone and st.S_IFMT(os.lstat(path).st_mode) == now[2] != st.S_IFDIR and (home is None or _is(home, home.ident)):
+        if not ident.gone and st.S_IFMT(os.lstat(path).st_mode) == now[2] != st.S_IFDIR and \
+                _links_kept(path) and (home is None or home.link is not None or _is(home, home.ident)):
             folder, name = os.path.split(path)
             with os.scandir(folder) as it:
                 others = {e.name for e in it if e.inode() == now[1]} - {name, name + "~", name + ".bak"}
@@ -230,6 +236,50 @@ def check_ours(path: str) -> None:
     raise _foreign()
 
 
+def _same_target(link: Place) -> bool:
+    """Ce lien mène-t-il toujours au même dossier ? Il peut être intact et le dossier qu'il vise, remplacé."""
+    real, who = link.link
+    now = os.path.realpath(link)
+    if who is None:
+        return now == real
+    who, seen = who.root(), _ident(os.lstat(now))
+    # disque remonté : autre numéro de périphérique, mais au même endroit
+    return seen == who.now and not who.gone or now == real and who.now is not None and seen[0] != who.now[0]
+
+
+def _links_kept(path: str) -> bool:
+    home = getattr(path, "home", None)
+    while home is not None:
+        if home.link is not None and not _same_target(home):
+            return False
+        home = home.home
+    return True
+
+
+def _still(path: str) -> bool:
+    """_is, en se méfiant des liens : redirigé vers un autre disque, le document qu'on y trouve n'est pas « le même,
+    disque remonté »."""
+    who = getattr(path, "ident", None)
+    if not _is(path, who):
+        return False
+    return who is not None and _ident(os.lstat(path)) == who.root().now or _links_kept(path)
+
+
+def _check_links(path: str) -> None:
+    """Refuse (OSError) si un lien symbolique, sur le chemin où remettre path, a disparu ou mène ailleurs. Refait à
+    l'identique, ou suivant son dossier renommé, il convient toujours."""
+    home = getattr(path, "home", None)
+    while home is not None:
+        if home.link is not None:
+            if not os.path.lexists(home):
+                raise OSError(0, tr("Le lien symbolique « {0} » n'existe plus : laissé en place").format(
+                    os.path.basename(home)))
+            if not os.path.isdir(home) or os.path.realpath(home) != home.link[0] and not _same_target(home):
+                raise OSError(0, tr("Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place").format(
+                    os.path.basename(home)))
+        home = home.home
+
+
 def _foreign() -> OSError:
     return OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
 
@@ -238,14 +288,14 @@ def check_folder(path: str) -> None:
     """Dossier d'une fusion : refuse s'il a disparu ou été remplacé (rien n'est versé dans un dossier étranger)."""
     if not os.path.isdir(path) or os.path.islink(path):
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
-    if not _is(path, getattr(path, "ident", None)):
+    if not _still(path):
         raise _foreign()
 
 
 def replaced(path: str) -> bool:
     """Un autre élément a pris la place de celui-ci (faux s'il a simplement disparu)."""
     try:
-        return not _is(path, getattr(path, "ident", None))
+        return not _still(path)
     except OSError:
         return False
 
@@ -265,9 +315,11 @@ def only_ours(paths: list, res: "Result") -> list:
 def folder_place(path: str, prefs: bool = False) -> Place:
     """Dossier source sur le point d'être vidé par une fusion : ce qu'il faut pour le recréer à l'identique."""
     s = os.lstat(path)
-    if st.S_ISLNK(s.st_mode):            # lien : reconnu, jamais recréé (folder reste vide, voir remake_home)
+    if st.S_ISLNK(s.st_mode):            # lien : reconnu, jamais recréé (_check_links)
         out = Place(path)
+        real = os.path.realpath(path)
         out.ident = _identity(s)
+        out.link = (real, _identity(os.stat(real)) if _trust(real) == "firm" else None)
         return out
     attrs = {}
     try:
@@ -289,15 +341,13 @@ def folder_place(path: str, prefs: bool = False) -> Place:
 
 def remake_home(path: str) -> None:
     """Le dossier où remettre path, recréé avec ses droits s'il a disparu (0700 d'abord, jamais plus ouvert)."""
+    _check_links(path)
     home, where = getattr(path, "home", None), os.path.dirname(path)
     if os.path.isdir(where):
         return
     if home is None:
         os.makedirs(where, exist_ok=True)
         return
-    if home.folder is None:
-        # un vrai dossier à sa place prendrait les droits du lien (0777) et séparerait son contenu du dossier visé
-        raise OSError(0, tr("Le lien symbolique « {0} » n'existe plus : laissé en place").format(os.path.basename(home)))
     remake_home(home)
     os.mkdir(where, 0o700)
     renewed(home.ident, where)
@@ -1362,11 +1412,29 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
     res.errors.append((src, os.strerror(errno.EEXIST)))     # nom refusé sans fin (voir _Copier.place)
 
 
+def beside_links(paths: list) -> list:
+    """Un lien choisi avec des éléments atteints À TRAVERS lui (A/Alias et A/Alias/document) : ceux-ci sont pris par
+    leur vrai dossier. Sinon, le lien parti le premier, ils devenaient introuvables ; pour annuler aussi."""
+    links = {_real_location(p) for p in paths if os.path.islink(p)}
+
+    def crosses(path: str, depth: int = 0) -> bool:
+        up = os.path.dirname(path)
+        while up not in ("/", "//", ""):
+            if os.path.islink(up) and (_real_location(up) in links or depth < 40 and crosses(
+                    os.path.join(os.path.dirname(up), os.readlink(up), "x"), depth + 1)):
+                return True
+            up = os.path.dirname(up)
+        return False
+    if not links:
+        return list(paths)
+    return [_real_location(p) if crosses(os.path.abspath(p)) else p for p in paths]
+
+
 def top_sources(paths: list, stays: Callable[[str], bool] = lambda loc: False) -> list:
     """Sans les éléments dont un dossier parent est choisi aussi (résultats de recherche) : ils partent avec lui.
     Traités à part, ils n'existaient plus à leur tour, ou arrivaient en double sur un autre disque. stays(chemin
     réel) : ce dossier-là ne bougera pas, son contenu choisi est traité pour lui-même."""
-    where = [(p, _real_location(p)) for p in paths]
+    where = [(p, _real_location(p)) for p in beside_links(paths)]
     tops = {loc for p, loc in where if not stays(loc)}
     out, seen = [], set()
     for p, loc in where:
@@ -1391,6 +1459,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
             raise ToolError(tr("Impossible de copier « {0} » dans lui-même").format(os.path.basename(s)))
     if move:
         here = os.path.realpath(dest_dir)
+        asked, sources = sources, beside_links(sources)
+        shown = {s: old for s, old in zip(sources, asked) if s != old}      # le chemin que montrent les fenêtres
         sources = top_sources(sources, stays=lambda loc: os.path.dirname(loc) == here)
     try:
         dest_dev = os.stat(dest_dir).st_dev
@@ -1418,6 +1488,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
     finally:
         parts, tops, folders = _follow_copied(copier) if move else ([], [], [])
         res.moved.extend(parts)
+        if move:
+            res.moved.extend([(shown[s], d) for s, d in res.moved if s in shown])
         folder_prefs.settle()
         # annulé en cours de route aussi : ce qui a été fait reste annulable (job.partial), sinon
         # Ctrl+Z défaisait l'opération D'AVANT (audit de novembre 2026)

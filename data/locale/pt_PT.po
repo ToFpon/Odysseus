@@ -5786,3 +5786,6 @@ msgstr "Ainda contém um elemento que não pôde voltar: mantido no lugar"
 
 msgid "Le lien symbolique « {0} » n'existe plus : laissé en place"
 msgstr "A ligação simbólica “{0}” já não existe: mantido no lugar"
+
+msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
+msgstr "A ligação simbólica “{0}” já não leva à mesma pasta: mantido no lugar"
