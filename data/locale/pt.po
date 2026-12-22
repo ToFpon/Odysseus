@@ -6209,3 +6209,15 @@ msgstr "Verificando as cópias…"
 
 msgid "{0} : original gardé"
 msgstr "{0}: original mantido"
+
+msgid "Impossible directement sur {0}"
+msgstr "Não é possível diretamente no {0}"
+
+msgid "Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat vers {0}."
+msgstr "Esta ferramenta só funciona neste computador: copie primeiro os arquivos para cá e depois copie o resultado para o {0}."
+
+msgid "{0}. Le fichier modifié est gardé ici : {1}"
+msgstr "{0}. O arquivo modificado foi guardado aqui: {1}"
+
+msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
+msgstr "O destino não aceita links simbólicos; todo o resto foi extraído."

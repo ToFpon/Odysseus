@@ -427,7 +427,8 @@ class AnnotateWindow(Adw.Window):
             if in_place:
                 self._original = Original.read(path)
         except (GLib.Error, OSError, ToolError) as e:
-            alert(self, tr("Enregistrement impossible"), getattr(e, "message", None) or str(e))
+            why = getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)
+            alert(self, tr("Enregistrement impossible"), why)
             return
         self.dirty = False
         toast(self, tr("Image enregistrée : {0}").format(os.path.basename(path)))

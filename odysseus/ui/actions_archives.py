@@ -236,9 +236,12 @@ class ArchiveActions:
                         else:
                             title = count
                         if not getattr(job, "extract_skipped", False):
+                            # sans cible : refusé par la destination (partage réseau, clé), pas par nous
                             details.append(tr("Ces liens de l'archive pointaient hors du dossier d'extraction ; "
+                                              "tout le reste a été extrait.") if all(t for _n, t in links) else
+                                           tr("La destination n'accepte pas les liens symboliques ; "
                                               "tout le reste a été extrait."))
-                        text = "\n".join(f"{name} → {target}" for name, target in links[:15])
+                        text = "\n".join(f"{name} → {target}" if target else name for name, target in links[:15])
                         if len(links) > 15:
                             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(links) - 15).format(len(links) - 15)
                         details.append(text)

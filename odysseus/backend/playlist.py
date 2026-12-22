@@ -124,12 +124,12 @@ def _write(path: str, text: str):
 def create(job: Job, tracks: list[str], dest: str) -> str:
     """Nouvelle liste dest (chemin complet, .m3u ou .m3u8) ; renvoie le chemin réellement posé
     (« nom (2).m3u » si le nom est pris)."""
-    from .fileops import _tmp_name, place_new
+    from .fileops import place_new, work_name
     if not tracks:
         raise ToolError(tr("Aucun morceau de musique dans la sélection"))
     folder = os.path.dirname(dest)
     body = "#EXTM3U\n" + "\n".join(_lines(job, tracks, folder)) + "\n"
-    tmp = _tmp_name(folder, "liste")
+    tmp = work_name(folder, "liste")
     try:
         _write(tmp, body)
         job.check_cancel()
@@ -158,7 +158,7 @@ def _resolve(line: str, folder: str) -> Optional[str]:
 def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     """Ajoute à la fin de playlist les morceaux qui n'y sont pas déjà ; renvoie (ajoutés, déjà là).
     Le contenu existant est gardé tel quel (commentaires, flux réseau compris)."""
-    from .fileops import _fsync_dir, _tmp_name
+    from .fileops import _fsync_dir, swap_in, work_name
     original = Original.read(playlist)
     # Les chemins relatifs et le temporaire appartiennent au dossier de la vraie liste.
     folder = os.path.dirname(original.target)
@@ -189,17 +189,14 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     else:
         lines = _lines(job, new, folder) if body.startswith("#EXTM3U") else [_entry(t, folder) for t in new]
     text = old + ("" if old.endswith(("\r", "\n")) else eol) + eol.join(lines) + eol
-    tmp = _tmp_name(folder, "liste")
+    tmp = work_name(folder, "liste")
     try:
         _write(tmp, text)
         try:
             shutil.copymode(original.target, tmp)
         except OSError:
             pass
-        if Original.read(playlist) != original:
-            raise ToolError(f"{os.path.basename(playlist)} : " + tr("Modifié depuis : laissé tel quel"))
-        job.check_cancel()
-        os.replace(tmp, original.target)             # conserver le lien éventuel
+        swap_in(tmp, original, playlist, job)        # le lien éventuel reste, sa cible change
         _fsync_dir(folder)
     finally:
         if os.path.lexists(tmp):

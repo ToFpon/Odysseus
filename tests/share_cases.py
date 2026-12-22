@@ -1,0 +1,242 @@
+"""Partages réseau de GVfs (WebDAV, FTP) : de vrais démons devant un serveur d'essai (`fake_share`). Un envoi que le
+serveur refuse ne doit jamais coûter un original. Lancé par test_shares.py dans un processus à part, avec son bus."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import zipfile
+
+BASE = tempfile.mkdtemp(prefix="odysseus-partage-")
+os.environ["HOME"] = os.path.join(BASE, "home")
+os.mkdir(os.environ["HOME"])
+for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+    os.environ.pop(var, None)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fake_share  # noqa: E402
+
+GVFSD = fake_share.prepare(BASE)
+
+from odysseus.backend import archive, fileops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
+from odysseus.backend.engine import Job  # noqa: E402
+
+BIG = 1500000               # plus que ce que le serveur accepte quand il a peu de place
+
+
+def tearDownModule():
+    GVFSD.terminate()
+    GVFSD.wait()
+    subprocess.run(["fusermount", "-uz", os.path.join(BASE, "run", "gvfs")], stderr=subprocess.DEVNULL)
+    shutil.rmtree(BASE, ignore_errors=True)
+
+
+def write(path: str, data: bytes) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
+def windows_zip(path: str, files: dict) -> str:
+    """Sans droits Unix : 7-Zip n'a rien à changer par le chemin FUSE, qui le refuse."""
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            info = zipfile.ZipInfo(name, (2026, 1, 2, 3, 4, 6))
+            info.create_system, info.external_attr = 0, 0x20
+            z.writestr(info, data)
+    return path
+
+
+class OnShare:
+    kind = ""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.share = fake_share.Share(cls.kind, tempfile.mkdtemp(dir=BASE))
+        for name in unittest.defaultTestLoader.getTestCaseNames(cls):
+            os.mkdir(os.path.join(cls.share.root, name))
+        cls.share.mount()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.share.shutdown()
+
+    def setUp(self):
+        self.here = tempfile.mkdtemp(dir=BASE)
+        self.there = os.path.join(self.share.root, self._testMethodName)       # ce qui est vraiment sur le serveur
+        self.far = os.path.join(self.share.path, self._testMethodName)         # le même dossier, vu par GVfs
+        self.addCleanup(self.share.sane)
+
+    def tearDown(self):
+        left = [n for _r, _d, names in os.walk(self.there) for n in names if n.startswith(".")]
+        self.assertEqual(left, [], "restes sur le serveur")
+        self.assertEqual(os.listdir(fileops.WORK_DIR) if os.path.isdir(fileops.WORK_DIR) else [], [], "restes ici")
+
+    def run_job(self, func, state="done"):
+        job = Job("essai", func).run_sync()
+        self.assertEqual(job.state, state, job.error)
+        return job
+
+    def tree(self) -> dict:
+        """Ce qui est sur le serveur : {chemin: taille}."""
+        return {os.path.relpath(os.path.join(root, n), self.there): os.path.getsize(os.path.join(root, n))
+                for root, _dirs, names in os.walk(self.there) for n in names}
+
+    def test_refused_copy_and_move(self):
+        """Une copie tronquée ou absente était « réussie » (FTP), et le déplacement retirait l'original."""
+        big = write(self.here + "/Film/film.mkv", os.urandom(BIG))
+        write(self.here + "/Film/affiche.jpg", b"petite")
+        self.share.room = 1000000
+        for move in (False, True):
+            with self.subTest(move=move):
+                res = self.run_job(lambda j: fileops.transfer(j, [self.here + "/Film"], self.far,
+                                                              lambda c: ("merge", True), move)).result
+                self.assertEqual([os.path.basename(p) for p, _why in res.errors], ["film.mkv"])
+                self.assertEqual(self.tree(), {"Film/affiche.jpg": 6})
+                self.assertEqual(os.path.getsize(big), BIG)
+
+    def test_refused_split_keeps_original(self):
+        film = write(self.here + "/film.mkv", os.urandom(BIG))
+        self.share.room = 400000
+        self.run_job(lambda j: tools.split_file(j, film, 600000, self.far, remove_original=True), "failed")
+        self.assertEqual((os.path.getsize(film), self.tree()), (BIG, {}))
+
+    def test_refused_archive_keeps_sources(self):
+        film = write(self.here + "/film.mkv", os.urandom(BIG))
+        self.share.room = 1000000
+        for o in (dict(fmt="zip"), dict(fmt="tar.gz"), dict(fmt="7z", volume_size="1200k")):
+            with self.subTest(o):
+                self.run_job(lambda j: archive.create(j, [film], f"{self.far}/film.{o['fmt']}",
+                                                      archive.CreateOptions(delete_after=True, **o)), "failed")
+                self.assertEqual((os.path.getsize(film), self.tree()), (BIG, {}))
+
+    def test_refused_extraction_keeps_archive(self):
+        path = windows_zip(self.here + "/lot.zip", {"Lot/film.mkv": os.urandom(BIG), "Lot/note.txt": b"petite"})
+        self.share.room = 1000000
+        self.run_job(lambda j: archive.extract(j, path, archive.ExtractOptions(dest=self.far, delete_after=True)),
+                     "failed")
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual(self.tree(), {})
+
+    def test_undo_and_redo_a_move(self):
+        """Ctrl+Z vers le partage : le chemin FUSE refusait de poser les droits, rien n'y revenait. Refusé par le serveur
+        (plus de place) : l'élément reste ici, entier."""
+        write(self.there + "/Lot/note.txt", b"note")
+        write(self.there + "/Lot/Été/film.mkv", os.urandom(BIG))
+        before = self.tree()
+        job = self.run_job(lambda j: fileops.transfer(j, [self.far + "/Lot"], self.here, None, move=True))
+        moves = job.result.new_moves
+        self.assertEqual((len(moves), self.tree()), (1, {}))
+
+        def replay(back):
+            def work(j):
+                for old, new in moves:
+                    fileops.move_new(*((str(new), str(old)) if back else (str(old), str(new))), j)
+            return work
+        self.share.room = 1000000
+        job = self.run_job(replay(back=True), "failed")
+        self.assertIn("film.mkv", job.error)
+        self.assertEqual((self.tree(), os.path.getsize(self.here + "/Lot/Été/film.mkv")), ({}, BIG))
+        self.share.room = None
+        for _n in range(2):
+            self.run_job(replay(back=True))
+            self.assertEqual((self.tree(), os.listdir(self.here)), (before, []))
+            self.run_job(replay(back=False))
+            self.assertEqual((self.tree(), os.listdir(self.here)), ({}, ["Lot"]))
+
+    def test_cancel_leaves_nothing(self):
+        """« Annuler » pendant que le serveur se fait attendre : rien là-bas, l'original ici."""
+        film = write(self.here + "/film.mkv", os.urandom(BIG))
+        self.share.slow = 1.5
+        for name, func in (("découper", lambda j: tools.split_file(j, film, 600000, self.far, remove_original=True)),
+                           ("compresser", lambda j: archive.create(j, [film], self.far + "/film.7z",
+                                                                   archive.CreateOptions(fmt="7z", delete_after=True)))):
+            with self.subTest(name):
+                job = Job("essai", func)
+                threading.Timer(1, job.cancel).start()
+                job.run_sync()
+                self.assertEqual((job.state, os.path.getsize(film)), ("cancelled", BIG), job.error)
+                time.sleep(1.5)                     # rien n'arrive après coup
+                self.assertEqual(self.tree(), {})
+
+
+class FtpTest(OnShare, unittest.TestCase):
+    kind = "ftp"
+
+
+class DavTest(OnShare, unittest.TestCase):
+    kind = "dav"
+
+    def test_refused_change_keeps_archive(self):
+        """7-Zip supprime l'ancienne archive avant de renommer la nouvelle : refusée, il ne restait rien."""
+        write(self.here + "/doc/a.txt", b"a" * 1000)
+        extra = write(self.here + "/b.bin", os.urandom(5000))
+        for fmt in ("zip", "7z", "tar"):
+            subprocess.run(["7z", "a", "-bso0", f"{self.there}/lot.{fmt}", "doc"], cwd=self.here, check=True)
+        for fmt in ("zip", "7z", "tar"):
+            with self.subTest(fmt):
+                before = self.tree()
+                self.share.room = 0
+                self.run_job(lambda j: archive.add_to_archive(j, f"{self.far}/lot.{fmt}", [extra]), "failed")
+                self.assertEqual(self.tree(), before)
+                self.share.room = None
+                self.run_job(lambda j: archive.add_to_archive(j, f"{self.far}/lot.{fmt}", [extra]))
+                self.assertGreater(self.tree()[f"lot.{fmt}"], before[f"lot.{fmt}"])
+
+    def test_extract_linux_archive(self):
+        """Archive faite sous Linux (droits, liens, dossier fermé) : tout ce que le serveur sait garder arrive."""
+        write(self.here + "/Lot/a.sh", b"#!/bin/sh\n")
+        os.chmod(self.here + "/Lot/a.sh", 0o755)
+        write(self.here + "/Lot/cd/lu.txt", b"lu")
+        os.symlink("a.sh", self.here + "/Lot/lien")
+        os.link(self.here + "/Lot/a.sh", self.here + "/Lot/double.sh")
+        os.chmod(self.here + "/Lot/cd", 0o555)
+        self.addCleanup(os.chmod, self.here + "/Lot/cd", 0o755)
+        subprocess.run(["tar", "-cf", "lot.tar", "Lot"], cwd=self.here, check=True)
+        job = self.run_job(lambda j: archive.extract(j, self.here + "/lot.tar",
+                                                     archive.ExtractOptions(dest=self.far, delete_after=True)))
+        self.assertEqual(self.tree(), {"Lot/a.sh": 10, "Lot/double.sh": 10, "Lot/cd/lu.txt": 2})
+        self.assertEqual(job.skipped_links, [("Lot/lien", "")])
+        self.assertTrue(os.path.exists(self.here + "/lot.tar"), "un lien manque : l'archive reste")
+
+    def test_tools_write_there(self):
+        """Étiquettes, images, PDF, listes, remplacer : refusés ou perdus par le chemin FUSE d'un serveur un peu lent."""
+        self.share.slow = 0.2
+        write(self.there + "/note.txt", b"un chat\n")
+        write(self.there + "/liste.m3u", b"#EXTM3U\na.mp3\n")
+        song = write(self.here + "/b.mp3", b"")
+        self.run_job(lambda j: search.apply_replace(search.Query(pattern="chat", folder=self.far),
+                                                    {self.far + "/note.txt": {1: "un chat"}}, "chien"))
+        with open(self.there + "/note.txt") as f:
+            self.assertEqual(f.read(), "un chien\n")
+        self.run_job(lambda j: playlist.append(j, self.far + "/liste.m3u", [song]))
+        with open(self.there + "/liste.m3u") as f:
+            self.assertEqual(f.read().count(".mp3"), 2)
+        if images.tool():
+            subprocess.run([images.tool(), "-size", "60x40", "gradient:", self.there + "/photo.jpg"], check=True)
+            self.run_job(lambda j: images.process(j, [self.far + "/photo.jpg"], images.Options(rotate=90, replace=True)))
+            self.run_job(lambda j: images.process(j, [self.far + "/photo.jpg"], images.Options(fmt="png")))
+            size = subprocess.run(["identify", "-format", "%wx%h ", self.there + "/photo.jpg", self.there + "/photo.png"],
+                                  capture_output=True, text=True).stdout
+            self.assertEqual(size, "40x60 40x60 ")
+        if shutil.which("ffmpeg"):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", self.there + "/a.mp3"], check=True)
+            before = keep.Backups("essai").keep(self.far + "/a.mp3")
+            tags.write(self.far + "/a.mp3", {"title": ["Été"]})
+            self.assertEqual(tags.read(self.there + "/a.mp3")["title"], ["Été"])
+            keep.restore(before, self.far + "/a.mp3")                           # Ctrl+Z
+            self.assertEqual(tags.read(self.there + "/a.mp3").get("title", []), [])
+        if pdf.qpdf() and images.tool():
+            subprocess.run([images.tool(), "-size", "60x40", *["gradient:"] * 3, self.there + "/doc.pdf"], check=True)
+            self.run_job(lambda j: pdf.delete_pages(j, self.far + "/doc.pdf", "2", self.far + "/doc.pdf"))
+            self.run_job(lambda j: pdf.split_pages(j, self.far + "/doc.pdf", self.far))
+            pages = [pdf.page_count(f"{self.there}/{n}") for n in self.tree() if n.endswith(".pdf")]
+            self.assertEqual(sorted(pages), [1, 1, 2])
+
+
+if __name__ == "__main__":
+    unittest.main()

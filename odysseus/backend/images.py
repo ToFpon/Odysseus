@@ -59,17 +59,16 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
     Renvoie le chemin écrit."""
     target = original.target if original else path
     folder = os.path.dirname(target) or "."
-    tmp = fileops._tmp_name(folder, "image") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(folder, "image") + os.path.splitext(target)[1].lower()
     try:
         write(tmp)
         normal_mode(tmp, like=target)                    # droits de l'image remplacée, comme keep.rewrite
         keep._fsync(tmp)
         if original:
-            original.check(path)
-            os.replace(tmp, target)
+            fileops.swap_in(tmp, original, path)
         else:
             try:
-                fileops._rename_new(tmp, target)
+                fileops.pose(tmp, target)
             except FileExistsError:
                 raise ToolError(tr("« {0} » existe déjà").format(os.path.basename(path))) from None
         fileops._fsync_dir(folder)
@@ -195,7 +194,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
             folder = o.dest_dir if (o.dest_dir and not o.replace) else os.path.dirname(src)
             name = output_name(src, o)
             dst = os.path.join(folder, name)
-            tmp = fileops._tmp_name(folder, "image")
+            tmp = fileops.work_name(folder, "image")
             im_src, im_out = src, tmp
             if "%" in src or "%" in tmp:
                 # ImageMagick lit « %d », « %o », « %x »… d'un chemin comme un gabarit, à l'entrée comme à la
@@ -228,16 +227,14 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     os.chmod(tmp, os.stat(src).st_mode & 0o7777)
                 except OSError:
                     pass
-                original.check(requested)
-                job.check_cancel()
-                os.replace(tmp, src)                     # remplacement voulu, d'un coup
+                fileops.swap_in(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu, d'un coup
                 fileops._fsync_dir(folder)
                 res.created.append(src)
             else:
                 if original:
                     original.check(requested)
                 job.check_cancel()
-                final = fileops.place_new(tmp, dst)
+                final = fileops.place_new(tmp, dst, job.part(i / total, 0))
                 res.created.append(final)
                 if original:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
@@ -265,7 +262,10 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 if on_file:
                     on_file(i, False)
                 job.check_cancel()
-            res.errors.append((src, getattr(e, "strerror", None) or getattr(e, "message", None) or str(e)))
+            why = getattr(e, "strerror", None) or getattr(e, "message", None) or str(e)
+            if isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
+                why = tr("Ce support n'a pas de corbeille.")        # partage réseau : l'original reste à côté
+            res.errors.append((src, why))
         finally:
             if safe:
                 shutil.rmtree(safe, ignore_errors=True)

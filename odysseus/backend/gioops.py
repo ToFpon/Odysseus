@@ -8,6 +8,7 @@ alors par Gio.File, et c'est le démon GVfs (root pour admin://) qui fait le tra
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -15,10 +16,13 @@ from typing import Optional
 from gi.repository import Gio, GLib
 
 from ..i18n import tr
+from . import fsinfo, scanner
 from .engine import Cancelled, Job
-from .fileops import (ANSWER_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Result, _io_code,
-                      _real_location, _state, _trust, arrived, ask_state, children, flush_to_disk, gio_state,
-                      same_state, seal, snapshot, split_ext, take_back, untouched, why)
+from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Place, Result,
+                      _io_code, _real_location, _state, _trust, arrived, ask_state, check_ours, children, flush_to_disk,
+                      gio_state, interruption, placed as marked, remake_home, same_state, seal, snapshot, split_ext,
+                      take_back, untouched, vacant, why)
+from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
 
@@ -29,6 +33,34 @@ def gfile(location: str) -> Gio.File:
 
 def _exists(f: Gio.File) -> bool:
     return f.query_exists(None)
+
+
+def _real(f: Gio.File) -> Gio.File:
+    """L'élément qu'on vient de créer, à sa vraie adresse. Google Drive : créé sous son titre, il est nommé par un
+    identifiant ; le titre n'y mène plus que par un raccourci (« volatil »), que tout le reste prenait pour un lien — un
+    déplacement gardait toujours l'original : « Sa copie a changé ». Comme Nautilus ; aucune requête au service."""
+    if not fsinfo.is_gio_only_uri(f.get_uri()):
+        return f
+    try:
+        with Patience(ANSWER_S) as limit:
+            info = f.query_info("standard::display-name,standard::is-volatile,standard::symlink-target",
+                                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, limit)
+    except GLib.Error:
+        return f
+    target = info.get_attribute_byte_string("standard::symlink-target")
+    if target and info.get_attribute_boolean("standard::is-volatile"):
+        f = f.resolve_relative_path(target)
+    scanner.remember_name(f.get_uri(), info.get_attribute_string("standard::display-name") or "")
+    return f
+
+
+def spot(loc: str, title: str = "") -> str:
+    """Emplacement gardé pour Ctrl+Z, avec son nom : l'adresse d'un élément de Google Drive ne le dit pas."""
+    if "://" not in loc:
+        return loc
+    out = Place(loc)
+    out.title = title or scanner.display_name(loc) or gfile(loc).get_basename() or ""
+    return out
 
 
 def source_name(f: Gio.File) -> str:
@@ -72,11 +104,7 @@ def valid_name(name: str, folder: Gio.File) -> str:
     if name in ("", ".", ".."):
         name = "_"
     path = folder.get_path()
-    if path:
-        from . import fsinfo
-        if fsinfo.is_fat(path):
-            name = fsinfo.safe_name(name)
-    return name
+    return fsinfo.safe_name(name) if path and fsinfo.is_fat(path) else name
 
 
 def child_named(folder: Gio.File, name: str) -> Gio.File:
@@ -92,19 +120,17 @@ def child_named(folder: Gio.File, name: str) -> Gio.File:
         return folder.get_child(name)
 
 
-def unique_child(folder: Gio.File, name: str) -> Gio.File:
-    """« nom (copie).ext », « nom (copie 2).ext »… comme pour les fichiers locaux."""
-    child = child_named(folder, name)
-    if not _exists(child):
-        return child
+def _variants(name: str):
+    """nom.ext, « nom (copie).ext », « nom (copie 2).ext »… comme pour les fichiers locaux."""
+    yield name
     stem, ext = split_ext(name)
-    n = 1
-    while True:
+    for n in itertools.count(1):
         suffix = tr(" (copie)") if n == 1 else tr(" (copie {0})").format(n)
-        child = child_named(folder, f"{stem}{suffix}{ext}")
-        if not _exists(child):
-            return child
-        n += 1
+        yield f"{stem}{suffix}{ext}"
+
+
+def unique_child(folder: Gio.File, name: str) -> Gio.File:
+    return next(child for n in _variants(name) if not _exists(child := child_named(folder, n)))
 
 
 def _is_dir(f: Gio.File) -> bool:
@@ -138,7 +164,7 @@ class _Progress:
         self.done = 0
         self.done_files = 0
         self._last = 0.0
-        self.cancellable = Gio.Cancellable()
+        self.cancellable = interruption(job)
 
     def add(self, size: int):
         self.files += 1
@@ -150,8 +176,6 @@ class _Progress:
         if current and now - self._last < 0.1:
             return
         self._last = now
-        if self.job.cancelled:
-            self.cancellable.cancel()
         before, parts = self.part
         frac = (self.done + current) / self.total if self.total else 0.0
         rank, count = (self.done_files + 1, self.files) if self.files > 1 else (before + 1, parts)
@@ -165,7 +189,8 @@ class _Progress:
 def _scan(job: Job, src: Gio.File, is_dir: bool, size: int, prog: _Progress, errors: Optional[list]) -> list:
     """Éléments à copier, dossier avant son contenu : (source, chemin relatif en noms, dossier ?, taille).
     Le type et la taille viennent de l'énumération : pas de requête de plus par fichier (sur Drive, chacune
-    est un aller-retour vers Google)."""
+    est un aller-retour vers Google). Chaque nom une seule fois par dossier : Google Drive accepte plusieurs fichiers du
+    même titre côte à côte."""
     out = [(src, (), is_dir, size)]
     if not is_dir:
         prog.add(size)
@@ -180,14 +205,19 @@ def _scan(job: Job, src: Gio.File, is_dir: bool, size: int, prog: _Progress, err
         except GLib.Error as e:
             if errors is None:
                 raise
-            errors.append((folder.get_path() or folder.get_uri(), e.message))
+            errors.append((place(folder), e.message))
             continue
+        taken = set()
         try:
             while (info := en.next_file(prog.cancellable)) is not None:
                 name = info.get_name()
+                child = folder.get_child(name)
                 if not folder.is_native():       # Google Drive : identifiant → vrai nom
                     name = info.get_attribute_string("standard::display-name") or name
-                child = folder.get_child(info.get_name())
+                    if fsinfo.is_gio_only_uri(child.get_uri()):
+                        scanner.remember_name(child.get_uri(), name)      # pour les messages d'erreur
+                    name = next(n for n in _variants(name) if n not in taken)
+                    taken.add(name)
                 child_dir = info.get_file_type() == Gio.FileType.DIRECTORY
                 out.append((child, rel + (name,), child_dir, _size(info)))
                 if child_dir:
@@ -202,7 +232,7 @@ def _scan(job: Job, src: Gio.File, is_dir: bool, size: int, prog: _Progress, err
 @dataclass
 class _Placed:
     """Un élément posé par une copie."""
-    where: str                    # son chemin sous dst
+    where: str                    # son chemin sous la copie (`_under`)
     copy: Gio.File
     origin: Gio.File
     seal: tuple                   # son état, en le posant (`fileops.seal`)
@@ -222,8 +252,11 @@ def _copy_tree(job: Job, src: Gio.File, dst: Gio.File, errors: Optional[list] = 
     return entries, _copy_entries(job, src, dst, entries, errors, prog, placed)
 
 
-def _key(rel: tuple) -> str:
-    return "".join("/" + name for name in rel)
+def _under(top: Gio.File, f: Gio.File) -> str:
+    """Chemin de f sous top (« » : lui-même, « /a/b ») : ce qui le désigne dans `_look`. Jamais les noms affichés :
+    Google Drive accepte plusieurs fichiers du même titre."""
+    rel = top.get_relative_path(f)
+    return "/" + rel if rel else ""
 
 
 def _look(root: Gio.File, info: Optional[Gio.FileInfo] = None, seconds: float = ANSWER_S) -> dict:
@@ -237,7 +270,7 @@ def _look(root: Gio.File, info: Optional[Gio.FileInfo] = None, seconds: float = 
     while pending:
         folder, where = pending.pop()
         for info in children(folder, seconds):
-            key = where + "/" + (info.get_attribute_string("standard::display-name") or info.get_name())
+            key = where + "/" + info.get_name()
             out[key] = gio_state(info)
             if out[key] == FOLDER:
                 pending.append((folder.get_child(info.get_name()), key))
@@ -283,14 +316,11 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
              for rel, p in placed.items()}
     now = _look(src)                      # en dernier : relire une copie a pu prendre du temps
 
-    def place(f):
-        return f.get_path() or f.get_uri()
-
     def keep(child, rel, message):
         errors.append((place(child), message))
         blocked.update(rel[:n] for n in range(len(rel)))      # ses dossiers restent, sans une erreur chacun
     for child, rel, is_dir, _size_ in reversed(entries):
-        key, p = _key(rel), placed.get(rel)
+        key, p = _under(src, child), placed.get(rel)
         if rel in blocked:
             continue
         if key not in now:
@@ -338,7 +368,8 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
     look = _looker(top, VERIFY_S)
 
     def same(rel, cancel):
-        p, key = placed[rel], _key(rel)
+        p = placed[rel]
+        key = _under(src, p.origin)
 
         def intact():
             nonlocal now
@@ -347,7 +378,7 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
             return key in now and now[key] == before.get(key)
         return untouched(p.origin, p.copy, lambda fresh: look(p, fresh), p.seal, p.trust, intact,
                          not p.origin.is_native(), cancel)
-    return take_back(top.get_path() or top.get_uri(),
+    return take_back(place(top),
                      [(p.copy, None if p.seal == FOLDER else rel) for rel, p in placed.items()], same)
 
 
@@ -363,30 +394,32 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
         if rel and parent is None:
             continue                              # son dossier n'a pas pu être créé (erreur déjà notée)
         target = child_named(parent, rel[-1]) if rel else dst
-        where = placed[rel[:-1]].where + "/" + valid_name(rel[-1], parent) if rel else ""
         label = rel[-1] if rel else source_name(src)
         try:
             if is_dir:
                 target.make_directory(prog.cancellable)
-                made[rel] = target
-                placed[rel] = _Placed(where, target, child, FOLDER, trust)
+                made[rel] = target = _real(target)
+                placed[rel] = _Placed(_under(made[()], target), target, child, FOLDER, trust)
             else:
                 prog.step(label)
                 sent = [0]
 
-                def step(current, _total, *_):
+                def step(current, total, *_):
                     sent[0] = current
                     prog.step(label, current)
+                    if job.cancelled and current != total:
+                        prog.cancellable.cancel()
                 try:
                     child.copy(target, COPY_FLAGS, prog.cancellable, step, None)
                 except GLib.Error as e:
                     # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
                     # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
                     if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
-                        with contextlib.suppress(GLib.Error), Patience() as limit:
+                        with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
                             target.delete(limit)
                     raise
                 prog.finished(size)
+                target = _real(target)
                 mark = ("fichier", size) if size else ("fichier",)      # ce qui a été envoyé (Drive : parfois inconnu)
                 if trust:
                     try:
@@ -396,12 +429,12 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                     # GIO écrit sous le vrai nom : une autre taille, quelqu'un a déjà enregistré par-dessus
                     ours = seen[0] == "lien" or seen[:len(mark)] == mark
                     mark = seal(target.get_path(), trust, seen) if ours else OTHER
-                placed[rel] = _Placed(where, target, child, mark, trust)
+                placed[rel] = _Placed(_under(made[()], target) if rel else "", target, child, mark, trust)
         except GLib.Error as e:
             job.check_cancel()                    # annulé : Cancelled, pas une erreur de plus
             if errors is None or not rel:
                 raise
-            errors.append((child.get_path() or child.get_uri(), e.message))
+            errors.append((place(child), e.message))
     return placed
 
 
@@ -416,11 +449,11 @@ def delete_tree(f: Gio.File):
     f.delete(None)
 
 
-def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Result:
+def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title: str = "") -> Result:
     """Copie ou déplace (chemins ou URI) dans dest (chemin ou URI). En cas de nom déjà pris :
-    « nom (copie) », jamais d'écrasement."""
+    « nom (copie) », jamais d'écrasement. title : le nom à lui donner là-bas, sinon le sien."""
     res = job.partial = Result("move" if move else "copy")      # annulé : ce qui a déjà été fait est suivi
-    folder = gfile(dest)
+    folder = _real(gfile(dest))         # dossier créé à l'instant dans la boîte de choix : connu par son seul titre
     here, wanted = _where(folder, resolve=True), sources
     sources = []
     for s in wanted:
@@ -428,7 +461,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
         if here == me or here.startswith(me + "/"):
             # copié dans son propre sous-dossier puis « l'original » supprimé : TOUT disparaissait
             res.errors.append((s, tr("Impossible de copier « {0} » dans lui-même").format(
-                os.path.basename(me) if "://" not in me else scanner_name(s) or os.path.basename(me))))
+                os.path.basename(me) if "://" not in me else scanner.display_name(s) or os.path.basename(me))))
         elif not (move and os.path.dirname(me) == here):      # couper puis coller au même endroit : rien
             sources.append(s)
     if move:                      # un élément dont le dossier part aussi part avec lui (fileops.Leaving)
@@ -450,7 +483,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
             info = src.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
             name = (info.get_attribute_string("standard::display-name") if not src.is_native() else None) \
                 or src.get_basename() or "?"
-            dst = unique_child(folder, name)
+            dst = unique_child(folder, title or name)
             try:
                 # un simple renommage, ou rien : seul, GIO copie un fichier puis supprime l'original sans rien vérifier
                 # (la version enregistrée pendant l'envoi disparaissait), sans avancement et sans pouvoir être annulé
@@ -470,7 +503,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                     job.progress(0.0, tr("Retrait de la copie entamée…"))
                     res.errors.extend(_withdraw(src, placed, before))
                     raise
-                moved = []
+                moved, dst = [], placed[()].copy if placed else dst
                 try:
                     if not missed:
                         if len(entries) > 1:
@@ -482,14 +515,50 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False) -> Res
                     missed = [(s, tr("{0} : original gardé").format(why(e)))]
                 res.moved.extend(moved)
                 res.errors.extend(missed)
-                if missed:
-                    res.created.append(dst.get_path() or dst.get_uri())
+                res.created.append(place(dst))
+                if not moved:
+                    res.new_items.append(place(dst))      # incomplet, l'original est resté : Ctrl+Z retire la copie
+                names, gone = {place(p.origin): rel[-1] for rel, p in placed.items() if rel}, {a for a, _b in moved}
+                res.new_moves.extend((vacant(spot(a, names.get(a, name))), spot(b)) for a, b in moved
+                                     if not any(up in gone for up in _above(a)))
                 continue
-            res.moved.append((s, dst.get_path() or dst.get_uri()))
+            res.created.append(place(_real(dst)))
+            res.moved.append((s, res.created[-1]))
+            res.new_moves.append((vacant(spot(s, name)), spot(res.created[-1])))
         except GLib.Error as e:
+            job.check_cancel()
             res.errors.append((s, e.message))
     job.progress(1.0, "")
     return res
+
+
+def replay(job: Job, res: Result, pairs: list, back: bool):
+    """Annuler (back) ou rétablir des déplacements faits par GIO [(place quittée, place d'arrivée)] : chaque élément
+    retourne dans le dossier qu'il a quitté, sous son nom, « (copie) » si un autre l'a pris. res.new_moves reçoit ce qui
+    a vraiment été fait, dans l'ordre et le sens d'origine : l'entrée de l'autre pile."""
+    res.back = back
+    for i, pair in enumerate(reversed(pairs) if back else pairs):
+        job.check_cancel()
+        old, new = reversed(pair) if back else pair
+        step = job.part(i / len(pairs), 1 / len(pairs))
+        try:
+            check_ours(old)
+            if "://" not in new:
+                remake_home(new)
+            transfer(step, [str(old)], place(gfile(new).get_parent()), True,
+                     getattr(new, "title", "") or os.path.basename(new))
+        except (OSError, GLib.Error) as e:
+            res.errors.append((old, why(e)))
+        finally:
+            if step.partial is not None:
+                res.errors += step.partial.errors
+                res.moved += step.partial.moved
+                res.created += step.partial.created
+                for left, there in step.partial.new_moves:
+                    if back:
+                        res.new_moves.insert(0, (marked(there), left))
+                    else:
+                        res.new_moves.append((left, there))
 
 
 def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, res: Result) -> Result:
@@ -499,7 +568,7 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
     for s in sources:
         job.check_cancel()
         src = gfile(s)
-        job.progress(0.0, os.path.basename(s.rstrip("/")) if "://" not in s else (scanner_name(s) or ""))
+        job.progress(0.0, os.path.basename(s.rstrip("/")) if "://" not in s else (scanner.display_name(s) or ""))
         try:
             info = src.query_info("standard::display-name,standard::type,standard::size",
                                   Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
@@ -508,26 +577,24 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
                             prog, missed)
             planned.append((s, src, info, entries, missed))
         except GLib.Error as e:
+            job.check_cancel()
             res.errors.append((s, e.message))
     for s, src, info, entries, missed in planned:
         job.check_cancel()
         name = (info.get_attribute_string("standard::display-name") if not src.is_native() else None) \
             or src.get_basename() or "?"
+        placed: dict = {}
         try:
-            dst = unique_child(folder, name)
-            _copy_entries(job, src, dst, entries, missed, prog)
-            res.created.append(dst.get_path() or dst.get_uri())
+            _copy_entries(job, src, unique_child(folder, name), entries, missed, prog, placed)
         except GLib.Error as e:
             res.errors.append((s, e.message))
-        res.errors.extend(missed)
+        finally:                                  # arrêtée en route : ce qui est arrivé reste, et s'annule
+            if placed:
+                res.created.append(place(placed[()].copy))
+                res.new_items.append(res.created[-1])
+            res.errors.extend(missed)
     job.progress(1.0, "")
     return res
-
-
-def scanner_name(uri: str) -> Optional[str]:
-    """Nom affiché d'une URI Drive déjà lue (cache du scanner), sans requête."""
-    from .scanner import display_name
-    return display_name(uri)
 
 
 def delete(job: Job, locations: list[str]) -> Result:
@@ -545,20 +612,27 @@ def delete(job: Job, locations: list[str]) -> Result:
 def rename(location: str, new_name: str) -> str:
     """Renomme ; renvoie le nouvel emplacement. Lève GLib.Error."""
     f = gfile(location)
-    out = f.set_display_name(new_name, None)
-    return out.get_path() or out.get_uri()
+    return place(f.set_display_name(new_name, None))
 
 
 def make_folder(folder: str, name: str) -> str:
     f = child_named(gfile(folder), name)
     f.make_directory(None)
-    return f.get_path() or f.get_uri()
+    return place(_real(f))
 
 
 def make_file(folder: str, name: str, template: Optional[str] = None) -> str:
     f = child_named(gfile(folder), name)
     if template:
         gfile(template).copy(f, Gio.FileCopyFlags.NONE, None, None)
+    elif fsinfo.is_gio_only_uri(f.get_uri()):
+        # Google Drive : fermé sans rien y écrire, il répond « Error writing file », alors que le document est créé
+        empty, stream = Gio.File.new_tmp(None)
+        stream.close(None)
+        try:
+            empty.copy(f, Gio.FileCopyFlags.NONE, None, None)
+        finally:
+            empty.delete(None)
     else:
         f.create(Gio.FileCreateFlags.NONE, None).close(None)
-    return f.get_path() or f.get_uri()
+    return place(_real(f))

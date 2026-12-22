@@ -136,6 +136,7 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
 
     one = sel[0] if len(sel) == 1 else None
     paths = [r.path for r in sel if r.path]
+    local = len(paths) == len(sel)            # Google Drive, admin://… : sans chemin, ces outils n'y peuvent rien
     dirs = [r for r in sel if r.is_dir]
     files = [r for r in sel if not r.is_dir]
 
@@ -163,7 +164,7 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
             s.append(tr("Ouvrir dans l'autre panneau"), "win.open-other")
     if pane.mode in ("search", "remote", "starred") and one is not None and one.path:
         s.append(tr("Ouvrir l'emplacement de l'élément"), "win.open-location")
-    if one is not None and one.is_dir and features.enabled("terminal"):
+    if one is not None and one.is_dir and one.path and features.enabled("terminal"):
         s.append(tr("Ouvrir dans un terminal"), "win.terminal-selected")
     if one is not None and one.path and features.available("admin") and not win.is_admin():
         s.append(tr("Ouvrir en tant qu'administrateur"), "win.open-admin")
@@ -184,8 +185,9 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
     s = Gio.Menu()
     if one is not None or all(r.path for r in sel):
         s.append(tr("Renommer…"), "win.rename")            # plusieurs : renommage multiple (Nautilus)
-    s.append(tr("Créer un lien"), "win.make-link")
-    if features.available("archives"):
+    if local:
+        s.append(tr("Créer un lien"), "win.make-link")
+    if local and features.available("archives"):
         archives = [r for r in files if formats.looks_like_archive(r.name)]
         if archives and len(archives) == len(sel):
             s.append(tr("Extraire ici"), "win.extract-here")
@@ -210,7 +212,7 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
     # Outils issus des extensions
     t = Gio.Menu()
     pdfs = [r for r in files if r.name.lower().endswith(".pdf")]
-    if pdfs and len(pdfs) == len(sel):
+    if local and pdfs and len(pdfs) == len(sel):
         pdf = Gio.Menu()
         if features.available("pdf_compress"):
             pdf.append(tr("Compresser le PDF…"), "win.pdf-compress")
@@ -222,7 +224,7 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
             pdf.append(tr("Pages : extraire, pivoter, éclater…"), "win.pdf-pages")
         if pdf.get_n_items():
             t.append_submenu(tr("Outils PDF"), pdf)
-    if files and len(files) == len(sel) and all(media.is_video(r.name) for r in files) \
+    if local and files and len(files) == len(sel) and all(media.is_video(r.name) for r in files) \
             and features.available("video_to_audio"):
         t.append(tr("Extraire l'audio…"), "win.video-to-audio")
     if features.enabled("playlists") and sel and all(r.path for r in sel) and \
@@ -247,7 +249,7 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
         from ..backend import tags
         if all(tags.supported(r.name) for r in files):        # d'après le nom : aucun accès disque ici
             t.append(tr("Modifier les étiquettes…"), "win.edit-tags")
-    if files and len(files) == len(sel) and features.available("image_tools"):
+    if local and files and len(files) == len(sel) and features.available("image_tools"):
         from ..backend import images
         if all(images.is_image(r.name) for r in files):
             im = Gio.Menu()
@@ -259,18 +261,19 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
         from ..backend import photometa
         if all(photometa.supported(r.name) for r in files):    # d'après le nom : aucun accès disque ici
             t.append(tr("Métadonnées des photos…"), "win.photo-metadata")
-    if one is not None and not one.is_dir and one.content_type.startswith("image/") and features.available("annotate"):
+    if one is not None and one.path and not one.is_dir and one.content_type.startswith("image/") \
+            and features.available("annotate"):
         t.append(tr("Annoter l'image…"), "win.annotate")
-    if one is not None and not one.is_dir and features.enabled("checksums"):
+    if one is not None and one.path and not one.is_dir and features.enabled("checksums"):
         from ..backend.tools import is_checksum_file
         if is_checksum_file(one.name):
             t.append(tr("Vérifier les sommes de contrôle…"), "win.verify-checksums")
         t.append(tr("Empreintes et comparaison…"), "win.checksums")
-    if one is not None and one.name.lower().endswith(".deb") and features.available("deb_installer"):
+    if one is not None and one.path and one.name.lower().endswith(".deb") and features.available("deb_installer"):
         t.append(tr("Installer le paquet…"), "win.deb-install")
     if files and len(files) == len(sel) and all(_is_text(r) for r in files) and features.enabled("text_editor"):
         t.append(tr("Ouvrir avec l'éditeur de texte"), "win.edit-text")
-    if one is not None and one.is_dir and features.available("content_search"):
+    if one is not None and one.is_dir and one.path and features.available("content_search"):
         t.append(tr("Rechercher dans les fichiers…"), "win.content-search-selected")
     if regular and len(regular) == len(sel) and features.enabled("gsconnect"):
         from ..backend import gsconnect
@@ -293,7 +296,8 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
         m.append_section(None, t)
 
     s = Gio.Menu()
-    s.append(tr("Mettre à la corbeille"), "win.trash")
+    if local:                                 # ailleurs, pas de corbeille
+        s.append(tr("Mettre à la corbeille"), "win.trash")
     s.append(tr("Supprimer définitivement…"), "win.delete")
     m.append_section(None, s)
     s = Gio.Menu()
@@ -305,7 +309,7 @@ def context_menu(win, pane, on_item: bool) -> Gio.Menu:
 
 def _background_menu(win, pane) -> Gio.Menu:
     m = Gio.Menu()
-    if pane.mode == "fs":
+    if pane.work_dir():                       # Google Drive, smb://… compris
         s = Gio.Menu()
         s.append(tr("Nouveau dossier…"), "win.new-folder")
         s.append_submenu(tr("Nouveau document"), new_document_menu())
@@ -315,6 +319,7 @@ def _background_menu(win, pane) -> Gio.Menu:
         s.append(tr("Tout sélectionner"), "win.select-all")
         s.append_submenu(tr("Trier"), sort_menu())
         m.append_section(None, s)
+    if pane.mode == "fs":
         s = Gio.Menu()
         if features.enabled("terminal"):
             s.append(tr("Ouvrir dans un terminal"), "win.terminal")
@@ -324,7 +329,7 @@ def _background_menu(win, pane) -> Gio.Menu:
             s.append(tr("Compresser des fichiers…"), "win.compress")
         if s.get_n_items():
             m.append_section(None, s)
-    elif pane.mode in ("trash", "remote"):
+    elif pane.mode in ("trash", "remote") and not pane.work_dir():
         s = Gio.Menu()
         s.append_submenu(tr("Trier"), sort_menu())
         m.append_section(None, s)

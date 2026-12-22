@@ -165,6 +165,15 @@ Avec `ODYSSEUS_UI_GVFS=1`, ui_smoke lance lui-même gvfsd sur son HOME jetable (
 garde le vrai HOME et montre la vraie corbeille) ; sans, les étapes qui lisent trash:/// sont sautées.
 Les tests de corbeille du moteur retirent de la vraie corbeille ce qu'ils y ont mis (`_purge_trash`).
 
+Faux Google Drive (`tests/fake_drive.py`, root seulement ; aucun compte, rien ne sort de la machine) : un VRAI gvfsd-google devant un
+serveur en mémoire — www.googleapis.com détourné dans un espace de montage à part, comptes en ligne de GNOME imités sur D-Bus.
+`test_drive` (cas dans `drive_cases.py`), et l'étape `google_drive` d'ui_smoke avec `ODYSSEUS_UI_GVFS=1`. Il sait refuser les envois
+(espace plein), ralentir, se figer. PIÈGE : GVfs garde une minute la liste d'un dossier → créer les dossiers côté serveur avant leur
+première lecture. OneDrive : pas de faux serveur, même code.
+Partages réseau (`tests/fake_share.py`, sans root ni paquet de plus) : de VRAIS gvfsd-dav / gvfsd-ftp et leur chemin FUSE devant un
+petit serveur WebDAV ou FTP d'ici, qui refuse les envois (`room`) ou les fait attendre (`slow`). `test_shares` (cas dans
+`share_cases.py`) ; le même fichier imite un téléphone et des inodes oubliés dans un dossier ordinaire.
+
 `tests/test_destructive.py` : remplacer, fusionner, annuler, déplacer entre deux systèmes de fichiers,
 liens symboliques, corbeille — sur un arbre jetable, avec un dossier « précieux » qui ne doit jamais
 changer. Règles : un déplacement ne supprime à la source que ce qui a été copié (`_prune_moved`) ;
@@ -192,8 +201,13 @@ Même règle dans `move_new` (annuler vers un autre disque) et par GIO (admin://
 `_remove_copied` rend les seuls éléments partis, `res.moved`). Fichier SEUL par GIO : `NO_FALLBACK_FOR_MOVE`, puis notre copie —
 sinon GIO copie et supprime l'original sans rien vérifier (version enregistrée pendant l'envoi perdue), sans avancement ni « Annuler ».
 `_gio_copy` : annulé à l'instant où GIO termine → `withdraw` décide (avant : copie effacée même modifiée) ; une copie simple la garde.
-Limite : serveur figé EN PLEINE copie, « Annuler » attend qu'il réponde. Tableau de Codex (support × changement) : `OriginalTest`, `SingleByGioTest`.
-Vrais essais : WebDAV (wsgidav + gvfsd sous dbus-run-session), NTFS, ext4 ; pas de vrai téléphone ni de Drive ici.
+« Annuler » en plein envoi par GIO (`fileops.interruption`) : coupé tout de suite tant qu'il reste à envoyer ; tout est parti (les derniers
+Mo sont dans les tampons du réseau, GVfs ne dit plus rien) → on laisse finir, `CUT_S` (10 s) au plus, puis la copie est retirée : coupé
+là, le fichier arrivait quand même, et restait chez Google sans un mot. Serveur figé : rendu en 20 s au plus (avant : quand il
+répondait). Reste : un appel par le chemin FUSE (mkdir…) à un serveur figé attend dans le noyau.
+Tableau de Codex (support × changement) : `OriginalTest`, `SingleByGioTest`. Vrais essais : WebDAV (wsgidav + gvfsd sous
+dbus-run-session), NTFS, ext4, vrai gvfsd-google devant un faux Google (`tests/fake_drive.py`) ; vrai téléphone chez Tof (2.9.13 :
+déplacement rapide, sans souci).
 Déplacement arrêté au milieu d'un dossier (bouton, « Annuler » à une question, Quitter ; demande de Tof) : son original est
 encore entier, la copie entamée est retirée (`_Copier.withdraw`, `gioops._withdraw` → `take_back`), ce qu'elle avait
 remplacé revient de la corbeille ; sans corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste
@@ -526,6 +540,30 @@ seconde). Testé : `GvfsScanTest` (même résultat que `scan_local`). Banc : `ap
 invité, `gvfsd` + `gvfsd-fuse` sous dbus-run-session, `gio mount smb://127.0.0.1:4450/share` (pas de
 netem dans le noyau du bac à sable : relais asyncio qui retarde chaque paquet).
 
+ÉCRIRE sur un partage de GVfs (décembre 2026, trouvé en vérifiant Drive ; essayé sur de vrais Samba, sshd, wsgidav,
+pyftpdlib) — RÈGLE : un outil ne travaille JAMAIS par le chemin FUSE, il travaille ICI puis on envoie. `fileops.work_name`
+(sur un disque ordinaire : nom caché à côté ; sur un partage : `WORK_DIR`, ~/.cache/odysseus/travail, balayé au démarrage),
+`work_copy` (copie à retoucher), puis `pose` / `place_new` (sans écraser) ou `swap_in` (remplacer). `Job.part` : étape d'une
+tâche, même « Annuler », avancement rapporté. Archive créée (`big=True`) : directement sur SMB / SFTP, une sauvegarde de
+200 Go n'a pas à tenir ici ; WebDAV non, gvfsd-dav la gardait entière en MÉMOIRE. Ce que fait le chemin FUSE (gvfsfusedaemon.c) :
+- l'envoi d'un WebDAV ou d'un FTP n'a lieu qu'à la fermeture, et son refus (507 quota, 413 taille, disque plein) n'est dit à
+  PERSONNE (`fsinfo.answers_late`) ; seul un renommage l'attend. Avant : ajouter à une archive (7-Zip supprime l'ancienne
+  avant de renommer la nouvelle), découper ou extraire + supprimer après → plus rien nulle part ; FTP : vidéo tronquée,
+  « copiée », original retiré. Copie vers un FTP : par GIO sous un nom caché (`_Copier.late`, `by_hidden_name`) ;
+- droits refusés (errno 95), pas d'écriture au milieu d'un fichier, sortie pas encore relisible : étiquettes, métadonnées,
+  images, PDF, extraction de toute archive faite sous Linux échouaient ; 7-Zip se bloquait sur un lien vers un SFTP ;
+- l'INODE d'un fichier change tout seul, en 2 ou 3 s (`echo 2 > /proc/sys/vm/drop_caches` pour le voir tout de suite) : toute
+  opération un peu longue répondait « Modifié depuis ». `fsinfo.trust` / `identity` : inode et ctime ne comptent que sur un
+  disque ordinaire (`Original`, `split_file`, `_source_state`, `_protected`) ; ailleurs, taille et date, ou le chemin.
+Le contrôle « modifié depuis » est DANS `swap_in`, après l'envoi, juste avant l'échange. Extraction : ici, puis envoi par GIO
+sous les vrais noms dans notre dossier caché (`transfer(ours=True)`), 3 fois plus vite qu'avant ; pas la place ici
+(`_fits_here`) : directement sur SMB / SFTP. Liens refusés par le support : signalés sans cible, le reste est extrait. Samba
+ignore la casse : « a » et « A » d'une même archive → « a (2) » (`_both` ; avant : « annulée » par personne).
+Ctrl+Z d'un déplacement (`move_new`, autre disque) : par `_Copier` (`_copy_whole`), plus par shutil — rien ne revenait sur un
+partage (droits refusés), ni avancement ni « Annuler » vers une clé.
+Limite : gvfsd-ftp ne sait pas se déplacer dans un fichier lu : image, PDF ou archive RANGÉS sur un FTP → à copier ici d'abord.
+Voir `test_shares`, `share_cases`.
+
 Métadonnées sur copie (`keep.rewrite` et `tags._ffmpeg_rewrite`) : relever `engine.Original` avant
 la copie, puis revérifier le chemin demandé après fsync et avant l’échange. Conserver ce chemin
 jusqu’au contrôle pour détecter aussi un lien redirigé (`VideoTagsTest.test_metadata_concurrent_save`).
@@ -582,8 +620,10 @@ suppression définitive là où il n'y en a pas : FUSE, tmpfs…) et Ctrl+Z le r
 trash:/// relevées en une lecture en fin d'opération par `trashed_uris`) ; avant, l'ancien était supprimé et
 Ctrl+Z laissait la destination vide. Mise à la corbeille : URI notées (`Result.trash_uris`), l'annulation remet
 CET élément (`restore_trashed_uris`), pas le plus récent homonyme ; disparu → « n'est plus dans la corbeille ».
-GVfs peut réattribuer une URI après suppression définitive : l'élément jeté est reconnu à son INODE (`unix::inode` de
-trash:///, `_same_trashed`), sinon (FAT, FUSE) à `trash::orig-path` (test `test_undo_trash_uri_reused_in_another_folder`).
+GVfs peut réattribuer une URI après suppression définitive : l'élément jeté est reconnu à son INODE et à sa date de création
+(`_TRASHED`, `_same_trashed` : l'ext4 redonne aussitôt l'inode ; avec lui seul, Ctrl+Z rendait parfois le fichier d'un autre, échec
+intermittent d'un test), sinon (FAT, FUSE) à `trash::orig-path` (`test_undo_trash_uri_reused_in_another_folder`,
+`test_undo_trash_inode_given_to_another`).
 Jeté à travers un lien vers un autre disque (~/Vidéos → /mnt/data/Vidéos), GVfs note son VRAI chemin : les deux sont
 cherchés (`_trash_names`) — avant, Ctrl+Z ne rendait rien, sans le dire (`test_trash_through_a_link_to_another_disk`,
 vrai ext4 monté, sauté sans root). Il revient dans SON dossier (`remake_home`, 0700 compris).
@@ -804,6 +844,12 @@ Maintenant : aucune surveillance sur ces appareils (inotify n'y voit de toute fa
 nos copies faites par GIO), aucun comptage des sous-dossiers (case vide), et après chacune de nos opérations les
 panneaux qui affichent un appareil sont relus (`ActionsFiles._refresh_devices` : fin de `_run`, nouveau dossier,
 nouveau document). Testé : `telephone_mtp` d'ui_smoke (dossier déclaré « téléphone »).
+Renommer sur un téléphone (lu dans gvfsbackendmtp.c et MtpStorageManager.java d'Android ; pas essayé sur un vrai) : par le
+chemin FUSE, c'est un « déplacement » ; GVfs SUPPRIME d'abord la destination, puis Android refuse (« déjà dans ce dossier ») :
+pivoter une photo sur place la faisait disparaître, F2 échouait. `_rename_new` → `_rename_on_device` (GIO, comme Nautilus),
+seulement si les deux chemins sont dans CE téléphone (sinon c'est le fichier d'ici qui était renommé) ;
+`swap_in` : GIO avec OVERWRITE, sans « Annuler » ; débranché au milieu, le fichier modifié est gardé dans le dossier personnel, et
+c'est dit. Voir `PhoneTest`.
 
 `workers.Pool` : un fil bloqué dans un appel système ne se tue pas ; si tous sont pris depuis plus
 de 3 s, un fil est ajouté (6 au plus).
@@ -1456,8 +1502,24 @@ fenêtre de recherche dans le contenu.
   copie : nom de la source = display-name (`gioops.source_name`), destination non locale créée par
   `get_child_for_display_name` (`child_named`). Titre / barre de chemin : `scanner.display_name` (cache
   rempli par les lectures, parents interrogés dans le fil) ; `location-changed` réémis à la fin de la
-  lecture. Glisser : URI (`drag_paths`), dépôts par `common.drop_locations` → `drop_files` passe par
-  `gioops.transfer` dès qu'une URI est en jeu. Testé : `GioOnlyTest` (montage simulé : pas de compte ici).
+  lecture. Glisser : URI (`drag_paths`), dépôts par `common.drop_locations`.
+  Copier, déplacer (captures de Tof, 2.9.13 : « L'autre panneau n'affiche pas un dossier », puis « Déplacer vers… » en erreur) :
+  `FileActions.run_transfer` est le SEUL point d'entrée (boutons du double panneau, menu, coller, glisser), chemins ou URI, par
+  `gioops` dès qu'il y a une URI ; `fsinfo.location(f)` / `by_uri` = chemin ou URI d'un élément ; `Pane.work_dir()` = où copier et
+  créer dans un panneau, URI comprise (`current_dir()` : chemin local seulement).
+  Élément créé par son titre : adresse « volatile », un raccourci vers son identifiant, pris pour un lien → depuis les contrôles de la
+  2.9.13, l'original d'un déplacement vers Drive n'était JAMAIS retiré → `gioops._real` après chaque création (aucune requête). Tout
+  est désigné par l'identifiant (`_under`), jamais par le titre : Drive accepte deux éléments du même titre côte à côte.
+  Ctrl+Z / Ctrl+Maj+Z (avant : c'était l'opération D'AVANT qui était défaite, sans un mot) : les entrées ordinaires, avec des URI
+  (`gioops.spot` = `Place` + son titre, que l'adresse ne dit pas) ; déplacements rejoués par `gioops.replay`, aiguillé par
+  `_replay_moves` ; copie, création là-bas : suppression proposée (`_offer_delete`, pas de corbeille par GIO) ; déplacement resté
+  incomplet : sa copie seule (`new_items`). Créer et renommer se font dans un fil (`FileActions._by_gio`) : la fenêtre se figeait.
+  Aucun OUTIL (archives, PDF, images, listes de lecture…) ne lit ni n'écrit sur Drive : par le chemin FUSE, un envoi refusé (espace
+  plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
+  gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.
+  `fsinfo.mount_point(URI)` = le service : un nom demandé à Google (`bounded`) rendait muets les dossiers du disque en attendant.
+  Testé : `test_drive`, `google_drive` d'ui_smoke, `GioOnlyTest` ; VALIDÉ chez Tof sur un vrai compte Google, avant la 2.9.14
+  (« ça fonctionne parfaitement »). OneDrive : jamais essayé.
   `gioops.transfer` (`test_gio_transfer`) : un dossier déposé ou collé dans lui-même est refusé (`_where`, admin://
   compris) — copié dans son sous-dossier puis « l'original » supprimé, TOUT disparaissait ; coupé-collé au même endroit :
   rien. Déplacer par copie : mise sur disque, puis retrait des seuls éléments copiés (`_remove_copied`), jamais
@@ -1465,8 +1527,7 @@ fenêtre de recherche dans le contenu.
   Copie par GIO (Drive → disque, retour de Tof : dossier de 70 petits fichiers, barre à 0 % jusqu'à la fin) :
   tout est recensé d'abord (`gioops._scan`, type et taille tirés de l'énumération : plus de requête par
   fichier, chacune était un aller-retour vers Google), puis copié avec une vraie progression (`_Progress` :
-  octets + 256 Ko par fichier, « nom (12 / 70) », jamais en arrière, annulation par Gio.Cancellable dans le
-  rappel de progression). Marque « copié » / « coupé » à côté du nom : cherchée par `rec.path or rec.uri`
+  octets + 256 Ko par fichier, « nom (12 / 70) », jamais en arrière). Marque « copié » / « coupé » à côté du nom : cherchée par `rec.path or rec.uri`
   (les éléments Drive n'ont que l'URI). Testé : `test_progress_single_folder`, `test_cancel_midway`.
 - Lien cassé (cible absente) comme Nautilus : seul le `lstat` répond → `scanner.apply_stat` lui donne le
   type `inode/symlink` (`BROKEN_LINK`, celui de GIO), `Rec.is_broken_link`, libellé « Lien (brisé) »

@@ -19,7 +19,7 @@ from ..i18n import ntr, tr
 from ..settings import settings
 from . import clipboard
 from .batch_rename import BatchRenameDialog
-from .common import (AlertDialog, alert, choose_folder, copy_to_clipboard, describe_paths, full_date,
+from .common import (AlertDialog, alert, choose_folder, copy_to_clipboard, describe_paths, full_date, item_name,
                      launch_default, launch_defaults, name_order, open_with_default, shown, toast)
 from .jobs import ProgressWindow, finished_toast, manager
 
@@ -296,6 +296,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
     contrôles SÉPARÉS : l'élément qu'on reprend (`check_ours`) et le dossier où on le remet (`remake_home`) — remplacé
     par un autre depuis, rien n'y est versé. replaced (annuler) : ce que l'opération avait remplacé
     (`Result.replaced`)."""
+    if any("://" in place for pair in pairs for place in pair):       # Google Drive, admin://…
+        return gioops.replay(job, res, pairs, back)
     folders = [p for p in pairs if getattr(p[0], "folder", None)]
     items = [p for p in pairs if not getattr(p[0], "folder", None)]
     made, again, barred = [], [], set()
@@ -364,7 +366,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 res.new_moves.append((now, dst))
             except OSError as e:
                 refuse(src, src, e)
-        for src, dst in reversed(items) if back else items:
+        for i, (src, dst) in enumerate(reversed(items) if back else items):
             job.check_cancel()
             guard()
             enter(os.path.dirname(src))
@@ -387,7 +389,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 if os.path.lexists(new):
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
                 left = fileops.vacant(str(old), homes)
-                fileops.move_new(str(old), str(new))   # jamais par-dessus un élément arrivé entre-temps
+                # jamais par-dessus un élément arrivé entre-temps
+                fileops.move_new(str(old), str(new), job.part(i / len(items), 1 / len(items)))
                 now = fileops.placed(str(new), homes)
                 res.created.append(now)
                 res.moved.append((str(old), now))
@@ -422,6 +425,16 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
     finally:
         for src in reversed(made):
             fileops.restore_folder(src)
+
+
+def _rename_to(now: str, then: str) -> str:
+    """Rend à un élément le nom qu'il a en then (annuler, rétablir un renommage) ; renvoie sa place. Sans jamais
+    écraser un élément créé entre-temps sous ce nom."""
+    if "://" in now:
+        return gioops.spot(gioops.rename(now, then.title), then.title)
+    fileops.check_ours(now)
+    fileops.rename(now, os.path.basename(then))
+    return fileops.placed(str(then))
 
 
 def _trash_ours(job, paths: list):
@@ -532,20 +545,14 @@ class FileActions:
         p = self.pane
         return p.location if p is not None and p.mode == "remote" and not p.current_dir() else ""
 
+    @staticmethod
+    def _names(pane) -> set:
+        """Noms déjà pris dans un dossier sans chemin local : Google Drive accepte deux éléments du même titre."""
+        return {r.name for r in pane.model.all}
+
     def _sel_locs(self) -> list[str]:
         """Sélection en chemins, ou en URI pour les éléments sans chemin local."""
         return [r.path or r.uri for r in self._sel() if r.path or r.uri]
-
-    def _run_gio(self, title: str, func):
-        p = self.pane
-
-        def done(job):                       # erreurs déjà montrées par _run
-            for pane in self.all_panes():
-                if pane.mode == "remote":
-                    pane.model.reload_quiet()
-            if p is not None and p.mode == "fs":
-                p.refresh()
-        self._run(title, func, on_done=done)
 
     def _sel_gfiles(self, files_only: bool = True) -> list:
         """Sélection en fichiers GIO : par le chemin, ou par l'URI (admin://, smb://… sans chemin)."""
@@ -701,9 +708,9 @@ class FileActions:
                 self.open_location(r.path or r.uri, "window")
 
     def open_in_other(self):
-        dirs = [r for r in self._sel() if r.is_dir and r.path]
+        dirs = [r.path or r.uri for r in self._sel() if r.is_dir and (r.path or r.uri)]
         if dirs:
-            self.open_location(dirs[0].path, "other")
+            self.open_location(dirs[0], "other")
 
     def open_item_location(self):
         sel = self._sel()
@@ -771,52 +778,45 @@ class FileActions:
             if not paths:
                 toast(self, tr("Rien à coller"))
                 return
-            if cut and "://" not in dest and all(os.path.dirname(os.path.abspath(p)) == os.path.abspath(dest)
-                                                 for p in paths):
+            if cut and all(_is_in(p, dest) for p in paths):
                 # couper puis coller au même endroit : rien ne bouge, le presse-papiers est gardé
                 toast(self, tr("Les éléments sont déjà dans ce dossier"))
                 return
-            if "://" in dest or any("://" in p for p in paths):
-                # admin://… : copie par GIO (jamais d'écrasement, « (copie) » en cas de doublon)
-                n = len(paths)
-                title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n) if cut else
-                         ntr("Copie de {0} élément", "Copie de {0} éléments", n)).format(n)
-                self._run_gio(title, lambda j: gioops.transfer(j, paths, dest, move=cut))
-            else:
-                self.run_transfer(paths, dest, move=cut)
+            self.run_transfer(paths, dest, move=cut)
             if cut:
                 clipboard.state.clear()
                 self.get_display().get_clipboard().set_content(None)
         clipboard.read(self.get_display(), got)
 
     def paste_into(self):
-        dirs = [r for r in self._sel() if r.is_dir and r.path]
+        dirs = [r.path or r.uri for r in self._sel() if r.is_dir and (r.path or r.uri)]
         if dirs:
-            self.paste(dirs[0].path)
+            self.paste(dirs[0])
 
     def transfer_to(self, move: bool):
-        paths = self._sel_paths()
+        paths = self._sel_locs()
         if not paths:
             return
         other = self.other_pane()
-        initial = other.current_dir() if other else os.path.dirname(paths[0])
+        initial = other.work_dir() if other else os.path.dirname(paths[0])
         choose_folder(self, tr("Déplacer vers") if move else tr("Copier vers"), initial,
-                      lambda d: self.run_transfer(paths, d, move=move))
+                      lambda d: self.run_transfer(paths, d, move=move), uris=True)
 
     def to_other(self, move: bool):
         other = self.other_pane()
-        paths = self._sel_paths()
+        paths = self._sel_locs()
         if other is None or not paths:
             return
-        dest = other.current_dir()
-        if not dest or other.mode != "fs":
+        dest = other.work_dir()
+        if not dest:
             toast(self, tr("L'autre panneau n'affiche pas un dossier"))
             return
         if move:
             n = len(paths)
+            name = next(r.name for r in self._sel() if r.path or r.uri)
             alert(self, tr("Déplacer ?"),
                   ntr("Déplacer {name} vers {dst} ?", "Déplacer {n} éléments vers {dst} ?", n).format(
-                      name=os.path.basename(paths[0]), n=n, dst=dest),
+                      name=name, n=n, dst=other.title() if "://" in dest else dest),
                   responses=(("cancel", tr("Annuler")), ("move", tr("Déplacer"))), suggested="move",
                   default="move", callback=lambda r: r == "move" and self.run_transfer(paths, dest, move=True))
         else:
@@ -829,25 +829,19 @@ class FileActions:
             if paths:
                 self._trash_paths(paths)
             return
-        if dest and "://" in dest and not fsinfo.is_gio_only_uri(dest):
+        if not dest or "://" in dest and not fsinfo.is_gio_only_uri(dest):
             return          # Récents, Favoris, Ce PC, Réseau, admin:/// de la barre de chemin : rien à y déposer
-        if dest and ("://" in dest or any("://" in p for p in paths)):
-            # Google Drive / OneDrive (source ou destination) : par GIO, sous leurs vrais noms
-            paths = [p for p in paths if p != dest and p.rstrip("/").rsplit("/", 1)[0] != dest.rstrip("/")]
-            if not paths or action == "link" or ("://" not in dest and not os.path.isdir(dest)):
-                return
-            move = action == "move"
-            n = len(paths)
-            title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n) if move else
-                     ntr("Copie de {0} élément", "Copie de {0} éléments", n)).format(n)
-            self._run_gio(title, lambda j: gioops.transfer(j, paths, dest, move=move))
-            return
-        network = bool(dest) and (fsinfo.is_network(dest) or any(fsinfo.is_network(p) for p in paths))
+        network = fsinfo.is_network(dest) or any(fsinfo.is_network(p) for p in paths)
         # partage mort : jamais d'appel système bloquant sur le fil principal (glisser vers un NAS éteint)
-        if not dest or not (fsinfo.bounded(os.path.isdir, dest, default=False) if network else os.path.isdir(dest)):
+        if "://" not in dest and not (fsinfo.bounded(os.path.isdir, dest, default=False) if network
+                                      else os.path.isdir(dest)):
             return
-        paths = [p for p in paths if p != dest and os.path.dirname(p.rstrip("/")) != dest or action == "link"]
+        paths = [p for p in paths if p != dest and not _is_in(p, dest) or action == "link"]
         if not paths:
+            return
+        if "://" in dest or any("://" in p for p in paths):      # Google Drive / OneDrive : pas de liens
+            if action != "link":
+                self.run_transfer(paths, dest, move=(action == "move"))
             return
         if action == "auto" and network:
             # sous gvfsd-fuse, téléphone et NAS ont le même st_dev : « même disque » = même partage (sans stat)
@@ -953,6 +947,7 @@ class FileActions:
              on_failure=None):
         def done(job):
             self._refresh_devices()      # même annulée ou en erreur : une partie a peut-être changé
+            self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant (« Remplacer » compris)
             if job.state == "cancelled" and isinstance(job.partial, fileops.Result):
                 # « Annuler » pendant l'opération : ce qui a déjà été fait reste annulable par Ctrl+Z
                 # (avant : aucune entrée, et Ctrl+Z défaisait l'opération d'AVANT)
@@ -982,14 +977,12 @@ class FileActions:
                     # l'opération d'avant (étiquettes toutes en échec, sauvegarde impossible…)
                     if res.kind in ("trash", "move", "rename", "tags", "photo") and pushed:
                         toast(self, msg, tr("Annuler"), lambda e=entry: self._undo_entry(e), timeout=6)
-                    elif res.kind not in ("copy", "move"):
+                    elif res.kind not in ("copy", "move", "create"):
                         toast(self, msg)
                     self._select_created(res)
                     self._update_searches(res)
                     if res.kind in ("move", "rename"):
                         self._follow_moves(res, job.started)
-                    if res.kind in ("trash", "delete", "restore", "move"):
-                        self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant
                 if on_done:
                     on_done(job)
             else:
@@ -1009,10 +1002,19 @@ class FileActions:
         self._watch_progress(job)
         return job
 
+    def _by_gio(self, title: str, call, old: str = ""):
+        """Créer, ou renommer old, là où il n'y a pas de chemin local (Google Drive, admin://…) ; call() rend la place
+        obtenue. Dans un fil : la fenêtre se figeait tant que le service n'avait pas répondu."""
+        def work(_job):
+            try:
+                place = call()
+            except GLib.Error as e:
+                raise ToolError(fileops.why(e)) from None
+            return fileops.Result("rename", moved=[(old, place)]) if old else fileops.Result("create", created=[place])
+        self._run(title, work, undo=lambda r: ("rename", *r.moved[0]) if old else ("create", list(r.created)))
+
     def _show_errors(self, title, errors, heading=""):
-        def name(p):        # URI Google Drive : vrai nom s'il a été lu (sinon l'identifiant)
-            return (scanner.display_name(p) if "://" in p else None) or os.path.basename(p.rstrip("/")) or p
-        text = "\n".join(f"{name(p)} : {m}" for p, m in errors[:15])
+        text = "\n".join(f"{item_name(p)} : {m}" for p, m in errors[:15])
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
         alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
@@ -1088,16 +1090,27 @@ class FileActions:
                     else GLib.timeout_add(300, lambda p=p, n=list(names): (p.select_names(n), False)[1])
 
     def run_transfer(self, paths: list[str], dest: str, move: bool = False):
+        """Copie ou déplace vers dest : chemins ou URI. Dès qu'il y a une URI (Google Drive, admin://…), par GIO :
+        jamais d'écrasement, « (copie) » en cas de doublon."""
+        paths, dest = [fsinfo.by_uri(p) for p in paths], fsinfo.by_uri(dest)
         n = len(paths)
         title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n) if move else
-                 ntr("Copie de {0} élément", "Copie de {0} éléments", n)).format(n) + " → " + \
-            (os.path.basename(dest.rstrip("/")) or dest)
+                 ntr("Copie de {0} élément", "Copie de {0} éléments", n)).format(n)
+        # Google Drive : l'adresse n'a que des identifiants, le vrai nom est connu ou demandé (0,3 s au plus)
+        name = fsinfo.bounded(scanner.ask_name, dest, default="") if "://" in dest else \
+            os.path.basename(dest.rstrip("/")) or dest
+        if name:
+            title += " → " + name
         # seulement ce qui a été créé / déplacé : dans un dossier fusionné, pas ce qu'il contenait déjà
         # un déplacement ne s'annule jamais comme une copie (corbeille) : ses fichiers n'existent plus
         # qu'à la destination
         # 3e élément : éléments remplacés (à la corbeille), remis à leur place par l'annulation
         undo = (lambda r: (("move", list(r.new_moves), list(r.replaced)) if r.new_moves else None) if move else
                 (("copy", list(r.new_items), list(r.replaced)) if r.new_items else None))
+        if "://" in dest or any("://" in p for p in paths):
+            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move),
+                      undo=lambda r: undo(r) or (("copy", list(r.new_items)) if r.new_items else None))
+            return
         self._run(title, lambda j: fileops.transfer(j, paths, dest, self._ask_conflict, move=move), dest,
                   undo=undo)
 
@@ -1225,15 +1238,10 @@ class FileActions:
         if not rec.path:
             if rec.uri and p.mode == "remote":
                 def apply_gio(new):
-                    try:
-                        gioops.rename(rec.uri, new)
-                    except GLib.Error as e:
-                        alert(self, tr("Renommage impossible"), e.message)
-                        return
-                    p.model.reload_quiet()
-                    self._refresh_devices()            # le même smb:// affiché dans une autre fenêtre
+                    self._by_gio(tr("Renommage"), lambda: gioops.spot(gioops.rename(rec.uri, new), new),
+                                 gioops.spot(rec.uri, rec.name))
                 self.ask_name(tr("Renommer"), rec.name, tr("Renommer"), apply_gio, select_stem=not rec.is_dir,
-                              current=rec.name)
+                              current=rec.name, taken=self._names(p))
             return
         folder = os.path.dirname(rec.path)
 
@@ -1316,15 +1324,12 @@ class FileActions:
             self.new_folder_in_archive(p)
             return
         folder = p.current_dir()
-        if not folder and self._gio_dir():
+        if not folder and (far := self._gio_dir()):
             def make_gio(name):
-                try:
-                    gioops.make_folder(self._gio_dir(), name)
-                except GLib.Error as e:
-                    alert(self, tr("Création impossible"), e.message)
-                    return
-                p.model.reload_quiet()
-            self.ask_name(tr("Nouveau dossier"), tr("Nouveau dossier"), tr("Créer"), make_gio, select_stem=False)
+                self._by_gio(tr("Nouveau dossier"), lambda: gioops.make_folder(far, name))
+            taken = self._names(p)
+            self.ask_name(tr("Nouveau dossier"), fileops.unique_name("", tr("Nouveau dossier"), True, taken=taken),
+                          tr("Créer"), make_gio, select_stem=False, taken=taken)
             return
         if not folder:
             return
@@ -1390,16 +1395,13 @@ class FileActions:
         # même règle que « Nouveau dossier » : aussi dans une recherche (dossier de départ) et un smb://
         # ouvert par son URI (chemin FUSE) — avant, rien ne se passait, sans message
         folder = p.current_dir()
-        if not folder and self._gio_dir():
+        if not folder and (far := self._gio_dir()):
             def make_gio(name):
-                try:
-                    gioops.make_file(self._gio_dir(), name, template or None)
-                except GLib.Error as e:
-                    alert(self, tr("Création impossible"), e.message)
-                    return
-                p.model.reload_quiet()
-            self.ask_name(tr("Nouveau document"), os.path.basename(template) if template
-                          else tr("Nouveau document.txt"), tr("Créer"), make_gio)
+                self._by_gio(tr("Nouveau document"), lambda: gioops.make_file(far, name, template or None))
+            taken = self._names(p)
+            initial = os.path.basename(template) if template else tr("Nouveau document.txt")
+            self.ask_name(tr("Nouveau document"), fileops.unique_name("", initial, taken=taken), tr("Créer"), make_gio,
+                          taken=taken)
             return
         if not folder:
             return
@@ -1472,8 +1474,9 @@ class FileActions:
               describe_paths(left) + "\n" + tr("Ce support n'a pas de corbeille."),
               responses=(("cancel", tr("Annuler")), ("delete", tr("Supprimer"))), destructive="delete",
               default="cancel",
-              callback=lambda r: r == "delete" and self._run(tr("Suppression définitive"),
-                                                             lambda j: fileops.delete(j, left)))
+              callback=lambda r: r == "delete" and self._run(
+                  tr("Suppression définitive"),
+                  lambda j: (gioops if any("://" in p for p in left) else fileops).delete(j, left)))
 
     def delete(self):
         p = self.pane
@@ -1518,7 +1521,7 @@ class FileActions:
 
         def go(r):
             if r == "delete" and gio:
-                self._run_gio(tr("Suppression définitive"), lambda j: gioops.delete(j, paths))
+                self._run(tr("Suppression définitive"), lambda j: gioops.delete(j, paths))
             elif r == "delete":
                 self._run(tr("Suppression définitive"), lambda j: fileops.delete(j, paths))
         if settings["confirm_delete"] or gio:
@@ -1784,13 +1787,12 @@ class FileActions:
         elif kind == "rename":
             _k, old, new = entry
             try:
-                fileops.check_ours(old)
-                fileops.rename(old, os.path.basename(new))
-                self._push_undo((kind, str(old), fileops.placed(str(new))), keep_redo=True)
+                now = _rename_to(old, new)
+                self._push_undo((kind, old if "://" in old else str(old), now), keep_redo=True)
                 self._follow_rename(old, new)
                 self._refresh_devices()
-            except (OSError, ToolError) as e:
-                alert(self, tr("Rétablissement impossible"), getattr(e, "strerror", None) or str(e))
+            except (OSError, ToolError, GLib.Error) as e:
+                alert(self, tr("Rétablissement impossible"), fileops.why(e))
         elif kind == "move":
             pairs = entry[1]
 
@@ -1912,17 +1914,14 @@ class FileActions:
         elif kind == "rename":
             _k, old, new = entry
             try:
-                # fileops.rename refuse d'écraser un élément créé entre-temps sous l'ancien nom
-                fileops.check_ours(new)
-                fileops.rename(new, os.path.basename(old))
-                self._set_redo(pending, (kind, fileops.placed(str(old)), str(new)))
+                self._set_redo(pending, (kind, _rename_to(new, old), new if "://" in new else str(new)))
                 toast(self, tr("Renommage annulé"))
                 self._follow_rename(new, old)
                 self._refresh_devices()
-            except (OSError, ToolError) as e:
+            except (OSError, ToolError, GLib.Error) as e:
                 self.redo_stack.pop()
                 self._update_undo_actions()
-                alert(self, tr("Annulation impossible"), getattr(e, "strerror", None) or str(e))
+                alert(self, tr("Annulation impossible"), fileops.why(e))
         elif kind == "move":
             pairs = entry[1]
             replaced = entry[2] if len(entry) > 2 else []
@@ -2009,6 +2008,9 @@ class FileActions:
                     self._drop_redo(pending)
             self._run(tr("Restauration depuis la corbeille"), work_trash, on_done=restored,
                       on_failure=lambda j: self._drop_redo(pending))
+        elif kind in ("copy", "create") and any("://" in p for p in entry[1]):
+            self._drop_redo(pending)
+            self._offer_delete(entry[1])             # pas de corbeille par GIO : supprimer, si l'on veut
         elif kind in ("copy", "create"):
             paths = [p for p in entry[1] if os.path.lexists(p)]
             replaced = entry[2] if len(entry) > 2 else []
@@ -2063,14 +2065,14 @@ class FileActions:
         toast(self, tr("Emplacement copié"), timeout=2)
 
     def properties(self):
-        sel = [r for r in self._sel() if r.path]
-        if sel:
-            self._show_properties([r.path for r in sel])
+        paths = self._sel_locs()
+        if paths:
+            self._show_properties(paths)
         else:
             self.properties_folder()
 
     def properties_folder(self):
-        d = self.pane.current_dir() if self.pane else ""
+        d = (self.pane.current_dir() or self.pane.work_dir()) if self.pane else ""
         if d:
             self._show_properties([d])
 
@@ -2194,10 +2196,10 @@ class FileActions:
         files = self._sel_gfiles()
         if not files:
             return
-        paths = [f.get_path() for f in files]
+        paths = [fsinfo.location(f) for f in files]
         editor = find_editor()
-        if not all(paths):
-            # fichiers sans chemin local (admin://…) : l'éditeur les ouvre par leur URI
+        if any("://" in p for p in paths):
+            # fichiers sans chemin local (admin://, Google Drive…) : l'éditeur les ouvre par leur URI
             app = _desktop_app_for(editor) or Gio.AppInfo.get_default_for_type("text/plain", False)
             if app is not None:
                 self._launch_app(app, files)
@@ -2242,6 +2244,13 @@ class FileActions:
         for p in paths:
             folder_colors.restore(p)
         self._refresh_meta(paths)
+
+
+def _is_in(place: str, folder: str) -> bool:
+    """Cet élément est-il rangé dans ce dossier (chemins ou URI) ?"""
+    if "://" not in place and "://" not in folder:
+        place, folder = os.path.abspath(place), os.path.abspath(folder)
+    return os.path.dirname(place.rstrip("/")) == (folder.rstrip("/") or "/")
 
 
 def _delete_question(names: list[str]) -> str:

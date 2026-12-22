@@ -13,8 +13,9 @@ import zlib
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from . import fsinfo
 from .engine import Cancelled, Job, Original, ToolError, human_size, sevenzip_path
-from .fileops import top_sources
+from .fileops import place_new, pose, top_sources, work_dir, work_name
 from ..i18n import tr
 
 # ---------------------------------------------------------------------------
@@ -422,13 +423,18 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     if write_hash:
         check_free(base + ".sha256")
 
+    firm = fsinfo.trust(out_dir) == "firm"
+
     def signature(st):
-        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+        return (st.st_size, st.st_mtime_ns) + ((st.st_dev, st.st_ino, st.st_ctime_ns) if firm else ())
 
     signatures = []
     parts = []
-    created = []        # (nom, périphérique, inode) des volumes que NOUS avons créés
+    created = []        # (nom, périphérique, inode) des volumes que NOUS avons créés (en exclusif)
     done = 0
+    # WebDAV, FTP… : volume écrit ici, puis envoyé. Écrit là-bas, il pouvait être refusé (quota) sans un mot, et
+    # l'original était supprimé
+    here = work_dir(out_dir, big=True) != out_dir
     sha = hashlib.sha256() if write_hash else None
 
     def discard():
@@ -436,7 +442,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         for name, dev, ino in created:
             try:
                 st = os.lstat(name)
-                if (st.st_dev, st.st_ino) == (dev, ino):
+                if not firm or (st.st_dev, st.st_ino) == (dev, ino):
                     os.remove(name)
             except OSError:
                 pass
@@ -448,10 +454,11 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                 if i > 1 and not fin.peek(1):
                     break
                 name = f"{base}.{i:03d}"
-                written = 0
-                with open(name, "xb") as fout:
+                written, start = 0, done
+                work = work_name(out_dir, "volume", big=True) if here else name
+                with open(work, "xb") as fout:
                     ours = os.fstat(fout.fileno())
-                    created.append((name, ours.st_dev, ours.st_ino))
+                    created.append((work, ours.st_dev, ours.st_ino))
                     while written < chunk:
                         data = fin.read(min(1 << 20, chunk - written))
                         if not data:
@@ -461,7 +468,8 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                             sha.update(data)
                         written += len(data)
                         done += len(data)
-                        job.progress(done / (size or 1), tr('Volume {i} — {0}').format(human_size(done), i=i))
+                        job.progress((start if here else done) / (size or 1),
+                                     tr('Volume {i} — {0}').format(human_size(done), i=i))
                     if original is not None:
                         # Le nom peut déjà désigner un autre fichier : relever celui qu'on écrit.
                         fout.flush()
@@ -469,6 +477,10 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                         if st.st_size != written:
                             raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
                         signatures.append(signature(st))
+                if here:
+                    pose(work, name, job.part(start / (size or 1), written / (size or 1)))
+                    st = os.lstat(name)
+                    created[-1], signatures[i - 1:] = (name, st.st_dev, st.st_ino), [signature(st)]
                 parts.append(name)
                 if written < chunk:
                     break
@@ -478,10 +490,13 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         raise
     check_free(f"{base}.{len(parts) + 1:03d}")
     if sha:
-        with open(base + ".sha256", "x", encoding="utf-8", errors="surrogateescape") as fh:
+        work = work_name(out_dir, "sha256", big=True) if here else base + ".sha256"
+        with open(work, "x", encoding="utf-8", errors="surrogateescape") as fh:
             ours = os.fstat(fh.fileno())
-            created.append((base + ".sha256", ours.st_dev, ours.st_ino))
+            created.append((work, ours.st_dev, ours.st_ino))
             fh.write(f"{sha.hexdigest()}  {os.path.basename(path)}\n")
+        if here:
+            pose(work, base + ".sha256")
     if original is not None:
         try:
             from .fileops import flush_to_disk
@@ -522,8 +537,7 @@ def join_files(job: Job, first: str, out: str = "") -> str:
         raise ToolError(tr('Le fichier existe déjà : {out}').format(out=out))
     total = sum(os.path.getsize(v) for v in vols) or 1
     done = 0
-    from .fileops import _tmp_name
-    part = _tmp_name(os.path.dirname(os.path.abspath(out)), "volumes")   # jamais un « X.part » existant
+    part = work_name(os.path.dirname(os.path.abspath(out)), "volumes", big=True)   # jamais un « X.part » existant
     try:
         with open(part, "wb") as fout:
             for v in vols:
@@ -533,8 +547,7 @@ def join_files(job: Job, first: str, out: str = "") -> str:
                         fout.write(b)
                         done += len(b)
                         job.progress(done / total, os.path.basename(v))
-        from .fileops import place_new
-        out = place_new(part, out)
+        out = place_new(part, out, job)
     finally:
         if os.path.exists(part):
             os.remove(part)

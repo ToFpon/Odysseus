@@ -12,6 +12,8 @@ import threading
 import time
 from typing import Callable, Optional
 
+from gi.repository import Gio
+
 # Types de systèmes de fichiers « à la Windows »
 FAT = {"vfat", "msdos", "fuse.fusefat"}
 WINDOWS_LIKE = FAT | {"exfat", "fuse.exfat", "ntfs", "ntfs3", "fuseblk"}   # fuseblk : ntfs-3g, exfat-fuse
@@ -86,8 +88,25 @@ def is_network(path: str) -> bool:
     return False
 
 
+def trust(path: str) -> str:
+    """Ce que valent les métadonnées de ce support. « firm » : inode et dates sûrs. « loose » : FAT, NTFS, FUSE
+    (inodes instables, dates arrondies). « network » : la taille même peut être en retard."""
+    if is_network(path):
+        return "network"
+    kind = fs_type(path)
+    return "loose" if not kind or kind in WINDOWS_LIKE or kind.startswith("fuse") else "firm"
+
+
+def identity(path: str, s: os.stat_result):
+    """De quoi reconnaître plus tard le fichier de ce chemin : son inode, sur un disque ordinaire. Ailleurs, son vrai
+    chemin : dès que le noyau l'a oublié (2 ou 3 secondes sous GVfs), le même fichier y prend un autre inode."""
+    return (s.st_dev, s.st_ino) if trust(path) == "firm" else os.path.realpath(path)
+
+
 def mount_point(path: str) -> str:
-    """Point de montage qui contient path (sans stat)."""
+    """Point de montage qui contient path (sans stat) ; pour une URI, son service (« google-drive://moi@example.com »)."""
+    if "://" in path:
+        return "/".join(path.split("/", 3)[:3])
     path = os.path.abspath(path)
     for point, _kind in _mounts_recent():
         if path == point or path.startswith(point.rstrip("/") + "/"):
@@ -155,6 +174,18 @@ def _gvfs_share(path: str, prefixes: tuple) -> bool:
         fs_type(path[:i + len(marker) - 1]) == "fuse.gvfsd-fuse"
 
 
+def is_gvfs(path: str) -> bool:
+    """Partage ou appareil vu par le chemin FUSE de GVfs : NAS, WebDAV, SFTP, téléphone…"""
+    return _gvfs_share(path, ("",))
+
+
+def answers_late(path: str) -> bool:
+    """Partage de GVfs qui n'accepte ou ne refuse un fichier qu'à la fin de l'envoi (WebDAV, FTP, téléphone…). Le chemin
+    FUSE n'en dit rien : disque plein ou quota atteint, une copie tronquée ou absente était « réussie ». SMB et SFTP
+    répondent à chaque écriture."""
+    return is_gvfs(path) and not _gvfs_share(path, ("smb-share:", "sftp:"))
+
+
 def is_gvfs_device(path: str) -> bool:
     """Téléphone / appareil photo vu par le chemin FUSE de GVfs (/run/user/UID/gvfs/mtp:host=…/…).
     Leur protocole n'a ni écriture partielle fiable ni renommage (le MTP des recovery TWRP / OrangeFox
@@ -187,6 +218,21 @@ def is_gio_only(path: str) -> bool:
 
 def is_gio_only_uri(uri: str) -> bool:
     return uri.split(":", 1)[0] in GIO_ONLY_SCHEMES if "://" in uri else False
+
+
+def by_uri(path: str) -> str:
+    """Ce chemin (ou cette URI), tel quel. Google Drive / OneDrive : l'URI, leur chemin FUSE n'a que des identifiants
+    (« 1AbC… ») — copié par lui, chaque élément prenait son identifiant pour nom, un couper-coller supprimait les
+    originaux, et tout envoi échouait (« copie incomplète »)."""
+    return Gio.File.new_for_path(path).get_uri() if is_gio_only(path) else path
+
+
+def location(f: Gio.File) -> Optional[str]:
+    """Emplacement d'un fichier : son chemin, ou son URI s'il n'en a pas (voir `by_uri`)."""
+    uri, path = f.get_uri(), f.get_path()
+    if path and not is_gio_only_uri(uri):
+        return by_uri(path)
+    return uri if "://" in uri else None
 
 
 def is_removable_or_slow(path: str) -> bool:

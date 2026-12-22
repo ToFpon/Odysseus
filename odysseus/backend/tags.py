@@ -296,7 +296,7 @@ def read(path: str) -> dict:
     return _read_mp4(f) if kind == "mp4" else _read_vorbis(f) if kind == "vorbis" else _read_id3(f)
 
 
-def write(path: str, changes: dict, cover=KEEP) -> str:
+def write(path: str, changes: dict, cover=KEEP, job=None) -> str:
     """Écrit les champs de `changes` ({champ: liste de valeurs, vide = effacer}) et la pochette
     ((octets, type MIME), None = la retirer, KEEP = n'y pas toucher), par keep.rewrite : copie cachée échangée
     d'un coup avec l'original (cible réelle d'un lien). Renvoie le chemin écrit. L'original reste intact en
@@ -308,10 +308,10 @@ def write(path: str, changes: dict, cover=KEEP) -> str:
         changes = {k: v for k, v in changes.items() if k in VIDEO_FIELDS}
         if not changes:
             return path
-        return _write_mkv(path, changes)
+        return _write_mkv(path, changes, job)
     if is_mov(path):
         changes = {k: v for k, v in changes.items() if k in VIDEO_FIELDS}
-        return _ffmpeg_rewrite(path, changes) if changes else path
+        return _ffmpeg_rewrite(path, changes, job) if changes else path
     if not changes and cover is KEEP:
         return path
 
@@ -328,7 +328,7 @@ def write(path: str, changes: dict, cover=KEEP) -> str:
                 f.save(v2_version=4)
         else:
             f.save()
-    return keep.rewrite(path, edit)
+    return keep.rewrite(path, edit, job)
 
 
 # ----------------------------------------------------------------------
@@ -512,21 +512,23 @@ def _mkv_apply(target: str, title=KEEP, tags: Optional[dict] = None):
                 pass
 
 
-def _write_mkv(path: str, changes: dict) -> str:
+def _write_mkv(path: str, changes: dict, job=None) -> str:
     from . import keep
     if not mkvtoolnix():
-        return _ffmpeg_rewrite(path, changes)
-    target = keep.real(path)
-    _check_links(target)
+        return _ffmpeg_rewrite(path, changes, job)
     title = KEEP
     if "title" in changes:
         title = changes["title"][0] if changes["title"] else None
     tags = {names[0]: (changes[f][0] if changes[f] else None) for f, names in _MKV_TAGS.items() if f in changes}
+    if not in_place(path):
+        return keep.rewrite(path, lambda tmp: _mkv_apply(tmp, title, tags), job)
+    target = keep.real(path)
+    _check_links(target)
     _mkv_apply(target, title, tags)
     return target
 
 
-def _ffmpeg_rewrite(path: str, changes: dict) -> str:
+def _ffmpeg_rewrite(path: str, changes: dict, job=None) -> str:
     """MKV sans mkvtoolnix, MOV : copie du film sans réencoder (toutes les pistes, chapitres, pièces jointes)
     avec les nouvelles étiquettes, sous un nom caché, mise sur disque, puis échange d'un coup (l'original reste
     intact en cas d'échec)."""
@@ -537,7 +539,7 @@ def _ffmpeg_rewrite(path: str, changes: dict) -> str:
     _check_links(target)
     st = os.stat(target)
     folder = os.path.dirname(target)
-    tmp = fileops._tmp_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
     args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", target, "-map", "0", "-c", "copy",
             "-map_metadata", "0"]
     if is_mov(target):
@@ -560,8 +562,7 @@ def _ffmpeg_rewrite(path: str, changes: dict) -> str:
         except OSError:
             pass
         keep._fsync(tmp)
-        original.check(path)
-        os.replace(tmp, target)
+        fileops.swap_in(tmp, original, path, job)
         fileops._fsync_dir(folder)
         return target
     except BaseException:
@@ -574,8 +575,10 @@ def _ffmpeg_rewrite(path: str, changes: dict) -> str:
 
 def in_place(path: str) -> bool:
     """Écriture SUR PLACE (mkvpropedit) : la sauvegarde par lien dur suivrait le fichier modifié — Ctrl+Z
-    garde alors les anciennes VALEURS (`values_of` / `put_values`), pas une copie."""
-    return is_mkv(path) and mkvtoolnix()
+    garde alors les anciennes VALEURS (`values_of` / `put_values`), pas une copie. Pas sur un partage de GVfs, qui
+    n'ouvre rien en lecture et écriture : film modifié ici, puis renvoyé."""
+    from . import fsinfo
+    return is_mkv(path) and mkvtoolnix() and not fsinfo.is_gvfs(os.path.realpath(path))
 
 
 def values_of(path: str) -> dict:

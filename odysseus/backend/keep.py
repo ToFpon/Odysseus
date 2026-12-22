@@ -24,7 +24,7 @@ from gi.repository import GLib
 
 from ..i18n import tr
 from . import fileops
-from .engine import Original
+from .engine import Job, Original
 
 UNDO_DIR = os.path.join(GLib.get_user_cache_dir(), "odysseus", "undo")
 COPY_LIMIT = 512 * 1024 * 1024
@@ -65,18 +65,17 @@ def _own_links(st: os.stat_result) -> int:
     return n
 
 
-def rewrite(path: str, edit: Callable[[str], None]) -> str:
+def rewrite(path: str, edit: Callable[[str], None], job: Optional[Job] = None) -> str:
     """Applique `edit(copie)` à une copie cachée de `path` (cible réelle d'un lien), puis l'échange avec
-    l'original. Renvoie le chemin réellement réécrit. L'original reste intact en cas d'échec."""
+    l'original. Renvoie le chemin réellement réécrit. L'original reste intact en cas d'échec. job : pour suivre et
+    annuler le trajet d'un gros fichier rangé sur un partage."""
     original = Original.read(path)
     target = original.target
     st = os.stat(target)
     if st.st_nlink > 1 and st.st_nlink - _own_links(st) > 1:
         raise MultipleLinks(0, tr("Ce fichier a plusieurs liens durs : le modifier les séparerait"))
-    folder = os.path.dirname(target)
-    tmp = fileops._tmp_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_copy(target, "edit", job)
     try:
-        shutil.copy2(target, tmp)
         try:
             os.chown(tmp, st.st_uid, st.st_gid)          # copy2 ne garde ni propriétaire ni groupe
         except OSError:
@@ -85,9 +84,8 @@ def rewrite(path: str, edit: Callable[[str], None]) -> str:
         edit(tmp)
         os.chmod(tmp, st.st_mode & 0o7777)
         _fsync(tmp)
-        original.check(path)
-        os.replace(tmp, target)
-        fileops._fsync_dir(folder)
+        fileops.swap_in(tmp, original, path, job)
+        fileops._fsync_dir(os.path.dirname(target))
         return target
     except BaseException:
         try:
@@ -112,7 +110,7 @@ def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
             raise OSError(0, tr("Modifié depuis : laissé tel quel"))
     target = original.target if original else real(path)
     folder = os.path.dirname(target)
-    tmp = fileops._tmp_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
     try:
         st = os.stat(target) if original else None
         shutil.copy2(backup, tmp)
@@ -124,10 +122,9 @@ def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
                 pass
         _fsync(tmp)
         if original:
-            original.check(path)
-            os.replace(tmp, target)
+            fileops.swap_in(tmp, original, path)
         else:
-            fileops._rename_new(tmp, target)
+            fileops.pose(tmp, target)
         fileops._fsync_dir(folder)
     except BaseException:
         try:
@@ -171,9 +168,10 @@ class Backups:
 
 
 def sweep(max_age: float = 24 * 3600):
-    """Au démarrage : versions gardées de plus d'un jour retirées (et l'ancien dossier photo-undo)."""
+    """Au démarrage : versions gardées de plus d'un jour retirées (et l'ancien dossier photo-undo), copies de travail
+    d'un Odysseus tué (fileops.work_dir)."""
     old = os.path.join(GLib.get_user_cache_dir(), "odysseus", "photo-undo")
-    for base in (UNDO_DIR, old):
+    for base in (UNDO_DIR, old, fileops.WORK_DIR):
         try:
             entries = list(os.scandir(base))
         except OSError:
@@ -182,6 +180,6 @@ def sweep(max_age: float = 24 * 3600):
         for e in entries:
             try:
                 if now - e.stat(follow_symlinks=False).st_mtime > max_age:
-                    shutil.rmtree(e.path, ignore_errors=True)
+                    os.remove(e.path) if e.is_file() else shutil.rmtree(e.path, ignore_errors=True)
             except OSError:
                 pass

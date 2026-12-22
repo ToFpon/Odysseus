@@ -88,6 +88,7 @@ def rekey(data: dict, pairs: Iterable[tuple[str, str]]) -> bool:
 
 
 def follow(pairs: list[tuple[str, str]]):
+    pairs = [(old, new) for old, new in pairs if old != new]      # Google Drive : renommé, l'adresse reste la même
     settle()
     from . import bookmarks, folder_colors, folder_columns, folder_sort, folder_view
     for module in (folder_colors, folder_columns, folder_sort, folder_view):

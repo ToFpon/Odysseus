@@ -6,7 +6,7 @@ from typing import Optional
 
 from gi.repository import Gdk, Gio, GLib, GObject
 
-from ..backend import fsinfo
+from ..backend.fsinfo import location
 
 GNOME_TYPE = "x-special/gnome-copied-files"
 
@@ -66,19 +66,6 @@ def _on_changed(cb: Gdk.Clipboard):
     ni coupé chez nous."""
     if not cb.is_local() and state.paths:
         state.clear()
-
-
-def location(f: Gio.File) -> Optional[str]:
-    """Chemin d'un fichier collé ou déposé, sauf Google Drive / OneDrive : leur chemin FUSE n'a que des
-    identifiants (« 1AbC… ») — copié par lui, chaque élément prenait son identifiant pour nom, et un
-    couper-coller supprimait les originaux. Ceux-là restent des URI (gioops, vrais noms)."""
-    uri = f.get_uri()
-    if fsinfo.is_gio_only_uri(uri):
-        return uri
-    path = f.get_path()
-    if path:
-        return Gio.File.new_for_path(path).get_uri() if fsinfo.is_gio_only(path) else path
-    return uri if "://" in uri else None
 
 
 def _parse_uris(text: str) -> list[str]:

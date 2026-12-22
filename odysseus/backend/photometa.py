@@ -322,10 +322,12 @@ def sidecars(path: str) -> list[str]:
     """Fichiers XMP posés à côté (« photo.xmp », « photo.jpg.xmp » — darktable, digiKam, RawTherapee…) :
     ils gardent souvent la position et suivent la photo partout."""
     stem = os.path.splitext(path)[0]
-    out = []
-    for cand in (stem + ".xmp", stem + ".XMP", path + ".xmp", path + ".XMP"):
-        if os.path.isfile(cand) and cand not in out:
-            out.append(cand)
+    out = [cand for cand in (stem + ".xmp", stem + ".XMP", path + ".xmp", path + ".XMP") if os.path.isfile(cand)]
+    names = {os.path.basename(cand).casefold() for cand in out}
+    if len(names) < len(out):
+        # NAS, clé : les deux casses répondent pour un seul fichier, qui était rebaptisé en « .XMP »
+        folder = os.path.dirname(path)
+        out = [os.path.join(folder, n) for n in os.listdir(folder or ".") if n.casefold() in names]
     return out
 
 
@@ -356,17 +358,17 @@ def _edit_file(tmp: str, changes: dict):
             ", ".join(left[:3])))
 
 
-def write(path: str, dest: Optional[str] = None, **changes) -> str:
+def write(path: str, dest: Optional[str] = None, job=None, **changes) -> str:
     """Écrit les métadonnées modifiées. dest None : l'original est remplacé (keep.rewrite : copie cachée
     échangée d'un coup, cible réelle d'un lien, lecture seule et propriétaire gardés) ; sinon une nouvelle
     photo est posée sous dest (« nom (2) » si pris). Les fichiers XMP posés à côté perdent aussi la position.
     Renvoie le chemin écrit."""
     from . import keep
     if dest is None:
-        out = keep.rewrite(path, lambda tmp: _edit_file(tmp, changes))
+        out = keep.rewrite(path, lambda tmp: _edit_file(tmp, changes), job)
     else:
         folder = os.path.dirname(os.path.abspath(dest))
-        tmp = fileops._tmp_name(folder, "photo") + os.path.splitext(dest)[1].lower()
+        tmp = fileops.work_name(folder, "photo") + os.path.splitext(dest)[1].lower()
         try:
             shutil.copy2(keep.real(path), tmp)
             os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)
@@ -376,7 +378,7 @@ def write(path: str, dest: Optional[str] = None, **changes) -> str:
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            out = fileops.place_new(tmp, dest)
+            out = fileops.place_new(tmp, dest, job)
         except BaseException:
             try:
                 os.unlink(tmp)

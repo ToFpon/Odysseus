@@ -225,6 +225,20 @@ class PruneTest(Base):
         self.assertEqual(os.listdir(other.name), [])
 
 
+    def test_undo_to_another_disk_cancelled(self):
+        """« Annuler » pendant un long Ctrl+Z : il attendait la fin de la copie, sans avancement. Rien ne reste là-bas."""
+        other = tempfile.TemporaryDirectory(dir="/dev/shm")
+        self.addCleanup(other.cleanup)
+        if os.stat(other.name).st_dev == os.stat(self.d).st_dev:
+            self.skipTest("pas de second système de fichiers")
+        film, seen = self.write("src", "Lot", "film"), []
+        os.truncate(film, 3 * fileops.CHUNK)
+        job = Job("test", lambda j: fileops.move_new(self.src + "/Lot", other.name + "/Lot", j.part(0.5, 0.5)))
+        job.subscribe(lambda j: j.fraction > 0.5 and (seen.append(j.fraction), j.cancel()))
+        self.assertEqual(job.run_sync().state, "cancelled", job.error)
+        self.assertLess(seen[0], 1)
+        self.assertEqual((os.listdir(other.name), os.path.getsize(film)), ([], 3 * fileops.CHUNK))
+
     def test_undo_to_another_disk_copy_vanished(self):
         """La copie a déjà son vrai nom, puis disparaît pendant la dernière mise sur disque : l'original reste."""
         other = tempfile.TemporaryDirectory(dir="/dev/shm")
