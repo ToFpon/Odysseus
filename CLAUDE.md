@@ -193,7 +193,8 @@ Même règle dans `move_new` (annuler vers un autre disque) et par GIO (admin://
 sinon GIO copie et supprime l'original sans rien vérifier (version enregistrée pendant l'envoi perdue), sans avancement ni « Annuler ».
 `_gio_copy` : annulé à l'instant où GIO termine → `withdraw` décide (avant : copie effacée même modifiée) ; une copie simple la garde.
 Limite : serveur figé EN PLEINE copie, « Annuler » attend qu'il réponde. Tableau de Codex (support × changement) : `OriginalTest`, `SingleByGioTest`.
-Vrais essais : WebDAV (wsgidav + gvfsd sous dbus-run-session), NTFS, ext4 ; pas de vrai téléphone ni de Drive ici.
+Vrais essais : WebDAV (wsgidav + gvfsd sous dbus-run-session), NTFS, ext4 ; vrai téléphone chez Tof (2.9.13 : déplacement
+rapide, sans souci) ; pas de Drive ici.
 Déplacement arrêté au milieu d'un dossier (bouton, « Annuler » à une question, Quitter ; demande de Tof) : son original est
 encore entier, la copie entamée est retirée (`_Copier.withdraw`, `gioops._withdraw` → `take_back`), ce qu'elle avait
 remplacé revient de la corbeille ; sans corbeille (`_Copied.over`), le nouveau reste. Un élément arrivé en entier reste
