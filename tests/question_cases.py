@@ -2197,7 +2197,8 @@ class Marathon:
             # posé dans un dossier choisi, il part avec lui ; double d'un élément choisi, celui-ci est encore à copier
             if not places[0].startswith(tuple(above)) and \
                     not any(p.startswith(tuple(self.chosen)) for p in held[doc] if p not in places):
-                self.fixed[doc] = places[0], len(held[doc])
+                # enregistré, un élément choisi reste celui qu'on a choisi : c'est cette version-là qui est copiée
+                self.fixed[doc] = places[0], len(held[doc]) + (what == "enregistre" and places[0] in self.chosen)
         self.log.append(f"      (pendant ce temps : {what} {self.short(path)})")
         DONE[what] += 1
 
