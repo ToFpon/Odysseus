@@ -1087,7 +1087,10 @@ UN RACCOURCI vers ce NAS (« ~/Vidéos ») retenait la lecture de tout le dossie
 recherche, la copie de ce dossier (2.9.19 et avant ; Nautilus aussi). `rec_for_path` attend sa cible 2 s au plus (0,3 s sur le fil
 principal), puis le montre comme un dossier (un film, si son nom le dit), pas comme un lien cassé. JAMAIS `os.walk`,
 `entry.is_dir()`, ni `isdir(x) and not islink(x)`, qui suivent chaque lien : `fsinfo.walk`, `shows_folder`, `is_real_folder`
-(`test_shortcut_to_a_silent_share`, `test_walk`, `partage_gele`). Ignorés sur le réseau : vérification
+(`test_shortcut_to_a_silent_share`, `test_walk`, `partage_gele`).
+UN NAS QUI DORT (ses disques mettent 5 à 10 s à se réveiller) n'est pas un NAS absent : sans réponse à temps, `default=True`
+dès que la suite se passe dans un fil. Des fichiers déposés dessus étaient ignorés, sans un mot (2.9.19 et avant). Propriétés
+d'un fichier de NAS : la fenêtre d'abord, sa fiche quand il répond (`_when_read`) ; fin de `partage_gele`. Ignorés sur le réseau : vérification
 au clic (`_check_location`), cadenas (`_parent_writable`), existence des signets. Surveillance posée
 après la lecture réussie (`DirModel._monitor_after_load`). Travaux paresseux sur le réseau : `net_pool`
 (`workers.pool_for`), lectures réseau sans `scan_slot` (un serveur mort garderait le tour : chaque lecture

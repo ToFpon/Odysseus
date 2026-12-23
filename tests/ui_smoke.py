@@ -931,6 +931,33 @@ def partage_gele(win):
     yield pump(0.5)
     p.open(D)
     yield pump(0.3)
+
+    def asleep():
+        """Un NAS dont les disques dorment : il répond, mais au bout d'une seconde."""
+        subprocess.run(["sh", "-c", "sync; echo 2 > /proc/sys/vm/drop_caches"], capture_output=True)
+        os.kill(proc.pid, signal.SIGSTOP)
+        threading.Timer(1, lambda: os.kill(proc.pid, signal.SIGCONT)).start()
+
+    def texts(w):
+        out = [w.get_title(), w.get_subtitle()] if isinstance(w, Adw.ActionRow) else []
+        c = w.get_first_child()
+        while c is not None:
+            out += texts(c)
+            c = c.get_next_sibling()
+        return out
+    asleep()
+    begun = time.monotonic()
+    d = PropertiesDialog(win, [os.path.join(nas, "photos", "vacances.jpg")])
+    d.present(win)
+    check(time.monotonic() - begun < 0.6 and tr("Permissions") not in texts(d), "NAS endormi : ses propriétés s'ouvrent")
+    yield Wait(5, until=lambda: tr("Permissions") in texts(d))
+    check(tr("Permissions") in texts(d) and tr("Dernière modification") in texts(d), "puis la fiche, quand il répond")
+    d.close()
+    yield pump(0.5)
+    asleep()
+    win.drop_files([os.path.join(D, "fichier 1.txt")], os.path.join(link, "docs"), "auto")
+    yield Wait(8, until=lambda: not manager.running)
+    check(os.path.exists(os.path.join(nas, "docs", "fichier 1.txt")), "NAS endormi : ce qu'on y dépose y arrive")
     subprocess.run(["fusermount", "-u", nas], capture_output=True)
     proc.wait(5)
     fsinfo.NETWORK.discard("fuse.fusefat")

@@ -201,7 +201,7 @@ class FileManager1:
         if method == "ShowItemProperties":
             from .backend import fsinfo
             # réseau : jamais d'appel système sur le fil principal (un NAS éteint figeait la fenêtre)
-            existing = [p for p in paths if "://" in p or fsinfo.bounded(os.path.lexists, p, default=False)]
+            existing = [p for p in paths if "://" in p or fsinfo.bounded(os.path.lexists, p, default=True)]
             if existing:                 # chemin inexistant : pas de fenêtre de propriétés vide
                 self.show_properties(existing)
             return False

@@ -229,7 +229,7 @@ class ToolActions:
         if not features.enabled("checksums"):
             return
         sel = [r for r in self.pane.selected_recs() if r.path and not r.is_dir]
-        if len(sel) == 1 and fsinfo.bounded(os.path.isfile, sel[0].path, default=False):
+        if len(sel) == 1 and fsinfo.bounded(os.path.isfile, sel[0].path, default=True):
             from .checksum_window import ChecksumWindow
             ChecksumWindow(self, sel[0].path).present()
 
