@@ -5609,10 +5609,6 @@ msgstr[1] "Esta ação vai modificar {0} arquivos."
 msgid "Une sauvegarde .bak sera créée pour chaque fichier."
 msgstr "Uma cópia .bak será criada para cada arquivo."
 
-#: odysseus/ui/search_dialog.py:275
-msgid "Aucune sauvegarde ne sera faite."
-msgstr "Nenhuma cópia de segurança será feita."
-
 #: odysseus/ui/search_dialog.py:295
 msgid "Certains fichiers n'ont pas été modifiés"
 msgstr "Alguns arquivos não foram modificados"
@@ -6245,3 +6241,22 @@ msgstr "Mantido no lugar: talvez seja a única cópia"
 
 msgid "À la corbeille, si ce support en a une"
 msgstr "Para a lixeira, se este dispositivo tiver uma"
+
+msgid "Annuler les modifications de permissions"
+msgstr "Desfazer a alteração nas permissões"
+
+msgid "Rétablir les modifications de permissions"
+msgstr "Refazer a alteração nas permissões"
+
+msgid "Sans sauvegarde .bak : seul Ctrl+Z pourra revenir en arrière."
+msgstr "Sem cópia de segurança .bak: só o Ctrl+Z poderá desfazer."
+
+msgid "{0} fichier remis comme avant"
+msgid_plural "{0} fichiers remis comme avant"
+msgstr[0] "{0} arquivo voltou a ser como antes"
+msgstr[1] "{0} arquivos voltaram a ser como antes"
+
+msgid "{0} fichier modifié de nouveau"
+msgid_plural "{0} fichiers modifiés de nouveau"
+msgstr[0] "{0} arquivo modificado novamente"
+msgstr[1] "{0} arquivos modificados novamente"

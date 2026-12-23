@@ -1,6 +1,7 @@
 """Partages réseau de GVfs (WebDAV, FTP, SFTP) : de vrais démons devant un serveur d'essai (`fake_share`). Ce que le
 serveur refuse ne doit jamais coûter un original. Lancé par test_shares.py dans un processus à part, avec son bus."""
 
+import functools
 import os
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ import fake_share  # noqa: E402
 GVFSD = fake_share.prepare(BASE)
 
 from odysseus.backend import archive, fileops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
-from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.backend.engine import Job, Original  # noqa: E402
 
 BIG = 1500000               # plus que ce que le serveur accepte quand il a peu de place
 
@@ -86,6 +87,36 @@ class OnShare:
         """Ce qui est sur le serveur : {chemin: taille}."""
         return {os.path.relpath(os.path.join(root, n), self.there): os.path.getsize(os.path.join(root, n))
                 for root, _dirs, names in os.walk(self.there) for n in names}
+
+
+    def test_undo_a_rewrite(self):
+        """F8 (avec sa sauvegarde .bak) et Annoter là-bas : Ctrl+Z, Ctrl+Maj+Z, Ctrl+Z, même un peu plus tard. Dates et
+        inodes y bougent tout seuls : un contrôle trop strict aurait répondu « Modifié depuis »."""
+        def content():
+            out = {}
+            for name in self.tree():
+                with open(os.path.join(self.there, name), "rb") as f:
+                    out[name] = f.read()
+            return out
+
+        def replace(job):
+            return search.apply_replace(search.Query(pattern="chat", folder=self.far),
+                                        {self.far + "/note.txt": {1: "un chat"}}, "chien", job=job)
+
+        def annotate(_job):
+            path = self.far + "/photo.png"
+            return images.write_safely(path, lambda tmp: write(tmp, b"image et dessin"), Original.read(path))
+        write(self.there + "/note.txt", b"un chat\n")
+        write(self.there + "/photo.png", b"image")
+        before = content()
+        steps = [fileops.trail(self.run_job(replace)).kept[0], self.run_job(annotate).result[1][0]]
+        after = content()
+        self.assertEqual(after, {"note.txt": b"un chien\n", "note.txt.bak": b"un chat\n",
+                                 "photo.png": b"image et dessin"})
+        for redo, wanted in ((False, before), (True, after), (False, before)):
+            time.sleep(3)
+            steps = [keep.replay(step, redo, keep.Backups("essai")) for step in steps]
+            self.assertEqual(content(), wanted)
 
 
 class AnswersLate(OnShare):
@@ -198,14 +229,15 @@ class SftpTest(OnShare, unittest.TestCase):
         new = write(self.here + "/note.txt", chien)
         lot = windows_zip(self.here + "/lot.zip", {"note.txt": chien})
 
-        def text(j, there):
+        def text(j, there, backup=False):
             return search.apply_replace(search.Query(pattern="chat", folder=there),
-                                        {there + "/note.txt": {1: "un chat"}}, "chien", backup=False)[2]
+                                        {there + "/note.txt": {1: "un chat"}}, "chien", backup, job=j)[2]
+        text_bak = functools.partial(text, backup=True)
 
         def extract(j, there):
             archive.extract(j, lot, archive.ExtractOptions(dest=there, overwrite="overwrite", subfolder="never"))
         changes = [
-            (text, "note.txt", chat, chien), (extract, "note.txt", chat, chien),
+            (text, "note.txt", chat, chien), (text_bak, "note.txt", chat, chien), (extract, "note.txt", chat, chien),
             (lambda j, there: fileops.transfer(j, [new], there, lambda c: replace), "note.txt", chat, chien),
             (lambda j, there: fileops.transfer(j, [write(self.here + "/d/note.txt", chien)], there, lambda c: replace,
                                                True), "note.txt", chat, chien),
@@ -226,12 +258,12 @@ class SftpTest(OnShare, unittest.TestCase):
                 self.share.sane()
                 files, said = self.content(there), job.error or str(getattr(job.result, "errors", job.result) or "")
                 if files.get(name) in (before, after):
-                    self.assertEqual(list(files), [name], said)
+                    self.assertEqual(sorted(files), [name] + ["note.txt.bak"] * (change is text_bak and not said), said)
                     self.assertEqual(files[name] == after, not said, said)
                 else:                                       # l'ancien est à côté…
                     self.assertGreater(len(ranks), 1)
-                    self.assertIn(next(n for n, data in files.items() if data == before), said)
-                    if change == text:                      # … et le nouveau ici : il n'existe nulle part ailleurs
+                    self.assertTrue([n for n, data in files.items() if data == before and n in said], said)
+                    if change in (text, text_bak):          # … et le nouveau ici : il n'existe nulle part ailleurs
                         mine = os.path.join(os.environ["HOME"], name)
                         self.assertIn(mine, said)
                         with open(mine, "rb") as f:

@@ -355,12 +355,19 @@ dossier d'où l'on n'a pas le droit de sortir, deux montages d'un même disque (
 qu'un autre élément choisi va remplacer passe d'abord ; Ctrl+Z remet le dossier, puis range l'élément dedans (`_replay_moves`,
 `here`). Dernier renommage refusé : l'ancien revient de la corbeille (`_give_back`). Vrais SFTP (`test_move_within_the_share`,
 renommages refusés à chaque rang) et Samba essayés.
+CORBEILLE QUI REFUSE (`_retire`, trouvé par le marathon en simple utilisateur) : seul NOT_SUPPORTED veut dire « pas de corbeille
+ici », donc remplacer pour de bon. Toute autre erreur (dossier en lecture seule, disque plein) → l'ancien reste, et c'est dit
+(2.9.18 et avant : supprimé, sans un mot). Dossier en lecture seule : ni jeté ni remplacé, sans corbeille non plus, comme
+Nautilus. NE PAS le rouvrir le temps de le jeter (essayé, retiré) : GVfs ne sait plus l'en sortir, la corbeille ne se vide
+plus jamais, ni par GNOME ni par nous. `RefusedTest`. « Vider la corbeille » (`empty_trash`) : chaque élément d'un bloc (le
+contenu demandé fichier par fichier était refusé, 5 s pour 8 000), et ce qui n'a pas pu partir est dit (`test_empty_trash`).
 Marathon (`MarathonTest`) : copier, déplacer, extraire, compresser, jeter, supprimer, Ctrl+Z et Ctrl+Maj+Z au hasard,
 « Annuler » en route compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions
 ouvertes, avec et sans second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on
 l'ait demandé. À la main :
-`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille]`. La 2.9.16 y tombe tous
-les 12 pas. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
+`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple]`. La 2.9.16 y
+tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre les droits, 7-Zip compris) : les dossiers en
+lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : « Appliquer à tous » ne repose pas la question pour un élément en place enregistré depuis (il part à la corbeille) ;
 un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question reposée :
 remplacé ; clé, NAS : taille et
@@ -380,7 +387,23 @@ comme avant, noté (place, None). `_undo_made` rend les originaux D'ABORD, le de
 remplacé dont la version d'avant n'existe plus : laissé, et dit. Archive modifiée (ajout, renommage…) : l'ancienne n'est pas
 gardée (trop gros), Ctrl+Z le dit au lieu de défaire autre chose. Liste de lecture complétée : `keep.Backups`, genre « kept ».
 Pas de Rétablir après un remplacement (`final`, gardé quand Ctrl+Z est lui-même arrêté en route).
-Restent sans annulation : permissions, « Remplacer » de F8, Annoter.
+RÉÉCRITS SUR PLACE (genres `KEPT` : F8, Annoter, liste complétée, étiquettes, photos ; demande de Tof, décembre 2026) : la
+version d'avant n'est pas à la corbeille mais gardée (`keep.Backups`, ~/.cache/odysseus/undo). `trail(job).kept` = (fichier,
+avant, après, empreinte[, sauvegarde .bak]), rejoué par `keep.replay`, le dernier changé d'abord ; « après » n'est gardé qu'au
+moment d'annuler. `Backups.take` : garde la version relevée, puis relève de nouveau l'original (le lien dur change son ctime,
+`Original.check` refusait tout). `keep` rend None si c'est trop gros ou s'il n'y a plus de place : on écrit quand même et
+`_warn_no_undo` le dit ; pas de lien dur d'un fichier qui a un autre nom ailleurs (ce qu'on y écrit ensuite changerait la version
+gardée). .bak de F8 : Ctrl+Z la retire si elle est encore identique, Rétablir la refait ; fichier laissé tel quel → sa .bak aussi.
+Permissions (« Annuler les modifications de permissions », comme Nautilus ; genre « chmod ») : `fileops.rights_step` = (vrai
+chemin, (droits, groupe) d'avant, d'après, inode), une entrée par changement ; `replay_rights` seulement si l'élément a encore les
+droits que nous lui avions laissés ; autre inode accepté (document enregistré depuis), pas au bout d'un lien apparu en chemin.
+Dossier entier : exactement à l'envers (un dossier fermé au propriétaire l'a été APRÈS son contenu).
+RÈGLE : `swap_in` / `swap_out` donnent à la sortie le groupe, les droits, les ACL et les xattr de l'original
+(`engine.normal_mode(like=)`), à ce SEUL endroit. Avant (2.9.18), F8, Annoter, photos, PDF, archives, listes les perdaient :
+dans un dossier partagé, les autres n'ouvraient plus le fichier. Voir `test_rewritten_file_stays_shared`, `test_replace_*`,
+`test_permissions*` de `ToolTest`, `share_cases.test_undo_a_rewrite` (vrais WebDAV, FTP, SFTP ; Samba essayé), et les étapes
+`remplacer_ctrl_z`, `annoter_ctrl_z`, `permissions_ctrl_z` d'ui_smoke.
+Reste sans annulation : une archive modifiée (Ctrl+Z le dit).
 Annulation testée en annulant après N octets copiés (pas de délai fixe : la copie va trop vite).
 Dans `_Copier._replace`, vérifier aussi l’annulation après `copy_tree`, avant de toucher à la destination.
 Elle peut arriver pendant le dernier `copystat` du dossier. Oublier alors les entrées temporaires de
@@ -467,6 +490,8 @@ chaque enfant ; une copie concurrente est rattrapée par la création exclusive 
 `scan_gvfs` ne lit « .hidden » que s'il figure dans la liste, par GIO. Banc (wsgidav + relais à 30 ms + gvfsd sous
 dbus-run-session, XDG_RUNTIME_DIR jetable pour un chemin …/gvfs/dav:… ; ne PAS lancer un second gvfsd-fuse : blocage
 dans un stat) : 20 petits fichiers 19,1 s → 3,7 s (GIO seul 2,8 s), 20 Mo inchangé. Testé : `SlowDeviceCopyTest`.
+Copie DEPUIS un CD ou une image ISO (support monté en lecture seule, `_Copier._attributes`) : droits ordinaires, comme avec
+Nautilus. Avant, la copie arrivait en 0555 / 0444 : rien ne s'y renommait ni ne se jetait (`test_copy_from_a_disc`).
 Supports amovibles (`backend/fsinfo.py`, type lu dans `/proc/self/mountinfo`, sans `stat`) : vers
 FAT / exFAT / NTFS, noms nettoyés (`: ? * " < > | \\`, points et espaces finaux → `safe_name`),
 deux noms qui ne diffèrent que par la casse dans une même copie → le second est renommé, liens
@@ -548,7 +573,11 @@ Extraire : dans notre dossier temporaire, un nom déjà pris vient de l'archive 
 pas (`_extract_raw`). Sans « Conserver l'arborescence », `a/n.txt` et `b/n.txt` : un seul restait, puis « supprimer
 l'archive » effaçait l'autre (« n_1.txt » maintenant, dossiers vides de `7z e` retirés) ; tar complété par `tar -r` : la
 dernière version vaut. Voir `test_extract_same_name_twice`, `test_extract_tar_last_version`.
-Remplacer dans les fichiers (F8) : `apply_replace` reçoit {ligne: texte montré} et refuse un fichier dont une ligne a changé
+Remplacer dans les fichiers (F8) : une opération comme les autres (`run_tool("kept", …)` : avancement, « Annuler », Ctrl+Z). Le
+bouton « Annuler » d'une notification = SON remplacement ; Ctrl+Z DANS cette fenêtre = le dernier fait d'ici, après le champ qui
+a le clavier (il y annule la frappe ; vraies touches : `replace_steps` d'ui_mouse) ; la recherche est refaite ensuite. Fenêtre
+fermée en route : l'opération finit, la principale le dit (`FileActions.live`, une autre si elle est fermée).
+`apply_replace` reçoit {ligne: texte montré} et refuse un fichier dont une ligne a changé
 depuis l'aperçu (lignes décalées : une autre ligne était modifiée) ; texte de remplacement = celui de l'aperçu, bouton
 grisé s'il change ; « \r » final hors du remplacement (`_subn`) ; `check_replacement` avant de lancer (une erreur dans le
 fil laissait « Recherche en cours… » pour toujours) ; `ResultItem.after` : None = recherche, "" = ligne vidée.
@@ -1318,7 +1347,8 @@ fenêtre de recherche dans le contenu.
   des fichiers inclus… » (`chmod_tree` : dossier + contenu, fichiers r/w seulement — l'exécution reste —,
   dossiers rwx, valeurs proposées d'après l'umask, liens jamais suivis ni modifiés). Ne recalculer que
   la catégorie modifiée (tout recalculer changeait les autres catégories), jamais de chmod / chown à
-  travers un lien.
+  travers un lien. Droits changés ailleurs (Ctrl+Z, terminal) : la page ouverte suit (`_reread_rights`, Gio.FileMonitor sur
+  l'élément, jamais sur le réseau ; `_rereading` : montrer n'applique rien).
 - Lots de métadonnées (`write_tags`, `write_photo_meta`) : renseigner `job.partial` avant la boucle
   pour que Ctrl+Z après interruption retrouve les versions déjà gardées ou les copies photo créées.
   Sinon il défait l’opération précédente (`undo_audit_cases.test_cancelled_metadata_stays_undoable`).
@@ -1503,6 +1533,9 @@ fenêtre de recherche dans le contenu.
   l'ouverture et revérifié, `os.replace`) ; « Enregistrer sous » un nom libre : `_rename_new`, jamais d'écrasement.
   Testé : `WriteSafelySafetyTest`, étape `annoter_ecriture_interrompue` d'ui_smoke (vraie erreur d'écriture,
   `RLIMIT_FSIZE`, dans un processus à part).
+  Rattachée à l'application (`application=`) : fermer la fenêtre principale, ou Ctrl+Q, arrêtait Odysseus et emportait un dessin
+  pas encore enregistré, sans question. Ctrl+Z ici = la dernière forme ; l'image d'avant revient par Ctrl+Z dans la fenêtre
+  principale, et l'on peut réenregistrer d'ici ensuite (`_ours` : versions ouverte et enregistrées ici, reconnues à leur date).
 - Ne jamais rebrancher une vue sur son modèle PENDANT un signal items-changed (GtkListItemManager
   est en plein traitement) : `Pane._on_items_changed` passe par `idle_add`.
 - Panneau retiré (sortie du double panneau, onglet fermé) : `Pane.retire()` (réglages, presse-papiers,

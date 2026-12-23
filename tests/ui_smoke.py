@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import traceback
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -5229,6 +5230,255 @@ def annuler_outils(win):
     p.open(D)
     yield pump(0.4)
     shutil.rmtree(top)
+
+
+@step
+def remplacer_ctrl_z(win):
+    """F8, « Remplacer les lignes cochées » : une opération comme les autres. Ctrl+Z et le bouton « Annuler » de la
+    notification rendent les fichiers d'avant (avant, c'est l'opération d'AVANT qui était défaite) ; fermer la fenêtre
+    de recherche n'arrête rien."""
+    from odysseus.ui import search_dialog
+    base = tempfile.mkdtemp(dir=D, prefix="remplacer ")
+    texts = {f"{i}.txt": f"un chat {i}\nun chien\n" for i in range(3)}
+    for name, text in texts.items():
+        with open(os.path.join(base, name), "w") as f:
+            f.write(text)
+
+    def state():
+        out = {}
+        for name in os.listdir(base):
+            with open(os.path.join(base, name)) as f:
+                out[name] = f.read()
+        return out
+    changed = {n: t.replace("chat", "tigre") for n, t in texts.items()}
+    size, told, saved = len(win.undo_stack), [], (search_dialog.alert, search_dialog.toast)
+    search_dialog.alert = lambda _w, _t, _body="", callback=None, **_k: callback and callback("ok")
+    search_dialog.toast = lambda where, msg, button="", call=None, **_k: told.append((where, msg, button, call))
+    try:
+        w = search_dialog.ContentSearchWindow(win, base)
+        w.present()
+        w.mode_replace.set_active(True)
+        w.entry.set_text("chat")
+        w.replace.set_text("tigre")
+
+        def preview():
+            w.start()
+            yield Wait(5, until=lambda: not w._running and w.store.get_n_items() == 3)
+
+        def over():
+            yield wait_jobs()
+            yield pump(0.2)
+        yield from preview()
+        w.confirm_replace()
+        yield pump(0.2)
+        yield from over()
+        after = {**changed, **{n + ".bak": t for n, t in texts.items()}}
+        check(state() == after and len(win.undo_stack) == size + 1
+              and win.undo_label(win.undo_stack[-1]) == tr("Annuler la modification"), f"F8 : remplacé ({state()})")
+        for key, action, want in (("Ctrl+Z", "undo", texts), ("Ctrl+Maj+Z", "redo", after), ("Ctrl+Z", "undo", texts)):
+            win.activate_action("win." + action, None)
+            yield from over()
+            check(state() == want, f"F8 : {key} ({state()})")
+        yield from preview()
+        w.backup.set_active(False)
+        w.confirm_replace()
+        yield pump(0.2)
+        yield from over()
+        where, msg, button, call = (told or [(None, "", "", None)])[-1]
+        check(state() == changed and where is w and button == tr("Annuler"), f"F8 : « {msg} » « {button} »")
+        if call is not None:
+            call()
+        yield from over()
+        yield Wait(5, until=lambda: not w._running and w.store.get_n_items() == 3)
+        check(state() == texts and w.store.get_n_items() == 3, f"F8 : « Annuler », recherche refaite ({state()})")
+        # deux remplacements : le bouton de la seconde notification ne défait que le second, une fois
+        yield from preview()
+        w.confirm_replace()
+        yield pump(0.2)
+        yield from over()
+        w.entry.set_text("tigre")
+        w.replace.set_text("lion")
+        yield Wait(5, until=lambda: not w._running)
+        yield from preview()
+        w.confirm_replace()
+        yield pump(0.2)
+        yield from over()
+        yield Wait(5, until=lambda: not w._running)
+        call, lions = told[-1][3], state()
+        for _twice in range(2):
+            call()
+            yield from over()
+            yield Wait(5, until=lambda: not w._running)
+        check(lions == {n: t.replace("chat", "lion") for n, t in texts.items()} and state() == changed
+              and len(win.undo_stack) == size + 1, f"F8 : « Annuler » d'une notification = son opération ({state()})")
+        check(w.undo() is True, "F8 : Ctrl+Z ici défait le premier")
+        yield from over()
+        check(state() == texts and w.undo() is False, f"F8 : puis plus rien d'ici ({state()})")
+        yield Wait(5, until=lambda: not w._running)
+        w.entry.set_text("chat")
+        w.replace.set_text("tigre")
+        yield from preview()
+        w.confirm_replace()
+        w.close()
+        yield pump(0.2)
+        yield from over()
+        check(state() == changed and told[-1][0] is win and len(win.undo_stack) == size + 1,
+              "F8 : fenêtre fermée en route, le remplacement finit et la fenêtre principale le dit")
+        win.activate_action("win.undo", None)
+        yield from over()
+        check(state() == texts and len(win.undo_stack) == size, "F8 : et il s'annule")
+    finally:
+        search_dialog.alert, search_dialog.toast = saved
+    win.redo_stack.clear()
+    shutil.rmtree(base)
+
+
+@step
+def annoter_ctrl_z(win):
+    """Annoter : Ctrl+Z, dans la fenêtre principale, rend l'image d'avant octet pour octet ; « Enregistrer sous » un nom
+    libre s'annule comme une création. Fermer la fenêtre principale n'emporte plus un dessin pas encore enregistré."""
+    from odysseus.ui import annotate
+    from odysseus.ui.window import MainWindow
+    base = tempfile.mkdtemp(dir=D, prefix="annoter ")
+    path, copy = (os.path.join(base, n) for n in ("photo.png", "copie.png"))
+    shutil.copy(os.path.join(D, "image.png"), path)
+
+    def content(name):
+        with open(name, "rb") as f:
+            return f.read()
+    before, size, refused = content(path), len(win.undo_stack), []
+
+    def drawn(window):
+        w = annotate.AnnotateWindow(window, path)
+        w.present()
+        shape = annotate.Shape("rect", (1, 0, 0), 1.0, 4)
+        shape.points = [(2, 2), (20, 20)]
+        w.shapes.append(shape)
+        w.dirty = True
+        return w
+    w = drawn(win)
+    yield pump(0.4)
+    w.save(path)
+    after = content(path)
+    check(after != before and len(win.undo_stack) == size + 1
+          and win.undo_label(win.undo_stack[-1]) == tr("Annuler la modification"), "annoter : enregistré")
+    for key, action, want in (("Ctrl+Z", "undo", before), ("Ctrl+Maj+Z", "redo", after), ("Ctrl+Z", "undo", before)):
+        win.activate_action("win." + action, None)
+        yield wait_jobs()
+        yield pump(0.2)
+        check(content(path) == want, f"annoter : {key}")
+    with mock.patch.object(annotate, "alert", lambda _w, title, body="", *_a, **_k: refused.append((title, body))):
+        w.save(path)                            # « oups », Ctrl+Z, puis on réenregistre d'ici
+        check(content(path) == after and not refused, f"annoter : réenregistré après un Ctrl+Z ({refused})")
+        win.activate_action("win.undo", None)
+        yield wait_jobs()
+        yield pump(0.2)
+        shutil.copy(os.path.join(D, "image.png"), path)
+        with open(path, "ab") as f:
+            f.write(b"un autre programme")
+        w.save(path)
+        check(refused and content(path).endswith(b"un autre programme") and len(win.undo_stack) == size,
+              f"annoter : image changée par un autre programme, laissée ({refused})")
+    with open(path, "wb") as f:
+        f.write(before)
+    w.save(copy)
+    check(os.path.exists(copy) and win.undo_label(win.undo_stack[-1]) == tr("Annuler la création"),
+          "annoter : « Enregistrer sous » un nom libre")
+    win.activate_action("win.undo", None)
+    yield wait_jobs()
+    yield pump(0.2)
+    check(sorted(os.listdir(base)) == ["photo.png"] and content(path) == before and len(win.undo_stack) == size,
+          f"annoter : Ctrl+Z retire la copie, rien d'autre ({os.listdir(base)})")
+    w.dirty = False
+    w.close()
+    main = MainWindow(app, base)
+    main.present()
+    yield pump(0.4)
+    w = drawn(main)
+    yield pump(0.2)
+    main.close()
+    yield pump(0.4)
+    check(w in app.get_windows() and w.get_visible(), "annoter : la fenêtre reste quand la principale se ferme")
+    w.save(path)
+    check(content(path) == after and len(win.undo_stack) == size + 1, "annoter : l'annulation va à une fenêtre ouverte")
+    win.activate_action("win.undo", None)
+    yield wait_jobs()
+    yield pump(0.2)
+    check(content(path) == before, "annoter : Ctrl+Z depuis cette autre fenêtre")
+    w.dirty = False
+    w.close()
+    win.redo_stack.clear()
+    yield pump(0.2)
+    shutil.rmtree(base)
+
+
+@step
+def permissions_ctrl_z(win):
+    """Propriétés, permissions : Ctrl+Z rend les droits d'avant, comme dans Nautilus, et la page restée ouverte suit."""
+    import stat
+    from odysseus.ui.properties import PropertiesDialog
+    base = tempfile.mkdtemp(dir=D, prefix="permissions ")
+    script, size = os.path.join(base, "script.sh"), len(win.undo_stack)
+    with open(script, "w") as f:
+        f.write("#!/bin/sh\n")
+    os.chmod(script, 0o644)
+    if os.getuid() == 0:
+        os.chown(script, -1, 1)                     # un groupe dont on n'est pas : la liste en montre deux
+
+    def state():
+        s = os.stat(script)
+        return oct(stat.S_IMODE(s.st_mode)), s.st_gid
+    d = PropertiesDialog(win, [script])
+    d.present(win)
+    yield pump(0.6)
+
+    def page():
+        rows = d._access_rows + ([d.group_row] if d.group_row is not None else [])
+        return [r.get_selected() for r in rows] + [d.exec_row.get_active()]
+    acts = [("autres : aucun", lambda: d._access_rows[2].set_selected(0)),
+            ("exécutable", lambda: d.exec_row.set_active(True))]
+    if d.group_row is not None:
+        acts.append(("groupe", lambda: d.group_row.set_selected(0)))
+    seen = [(state(), page())]
+    for name, act in acts:
+        act()
+        yield pump(0.2)
+        seen.append((state(), page()))
+        check(seen[-1] != seen[-2] and len(win.undo_stack) == size + len(seen) - 1
+              and win.undo_label(win.undo_stack[-1]) == tr("Annuler les modifications de permissions"),
+              f"permissions, {name} : {seen[-1]}")
+    for action, wanted in (("undo", seen[-2::-1]), ("redo", seen[1:]), ("undo", seen[-2::-1])):
+        for want in wanted:
+            win.activate_action("win." + action, None)
+            yield wait_jobs()
+            yield Wait(3, until=lambda: (state(), page()) == want)
+            check((state(), page()) == want, f"permissions, {action} : {state()} {page()}, voulu {want}")
+    check(len(win.undo_stack) == size, "permissions : rien d'autre n'est défait")
+    d.close()
+    os.mkdir(os.path.join(base, "sous"), 0o700)
+    before = {n: oct(stat.S_IMODE(os.stat(os.path.join(base, n)).st_mode)) for n in ("", "sous", "script.sh")}
+    d = PropertiesDialog(win, [base])
+    d.present(win)
+    yield pump(0.4)
+    d.enclosed_button.emit("clicked")
+    yield pump(0.3)
+    for (kind, _shift), (r, choices) in d._enclosed_rows.items():
+        r.set_selected([b for _l, b in choices].index(6 if kind == "files" else 7))
+    d._enclosed_go()
+    yield wait_jobs()
+    yield pump(0.3)
+
+    def modes():
+        return {n: oct(stat.S_IMODE(os.stat(os.path.join(base, n)).st_mode)) for n in ("", "sous", "script.sh")}
+    check(modes() == {"": "0o777", "sous": "0o777", "script.sh": "0o666"}, f"permissions des fichiers inclus ({modes()})")
+    win.activate_action("win.undo", None)
+    yield wait_jobs()
+    yield pump(0.3)
+    check(modes() == before and len(win.undo_stack) == size, f"fichiers inclus : Ctrl+Z ({modes()}, voulu {before})")
+    d.close()
+    win.redo_stack.clear()
+    yield pump(0.2)
+    shutil.rmtree(base)
 
 
 @step

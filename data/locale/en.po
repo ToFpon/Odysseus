@@ -5556,10 +5556,6 @@ msgstr[1] "This will modify {0} files."
 msgid "Une sauvegarde .bak sera créée pour chaque fichier."
 msgstr "A .bak backup will be created for each file."
 
-#: odysseus/ui/search_dialog.py:275
-msgid "Aucune sauvegarde ne sera faite."
-msgstr "No backup will be made."
-
 #: odysseus/ui/search_dialog.py:295
 msgid "Certains fichiers n'ont pas été modifiés"
 msgstr "Some files were not modified"
@@ -6200,3 +6196,22 @@ msgstr "Left in place: it may be the only copy"
 
 msgid "À la corbeille, si ce support en a une"
 msgstr "To the trash, if this drive has one"
+
+msgid "Annuler les modifications de permissions"
+msgstr "Undo Change Permissions"
+
+msgid "Rétablir les modifications de permissions"
+msgstr "Redo Change Permissions"
+
+msgid "Sans sauvegarde .bak : seul Ctrl+Z pourra revenir en arrière."
+msgstr "Without a .bak backup, only Ctrl+Z can go back."
+
+msgid "{0} fichier remis comme avant"
+msgid_plural "{0} fichiers remis comme avant"
+msgstr[0] "{0} file put back as it was"
+msgstr[1] "{0} files put back as they were"
+
+msgid "{0} fichier modifié de nouveau"
+msgid_plural "{0} fichiers modifiés de nouveau"
+msgstr[0] "{0} file changed again"
+msgstr[1] "{0} files changed again"

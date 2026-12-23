@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import fileops, fsinfo  # noqa: E402
-from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.backend.engine import UMASK, Job  # noqa: E402
 
 
 def run(func):
@@ -97,6 +98,33 @@ class DestructiveTest(unittest.TestCase):
         self.assertEqual(tree(self.outside), self.outside_snapshot, "un fichier hors opération a été modifié")
         _purge_trash(self.d)
         self.tmp.cleanup()
+
+    def test_copy_from_a_disc(self):
+        """CD, image ISO : tout y est en lecture seule. La copie, non, comme avec Nautilus (avant, on ne pouvait rien y
+        renommer, ni la jeter) ; un programme le reste. Ailleurs, les droits sont ceux de l'original."""
+        real = os.statvfs
+        modes = {"sub/install.sh": 0o555, "a.txt": 0o444, "sub/b.txt": 0o400, "sub/c.txt": 0o444, "sub": 0o555, "": 0o500}
+        write(os.path.join(self.src, "sub", "install.sh"), "#!/bin/sh")
+        for name, mode in modes.items():
+            os.utime(os.path.join(self.src, name), (1e9, 1e9))
+            os.chmod(os.path.join(self.src, name), mode)
+
+        def disc(path):
+            v = real(path)
+            fields = {n: getattr(v, n) for n in dir(v) if n.startswith("f_")}
+            return SimpleNamespace(**{**fields, "f_flag": v.f_flag | os.ST_RDONLY * str(path).startswith(self.src)})
+        file, program = 0o666 & ~UMASK, 0o777 & ~UMASK
+        for name, wanted in (("disque", modes), ("CD", {**dict.fromkeys(modes, file), "sub/install.sh": program,
+                                                        "sub": program, "": program})):
+            os.mkdir(os.path.join(self.dst, name))
+            with mock.patch.object(os, "statvfs", disc if name == "CD" else real):
+                run(lambda j: fileops.transfer(j, [self.src], os.path.join(self.dst, name), ask("replace")))
+            got = {n: os.stat(os.path.join(self.dst, name, "src", n)) for n in modes}
+            self.assertEqual({n: oct(s.st_mode & 0o777) for n, s in got.items()}, {n: oct(m) for n, m in wanted.items()})
+            self.assertEqual({s.st_mtime for s in got.values()}, {1e9})
+        for name in ("src", "dst/disque/src"):                  # à refermer pour le ménage d'un simple utilisateur
+            for sub in ("", "sub"):
+                os.chmod(os.path.join(self.d, name, sub), 0o700)
 
     # -- remplacer ---------------------------------------------------------
     def test_replace_dir_by_file(self):

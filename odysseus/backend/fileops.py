@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
+import functools
 import itertools
 import os
 import secrets
@@ -29,7 +30,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
 from . import folder_prefs, fsinfo, trashwatch
-from .engine import Cancelled, Job, Original, ToolError, human_size
+from .engine import UMASK, Cancelled, Job, Original, ToolError, human_size, normal_mode
 from .scanner import trash_orig_path
 
 CHUNK = 8 * 1024 * 1024
@@ -79,6 +80,9 @@ class Result:
     # Outils (archives, PDF, images) : les originaux que l'utilisateur a voulu remplacer par ce qu'on en a tiré
     # (« Supprimer après compression », conversion), à la corbeille eux aussi, notés pareil. Voir `throw`.
     thrown: list = field(default_factory=list)
+    # Réécrits sur place : (fichier, version d'avant, d'après, empreinte), voir keep.replay. Permissions : (élément,
+    # droits d'avant, d'après, inode), voir replay_rights
+    kept: list = field(default_factory=list)
     back: bool = False                               # annulation : new_moves est défait, pas fait
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
     # arrêtée en route par « Annuler », ce qu'il lui restait à faire : chemins, (ancien, nouveau), (place, URI trash:///)
@@ -87,7 +91,7 @@ class Result:
 
 def trail(job: Job) -> Result:
     """Ce qu'un outil (archive, PDF, son, image…) laisse sur le disque, ses étapes comprises (`Job.part`) : de quoi le
-    défaire par Ctrl+Z, même arrêté en route. new_items : posés ; replaced et thrown : à la corbeille."""
+    défaire par Ctrl+Z, même arrêté en route. new_items : posés ; replaced, thrown : à la corbeille ; kept : réécrits."""
     return job.shared.setdefault("trail", Result("tool"))
 
 
@@ -852,21 +856,53 @@ def take_back(top: str, items: list, same: Callable) -> list:
     return kept[::-1]
 
 
-def chmod_nofollow(path: str, mode_of, dir_fd=None) -> bool:
+@functools.lru_cache(maxsize=1024)          # les mêmes couples reviennent partout : gardés une fois pour tout un dossier
+def _rights(mode: int, gid: int) -> tuple[int, int]:
+    return mode, gid
+
+
+def rights_step(path: str, before: os.stat_result, after: os.stat_result) -> Optional[tuple]:
+    """Changement de permissions, pour Ctrl+Z : (vrai chemin, droits d'avant, d'après, inode). None : rien n'a changé."""
+    was, now = (_rights(st.S_IMODE(s.st_mode), s.st_gid) for s in (before, after))
+    return None if was == now else (path, was, now, (before.st_dev, before.st_ino))
+
+
+def replay_rights(step: tuple, redo: bool) -> tuple:
+    """Annuler (ou rétablir) un changement de permissions (`rights_step`), comme Nautilus. Seulement si l'élément a encore
+    les droits que nous lui avions laissés. Un autre inode (document enregistré depuis par un éditeur, ramené d'un autre
+    disque) est accepté, mais pas au bout d'un lien apparu en chemin."""
+    path, before, after, ident = step
+    want, left = (after, before) if redo else (before, after)
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        s = os.fstat(fd)
+        same, now = ident == (s.st_dev, s.st_ino), (st.S_IMODE(s.st_mode), s.st_gid)
+        if now not in ((left, want) if same else (left,)) or not same and os.path.realpath(path) != path:
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+        if s.st_gid != want[1]:
+            os.chown(f"/proc/self/fd/{fd}", -1, want[1])
+        os.chmod(f"/proc/self/fd/{fd}", want[0])            # après : changer de groupe retire setuid et setgid
+    finally:
+        os.close(fd)
+    return step
+
+
+def chmod_nofollow(path: str, mode_of, dir_fd=None) -> Optional[tuple]:
     """chmod SANS JAMAIS suivre un lien, même posé entre la vérification et le changement (audit 2026 : un
     membre du groupe remplaçait un sous-dossier par un lien vers ~/.ssh pendant le parcours, qui en faisait du
     0777). L'élément est ouvert en O_PATH|O_NOFOLLOW, vérifié par fstat, changé par /proc/self/fd (os.chmod
     n'a pas follow_symlinks=False sous Linux). `mode_of(st)` donne le mode voulu, ou None pour ne rien faire.
-    Renvoie False si c'est un lien (laissé tel quel)."""
+    Renvoie son état avant et après, ou None si c'est un lien (laissé tel quel)."""
     fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
     try:
-        s = os.fstat(fd)
+        s = now = os.fstat(fd)
         if st.S_ISLNK(s.st_mode):
-            return False
+            return None
         mode = mode_of(s)
         if mode is not None and mode != st.S_IMODE(s.st_mode):
             os.chmod(f"/proc/self/fd/{fd}", mode)
-        return True
+            now = os.fstat(fd)
+        return s, now
     finally:
         os.close(fd)
 
@@ -923,6 +959,7 @@ class _Copier:
         self.current = ""
         self.copied: dict = {}       # sources copiées avec succès -> _Copied, dossier avant son contenu
         self._trusts: dict = {}      # périphérique -> _trust
+        self._discs: dict = {}       # périphérique -> monté en lecture seule (CD, image ISO)
         self.homes: dict = {}        # voir _home
         self.created_here: set = set()   # destinations créées par cette opération (casefold)
         self.windows = False         # destination FAT / exFAT / NTFS : noms et casse « à la Windows »
@@ -1112,6 +1149,18 @@ class _Copier:
                 return cand
             n += 1
 
+    def _attributes(self, src: str, dst: str, s: os.stat_result):
+        """Droits, date et étiquettes de l'original (s). D'un CD ou d'une image ISO, où tout est en lecture seule, des
+        droits ordinaires, comme avec Nautilus : sinon on ne pouvait rien renommer dans la copie, ni la jeter."""
+        with contextlib.suppress(OSError):
+            shutil.copystat(src, dst)
+        with contextlib.suppress(OSError):
+            if s.st_dev not in self._discs:
+                self._discs[s.st_dev] = bool(os.statvfs(src).f_flag & os.ST_RDONLY)
+            if self._discs[s.st_dev]:
+                plain = 0o777 if st.S_ISDIR(s.st_mode) else 0o666 | s.st_mode & 0o111        # un programme le reste
+                os.chmod(dst, plain & ~UMASK)
+
     def copy_file(self, src: str, dst: str, s: os.stat_result):
         self.current = os.path.basename(src)
         if self.fat and s.st_size > fsinfo.FAT_MAX_FILE:
@@ -1187,10 +1236,7 @@ class _Copier:
                         os.fdatasync(fd)   # le dernier bloc : « terminé » = sur la clé, pas en cache
                 finally:
                     os.close(fd)
-            try:
-                shutil.copystat(src, tmp)
-            except OSError:
-                pass
+            self._attributes(src, tmp, s)
             trust, seen = self._look(tmp) or ("", OTHER)
             self.job.check_cancel()        # annulé pendant la mise sur disque : rien n'est posé
             try:
@@ -1308,10 +1354,7 @@ class _Copier:
                     self.place(os.path.join(src, name), child_dst, nested=True,
                                known_free=not existed and not self.windows)
                 if not existed:          # fusion : le dossier déjà là garde ses droits et sa date
-                    try:
-                        shutil.copystat(src, dst)
-                    except OSError:
-                        pass
+                    self._attributes(src, dst, s)
             elif st.S_ISREG(s.st_mode):
                 self.copy_file(src, dst, s)
             else:
@@ -1450,6 +1493,8 @@ class _Copier:
         en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé."""
         old = placed(dst, self.homes)
         if not _retire(old):
+            if os.path.isdir(dst) and not os.path.islink(dst) and not os.access(dst, os.W_OK, effective_ids=True):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), dst)     # protégé : la corbeille le refuse
             _swap_into(new, dst)
             return False
         if keep:
@@ -1760,8 +1805,11 @@ def pose(tmp: str, dst: str, job: Optional[Job] = None):
 
 def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     """Met une sortie de `work_name` à la place de l'original relevé au début, d'un coup (`_swap_into`). Il reste s'il a
-    changé depuis ; contrôlé au dernier moment, par le chemin demandé (path) : l'envoi vers un partage a pu durer."""
+    changé depuis ; contrôlé au dernier moment, par le chemin demandé (path) : l'envoi vers un partage a pu durer.
+    Seul le contenu change : la sortie prend le groupe, les droits et les étiquettes de l'original."""
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
+    if not device:
+        normal_mode(tmp, like=dst)
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
 
     def untouched() -> bool:
@@ -1809,6 +1857,7 @@ def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
         swap_in(tmp, original, path, job)
         done.replaced.append((old, None))
     else:
+        normal_mode(tmp, like=dst)
         with open(tmp, "rb") as fh:
             os.fsync(fh.fileno())            # l'ancien ne sera plus là pour le remplacer après une coupure
         original.check(path)
@@ -1956,11 +2005,14 @@ def _rename2(a: str, b: str, flags: int) -> bool:
 
 def _retire(place: str) -> bool:
     """Élément remplacé : à la corbeille (récupérable, Ctrl+Z le remet). False si ce support n'en a
-    pas (FUSE, réseau, tmpfs…) : l'appelant le remplace alors définitivement, comme Nautilus."""
+    pas (FUSE, réseau, tmpfs…) : l'appelant le remplace alors définitivement, comme Nautilus. Refusé pour une autre raison
+    (dossier en lecture seule, disque plein) : OSError, l'ancien reste — il était supprimé pour de bon, sans un mot."""
     try:
         Gio.File.new_for_path(place).trash(None)
-    except GLib.Error:
-        return False
+    except GLib.Error as e:
+        if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED) or not os.path.lexists(place):
+            return False
+        raise OSError(0, e.message, str(place)) from None
     _thrown(place)
     return True
 
@@ -2637,27 +2689,20 @@ def trash_items(job: Job) -> list[Gio.File]:
     return out
 
 
-def empty_trash(job: Job) -> int:
-    n = 0
-
-    def rm(f: Gio.File):
-        try:
-            info = f.query_info("standard::type", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
-            if info.get_file_type() == Gio.FileType.DIRECTORY:
-                en = f.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
-                for ci in en:
-                    rm(f.get_child(ci.get_name()))
-            f.delete(None)
-        except GLib.Error:
-            pass
-    items = trash_items(job)
-    for i, (_info, f) in enumerate(items):
+def empty_trash(job: Job) -> list:
+    """Vide la corbeille, chaque élément d'un bloc : GVfs refuse qu'on touche à son contenu (le demander pour chaque
+    fichier ne servait à rien, et prenait une minute pour 100 000). Rend ce qui n'a pas pu partir [(nom, message)]."""
+    items, left = trash_items(job), []
+    for i, (info, f) in enumerate(items):
         job.check_cancel()
-        job.progress(i / max(len(items), 1), tr("Vidage de la corbeille…"))
-        rm(f)
-        n += 1
+        job.progress(i / len(items), tr("Vidage de la corbeille…"))
+        try:
+            f.delete(None)
+        except GLib.Error as e:
+            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+                left.append((info.get_name(), e.message))
     trashwatch.settle()
-    return n
+    return left
 
 
 def look_in_trash(uris) -> dict:
@@ -2874,6 +2919,11 @@ def describe_result(res: Result) -> str:
     if res.kind == "chmod":
         n = getattr(res, "count", 0)
         return ntr("Permissions de {0} élément changées", "Permissions de {0} éléments changées", n).format(n)
+    if res.kind == "kept":
+        n = getattr(res, "count", 0)
+        if res.back:
+            return ntr("{0} fichier remis comme avant", "{0} fichiers remis comme avant", n).format(n)
+        return ntr("{0} fichier modifié de nouveau", "{0} fichiers modifiés de nouveau", n).format(n)
     if res.kind == "photo":
         n = getattr(res, "count", 0)
         return ntr("Métadonnées de {0} photo modifiées", "Métadonnées de {0} photos modifiées", n).format(n)

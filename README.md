@@ -82,7 +82,7 @@ Every destructive operation is tested on throwaway trees, next to a “precious�
 - **USB keys understood**: FAT, exFAT, NTFS — forbidden characters cleaned, case clashes renamed, files over 4 GB refused before writing.
 - **Nothing is overwritten silently**: archives, PDF outputs, backups get “name (2)”.
 - **Trapped archives defused**: `../` paths, absolute paths and links pointing outside never escape the destination folder.
-- **Undo that doesn't bite**: undo and redo never overwrite a file created in the meantime.
+- **Undo that doesn't bite**: undo and redo never overwrite a file created in the meantime. The tools can be undone too: archives, PDF, images, text replaced in files, annotations, permissions.
 - **Batch rename without casualties**: names swapped in chains or cycles go through a hidden name, an existing file is never overwritten, an item that fails keeps its name.
 
 #### PDF (rewritten and improved)
@@ -247,7 +247,7 @@ Chaque opération destructrice est testée sur des arborescences jetables, à c�
 - **Clés USB comprises** : FAT, exFAT, NTFS — caractères interdits nettoyés, conflits de casse renommés, fichiers de plus de 4 Go refusés avant d'écrire.
 - **Rien n'est écrasé en silence** : archives, PDF produits, sauvegardes reçoivent « nom (2) ».
 - **Archives piégées désamorcées** : chemins `../`, chemins absolus et liens vers l'extérieur ne sortent jamais du dossier de destination.
-- **Annuler sans risque** : annuler et rétablir n'écrasent jamais un fichier créé entre-temps.
+- **Annuler sans risque** : annuler et rétablir n'écrasent jamais un fichier créé entre-temps. Les outils s'annulent aussi : archives, PDF, images, texte remplacé dans des fichiers, annotations, permissions.
 - **Renommage multiple sans dégâts** : les noms échangés en chaîne ou en boucle passent par un nom caché, un fichier existant n'est jamais écrasé, un élément en erreur garde son nom.
 
 #### PDF (réécrits et améliorés)

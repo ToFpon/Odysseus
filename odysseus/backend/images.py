@@ -20,7 +20,7 @@ from gi.repository import GdkPixbuf, GLib
 from .. import features
 from ..i18n import tr
 from . import fileops, keep
-from .engine import Cancelled, Job, Original, ToolError, normal_mode
+from .engine import Cancelled, Job, Original, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
 OUTPUT_FORMATS = [("jpg", "JPEG"), ("png", "PNG"), ("webp", "WebP"), ("tiff", "TIFF"), ("bmp", "BMP"),
@@ -51,19 +51,20 @@ def source_format(name: str) -> str:
     return READABLE.get(ext_of(name), "")
 
 
-def write_safely(path: str, write: Callable[[str], None], original: Optional[Original] = None) -> str:
+def write_safely(path: str, write: Callable[[str], None], original: Optional[Original] = None) -> tuple:
     """Écrit une image par `write(copie)` sous un nom caché à côté de `path` (cible réelle d'un lien), puis la
     pose d'un coup : l'original reste intact si l'écriture échoue. `original` : relevé à l'ouverture de l'image
     (ou juste avant de remplacer un nom choisi), revérifié avant l'échange. Sans lui, le nom doit être libre.
-    Renvoie le chemin écrit."""
+    Renvoie de quoi l'annuler par Ctrl+Z : l'image d'avant est gardée (`keep`)."""
     target = original.target if original else path
     folder = os.path.dirname(target) or "."
     tmp = fileops.work_name(folder, "image") + os.path.splitext(target)[1].lower()
+    versions, before = keep.Backups("image"), ""
     try:
         write(tmp)
-        normal_mode(tmp, like=target)                    # droits de l'image remplacée, comme keep.rewrite
         keep._fsync(tmp)
         if original:
+            before, original = versions.take(path, original)
             fileops.swap_in(tmp, original, path)
         else:
             try:
@@ -71,8 +72,9 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
             except FileExistsError:
                 raise ToolError(tr("« {0} » existe déjà").format(os.path.basename(path))) from None
         fileops._fsync_dir(folder)
-        return target
+        return ("kept", [(path, before, "", versions.stamp(path))]) if original else ("create", [fileops.placed(path)])
     except BaseException:
+        versions.drop(before)
         try:
             os.unlink(tmp)
         except OSError:
@@ -222,10 +224,6 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 raise OSError(0, text)
             keep._fsync(tmp)
             if original and os.path.abspath(dst) == os.path.abspath(src):
-                try:
-                    os.chmod(tmp, os.stat(src).st_mode & 0o7777)
-                except OSError:
-                    pass
                 final = fileops.swap_out(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu
                 res.created.append(src if final == requested else final)
             else:

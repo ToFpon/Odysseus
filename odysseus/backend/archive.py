@@ -1441,8 +1441,6 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
     new = _tmp_name(folder, "archive") + ("." + ext if ext else "")
     try:
         text = run(job, real, new)
-        if stat.S_IMODE(os.stat(new).st_mode) != mode:
-            os.chmod(new, mode)
         with open(new, "rb") as fh:
             os.fsync(fh.fileno())
         swap_in(new, original, archive, job)

@@ -537,7 +537,6 @@ def _ffmpeg_rewrite(path: str, changes: dict, job=None) -> str:
     original = Original.read(path)
     target = original.target
     _check_links(target)
-    st = os.stat(target)
     folder = os.path.dirname(target)
     tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
     args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", target, "-map", "0", "-c", "copy",
@@ -556,11 +555,6 @@ def _ffmpeg_rewrite(path: str, changes: dict, job=None) -> str:
         r = _run(args, timeout=None)
         if r.returncode != 0:
             raise OSError(0, r.stderr.decode("utf-8", "replace").strip()[-300:] or "ffmpeg")
-        os.chmod(tmp, st.st_mode & 0o7777)
-        try:
-            os.chown(tmp, st.st_uid, st.st_gid)
-        except OSError:
-            pass
         keep._fsync(tmp)
         fileops.swap_in(tmp, original, path, job)
         fileops._fsync_dir(folder)

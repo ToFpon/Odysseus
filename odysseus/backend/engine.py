@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 import re
@@ -52,11 +53,19 @@ UMASK = _read_umask()
 
 
 def normal_mode(path: str, is_dir: bool = False, like: Optional[str] = None):
-    """Droits d'un fichier produit : ceux de « like » (le fichier remplacé) s'il existe, sinon ceux
-    d'un fichier ordinaire (0666 / 0777 moins l'umask). mkstemp / mkdtemp créent en 0600 / 0700."""
+    """Droits d'un fichier produit : ceux d'un fichier ordinaire (0666 / 0777 moins l'umask ; mkstemp / mkdtemp créent
+    en 0600 / 0700), ou ceux de « like », le fichier qu'il remplace, s'il existe : groupe, droits partagés (ACL) et
+    étiquettes (xattr) compris. Sans eux, un fichier réécrit dans un dossier partagé n'était plus ouvert aux autres."""
     try:
         if like and os.path.exists(like):
-            os.chmod(path, stat.S_IMODE(os.stat(like).st_mode))
+            old, new = os.stat(like), os.stat(path)
+            for uid, gid in ((-1, old.st_gid), (old.st_uid, -1)):        # le groupe à part : seul root donne un fichier
+                with contextlib.suppress(OSError):
+                    os.chown(path, uid, gid)
+            with contextlib.suppress(OSError):
+                shutil.copystat(like, path)              # une étiquette refusée n'empêche pas le reste
+            os.utime(path, ns=(new.st_atime_ns, new.st_mtime_ns))
+            os.chmod(path, stat.S_IMODE(old.st_mode))
         else:
             os.chmod(path, (0o777 if is_dir else 0o666) & ~UMASK)
     except OSError:
@@ -154,6 +163,7 @@ class Job:
     partial: object = None          # résultat de ce qui a été fait avant une annulation (fileops.Result)
     closed: bool = False            # la fenêtre en a tiré les conséquences : piles, panneaux… (FileActions._run)
     shared: dict = field(default_factory=dict)      # commun à ses étapes : ce qu'elle laisse (fileops.trail)
+    entry: Optional[tuple] = None   # son entrée d'annulation (FileActions.run_tool)
 
     # -- notifications ---------------------------------------------------
     def subscribe(self, cb: Callable[["Job"], None]):

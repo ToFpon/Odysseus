@@ -472,8 +472,9 @@ def _away(path: str) -> bool:
 
 # genres de l'historique dont l'annulation met à la corbeille ce qui a été posé (`FileActions._undo_made`)
 MADE = ("copy", "create", "extract", "compress", "edit", "restore")
-# genres dont l'annulation remet une version gardée (`FileActions._keep_steps`) ; « kept » : liste de lecture complétée
-KEPT = ("tags", "photo-meta", "kept")
+# genres dont l'annulation remet une version gardée (`FileActions._keep_steps`) ; « kept » : F8, Annoter, liste de lecture
+# complétée ; « chmod » : les permissions d'avant
+KEPT = ("tags", "photo-meta", "kept", "chmod")
 
 
 def _trash_ours(job, paths: list):
@@ -1008,6 +1009,13 @@ class FileActions:
                 self.progress_window = ProgressWindow(self)
             self.progress_window.watch(job, float(settings["progress_window_delay"]))
 
+    def live(self):
+        """Cette fenêtre, ou une autre si elle a été fermée : F8 et les Propriétés, pas modales, lui survivent."""
+        if not getattr(self, "_torn_down", False):
+            return self
+        app = Gio.Application.get_default()
+        return app._window() or app._new_window(startup=False)
+
     def _run(self, title: str, func, refresh_dir: Optional[str] = None, on_done=None, undo=None,
              on_failure=None):
         def done(job):
@@ -1040,7 +1048,7 @@ class FileActions:
                         self._show_errors(job.title, res.errors)
                     # « Annuler » seulement si une entrée vient d'être posée : sinon il annulerait
                     # l'opération d'avant (étiquettes toutes en échec, sauvegarde impossible…)
-                    if res.kind in ("trash", "move", "rename", "tags", "photo") and pushed:
+                    if res.kind in ("trash", "move", "rename", "tags", "photo", "chmod") and pushed:
                         toast(self, msg, tr("Annuler"), lambda e=entry: self._undo_entry(e), timeout=6)
                     elif res.kind not in ("copy", "move", "create"):
                         toast(self, msg)
@@ -1076,8 +1084,8 @@ class FileActions:
         return job
 
     def run_tool(self, kind: str, title: str, func, done, watch: bool = True) -> Job:
-        """Un outil (archive, PDF, son, liste de lecture) : ce qu'il laisse (`fileops.trail`), arrêté en route ou en échec
-        compris, s'annule par Ctrl+Z. Avant, c'est l'opération d'AVANT qui était défaite, sans un mot."""
+        """Un outil (archive, PDF, son, liste de lecture, F8) : ce qu'il laisse (`fileops.trail`), arrêté en route ou en
+        échec compris, s'annule par Ctrl+Z. Avant, c'est l'opération d'AVANT qui était défaite, sans un mot."""
         def work(job):
             try:
                 return func(job)
@@ -1086,8 +1094,12 @@ class FileActions:
 
         def finished(job):
             left = fileops.trail(job)
-            if left.new_items or left.replaced or left.new_moves or left.thrown:
-                self._push_undo((kind, left.new_items, left.replaced, left.new_moves, left.thrown))
+            entry = (kind, left.kept) if kind in KEPT else \
+                (kind, left.new_items, left.replaced, left.new_moves, left.thrown)
+            if any(entry[1:]):
+                job.entry = entry
+                self._push_undo(entry)
+                self._warn_no_undo(job)
             self._refresh_devices()
             self.sidebar.refresh_trash_count()
             done(job)
@@ -1095,6 +1107,17 @@ class FileActions:
         if watch:
             self._watch_progress(job)
         return job
+
+    def _warn_no_undo(self, job):
+        """Fichiers modifiés sans possibilité d'annuler (trop gros pour être gardés, sur un autre disque) :
+        on le dit, plutôt que de le découvrir au Ctrl+Z."""
+        n = getattr(job.result, "no_undo", 0) or sum(not step[1] for step in fileops.trail(job).kept)
+        if n:
+            alert(self, tr("Annulation impossible"),
+                  ntr("{0} fichier a été modifié sans pouvoir être gardé pour Ctrl+Z (trop volumineux, sur un "
+                      "autre disque que le dossier personnel).",
+                      "{0} fichiers ont été modifiés sans pouvoir être gardés pour Ctrl+Z (trop volumineux, sur un "
+                      "autre disque que le dossier personnel).", n).format(n))
 
     def _make_away(self, title: str, call, old: str = ""):
         """Créer, ou renommer old, ailleurs que sur un disque d'ici (`_away`) ; call() rend la place obtenue. Dans un
@@ -1693,7 +1716,10 @@ class FileActions:
                     self.undo_stack[:] = [e for e in self.undo_stack if e[0] != "trash"]
                     self.redo_stack[:] = [e for e in self.redo_stack if e[0] not in MADE]
                     self._update_undo_actions()
-                    toast(self, tr("Corbeille vidée"))
+                    if job.result:
+                        self._show_errors(job.title, job.result)
+                    else:
+                        toast(self, tr("Corbeille vidée"))
                 self._run(tr("Vidage de la corbeille"), fileops.empty_trash, on_done=done)
         alert(self, tr("Vider tous les éléments de la corbeille ?"),
               tr("Tous les éléments de la corbeille seront définitivement supprimés."),
@@ -1841,6 +1867,7 @@ class FileActions:
                     "extract": tr("Rétablir l'extraction"), "compress": tr("Rétablir la compression"),
                     "edit": tr("Rétablir la modification"), "kept": tr("Rétablir la modification"),
                     "restore": tr("Rétablir la restauration depuis la corbeille"),
+                    "chmod": tr("Rétablir les modifications de permissions"),
                     "create": tr("Rétablir la création")}.get(kind, tr("Rétablir"))
         return {"rename": tr("Annuler le renommage"), "move": tr("Annuler le déplacement"),
                 "tags": tr("Annuler la modification des étiquettes"),
@@ -1849,6 +1876,7 @@ class FileActions:
                 "extract": tr("Annuler l'extraction"), "compress": tr("Annuler la compression"),
                 "edit": tr("Annuler la modification"), "kept": tr("Annuler la modification"),
                 "restore": tr("Annuler la restauration depuis la corbeille"),
+                "chmod": tr("Annuler les modifications de permissions"),
                 "create": tr("Annuler la création")}.get(kind, tr("Annuler la dernière opération"))
 
     def _keep_rest(self, job, stack: list, *entry):
@@ -1887,54 +1915,38 @@ class FileActions:
 
     def _keep_steps(self, entry, redo: bool):
         """Annuler / rétablir ce qui a été réécrit (`KEPT`) : chaque fichier reprend sa version gardée d'avant (ou
-        d'après), octet pour octet. Un fichier modifié ailleurs depuis n'est pas touché
-        (son état ne correspond plus) ; seuls les fichiers remis passent dans l'autre pile."""
+        d'après), octet pour octet, ou ses permissions ; le dernier changé d'abord. Un fichier modifié ailleurs depuis
+        n'est pas touché ; seuls les fichiers remis passent dans l'autre pile."""
         from ..backend import keep
         kind, items = entry[0], entry[1]
 
         def work(job):
-            res = fileops.Result({"tags": "tags", "photo-meta": "photo"}.get(kind, "create"))
+            res = job.partial = fileops.Result({"photo-meta": "photo"}.get(kind, kind), left=list(items), back=not redo)
             res.count = 0
-            done, res.left = [], list(items)
-            while res.left and not job.cancelled:
-                p, before, after, stamp = res.left.pop(0)
-                src = after if redo else before
+            versions = keep.Backups("retablir")
+            while res.left:
+                job.check_cancel()
+                job.progress(1 - len(res.left) / len(items), os.path.basename(res.left[-1][0]))
+                step = res.left.pop()
                 try:
-                    values = isinstance(src, tuple) and src and src[0] == "values"     # MKV modifié sur place
-                    if not values and (not src or not os.path.exists(src)):
-                        raise OSError(2, tr("Version gardée introuvable"))
-                    # état noté juste après notre écriture (pas celui de la sauvegarde « après » : c'est un
-                    # lien dur vers le fichier, une modification sur place par un autre programme la suivrait)
-                    if values:
-                        if keep.Backups.stamp(p)[:2] != tuple(stamp)[:2]:
-                            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
-                        from ..backend import tags
-                        try:
-                            tags.put_values(p, src[1])
-                        except (ValueError, RuntimeError, SyntaxError) as e:
-                            # SyntaxError : xml ParseError — un fichier en erreur ne doit pas faire perdre
-                            # l'annulation des suivants
-                            raise OSError(0, str(e)) from None
-                    else:
-                        keep.restore(src, p, expected=stamp)
-                    done.append((p, before, after, keep.Backups.stamp(p)))
+                    res.kept.append(fileops.replay_rights(step, redo) if kind == "chmod"
+                                    else keep.replay(step, redo, versions))
                     res.count += 1
                 except OSError as e:
-                    res.errors.append((p, e.strerror or str(e)))
-            res.kept = done
+                    res.errors.append((step[0], e.strerror or str(e)))
             return res
 
         def finished(job):
-            done = getattr(job.result, "kept", None)
-            if done and redo:
-                self._push_undo((kind, done), keep_redo=True)
-            elif done:
-                self.redo_stack.append((kind, done))
+            res = job.partial
+            if res.kept and redo:
+                self._push_undo((kind, res.kept), keep_redo=True)
+            elif res.kept:
+                self.redo_stack.append((kind, res.kept))
                 self._update_undo_actions()
-            if done is not None:
-                self._keep_rest(job, self.redo_stack if redo else self.undo_stack, kind, job.result.left)
+            self._keep_rest(job, self.redo_stack if redo else self.undo_stack, kind, res.left)
         self._run({"tags": tr("Étiquettes"), "photo-meta": tr("Métadonnées des photos")}.get(kind) or
-                  tr("Annulation de la dernière opération"), work, on_done=finished, on_failure=finished)
+                  (self.undo_label(entry, True) if redo else tr("Annulation de la dernière opération")),
+                  work, on_done=finished, on_failure=finished)
 
     def redo(self):
         """Refait la dernière opération annulée."""
@@ -2071,14 +2083,15 @@ class FileActions:
             alert(self, failure, fileops.why(e))
         over()
 
-    def _undo_entry(self, entry):
+    def _undo_entry(self, entry, where=None) -> bool:
         """Bouton « Annuler » d'une notification : annule CETTE opération, seulement si elle est encore
         la dernière (avant : le sommet de la pile — un renommage fait entre-temps, ou une copie finie
         après, était défait à sa place)."""
         if self.undo_stack and self.undo_stack[-1] is entry and not self._replaying():
             self.undo()
-        else:
-            toast(self, tr("Une autre opération a été faite depuis : rien n'a été annulé"))
+            return True
+        toast(where or self, tr("Une autre opération a été faite depuis : rien n'a été annulé"))
+        return False
 
     def undo(self):
         self._one_step(self._undo)

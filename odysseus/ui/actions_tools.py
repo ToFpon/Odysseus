@@ -215,17 +215,6 @@ class ToolActions:
         self._run(ntr("Métadonnées de {0} photo", "Métadonnées de {0} photos", n).format(n), work, undo=undo,
                   on_done=self._warn_no_undo)
 
-    def _warn_no_undo(self, job):
-        """Fichiers modifiés sans possibilité d'annuler (trop gros pour être gardés, sur un autre disque) :
-        on le dit, plutôt que de le découvrir au Ctrl+Z."""
-        n = getattr(job.result, "no_undo", 0)
-        if n:
-            alert(self, tr("Annulation impossible"),
-                  ntr("{0} fichier a été modifié sans pouvoir être gardé pour Ctrl+Z (trop volumineux, sur un "
-                      "autre disque que le dossier personnel).",
-                      "{0} fichiers ont été modifiés sans pouvoir être gardés pour Ctrl+Z (trop volumineux, sur un "
-                      "autre disque que le dossier personnel).", n).format(n))
-
     def annotate(self):
         if not self._need("annotate"):
             return
@@ -322,7 +311,6 @@ class ToolActions:
         target = target or settings["last_playlist"]
         if not sources or not target:
             return
-        kept = []
 
         def work(job):
             if not os.path.isfile(target):
@@ -331,15 +319,13 @@ class ToolActions:
             if not tracks:
                 raise ToolError(tr("Aucun morceau de musique dans la sélection"))
             backups = keep.Backups("liste")
-            before = backups.keep(target)
+            before = backups.keep(target) or ""
             res = playlist.append(job, target, tracks)
-            if res[0] and before:
-                kept.append((target, before, backups.keep(target), keep.Backups.stamp(target)))
+            if res[0]:
+                fileops.trail(job).kept.append((target, before, "", backups.stamp(target)))
             return res
 
         def done(job):
-            if kept:
-                self._push_undo(("kept", kept))
             if job.state == "done":
                 settings["last_playlist"] = target
                 added, already = job.result
@@ -350,7 +336,7 @@ class ToolActions:
                 toast(self, msg)
             else:
                 finished_toast(self, job, "")
-        self.run_tool("edit", tr("Liste de lecture {0}").format(os.path.basename(target)), work, done, watch=False)
+        self.run_tool("kept", tr("Liste de lecture {0}").format(os.path.basename(target)), work, done, watch=False)
 
     def playlist_add_other(self):
         """Choisir la liste (.m3u / .m3u8) à compléter."""

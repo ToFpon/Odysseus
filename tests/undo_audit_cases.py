@@ -28,6 +28,8 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+from gi.repository import Gio, GLib  # noqa: E402
+
 from odysseus.backend import batchrename, fileops, folder_colors, folder_columns, folder_prefs, folder_sort  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
@@ -349,6 +351,35 @@ class UndoAuditTest(unittest.TestCase):
             self.assertFalse(os.path.exists(f"{self.d}/encore.txt"))
         w.undo()
         self.assertEqual(read(f"{self.d}/encore.txt"), "d")
+
+    def test_empty_trash(self):
+        """Un dossier part d'un bloc (une demande par fichier, toutes refusées : 5 s pour 8 000) ; le reste est dit."""
+        if not gvfs():
+            self.skipTest("corbeille GVfs (dbus-run-session)")
+        w, asked = Win(), []
+        for n in range(20):
+            write(f"{self.d}/Gros/{n % 3}/{n}", "d")
+        write(f"{self.d}/reste", "d")
+        w._trash_paths([f"{self.d}/Gros", f"{self.d}/reste"])
+        kind = type(Gio.File.new_for_uri("trash:///"))
+        real = kind.delete
+
+        def delete(f, cancel):
+            asked.append(f.get_basename())
+            if f.get_basename() == "reste" and refused:
+                raise GLib.Error.new_literal(Gio.io_error_quark(), "refusé", Gio.IOErrorEnum.PERMISSION_DENIED)
+            return real(f, cancel)
+        with mock.patch.object(kind, "delete", delete, create=True), \
+                mock.patch.object(af, "alert", lambda *_a, callback, **_k: callback("empty")):
+            for refused, left in ((True, ["reste"]), (False, [])):
+                asked.clear(), LOG.clear()
+                with mock.patch.object(w, "_show_errors", lambda _title, errors: LOG.append(("reste", errors))):
+                    w.empty_trash()
+                self.assertEqual(LOG[-1], ("reste", [("reste", "refusé")]) if refused
+                                 else ("toast", tr("Corbeille vidée")))
+                self.assertEqual([i.get_name() for i, _f in fileops.trash_items(None)], left)
+                self.assertIn("reste", asked)
+                self.assertNotIn("0", asked)
 
     def test_undo_trash_uri_reused_in_another_folder(self):
         if not gvfs():
