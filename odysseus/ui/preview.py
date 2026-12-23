@@ -312,12 +312,13 @@ def build_preview(rec: Rec, show_hidden: bool) -> dict:
                 with os.scandir(path) as it:
                     entries = list(it)
                 visible = [e for e in entries if show_hidden or not e.name.startswith(".")]
-                ndirs = sum(1 for e in visible if e.is_dir())
-                size = 0
+                ndirs = size = 0
                 for e in visible:
                     try:
-                        if not e.is_dir():
-                            size += e.stat().st_size
+                        if fsinfo.shows_folder(e):
+                            ndirs += 1
+                        else:
+                            size += e.stat(follow_symlinks=False).st_size
                     except OSError:
                         pass
                 rows.append((tr("Contenu"), ntr("{0} élément", "{0} éléments", len(visible)).format(len(visible))

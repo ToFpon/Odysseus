@@ -54,6 +54,7 @@ def windows_zip(path: str, files: dict) -> str:
 
 class OnShare:
     kind = ""
+    linked = bool(os.environ.get("LIEN"))        # le dossier du partage est atteint par un raccourci du dossier personnel
 
     @classmethod
     def setUpClass(cls):
@@ -71,6 +72,10 @@ class OnShare:
         self.here = tempfile.mkdtemp(dir=BASE)
         self.there = os.path.join(self.share.root, self._testMethodName)       # ce qui est vraiment sur le serveur
         self.far = os.path.join(self.share.path, self._testMethodName)         # le même dossier, vu par GVfs
+        if self.linked:
+            link = f"{tempfile.mkdtemp(dir=BASE)}/raccourci"
+            os.symlink(self.far, link)
+            self.far = link
         self.addCleanup(self.share.sane)
 
     def tearDown(self):
@@ -88,6 +93,27 @@ class OnShare:
         return {os.path.relpath(os.path.join(root, n), self.there): os.path.getsize(os.path.join(root, n))
                 for root, _dirs, names in os.walk(self.there) for n in names}
 
+
+    def test_saved_by_someone_else(self):
+        """« Remplacer » pour tous, puis un collègue enregistre un des suivants : sans corbeille là-bas, sa version était
+        perdue. La question est reposée pour lui, et pour lui seul."""
+        if self.kind == "ftp":
+            self.skipTest("dates à la minute près")
+        names, asked = [f"{n}.txt" for n in range(6)], []
+        for name in names:
+            write(f"{self.here}/{name}", b"nouveau")
+            write(f"{self.there}/{name}", b"ancien")
+            os.utime(f"{self.there}/{name}", (10**9, 10**9))
+
+        def ask(c):
+            asked.append((os.path.basename(c.dst), bool(c.again)))
+            if len(asked) > 1:
+                return "skip", False
+            write(f"{self.there}/3.txt", b"celui du collegue")
+            return "replace", True
+        self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/{n}" for n in names], self.far, ask))
+        self.assertEqual(asked, [("0.txt", False), ("3.txt", True)])
+        self.assertEqual(self.tree(), {n: 17 if n == "3.txt" else 7 for n in names})
 
     def test_undo_a_rewrite(self):
         """F8 (avec sa sauvegarde .bak) et Annoter là-bas : Ctrl+Z, Ctrl+Maj+Z, Ctrl+Z, même un peu plus tard. Dates et
@@ -201,7 +227,7 @@ class AnswersLate(OnShare):
 
 
 class FtpTest(AnswersLate, unittest.TestCase):
-    kind = "ftp"
+    kind, linked = "ftp", True
 
 
 @unittest.skipUnless(os.path.exists(fake_share.SFTP_SERVER) and os.path.exists(fake_share.GVFSD + "-sftp"),

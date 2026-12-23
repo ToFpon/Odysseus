@@ -49,14 +49,6 @@ def display_location(loc: str) -> str:
 
 
 
-def _isdir(path: str) -> bool:
-    """os.path.isdir, attendu au plus 0,3 s sur un disque réseau (serveur mort : stat bloque sans
-    fin). Sans réponse : supposé présent, la lecture du dossier (dans un fil) dira ce qu'il en est."""
-    if fsinfo.is_network(path):
-        return fsinfo.bounded(os.path.isdir, path, default=True)
-    return os.path.isdir(path)
-
-
 def _path_kind(path: str) -> Optional[str]:
     if os.path.isdir(path):
         return "dir"
@@ -71,7 +63,7 @@ def _same_fs(src: str, dest: str) -> bool:
     if "://" in src or "://" in dest:
         return src.split("/", 3)[:3] == dest.split("/", 3)[:3]     # même compte Google Drive
     if fsinfo.is_network(src) or fsinfo.is_network(dest):
-        return fsinfo.volume_key(src) == fsinfo.volume_key(dest)
+        return fsinfo.volume_key(src) == fsinfo.volume_key(dest + "/")
     return os.lstat(src).st_dev == os.stat(dest).st_dev
 
 class Pane(Gtk.Box):
@@ -605,18 +597,15 @@ class Pane(Gtk.Box):
         loc = os.path.abspath(loc)
         if loc.startswith("//"):
             loc = loc[1:]                   # abspath garde « // » (« //serveur/partage ») : dirname y tournait sans fin
-        if fsinfo.is_gio_only(loc):
+        if fsinfo.is_gio_only(loc + "/"):
             # Google Drive / OneDrive : parcourus par GIO (vrais noms), jamais par le chemin FUSE
-            uri = Gio.File.new_for_path(loc).get_uri()
+            uri = fsinfo.by_uri(loc + "/")
             if fsinfo.is_gio_only_uri(uri):
                 self._open_uri(uri, push, select)
                 return True
-        if fsinfo.is_network(loc):
-            # serveur peut-être injoignable : réponse attendue 0,3 s au plus, sinon on ouvre comme un
-            # dossier — le panneau affiche le chargement, puis « Accès impossible » (lecture en fond)
-            kind = fsinfo.bounded(_path_kind, loc, default="dir")
-        else:
-            kind = _path_kind(loc)
+        # serveur peut-être injoignable : réponse attendue 0,3 s au plus, sinon on ouvre comme un
+        # dossier — le panneau affiche le chargement, puis « Accès impossible » (lecture en fond)
+        kind = fsinfo.bounded(_path_kind, loc, default="dir")
         if kind == "dir":
             self._open_dir(loc, push, select)
             return True
@@ -966,7 +955,7 @@ class Pane(Gtk.Box):
                     state["done"] = True
 
         def walk():
-            for dirpath, dirnames, filenames in os.walk(root):
+            for dirpath, dirnames, filenames in fsinfo.walk(root):
                 if cancel.is_set():
                     return
                 dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (show_hidden or not d.startswith("."))]
@@ -1208,13 +1197,10 @@ class Pane(Gtk.Box):
     def _check_trash(self):
         """Bug de GVfs : gvfsd-trash finit par ne plus voir les corbeilles des autres disques. On compte
         nous-mêmes (dans un fil : un disque peut être lent) ; s'il en manque, relance et relecture."""
-        shown = len(self.model.all)
-
         def work():
-            expected = trashwatch.expected_count()
-            if expected > shown and trashwatch.restart_gvfs_trash():
-                GLib.timeout_add(1500, lambda: (self.mode == "trash" and not getattr(self, "_retired", False)
-                                                and self.refresh(), False)[1])
+            if trashwatch.wake():
+                GLib.idle_add(lambda: (self.mode == "trash" and not getattr(self, "_retired", False)
+                                       and self.refresh(), False)[1])
         threading.Thread(target=work, daemon=True).start()
 
     def _on_items_changed(self, _m, pos, removed, added):
@@ -1266,20 +1252,17 @@ class Pane(Gtk.Box):
         """Dossier affiché supprimé, jeté ou déplacé : remonter au plus proche parent existant."""
         if getattr(self, "_retired", False) or self.mode != "fs" or not place or self.location != place:
             return False
-        if _isdir(self.location):
+        if fsinfo.is_folder(self.location):
             self.refresh()
             return False
         child, up = self.location, os.path.dirname(self.location.rstrip("/"))
-        while up and up != "/" and not _isdir(up):
+        while up and up != "/" and not fsinfo.is_folder(up):
             child, up = up, os.path.dirname(up)
-        if fsinfo.is_network(child):
-            there = fsinfo.bounded(os.path.lexists, child, default=False)
-        else:
-            there = os.path.lexists(child)
+        there = fsinfo.bounded(os.path.lexists, child, default=False)
         gone = [*self._gone, (self.location, time.time())]
         self.open(up or "/", push=False, select=[os.path.basename(child)] if there else None)
         self._gone = gone
-        if not _isdir(self.location):           # parti à son tour, avant d'être surveillé : personne d'autre ne le dira
+        if not fsinfo.is_folder(self.location):     # parti à son tour, avant d'être surveillé : nul autre ne le dira
             self._climb_soon(self.location)
         return False
 

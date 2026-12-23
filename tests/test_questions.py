@@ -5,6 +5,7 @@
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,26 +25,10 @@ class QuestionProcessTest(unittest.TestCase):
         if "skipped" in out:
             print("\n" + "\n".join(line for line in out.splitlines() if "skipped" in line))
 
-    def test_questions(self):
-        self.run_cases("QuestionTest")
 
-    def test_for_all(self):
-        self.run_cases("AllTest")
-
-    def test_extraction(self):
-        self.run_cases("ExtractionTest")
-
-    def test_refused(self):
-        self.run_cases("RefusedTest")
-
-    def test_stopped(self):
-        self.run_cases("StoppedTest")
-
-    def test_tools(self):
-        self.run_cases("ToolTest")
-
-    def test_marathon(self):
-        self.run_cases("MarathonTest")
+with open(os.path.join(HERE, "question_cases.py"), encoding="utf-8") as cases:
+    for case in re.findall(r"^class (\w+Test)\(", cases.read(), re.M):       # toutes : deux étaient oubliées ici
+        setattr(QuestionProcessTest, f"test_{case}", lambda self, name=case: self.run_cases(name))
 
 
 if __name__ == "__main__":

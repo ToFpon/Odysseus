@@ -219,12 +219,12 @@ def launches_directly(rec) -> bool:
     """Double-clic : programme binaire exécutable (ELF, AppImage), lancé directement comme dans Nautilus 46
     (retour d'un utilisateur). Programme sans extension : type lu dans le contenu (4 Ko), seulement sur un
     disque local — aucun appel système sur un chemin réseau depuis le fil principal."""
-    if not can_run(rec) or fsinfo.is_network(rec.path):
+    if not can_run(rec):
         return False
     ctype = rec.content_type
     if _is_binary_type(ctype):
         return True
-    if not Gio.content_type_is_unknown(ctype):
+    if not Gio.content_type_is_unknown(ctype) or fsinfo.is_network(rec.path):
         return False                    # script texte, document… : l'application par défaut
     try:
         with open(rec.path, "rb") as fh:
@@ -407,9 +407,16 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
                 left = fileops.vacant(str(old), homes)
                 # jamais par-dessus un élément arrivé entre-temps
-                fileops.move_new(here, str(new), job.part(i / len(items), 1 / len(items)))
+                step, back_as = job.part(i / len(items), 1 / len(items)), getattr(old, "back", None)
+                way = fileops.move_new(here, str(new), step, back_as)
                 del todo[id(pair)]
+                with contextlib.suppress(OSError):      # dossier créé là-bas, resté : un lien n'avait pas pu l'y suivre
+                    folder = os.path.dirname(here)
+                    while folder in (back_as or ()):
+                        os.rmdir(folder)
+                        folder = os.path.dirname(folder)
                 now = fileops.placed(str(new), homes)
+                now.back = way
                 res.created.append(now)
                 res.moved.append((str(old), now))
                 if back:
@@ -889,9 +896,9 @@ class FileActions:
         if not dest or "://" in dest and not fsinfo.is_gio_only_uri(dest):
             return          # Récents, Favoris, Ce PC, Réseau, admin:/// de la barre de chemin : rien à y déposer
         network = fsinfo.is_network(dest) or any(fsinfo.is_network(p) for p in paths)
-        # partage mort : jamais d'appel système bloquant sur le fil principal (glisser vers un NAS éteint)
-        if "://" not in dest and not (fsinfo.bounded(os.path.isdir, dest, default=False) if network
-                                      else os.path.isdir(dest)):
+        # jamais d'appel système bloquant sur le fil principal. Un NAS qui tarde (ses disques dorment) est attendu par
+        # l'opération : ce qu'on y déposait était ignoré, sans un mot
+        if "://" not in dest and not fsinfo.is_folder(dest):
             return
         paths = [p for p in paths if p != dest and not _is_in(p, dest) or action == "link"]
         if not paths:
@@ -902,7 +909,7 @@ class FileActions:
             return
         if action == "auto" and network:
             # sous gvfsd-fuse, téléphone et NAS ont le même st_dev : « même disque » = même partage (sans stat)
-            key = fsinfo.volume_key(dest)
+            key = fsinfo.volume_key(dest + "/")
             action = "move" if all(fsinfo.volume_key(p) == key for p in paths) else "copy"
         elif action == "auto":
             try:
@@ -959,7 +966,7 @@ class FileActions:
             s = os.lstat(path)
         except OSError:
             return ""
-        size = tr("dossier") if os.path.isdir(path) else human_size(s.st_size)
+        size = tr("dossier") if fsinfo.bounded(os.path.isdir, path, timeout=2, default=True) else human_size(s.st_size)
         return f"{size} · {full_date(s.st_mtime)}"
 
     def _conflict_dialog(self, c: fileops.Conflict, reply, parent=None):
@@ -1215,7 +1222,9 @@ class FileActions:
     def run_transfer(self, paths: list[str], dest: str, move: bool = False):
         """Copie ou déplace vers dest : chemins ou URI. Dès qu'il y a une URI (Google Drive, admin://…), par GIO :
         jamais d'écrasement, « (copie) » en cas de doublon."""
-        paths, dest = [fsinfo.by_uri(p) for p in paths], fsinfo.by_uri(dest)
+        paths = [fsinfo.by_uri(p) for p in paths]
+        if fsinfo.is_gio_only(dest + "/"):
+            dest = fsinfo.by_uri(dest + "/")
         n = len(paths)
         title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n) if move else
                  ntr("Copie de {0} élément", "Copie de {0} éléments", n)).format(n)
@@ -1225,15 +1234,15 @@ class FileActions:
         if name:
             title += " → " + name
         # seulement ce qui a été créé / déplacé : dans un dossier fusionné, pas ce qu'il contenait déjà
-        # un déplacement ne s'annule jamais comme une copie (corbeille) : ses fichiers n'existent plus
-        # qu'à la destination
+        # un déplacement ne s'annule pas comme une copie (corbeille) : ses fichiers n'existent plus
+        # qu'à la destination ; sauf si aucun original n'a pu partir (dossier en lecture seule, support plein)
         # 3e élément : éléments remplacés (à la corbeille), remis à leur place par l'annulation
         def undo(r):
-            made = r.new_moves if move else r.new_items
-            return ("move" if move else "copy", list(made), list(r.replaced)) if made or r.replaced else None
+            moved = move and bool(r.new_moves or not r.new_items)
+            made = r.new_moves if moved else r.new_items
+            return ("move" if moved else "copy", list(made), list(r.replaced)) if made or r.replaced else None
         if "://" in dest or any("://" in p for p in paths):
-            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move),
-                      undo=lambda r: undo(r) or (("copy", list(r.new_items)) if r.new_items else None))
+            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move), undo=undo)
             return
         self._run(title, lambda j: fileops.transfer(j, paths, dest, self._ask_conflict, move=move), dest,
                   undo=undo)
@@ -1442,7 +1451,7 @@ class FileActions:
                     continue
                 if p.mode == "fs" and not fsinfo.is_network(p.location):
                     continue
-                if p.mode == "fs" and p.model._monitor is not None and "/gvfs/" not in p.location:
+                if p.mode == "fs" and p.model._monitor is not None and not fsinfo.is_gvfs(p.location + "/"):
                     continue        # cifs / nfs / sshfs du noyau : inotify voit nos propres opérations
                 if p.mode not in ("fs", "remote"):
                     continue
@@ -1598,9 +1607,9 @@ class FileActions:
     def _as_shown(paths: list, look: Optional[Callable] = None) -> Callable[[], list]:
         """Une question s'ouvre sur ces éléments : de quoi ne toucher ensuite qu'à EUX (`fileops.only_ours`). Elle peut
         rester ouverte longtemps ; un autre fichier, qui a pris ce nom entre-temps, était supprimé pour de bon. Relevé
-        dans un fil (100 000 éléments choisis : 2 s), sans appel système sur un partage réseau."""
+        dans un fil (100 000 éléments choisis : 2 s ; un NAS peut ne plus répondre)."""
         seen, homes = [], {}
-        look = look or (lambda p: fileops.placed(p, homes))
+        look = look or (lambda p: fileops.shown(p, homes))
         thread = threading.Thread(target=lambda: seen.extend(look(p) for p in paths), daemon=True)
         thread.start()
         return lambda: thread.join() or seen
@@ -1648,19 +1657,15 @@ class FileActions:
                     return
 
                 def work(j):
-                    res = fileops.Result("delete")
-                    for u, shown_as in ours():
-                        j.check_cancel()
-                        try:
-                            if fileops.trashed_as(u) != shown_as:
-                                raise fileops._foreign()
-                            # l'élément entier : GVfs refuse de toucher au CONTENU d'un dossier de la corbeille
-                            # (« ne peuvent pas être modifiés »), un dossier non vide n'y était jamais supprimé
-                            Gio.File.new_for_uri(u).delete(None)
-                            res.created.append(u)
-                        except (OSError, GLib.Error) as e:
-                            res.errors.append((u, fileops.why(e)))
-                    trashwatch.settle()
+                    res, chosen = fileops.Result("delete"), dict(ours())
+
+                    def check(f):
+                        if fileops.trashed_as(f.get_uri()) != chosen[f.get_uri()]:
+                            raise fileops._foreign()
+                    infos = fileops.look_in_trash(chosen)
+                    left = fileops.expunge(j, [(infos.get(u), Gio.File.new_for_uri(u)) for u in chosen], check)
+                    left = {f.get_uri(): fileops.why(e) for f, e in left}
+                    res.errors, res.created = list(left.items()), [u for u in chosen if u not in left]
                     return res
                 self._run(tr("Suppression définitive"), work, on_done=lambda j: p.refresh())
             alert(self, _delete_question([r.name for r in sel]),

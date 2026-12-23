@@ -33,7 +33,7 @@ def missing() -> str:
     """Ce qui empêche de lancer le faux Drive ici, ou « »."""
     if os.getuid() != 0:
         return "faux Google Drive : demande d'être root (www.googleapis.com détourné vers cette machine)"
-    for path in (GVFSD, GVFSD + "-google", GVFSD + "-fuse"):
+    for path in (GVFSD, GVFSD + "-google", GVFSD + "-onedrive", GVFSD + "-fuse"):
         if not os.path.exists(path):
             return f"faux Google Drive : {path} absent (gvfs-backends, gvfs-fuse)"
     for name in ("dbus-run-session", "openssl", "gio"):
@@ -49,9 +49,11 @@ class Drive(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
     request_queue_size = 64
+    host, scheme, provider, library, me = HOST, "google-drive", "google", "LIBGDATA", ME
+    handler = home_ident = None
 
     def __init__(self):
-        super().__init__(("127.0.0.1", 0), Handler)
+        super().__init__(("127.0.0.1", 0), self.handler or Handler)
         self.lock = threading.RLock()
         self.files: dict = {}
         self.sessions: dict = {}
@@ -60,23 +62,24 @@ class Drive(http.server.ThreadingHTTPServer):
         self.frozen = False             # ne répond plus
         self.refuse = False             # envois refusés (espace plein)
         self.root = self.add("Mon Drive", None, ident="0AEssaiRacineDuDrivePVA")
-        self.home = f"google-drive://{ME}/{self.root}"
+        self.home = f"{self.scheme}://{self.me}/{self.home_ident or self.root}"
         self.accounts = None
 
     def mount(self):
         """Le compte apparaît dans la session, et son Drive est monté."""
-        self.accounts = subprocess.Popen([sys.executable, os.path.abspath(__file__)], stdout=subprocess.PIPE)
+        self.accounts = subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), self.provider, self.scheme, self.me], stdout=subprocess.PIPE)
         self.accounts.stdout.readline()             # « prêt »
         for _ in range(100):
             if os.path.ismount(os.path.join(os.environ["XDG_RUNTIME_DIR"], "gvfs")):
                 break
             time.sleep(0.1)
-        subprocess.run(["gio", "mount", f"google-drive://{ME}/"], check=True, stdin=subprocess.DEVNULL,
+        subprocess.run(["gio", "mount", f"{self.scheme}://{self.me}/"], check=True, stdin=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=30)
 
     def close(self):
         if self.accounts is not None:
-            subprocess.run(["gio", "mount", "-u", f"google-drive://{ME}/"], stderr=subprocess.DEVNULL, timeout=30)
+            subprocess.run(["gio", "mount", "-u", f"{self.scheme}://{self.me}/"], stderr=subprocess.DEVNULL, timeout=30)
             self.accounts.terminate()
             self.accounts.communicate()
             self.accounts = None
@@ -195,13 +198,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         drive = self.server
         drive.requests.append(f"{self.command} {self.path}")
         body = self.body()
-        if drive.refuse and url.path.startswith("/upload"):
+        if drive.refuse and self.sends(url.path):
             self.refuse(403, "storageQuotaExceeded")
             return
         with drive.lock:
             self.route(drive, url.path, query, body)
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = handle_request
+
+    def sends(self, path: str) -> bool:
+        """Est-ce l'envoi d'un contenu ?"""
+        return path.startswith("/upload")
 
     def route(self, drive: Drive, path: str, query: dict, body: bytes):
         if path == "/drive/v2/about":
@@ -286,8 +293,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(200, drive.view(drive.files[ident]))
 
 
-def prepare(base: str) -> Drive:
-    """Détourne Google vers un serveur à nous, pour ce processus et ceux qu'il lancera. base : dossier jetable."""
+def prepare(base: str, kind=Drive) -> Drive:
+    """Détourne ce service vers un serveur à nous, pour ce processus et ceux qu'il lancera. base : dossier jetable."""
     os.unshare(os.CLONE_NEWNS)                  # /etc/hosts : le vrai n'est pas touché
     subprocess.run(["mount", "--make-rprivate", "/"], check=True)
     os.environ["XDG_RUNTIME_DIR"] = run = os.path.join(base, "run")
@@ -297,30 +304,31 @@ def prepare(base: str) -> Drive:
         os.environ.pop(var.upper(), None)
     hosts, cert, key = (os.path.join(run, n) for n in ("hosts", "cert.pem", "key.pem"))
     with open(hosts, "w") as f:
-        f.write(f"127.0.0.1 localhost {HOST}\n")
+        f.write(f"127.0.0.1 localhost {kind.host}\n")
     subprocess.run(["mount", "--bind", hosts, "/etc/hosts"], check=True)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
-                    "-days", "2", "-subj", "/CN=" + HOST], check=True, stderr=subprocess.DEVNULL)
-    drive = Drive()
+                    "-days", "2", "-subj", "/CN=" + kind.host], check=True, stderr=subprocess.DEVNULL)
+    drive = kind()
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
     drive.socket = tls.wrap_socket(drive.socket, server_side=True)
     drive.handle_error = lambda *_args: None        # connexion coupée : c'est ce que fait une annulation
     threading.Thread(target=drive.serve_forever, daemon=True).start()
-    os.environ.update(LIBGDATA_HTTPS_PORT=str(drive.server_address[1]), LIBGDATA_LAX_SSL_CERTIFICATES="1")
+    os.environ.update({kind.library + "_HTTPS_PORT": str(drive.server_address[1]),
+                       kind.library + "_LAX_SSL_CERTIFICATES": "1"})
     return drive
 
 
-def accounts_service():
-    """Faux org.gnome.OnlineAccounts : un compte Google, un jeton bidon."""
+def accounts_service(provider: str, scheme: str, me: str):
+    """Faux org.gnome.OnlineAccounts : un compte, un jeton bidon."""
     from gi.repository import Gio, GLib
     goa, path = "org.gnome.OnlineAccounts.", "/org/gnome/OnlineAccounts/Accounts/account_1"
     off = ("Mail", "Calendar", "Contacts", "Chat", "Documents", "Maps", "Music", "Printers", "Photos", "Files",
            "Ticketing", "Todo", "ReadLater")
-    account = {"ProviderType": "google", "ProviderName": "Google", "ProviderIcon": "", "Id": "account_1",
-               "Identity": ME, "PresentationIdentity": ME,
+    account = {"ProviderType": provider, "ProviderName": provider, "ProviderIcon": "", "Id": "account_1",
+               "Identity": me, "PresentationIdentity": ME,
                **{name: False for name in ("IsLocked", "IsTemporary", "AttentionNeeded", *(n + "Disabled" for n in off))}}
-    ifaces = {goa + "Account": account, goa + "Files": {"AcceptSslErrors": False, "Uri": f"google-drive://{ME}/"},
+    ifaces = {goa + "Account": account, goa + "Files": {"AcceptSslErrors": False, "Uri": f"{scheme}://{me}/"},
               goa + "OAuth2Based": {"ClientId": "x", "ClientSecret": "x"}}
     methods = {"Account": '<method name="EnsureCredentials"><arg type="i" direction="out"/></method>',
                "OAuth2Based": '<method name="GetAccessToken"><arg type="s" direction="out"/>'
@@ -356,4 +364,4 @@ def accounts_service():
 
 
 if __name__ == "__main__":
-    accounts_service()
+    accounts_service(*sys.argv[1:])

@@ -4,6 +4,7 @@ permissions des fichiers inclus… » pour un dossier."""
 
 from __future__ import annotations
 
+import functools
 import grp
 import os
 import stat as st
@@ -17,6 +18,9 @@ from ..backend.engine import human_size
 from ..i18n import ntr, tr
 from . import icons
 from .common import DialogWindow, combo_row, dialog_shell, shown, toast
+
+# NAS lent (Wi-Fi) : l'attendre un peu, plutôt qu'une fiche à trous
+_ask = functools.partial(fsinfo.bounded, timeout=2)
 
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/svg+xml", "image/gif", "image/webp", "image/bmp",
                "image/x-icon", "image/tiff")
@@ -129,11 +133,31 @@ class PropertiesDialog(DialogWindow):
         page = FittedPage()
         tv.set_content(page)
         self.nav.add(Adw.NavigationPage(title=tr("Propriétés"), child=tv, tag="main"))
+
+        def read():
+            return [r for p in paths if (r := scanner.rec_for_path(p, set())) is not None]
         if any("://" in p for p in paths):
             self._remote(page, paths)
-            return
-        recs = [scanner.rec_for_path(p) for p in paths]
-        recs = [r for r in recs if r is not None]
+        elif any(fsinfo.is_network(p) for p in paths):
+            self._when_read(page, read, lambda recs: self._fill(page, recs))      # ses disques dorment, il est éteint…
+        else:
+            self._fill(page, read())
+
+    def _when_read(self, page, read, show):
+        """Réseau : la fenêtre s'ouvre tout de suite, sa fiche suit : show(ce que read() rend, dans un fil)."""
+        waiting = Adw.PreferencesGroup(title=tr("Calcul…"))
+        page.add(waiting)
+
+        def done(found):
+            if not self._cancel.is_set():
+                waiting.set_visible(False)
+                self.set_content_height(-1)              # à la hauteur du contenu, qui arrive après l'ouverture
+                show(found)
+            return False
+        threading.Thread(target=lambda: GLib.idle_add(done, read()), daemon=True).start()
+
+    def _fill(self, page, recs):
+        paths = self.paths
         if not recs:
             page.add(Adw.PreferencesGroup(title=tr("Élément introuvable")))
             return
@@ -174,12 +198,9 @@ class PropertiesDialog(DialogWindow):
         self.connect("map", lambda *_: GLib.idle_add(lambda: (name.select_region(0, 0), False)[1]))
         self.summary = Gtk.Label(label=tr("Calcul…"), wrap=True, justify=Gtk.Justification.CENTER)
         hero.append(self.summary)
-        try:
-            v = os.statvfs(paths[0])
+        if (v := _ask(os.statvfs, paths[0])) is not None:
             hero.append(Gtk.Label(label=tr("{0} libre").format(human_size(v.f_bavail * v.f_frsize)),
                                   css_classes=["caption"]))
-        except OSError:
-            pass
         hero_g.add(hero)
         page.add(hero_g)
 
@@ -208,17 +229,12 @@ class PropertiesDialog(DialogWindow):
 
         # --- dates
         if one:
-            try:
-                s = os.stat(one.path)
-            except OSError:
-                try:
-                    s = os.lstat(one.path)       # lien cassé : les dates du lien, comme Nautilus
-                except OSError:
-                    s = None
+            # lien cassé : les dates du lien, comme Nautilus
+            s = _ask(os.stat, one.path) or _ask(os.lstat, one.path)
             if s is not None:
                 g = Adw.PreferencesGroup()
                 g.add(info_row(tr("Dernière modification"), long_date(s.st_mtime)))
-                created = self._created(one.path)
+                created = _ask(self._created, one.path)
                 if created:
                     g.add(info_row(tr("Date de création"), long_date(created)))
                 if not one.is_dir:
@@ -234,16 +250,13 @@ class PropertiesDialog(DialogWindow):
         self._compute_size()
 
     def _remote(self, page, uris: list[str]):
-        """Éléments sans chemin local (Google Drive, admin://…) : ce que GIO en dit, lu dans un fil. Ni permissions, ni
-        contenu d'un dossier (au moins une requête par sous-dossier)."""
-        waiting = Adw.PreferencesGroup(title=tr("Calcul…"))
-        page.add(waiting)
-
-        def work():
+        """Éléments sans chemin local (Google Drive, admin://…) : ce que GIO en dit. Ni permissions, ni contenu d'un
+        dossier (au moins une requête par sous-dossier)."""
+        def read():
             recs = []
             for uri in uris:
                 if self._cancel.is_set():
-                    return
+                    break
                 f = Gio.File.new_for_uri(uri) if "://" in uri else Gio.File.new_for_path(uri)
                 try:
                     info = f.query_info(scanner.ATTRS + ",time::created", Gio.FileQueryInfoFlags.NONE, None)
@@ -253,16 +266,13 @@ class PropertiesDialog(DialogWindow):
                              info.get_attribute_uint64("time::created")))
             parent = Gio.File.new_for_uri(uris[0]).get_parent() if "://" in uris[0] else None
             folder = parent.get_uri() if parent else ""
-            GLib.idle_add(show, recs, folder, scanner.ask_name(folder) if folder else "")
+            return recs, folder, scanner.ask_name(folder) if folder else ""
 
-        def show(recs, folder, folder_name):
-            if self._cancel.is_set():
-                return False
-            waiting.set_visible(False)
-            self.set_content_height(-1)              # à la hauteur du contenu, qui arrive après l'ouverture
+        def show(found):
+            recs, folder, folder_name = found
             if not recs:
                 page.add(Adw.PreferencesGroup(title=tr("Élément introuvable")))
-                return False
+                return
             one, created = recs[0] if len(recs) == 1 else (None, 0)
             g = Adw.PreferencesGroup()
             hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["info-hero"])
@@ -294,8 +304,7 @@ class PropertiesDialog(DialogWindow):
                 if created:
                     g.add(info_row(tr("Date de création"), long_date(created)))
                 page.add(g)
-            return False
-        threading.Thread(target=work, daemon=True).start()
+        self._when_read(page, read, show)
 
     @staticmethod
     def _created(path: str) -> float:
@@ -387,9 +396,8 @@ class PropertiesDialog(DialogWindow):
     # ------------------------------------------------------------------
     # Permissions : ligne de résumé, réglages sur une page à part
     def _permissions_row(self, page, rec):
-        try:
-            s = os.lstat(rec.path)
-        except OSError:
+        s = _ask(os.lstat, rec.path)
+        if s is None:
             return
         g = Adw.PreferencesGroup()
         row = Adw.ActionRow(title=tr("Permissions"), activatable=True)
@@ -676,7 +684,7 @@ class PropertiesDialog(DialogWindow):
     # ------------------------------------------------------------------
     # Icône personnalisée d'un dossier (Nautilus : « Définir une icône personnalisée »)
     def _show_icon(self, rec):
-        meta = folder_colors.read(rec.path)
+        meta = _ask(folder_colors.read, rec.path, default={})
         if rec.extra:
             rec.extra.pop("meta", None)
         if meta:

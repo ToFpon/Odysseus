@@ -53,9 +53,7 @@ def usable(loc: str) -> bool:
         return _mounted_uri(loc)
     if not os.path.isabs(loc):
         return False
-    if fsinfo.is_network(loc):
-        return bool(fsinfo.bounded(os.path.isdir, loc, default=False))
-    return os.path.isdir(loc)
+    return fsinfo.bounded(os.path.isdir, loc, default=False)
 
 
 def locations() -> tuple[Optional[str], Optional[str], int]:

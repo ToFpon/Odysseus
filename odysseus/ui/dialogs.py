@@ -8,6 +8,7 @@ import os
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from .. import features
+from ..backend import fsinfo
 from ..i18n import LANGUAGE_NAMES, ntr, tr
 from ..settings import settings
 from ..defaultapp import set_default_app
@@ -144,8 +145,8 @@ class PreferencesDialog(Adw.PreferencesWindow):
         def choose(*_):
             dialog = Gtk.FileDialog(title=tr("Dossier d'ouverture"), modal=True)
             path = settings["startup_folder"]
-            dialog.set_initial_folder(Gio.File.new_for_path(path if path and os.path.isdir(path)
-                                                            else os.path.expanduser("~")))
+            there = path and fsinfo.bounded(os.path.isdir, path, default=False)
+            dialog.set_initial_folder(Gio.File.new_for_path(path if there else os.path.expanduser("~")))
 
             def done(d, res):
                 try:

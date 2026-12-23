@@ -100,23 +100,13 @@ def _ours(names: list) -> list:
     return [FROM_NAUTILUS[n] for n in names if n in FROM_NAUTILUS and n != "name"]
 
 
-def _io(fn, place: str, *args, default=None):
-    """Lecture / écriture des métadonnées GVfs : bornée à 0,3 s sur un partage réseau (appelée depuis le fil
-    principal ; un serveur gelé y bloquait la fenêtre). Sans réponse : `default`, le choix va au fichier de repli."""
-    if fsinfo.is_network(place):
-        return fsinfo.bounded(fn, place, *args, default=default)
-    return fn(place, *args)
-
-
 def get(place: Optional[str]) -> Optional[tuple[list, list]]:
     """(colonnes visibles, ordre) propres à ce dossier, sans « name » ; None : réglage par défaut."""
     if not _local(place):
         return None
-    if fsinfo.is_network(place):
-        # lu à l'ouverture du dossier, sur le fil principal : 0,3 s au plus (serveur mort : bloquerait)
-        vis, order = fsinfo.bounded(_read_gvfs, place, default=([], []))
-    else:
-        vis, order = _read_gvfs(place)
+    # à l'ouverture du dossier, sur le fil principal : un serveur mort y bloquait la fenêtre. Écriture sans réponse : le
+    # choix va au fichier de repli
+    vis, order = fsinfo.bounded(_read_gvfs, place, default=([], []))
     own = _fb().get(place)
     if isinstance(own, dict) and own.get("base") == vis and isinstance(own.get("visible"), list) \
             and isinstance(own.get("order"), list):
@@ -134,12 +124,13 @@ def save(place: str, visible: list, order: list):
     n_vis = ["name"] + [TO_NAUTILUS[k] for k in visible if k in TO_NAUTILUS]
     n_order = ["name"] + [TO_NAUTILUS[k] for k in order if k in TO_NAUTILUS]
     fb = _fb()
-    written = _io(_write_gvfs, place, n_vis, n_order, default=False)
+    written = fsinfo.bounded(_write_gvfs, place, n_vis, n_order, default=False)
     if written and all(k in TO_NAUTILUS for k in visible):
         if fb.pop(place, None) is not None:
             _fb_save()
     else:
-        fb[place] = {"visible": list(visible), "order": list(order), "base": n_vis if written else _io(_read_gvfs, place, default=([], []))[0]}
+        fb[place] = {"visible": list(visible), "order": list(order),
+                     "base": n_vis if written else fsinfo.bounded(_read_gvfs, place, default=([], []))[0]}
         _fb_save()
     _notify(place)
 
@@ -148,7 +139,7 @@ def clear(place: str):
     """Retour aux colonnes par défaut pour ce dossier."""
     if not _local(place):
         return
-    _io(_unset_gvfs, place)
+    fsinfo.bounded(_unset_gvfs, place)
     if _fb().pop(place, None) is not None:
         _fb_save()
     _notify(place)

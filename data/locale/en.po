@@ -6215,3 +6215,6 @@ msgid "{0} fichier modifié de nouveau"
 msgid_plural "{0} fichiers modifiés de nouveau"
 msgstr[0] "{0} file changed again"
 msgstr[1] "{0} files changed again"
+
+msgid "OneDrive a refusé de le supprimer"
+msgstr "OneDrive refused to delete it"

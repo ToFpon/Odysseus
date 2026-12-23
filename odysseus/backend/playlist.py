@@ -17,7 +17,7 @@ import shutil
 from typing import Optional
 
 from ..i18n import tr
-from . import media, scanner
+from . import fsinfo, media, scanner
 from .engine import Job, Original, ToolError
 
 AUDIO_EXTS = frozenset({".mp3", ".flac", ".wav", ".ogg", ".oga", ".m4a", ".opus", ".aac", ".wma",
@@ -57,7 +57,7 @@ def collect(paths: list[str], job: Optional[Job] = None) -> list[str]:
             entries = list(os.scandir(folder))
         except OSError:
             return
-        files = [e.name for e in entries if not e.name.startswith(".") and e.is_file() and is_audio(e.name)]
+        files = [e.name for e in entries if not e.name.startswith(".") and is_audio(e.name) and e.is_file()]
         dirs = [e.name for e in entries if not e.name.startswith(".") and e.is_dir(follow_symlinks=False)]
         for n in _natural(files):
             add(os.path.join(folder, n))
@@ -65,7 +65,7 @@ def collect(paths: list[str], job: Optional[Job] = None) -> list[str]:
             walk(os.path.join(folder, n))
 
     for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
+        if fsinfo.is_real_folder(p):
             walk(p)
         elif os.path.isfile(p) and is_audio(p):
             add(p)

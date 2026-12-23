@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from . import fsinfo
-from .engine import Cancelled, Job, Original, ToolError, human_size, sevenzip_path
+from .engine import Cancelled, Job, Original, ToolError, human_size, settle_date, sevenzip_path
 from .fileops import place_new, pose, top_sources, work_dir, work_name
 from ..i18n import tr
 
@@ -100,12 +100,12 @@ HASH_FILE_EXT = {"MD5": "md5", "SHA-1": "sha1", "SHA-224": "sha224", "SHA-256": 
 def iter_files(paths: Iterable[str]) -> list[str]:
     out = []
     for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
-            for root, dirs, files in os.walk(p):
+        if fsinfo.is_real_folder(p):
+            for root, dirs, files in fsinfo.walk(p):
                 dirs.sort()
                 for f in sorted(files):
                     fp = os.path.join(root, f)
-                    if os.path.isfile(fp) and not os.path.islink(fp):
+                    if not os.path.islink(fp) and os.path.isfile(fp):
                         out.append(fp)
         elif os.path.isfile(p):
             out.append(p)
@@ -335,8 +335,8 @@ def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool =
         _rename_and_remove(f)
     # dossiers (du plus profond au moins profond)
     for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
-            for root, dirs, _ in os.walk(p, topdown=False):
+        if fsinfo.is_real_folder(p):
+            for root, dirs, _ in fsinfo.walk(p, topdown=False):
                 for d in dirs:
                     _rename_and_remove(os.path.join(root, d), is_dir=True)
             _rename_and_remove(p, is_dir=True)
@@ -423,7 +423,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     if write_hash:
         check_free(base + ".sha256")
 
-    firm = fsinfo.trust(out_dir) == "firm"
+    firm = fsinfo.trust(base) == "firm"
 
     def signature(st):
         return (st.st_size, st.st_mtime_ns) + ((st.st_dev, st.st_ino, st.st_ctime_ns) if firm else ())
@@ -479,6 +479,8 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                         signatures.append(signature(st))
                 if here:
                     pose(work, name, job.part(start / (size or 1), written / (size or 1)))
+                if not firm:
+                    settle_date(name)
                     st = os.lstat(name)
                     created[-1], signatures[i - 1:] = (name, st.st_dev, st.st_ino), [signature(st)]
                 parts.append(name)
@@ -504,6 +506,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
             # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
             for name, expected in zip(parts, signatures, strict=True):
                 job.check_cancel()
+                fsinfo.ask_server(name)
                 if signature(os.lstat(name)) != expected:
                     raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
             check_free(f"{base}.{len(parts) + 1:03d}")

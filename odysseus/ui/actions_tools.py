@@ -7,7 +7,7 @@ import os
 from gi.repository import Gio, GLib, Gtk
 
 from .. import features
-from ..backend import fileops, media
+from ..backend import fileops, fsinfo, media
 from ..backend.engine import ToolError
 from ..i18n import ntr, tr
 from ..settings import settings
@@ -229,7 +229,7 @@ class ToolActions:
         if not features.enabled("checksums"):
             return
         sel = [r for r in self.pane.selected_recs() if r.path and not r.is_dir]
-        if len(sel) == 1 and os.path.isfile(sel[0].path):
+        if len(sel) == 1 and fsinfo.bounded(os.path.isfile, sel[0].path, default=True):
             from .checksum_window import ChecksumWindow
             ChecksumWindow(self, sel[0].path).present()
 
@@ -271,13 +271,13 @@ class ToolActions:
         morceaux sélectionnés ou ceux des dossiers sélectionnés."""
         if not features.enabled("playlists"):
             return
-        from ..backend import fsinfo, playlist
+        from ..backend import playlist
         from .common import ask_text
         sources = self._playlist_sources()
         if not sources:
             return
         dest = self.pane.current_dir() or os.path.dirname(sources[0])
-        dirs = [p for p in sources if os.path.isdir(p)]
+        dirs = [p for p in sources if fsinfo.is_folder(p)]
         initial = os.path.basename(dirs[0].rstrip("/")) if len(dirs) == 1 and len(sources) == 1 else \
             (os.path.basename(dest.rstrip("/")) or tr("Liste de lecture"))
 
@@ -285,7 +285,7 @@ class ToolActions:
             name = name.replace("/", "_").strip()
             if not playlist.is_playlist(name):
                 name += ".m3u"
-            if fsinfo.is_windows_like(dest):
+            if fsinfo.is_windows_like(dest + "/"):
                 name = fsinfo.safe_name(name)
             target = os.path.join(dest, name)
 

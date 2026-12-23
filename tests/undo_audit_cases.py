@@ -31,29 +31,43 @@ gi.require_version("Adw", "1")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import batchrename, fileops, folder_colors, folder_columns, folder_prefs, folder_sort  # noqa: E402
+from odysseus.backend import fsinfo, trashwatch  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 from odysseus.ui import actions_files as af  # noqa: E402
 
-GVFSD = None
+GVFSD = DOCK = None
 LOG: list = []
 
 
 def setUpModule():
-    global GVFSD
+    """ODYSSEUS_DOCK=1 : la corbeille est surveillée, comme par le dock de GNOME. GVfs la suit alors par inotify, au lieu
+    de la relire à chaque question si sa date a changé : deux façons de se tromper différentes."""
+    global GVFSD, DOCK
     if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and os.path.exists("/usr/libexec/gvfsd"):
         GVFSD = subprocess.Popen(["/usr/libexec/gvfsd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
+        if os.environ.get("ODYSSEUS_DOCK"):
+            os.makedirs(os.environ["XDG_DATA_HOME"], exist_ok=True)      # sinon GVfs ne voit jamais la corbeille naître
+            DOCK = subprocess.Popen(["gio", "monitor", "-d", "trash:///"], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            time.sleep(1.0)
+    trashwatch.restart_gvfs_trash = lambda: False       # d'autres essais en ont un aussi ; et aucun ne doit y compter
 
 
 def tearDownModule():
-    if GVFSD:
-        GVFSD.terminate()
+    for program in filter(None, (DOCK, GVFSD)):
+        program.terminate()
     shutil.rmtree(BASE, ignore_errors=True)
 
 
 def gvfs() -> bool:
     return GVFSD is not None and GVFSD.poll() is None
+
+
+def restart_ours() -> bool:
+    """`restart_gvfs_trash`, celui de ces essais seulement."""
+    return subprocess.run(["pkill", "-P", str(GVFSD.pid), "-x", "gvfsd-trash"]).returncode == 0
 
 
 class _Mgr:
@@ -297,23 +311,37 @@ class UndoAuditTest(unittest.TestCase):
 
     def test_trash_through_a_link_to_another_disk(self):
         """~/Vidéos -> autre disque : la corbeille note le VRAI chemin des éléments jetés à travers ce lien. Annuler une
-        mise à la corbeille, ou un « Remplacer », ne les retrouvait pas : rien ne revenait, sans rien dire."""
+        mise à la corbeille, ou un « Remplacer », ne les retrouvait pas : rien ne revenait, sans rien dire. Une clé, un
+        NAS (kind) aussi, où rien d'autre que ce chemin ne les fait reconnaître ; et par un lien rangé sur ce disque."""
         disk = f"{self.d}/Disque"
         if not gvfs() or not real_disk(self, disk):
             self.skipTest("corbeille GVfs (dbus-run-session) et disque monté (root)")
-        w = Win()
-        write(f"{disk}/Vidéos/film", "ancien")
-        write(f"{self.d}/film", "nouveau")
-        os.symlink(f"{disk}/Vidéos", f"{self.d}/Vidéos")
-        w._trash_paths([f"{self.d}/Vidéos/film"])
-        self.assertEqual(os.listdir(f"{disk}/Vidéos"), [])
-        w.undo()
-        self.assertEqual(read(f"{disk}/Vidéos/film"), "ancien")
-        w.answer = "replace"
-        w.run_transfer([f"{self.d}/film"], f"{self.d}/Vidéos", move=True)
-        self.assertEqual(read(f"{disk}/Vidéos/film"), "nouveau")
-        w.undo()
-        self.assertEqual((read(f"{disk}/Vidéos/film"), read(f"{self.d}/film")), ("ancien", "nouveau"))
+        real = fsinfo.mounts
+        for where in f"{self.d}/Vidéos", f"{disk}/raccourci":
+            os.symlink(f"{disk}/Vidéos", where)
+            for kind in None, "cifs", "vfat":
+                mounts = lambda kind=kind: [(disk, kind)] * bool(kind) + real()          # noqa: E731
+                with self.subTest(where, kind=kind), mock.patch.object(fsinfo, "mounts", mounts):
+                    w = Win()
+                    write(f"{disk}/Vidéos/film", "ancien")
+                    write(f"{self.d}/film", "nouveau")
+                    w._trash_paths([f"{where}/film"])
+                    self.assertEqual(os.listdir(f"{disk}/Vidéos"), [])
+                    w.undo()
+                    self.assertEqual(read(f"{disk}/Vidéos/film"), "ancien")
+                    w.answer = "replace"
+                    w.run_transfer([f"{self.d}/film"], where, move=True)
+                    self.assertEqual(read(f"{disk}/Vidéos/film"), "nouveau")
+                    w.undo()
+                    self.assertEqual((read(f"{disk}/Vidéos/film"), read(f"{self.d}/film")), ("ancien", "nouveau"))
+                    # deux homonymes ensemble : le premier arrivé, remplacé par le second, revient aussi de la corbeille
+                    write(f"{disk}/Vidéos/Série/film", "série")
+                    os.makedirs(f"{disk}/Vidéos/Rangé", exist_ok=True)
+                    w.run_transfer([f"{where}/Série/film", f"{self.d}/film"], f"{where}/Rangé", move=True)
+                    self.assertEqual(read(f"{disk}/Vidéos/Rangé/film"), "nouveau")
+                    w.undo()
+                    self.assertEqual((read(f"{disk}/Vidéos/Série/film"), read(f"{self.d}/film")), ("série", "nouveau"))
+                    shutil.rmtree(f"{disk}/Vidéos")
 
     def test_folder_of_a_live_session(self):
         """Session d'essai, poste figé (overlay) : à sa première modification, un dossier y change de date de création.
@@ -362,7 +390,11 @@ class UndoAuditTest(unittest.TestCase):
         write(f"{self.d}/reste", "d")
         w._trash_paths([f"{self.d}/Gros", f"{self.d}/reste"])
         kind = type(Gio.File.new_for_uri("trash:///"))
-        real = kind.delete
+        real, everything = kind.delete, fileops.trash_items
+
+        def ours(job):
+            """Jamais la corbeille des autres disques branchés : celle de qui lance ces essais, ou d'essais voisins."""
+            return [(info, f) for info, f in everything(job) if (fileops.trash_orig_path(info) or "").startswith(self.d)]
 
         def delete(f, cancel):
             asked.append(f.get_basename())
@@ -370,6 +402,7 @@ class UndoAuditTest(unittest.TestCase):
                 raise GLib.Error.new_literal(Gio.io_error_quark(), "refusé", Gio.IOErrorEnum.PERMISSION_DENIED)
             return real(f, cancel)
         with mock.patch.object(kind, "delete", delete, create=True), \
+                mock.patch.object(fileops, "trash_items", ours), \
                 mock.patch.object(af, "alert", lambda *_a, callback, **_k: callback("empty")):
             for refused, left in ((True, ["reste"]), (False, [])):
                 asked.clear(), LOG.clear()
@@ -377,7 +410,7 @@ class UndoAuditTest(unittest.TestCase):
                     w.empty_trash()
                 self.assertEqual(LOG[-1], ("reste", [("reste", "refusé")]) if refused
                                  else ("toast", tr("Corbeille vidée")))
-                self.assertEqual([i.get_name() for i, _f in fileops.trash_items(None)], left)
+                self.assertEqual([info.get_name() for info, _f in ours(None)], left)
                 self.assertIn("reste", asked)
                 self.assertNotIn("0", asked)
 

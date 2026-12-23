@@ -33,6 +33,7 @@ class Original:
     def read(cls, path: str) -> Original:
         """Cible et métadonnées à revérifier avant de remplacer un original."""
         target = os.path.realpath(path, strict=True)
+        fsinfo.ask_server(target)
         st = os.stat(target)
         # partage réseau, clé : l'inode y change tout seul, chaque opération un peu longue était refusée
         ino, ctime = (st.st_ino, st.st_ctime_ns) if fsinfo.trust(target) == "firm" else (0, 0)
@@ -41,6 +42,15 @@ class Original:
     def check(self, path: str) -> None:
         if Original.read(path) != self:
             raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
+
+
+def settle_date(path: str) -> None:
+    """Fichier qu'on vient d'écrire et qu'on contrôlera ensuite. NAS monté par fstab : sa date est d'abord celle de ce PC
+    puis, dans la seconde, celle du serveur — « Modifié depuis », à tort. Posée par nous, elle ne bouge plus."""
+    if fsinfo.trust(path) != "firm" and not fsinfo.is_gvfs(path):
+        with contextlib.suppress(OSError):
+            s = os.stat(path)
+            os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
 
 
 def _read_umask() -> int:

@@ -13,7 +13,7 @@ import os
 import shutil
 import subprocess
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from . import fsinfo
 
@@ -40,13 +40,24 @@ def _count(folder: str) -> int:
     return sum(1 for n in names if n + ".trashinfo" in infos)
 
 
+def _ignored() -> set[str]:
+    """Disques dont GVfs ne montre pas la corbeille, exprès : montés à une place du système (/, /srv, /mnt lui-même),
+    sous-volumes btrfs, « x-gvfs-notrash ». Comptés, GVfs passait pour en retard, et relancé pour rien chaque minute."""
+    try:
+        from gi.repository import Gio
+        return {Gio.unix_mount_get_mount_path(m) for m in Gio.unix_mounts_get()[0]
+                if Gio.unix_mount_is_system_internal(m) or "x-gvfs-notrash" in (Gio.unix_mount_get_options(m) or "")}
+    except Exception:  # noqa: BLE001 — ces fonctions ont changé de nom dans GLib 2.84
+        return set()
+
+
 def trash_dirs(uid: int = -1) -> list[str]:
     """Dossiers « files » de toutes les corbeilles visibles : personnelle et disques montés."""
     uid = os.getuid() if uid < 0 else uid
     data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    out = [os.path.join(data, "Trash", "files")]
+    out, ignored = [os.path.join(data, "Trash", "files")], _ignored()
     for point, kind in fsinfo.mounts():
-        if kind in SKIP_TYPES or kind.startswith("fuse.gvfs"):
+        if kind in SKIP_TYPES or kind.startswith("fuse.gvfs") or point in ignored:
             continue
         for d in (os.path.join(point, f".Trash-{uid}", "files"), os.path.join(point, ".Trash", str(uid), "files")):
             if d not in out:
@@ -89,16 +100,54 @@ def settle():
     gvfs_count()
 
 
+def compare() -> tuple[int, bool]:
+    """(éléments des corbeilles, GVfs en montre moins). Son compte est pris avant ET après le nôtre, deux fois plutôt
+    qu'une : pendant qu'on y jette ou qu'on la vide, ils bougent tous, et le relancer à ce moment-là faisait échouer
+    l'opération en cours (« Vider la corbeille » : un ou deux fichiers restaient, avec une erreur)."""
+    seen = None
+    for _i in range(2):
+        before, n, after = gvfs_count(), expected_count(), gvfs_count()
+        if None in (before, after) or max(before, after) >= n:
+            return n, False
+        if seen is None:
+            seen = after
+            time.sleep(0.3)
+    return n, after == seen              # son compte bouge : il n'a rien perdu, il est en train de les apprendre
+
+
 def count_and_sync() -> int:
     """Compte des corbeilles (le nôtre, juste même quand GVfs se trompe) ; si GVfs en annonce moins,
     gvfsd-trash est relancé (une fois par minute au plus) : le dash et Nautilus revoient les éléments
     des autres disques. À appeler dans un fil (stat des disques)."""
-    n = expected_count()
-    if n:
-        shown = gvfs_count()
-        if shown is not None and shown < n:
-            restart_gvfs_trash()
+    n, blind = compare()
+    if blind:
+        restart_gvfs_trash()
     return n
+
+
+def wake() -> bool:
+    """GVfs montre moins d'éléments que les corbeilles n'en ont : relancé, et attendu (2 s au plus). False : il les
+    montrait tous, ou il l'a déjà été depuis moins d'une minute."""
+    n, blind = compare()
+    if not blind or not restart_gvfs_trash():
+        return False
+    for _i in range(20):
+        time.sleep(0.1)
+        if (gvfs_count() or 0) >= n:
+            break
+    return True
+
+
+def insist(look: Callable[[], bool]):
+    """Cherche dans la corbeille (look : « tout y est ») ce qu'on vient d'y jeter ou d'y noter. Surveillée par un dock,
+    GVfs n'apprend une arrivée que par inotify, jusqu'à 0,1 s après, plus sur une machine chargée ; sinon il la relit à
+    chaque question, mais il lui arrive d'en perdre (fantôme, disque). Ctrl+Z disait « n'est plus dans la corbeille »."""
+    for pause in (0.02, 0.05, 0.1, 0.2, 0.3):
+        if look():
+            return
+        time.sleep(pause)
+    if not look() and wake():
+        look()
 
 
 # -- corbeille d'un support qu'on démonte (comme Nautilus) -------------------------------------

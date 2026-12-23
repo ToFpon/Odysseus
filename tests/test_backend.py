@@ -1,4 +1,5 @@
 """Tests du moteur d'Odysseus (sans interface)."""
+import itertools
 import shutil
 import os
 import sys
@@ -6,12 +7,13 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from gi.repository import Gio  # noqa: E402
 
-from odysseus.backend import bookmarks, fileops, formats, media, scanner, search, tools, workers  # noqa: E402
+from odysseus.backend import bookmarks, fileops, formats, fsinfo, media, scanner, search, tools, workers  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import ntr, tr  # noqa: E402
 
@@ -71,6 +73,63 @@ class ScannerTest(unittest.TestCase):
         self.assertEqual(rev[:2], ["zeta", "Alpha"])                    # l'ordre inverse garde les dossiers en tête
         link = next(r for r in recs if r.name == "lien")
         self.assertTrue(link.is_link and link.stat_ok and link.size == len("a2.txt"))
+
+    def test_shortcut_to_a_silent_share(self):
+        """Un seul raccourci vers un NAS éteint retenait la lecture de tout le dossier, « ~ » le plus souvent. Il y est
+        montré quand même : un dossier, ou un film si son nom le dit, et pas un lien cassé."""
+        nas, stat, back = os.path.join(self.d, "zeta"), os.stat, threading.Event()
+        self.addCleanup(back.set)
+        for name in "Vidéos", "film.mkv", "parti":
+            os.symlink(os.path.join(nas, name), os.path.join(self.d, name))
+        os.mkdir(os.path.join(nas, "Vidéos"))
+
+        def silent(path, **more):
+            if more.get("follow_symlinks", True) and fsinfo.is_network(path):
+                back.wait(20)
+            return stat(path, **more)
+        with unittest.mock.patch.object(fsinfo, "mounts", return_value=[(nas, "cifs"), ("/", "ext4")]), \
+                unittest.mock.patch.object(os, "stat", silent):
+            begun = time.monotonic()
+            recs = {r.name: r for r in scanner.scan_local(self.d, threading.Event())}
+            self.assertLess(time.monotonic() - begun, 5)
+            self.assertEqual({n: (recs[n].is_dir, recs[n].is_broken_link) for n in ("Vidéos", "film.mkv", "b.txt")},
+                             {"Vidéos": (True, False), "film.mkv": (False, False), "b.txt": (False, False)})
+            self.assertEqual(recs["film.mkv"].content_type, "video/x-matroska")
+            back.set()                                                   # rallumé
+            fsinfo._stalled[nas].join(5)
+            recs = {n: scanner.rec_for_path(os.path.join(self.d, n)) for n in ("Vidéos", "parti")}
+            self.assertEqual([(r.is_dir, r.is_broken_link) for r in recs.values()], [(True, False), (False, True)])
+
+    def test_walk(self):
+        """fsinfo.walk : ce que rend os.walk, mais un raccourci vers un dossier est un fichier."""
+        os.makedirs(os.path.join(self.d, "zeta", "un", "deux"))
+        open(os.path.join(self.d, "zeta", "un", "trois"), "w").close()
+        os.symlink("zeta", os.path.join(self.d, "vers-zeta"))
+        for topdown in (True, False):
+            want, got = [], []
+            for root, dirs, files in os.walk(self.d, topdown=topdown):
+                links = [n for n in dirs if os.path.islink(os.path.join(root, n))]
+                want.append((root, sorted(set(dirs) - set(links)), sorted(files + links)))
+            for root, dirs, files in fsinfo.walk(self.d, topdown=topdown):
+                got.append((root, sorted(dirs), sorted(files)))
+            self.assertEqual(sorted(got), sorted(want))
+            places = [root for root, _dirs, _files in got]
+            self.assertEqual(places.index(self.d), 0 if topdown else len(got) - 1)
+        seen = []
+        for root, dirs, _files in fsinfo.walk(self.d):
+            seen.append(root)
+            dirs[:] = [n for n in dirs if n != "un"]                     # retiré : pas parcouru
+        self.assertEqual(len(seen), 3)
+        seen = []
+        for root, _dirs, _files in fsinfo.walk(self.d):
+            seen.append(root)
+            if root == self.d:                          # échangé contre un raccourci juste avant d'y entrer
+                os.rename(os.path.join(self.d, "zeta"), os.path.join(self.d, "ailleurs"))
+                os.symlink("ailleurs", os.path.join(self.d, "zeta"))
+        self.assertEqual(sorted(seen), [self.d, os.path.join(self.d, "Alpha")])
+        errors = []
+        self.assertEqual(list(fsinfo.walk(os.path.join(self.d, "absent"), onerror=errors.append)), [])
+        self.assertIsInstance(errors[0], FileNotFoundError)
 
     def test_sort_keys(self):
         recs = scanner.scan_local(self.d, threading.Event())
@@ -359,8 +418,29 @@ class TrashSyncTest(unittest.TestCase):
             t.expected_count = lambda: 0
             t.count_and_sync()
             self.assertEqual(calls, [1])
+            for step in (-1, 1):         # on la vide, on y jette : les comptes bougent entre deux, rien n'est perdu
+                n = itertools.count(100, step)
+                t.expected_count = t.gvfs_count = lambda n=n: next(n)
+                for _turn in range(5):
+                    t.count_and_sync()
+            n = itertools.count(100)     # un autre programme en jette des centaines : GVfs suit, un peu derrière
+            t.expected_count, t.gvfs_count = (lambda: next(n)), (lambda: next(n) - 50)
+            self.assertEqual((t.count_and_sync() > 100, calls), (True, [1]))
+            t.expected_count, t.gvfs_count = (lambda: 3), (lambda shown=iter([1, 1, 1, 1, 3]): next(shown))
+            self.assertTrue(t.wake())                  # relancé, puis attendu
+            t.restart_gvfs_trash = lambda: False       # déjà relancé depuis moins d'une minute
+            t.gvfs_count = lambda: 1
+            self.assertFalse(t.wake())
         finally:
             t.expected_count, t.gvfs_count, t.restart_gvfs_trash = saved
+
+    def test_disks_gvfs_ignores(self):
+        """La corbeille d'un disque monté à une place du système (/srv, /mnt lui-même) n'est montrée par personne."""
+        from odysseus.backend import trashwatch as t
+        mounts = [("/", "ext4"), ("/mnt/data", "ext4"), ("/media/x/CLE", "vfat")]
+        with unittest.mock.patch.object(t.fsinfo, "mounts", lambda: mounts):
+            points = {os.path.dirname(os.path.dirname(d)) for d in t.trash_dirs(1000)[1:]}
+        self.assertEqual(points, {"/mnt/data", "/mnt/data/.Trash", "/media/x/CLE", "/media/x/CLE/.Trash"})
 
 
 class MountTrashTest(unittest.TestCase):

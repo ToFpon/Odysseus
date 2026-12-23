@@ -12,7 +12,7 @@ import threading
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from ..backend import tools
+from ..backend import fsinfo, tools
 from ..backend.engine import Job, human_size
 from ..i18n import tr
 from .common import copy_to_clipboard, markup_safe, toast
@@ -42,11 +42,8 @@ class ChecksumWindow(Adw.Window):
         page = Adw.PreferencesPage()
 
         head = Adw.PreferencesGroup()
-        try:
-            size = human_size(os.path.getsize(path))
-        except OSError:
-            size = ""
-        info = Adw.ActionRow(title=markup_safe(os.path.basename(path)), subtitle=size)
+        size = fsinfo.bounded(os.path.getsize, path, timeout=2)
+        info = Adw.ActionRow(title=markup_safe(os.path.basename(path)), subtitle="" if size is None else human_size(size))
         info.set_title_lines(2)
         ctype = Gio.content_type_guess(path, None)[0]
         info.add_prefix(Gtk.Image(gicon=Gio.content_type_get_icon(ctype), pixel_size=32))

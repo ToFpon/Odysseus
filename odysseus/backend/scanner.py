@@ -218,7 +218,7 @@ def read_hidden_file(folder: str) -> set:
 
 def scan_local(path: str, cancel: threading.Event, with_stat: bool = True) -> list[Rec]:
     """Liste un dossier local. Lève OSError si le dossier est illisible."""
-    out = []
+    out, here = [], not fsinfo.is_network(path)
     hidden_extra = read_hidden_file(path)
     with os.scandir(path) as it:
         for e in it:
@@ -226,6 +226,11 @@ def scan_local(path: str, cancel: threading.Event, with_stat: bool = True) -> li
                 return []
             try:
                 is_link = e.is_symlink()
+                if is_link and here and fsinfo.is_network(e.path):
+                    # raccourci vers un NAS : éteint, il retenait la lecture de tout le dossier (« ~ », souvent)
+                    if (r := rec_for_path(e.path, hidden_extra, patience=2)) is not None:
+                        out.append(r)
+                    continue
                 is_dir = e.is_dir()
             except OSError:
                 is_link, is_dir = True, False
@@ -393,9 +398,10 @@ GVFS_ATTRS = ("standard::name,standard::type,standard::size,standard::is-hidden,
 def gvfs_uri(path: str) -> Optional[str]:
     """URI GIO d'un dossier vu par le chemin FUSE de GVfs (/run/user/UID/gvfs/smb-share:…), sinon None.
     À appeler dans un fil : GIO demande au démon GVfs à quel montage le chemin appartient."""
-    if fsinfo.fs_type(path) != "fuse.gvfsd-fuse":
+    where, _point, kind = fsinfo.place(path + "/")
+    if kind != "fuse.gvfsd-fuse":
         return None
-    uri = Gio.File.new_for_path(path).get_uri()
+    uri = Gio.File.new_for_path(where).get_uri()
     return None if uri.startswith("file:") else uri
 
 
@@ -464,25 +470,36 @@ def _read_hidden_gio(gfile: "Gio.File", cancellable=None) -> set:
     return {line for line in text.split("\n") if line.strip()}
 
 
-def rec_for_path(path: str, hidden: Optional[set] = None) -> Optional[Rec]:
+def rec_for_path(path: str, hidden: Optional[set] = None, patience: float = 0.3) -> Optional[Rec]:
     """Un seul élément (événement de surveillance du dossier). `hidden` : noms du « .hidden » du dossier déjà
-    lus (un lot de changements le lit UNE fois, pas une par fichier — relevé par Codex) ; None : lu ici."""
+    lus (un lot de changements le lit UNE fois, pas une par fichier — relevé par Codex) ; None : lu ici.
+    `patience` : ce qu'on attend un NAS, au bout d'un raccourci."""
     name = os.path.basename(path)
     try:
-        ls = os.lstat(path)
+        s = os.lstat(path)
     except OSError:
         return None
-    is_link = st.S_ISLNK(ls.st_mode)
-    try:
-        s = os.stat(path) if is_link else ls
-    except OSError:
-        s = ls
+    is_link, silent = st.S_ISLNK(s.st_mode), False
+    if is_link:
+        target = fsinfo.bounded(_target, path, timeout=patience, default=False)
+        s, silent = target or s, target is False
     r = Rec(name, path, st.S_ISDIR(s.st_mode), is_link)
     r.key = sort_name(name)
     if name in (read_hidden_file(os.path.dirname(path)) if hidden is None else hidden):
         r.hidden = True
     apply_stat(r, s)
+    if silent:                 # NAS éteint, et non lien cassé : un dossier, sauf si son nom dit « vidéo », « photo »…
+        guess, r.is_dir = Gio.content_type_guess(name, None)
+        r.ctype, r.mode = (None, st.S_IFDIR | 0o755) if r.is_dir else (guess, st.S_IFREG | 0o644)
     return r
+
+
+def _target(link: str) -> Optional[os.stat_result]:
+    """Ce que montre un raccourci ; None : cassé."""
+    try:
+        return os.stat(link)
+    except OSError:
+        return None
 
 
 # ---------------------------------------------------------------------------

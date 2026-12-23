@@ -6,9 +6,12 @@ caractères interdits (: ? * " < > | \\), pas de liens symboliques, fichiers lim
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import os
 import re
 import select
+import stat
 import threading
 import time
 from typing import Callable, Optional
@@ -73,13 +76,52 @@ def mounts() -> list[tuple[str, str]]:
     return _mounts.get()
 
 
+_places: tuple = (None, {}, {})       # la table des montages, {point : type}, {dossier : ce que rend `place`}
+
+
+def place(path: str) -> tuple[str, str, Optional[str]]:
+    """(où est vraiment path, point de montage, type du support), raccourcis suivis : « ~/Vidéos/x » est sur le NAS, si
+    « ~/Vidéos » y mène. Seul comptait le chemin écrit : par là, un NAS ou une clé passaient pour un disque ordinaire,
+    sans aucune des précautions qu'ils demandent. path : cet élément, qui peut être un raccourci ; « path/ » : où il
+    mène. On s'arrête à la porte d'un partage réseau : rien ne lui est demandé, il bloquerait s'il ne répond plus."""
+    global _places
+    table = mounts()
+    if _places[0] is not table:                  # relue chaque seconde : ce qu'on a retenu ne dure pas plus
+        _places = table, dict(reversed(table)), {}
+    _table, points, known = _places
+    hops = 0
+
+    def find(path: str, follow: bool) -> tuple:
+        nonlocal hops
+        if follow and path in known:
+            return known[path]
+        folder, name = os.path.split(path)
+        where, point, kind = find(folder, True) if name else ("/", "/", None)
+        where = os.path.join(where, name)
+        if where in points:
+            point, kind = where, points[where]
+        if not follow:
+            return where, point, kind
+        out = where, point, kind
+        if kind not in NETWORK and hops < 40:    # 40 : comme le noyau, pour ceux qui tournent en rond
+            try:
+                target = os.path.join(os.path.dirname(where), os.readlink(where))
+                hops += 1
+                out = find(os.path.normpath(target), True)
+            except FileNotFoundError:
+                return out                       # pas retenu : un raccourci arrive peut-être sous ce nom
+            except OSError:
+                pass
+        known[path] = out
+        return out
+    follow, path = path.endswith("/"), "/" + os.path.abspath(path).lstrip("/")
+    known.pop(path, None)                        # lui, toujours regardé : seuls ses dossiers sont retenus
+    return find(path, follow)
+
+
 def fs_type(path: str) -> Optional[str]:
-    """Type du système de fichiers qui contient path (préfixe le plus long, sans stat())."""
-    path = os.path.abspath(path)
-    for point, kind in mounts():
-        if path == point or path.startswith(point.rstrip("/") + "/"):
-            return kind
-    return None
+    """Type du système de fichiers où se trouve path (voir `place`), sans stat()."""
+    return place(path)[2]
 
 
 # Systèmes de fichiers réseau : un serveur qui ne répond plus (NAS éteint, Wi-Fi coupé) bloque tout
@@ -94,41 +136,70 @@ NETWORK = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "afs", "ceph", "gluster
            "autofs"}
 
 
+# Montés par fstab : le noyau, ou sshfs, se souvient de ce que le serveur lui a dit
+REMEMBERED = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "afs", "ceph", "fuse.sshfs"}
+FORCE_SYNC, NOFOLLOW, BASIC = 0x2000, 0x100, 0x7ff       # statx
+_statx, _asked = None, ("", 0.0)       # le dossier redemandé en dernier, et quand
+
+
+def full_stat(path: str, flags: int, mask: int) -> Optional[ctypes.Array]:
+    """struct statx : ce qu'os.stat ne sait ni donner ni demander. None : indisponible."""
+    global _statx
+    if _statx is None:
+        try:
+            _statx = ctypes.CDLL(None).statx
+            _statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_char_p]
+        except (OSError, AttributeError):
+            _statx = False
+    at_fdcwd, buf = -100, ctypes.create_string_buffer(256)
+    return buf if _statx and _statx(at_fdcwd, os.fsencode(path), flags, mask, buf) == 0 else None
+
+
+def ask_server(path: str) -> None:
+    """À appeler avant tout contrôle « est-ce encore lui ? », « ce nom est-il libre ? ». Sur un NAS monté par fstab, le
+    noyau y répond de mémoire : une seconde en SMB, jusqu'à une minute en NFS. Ce qu'un collègue venait d'enregistrer
+    ou de ranger depuis un autre PC ne se voyait pas, et partait avec la réponse à « Remplacer ? ». Il redemande donc au
+    serveur, pour ce fichier ; en NFS, pour tous ses dossiers aussi, une fois par rafale : un dossier y est désigné par un
+    numéro, qu'il garde quand on le range ailleurs, et l'on vidait celui-là en croyant agir ici."""
+    global _asked
+    where, point, kind = place(path)
+    if kind not in REMEMBERED:
+        return
+    folder, now = os.path.dirname(where), time.monotonic()
+    if not kind.startswith(("cifs", "smb")) and (folder != _asked[0] or now - _asked[1] > 0.1):
+        _asked = folder, now
+        for name in folder[len(point):].split("/"):
+            point = os.path.join(point, name)
+            full_stat(point, FORCE_SYNC, BASIC)
+    if kind == "fuse.sshfs":                 # ses réponses durent vingt secondes ; ouvrir le fichier les renouvelle
+        with contextlib.suppress(OSError):
+            os.close(os.open(where, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
+    full_stat(where, FORCE_SYNC | NOFOLLOW, BASIC)
+
+
 def is_network(path: str) -> bool:
-    """Chemin sur un système de fichiers réseau (d'après mountinfo : aucun appel qui bloquerait)."""
-    if not path or "://" in path:
-        return False
-    path = os.path.abspath(path)
-    for point, kind in mounts():
-        if path == point or path.startswith(point.rstrip("/") + "/"):
-            return kind in NETWORK
-    return False
+    """Chemin qui mène à un système de fichiers réseau (d'après mountinfo : aucun appel qui bloquerait)."""
+    return bool(path) and "://" not in path and place(path + "/")[2] in NETWORK
 
 
 def trust(path: str) -> str:
     """Ce que valent les métadonnées de ce support. « firm » : inode et dates sûrs. « loose » : FAT, NTFS, FUSE
     (inodes instables, dates arrondies). « network » : la taille même peut être en retard."""
-    if is_network(path):
-        return "network"
     kind = fs_type(path)
+    if kind in NETWORK:
+        return "network"
     return "loose" if not kind or kind in WINDOWS_LIKE or kind.startswith("fuse") else "firm"
 
 
 def identity(path: str, s: os.stat_result):
     """De quoi reconnaître plus tard le fichier de ce chemin : son inode, sur un disque ordinaire. Ailleurs, son vrai
     chemin : dès que le noyau l'a oublié (2 ou 3 secondes sous GVfs), le même fichier y prend un autre inode."""
-    return (s.st_dev, s.st_ino) if trust(path) == "firm" else os.path.realpath(path)
+    return (s.st_dev, s.st_ino) if trust(path + "/") == "firm" else os.path.realpath(path)
 
 
 def mount_point(path: str) -> str:
     """Point de montage qui contient path (sans stat) ; pour une URI, son service (« google-drive://moi@example.com »)."""
-    if "://" in path:
-        return "/".join(path.split("/", 3)[:3])
-    path = os.path.abspath(path)
-    for point, _kind in mounts():
-        if path == point or path.startswith(point.rstrip("/") + "/"):
-            return point
-    return "/"
+    return "/".join(path.split("/", 3)[:3]) if "://" in path else place(path)[1]
 
 
 def volume_key(path: str) -> str:
@@ -136,8 +207,10 @@ def volume_key(path: str) -> str:
     gvfsd-fuse (/run/user/UID/gvfs), UN montage pour TOUS les partages et appareils de GVfs : là, c'est le
     partage lui-même (« mtp:host=Pixel_7 », « smb-share:server=nas,share=photos »). Avant (audit 2026) : glisser
     des photos du téléphone vers le NAS les DÉPLAÇAIT (« même disque »), supprimées du téléphone."""
-    point = mount_point(path)
-    rest = os.path.abspath(path)[len(point.rstrip("/")) + 1:]
+    if "://" in path:
+        return mount_point(path)
+    where, point, _kind = place(path)
+    rest = where[len(point.rstrip("/")) + 1:]
     if os.path.basename(point.rstrip("/")) == "gvfs" and rest:
         return point.rstrip("/") + "/" + rest.split("/", 1)[0]
     return point
@@ -147,16 +220,21 @@ _stalled: dict[str, threading.Thread] = {}     # point de montage → fil resté
 
 
 def bounded(fn: Callable, path: str, *args, timeout: float = 0.3, default=None):
-    """fn(path, *args) dans un fil, attendu au plus `timeout` secondes : sinon `default` (le fil reste
-    bloqué dans le noyau tant que le serveur ne répond pas, sans retenir l'appelant). Tant que ce fil
-    n'est pas revenu, le montage est tenu pour muet : les appels suivants dessus rendent `default`
-    sans attendre (ouvrir un dossier en enchaînait quatre, 1,2 s figées)."""
-    point = mount_point(path)
+    """fn(path, *args) ; `default` en cas d'erreur. Sur un partage réseau, même au bout d'un raccourci : dans un fil,
+    attendu au plus `timeout` secondes, sinon `default` (le fil reste bloqué dans le noyau tant que le serveur ne répond
+    pas, sans retenir l'appelant). Tant que ce fil n'est pas revenu, le montage est tenu pour muet : les appels suivants
+    dessus rendent `default` sans attendre (ouvrir un dossier en enchaînait quatre, 1,2 s figées)."""
+    if "://" not in path and not is_network(path):
+        try:
+            return fn(path, *args)
+        except OSError:
+            return default
+    point = mount_point(path if "://" in path else path + "/")
     stuck = _stalled.get(point)
     if stuck is not None:
         if stuck.is_alive():
             return default
-        del _stalled[point]
+        _stalled.pop(point, None)
     box = []
 
     def run():
@@ -174,6 +252,50 @@ def bounded(fn: Callable, path: str, *args, timeout: float = 0.3, default=None):
     return default
 
 
+def is_folder(path: str) -> bool:
+    """os.path.isdir, sans attendre un NAS éteint : muet, il est supposé présent, la lecture (dans un fil) le dira."""
+    return bounded(os.path.isdir, path, default=True)
+
+
+def shows_folder(entry: os.DirEntry) -> bool:
+    """entry.is_dir(), de même : un seul raccourci vers un NAS éteint retenait la lecture de tout le dossier."""
+    return entry.is_dir(follow_symlinks=False) or entry.is_symlink() and is_folder(entry.path)
+
+
+def is_real_folder(path: str) -> bool:
+    """Un dossier, pas un raccourci vers un dossier ; où mène celui-ci n'est pas demandé."""
+    with contextlib.suppress(OSError):
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    return False
+
+
+def walk(top: str, topdown: bool = True, onerror: Optional[Callable] = None):
+    """os.walk, où un raccourci est toujours un fichier. os.walk demande à chacun s'il mène à un dossier : la recherche,
+    la copie n'en finissaient plus dès qu'un seul menait à un NAS éteint."""
+    todo: list = [(top, None)]
+    while todo:
+        folder, found = todo.pop()
+        if found is not None:                      # topdown=False : tout son contenu est passé
+            yield folder, *found
+            continue
+        if folder != top and os.path.islink(folder):      # échangé contre un raccourci depuis : os.walk s'en garde aussi
+            continue
+        found = dirs, files = [], []
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    (dirs if e.is_dir(follow_symlinks=False) else files).append(e.name)
+        except OSError as e:
+            if onerror is not None:
+                onerror(e)
+            continue
+        if topdown:
+            yield folder, dirs, files              # comme os.walk : ce qu'on retire de dirs n'est pas parcouru
+        else:
+            todo.append((folder, found))
+        todo += [(os.path.join(folder, name), None) for name in reversed(dirs)]
+
+
 GVFS_DEVICES = ("mtp:", "gphoto2:", "afc:")     # téléphones (MTP), appareils photo (PTP), iPhone
 
 
@@ -185,10 +307,8 @@ GVFS_GIO_COPY = GVFS_DEVICES + ("dav:", "davs:")
 def _gvfs_share(path: str, prefixes: tuple) -> bool:
     if not path or "://" in path:
         return False
-    marker = "/gvfs/"
-    i = path.find(marker)
-    return i >= 0 and path[i + len(marker):].startswith(prefixes) and \
-        fs_type(path[:i + len(marker) - 1]) == "fuse.gvfsd-fuse"
+    where, point, kind = place(path)
+    return kind == "fuse.gvfsd-fuse" and where != point and where[len(point) + 1:].startswith(prefixes)
 
 
 def is_gvfs(path: str) -> bool:
@@ -203,12 +323,22 @@ def answers_late(path: str) -> bool:
     return is_gvfs(path) and not _gvfs_share(path, ("smb-share:", "sftp:"))
 
 
+def is_samba(path: str) -> bool:
+    """Partage Windows (SMB), monté par le noyau (fstab) ou vu par GVfs."""
+    return fs_type(path) in ("cifs", "smb3") or _gvfs_share(path, ("smb-share:",))
+
+
+def keeps_rights(path: str) -> bool:
+    """Les droits des fichiers y sont-ils gardés ? Clé (FAT, exFAT, NTFS), NAS Windows, partage de GVfs : tous pareils."""
+    return not (is_windows_like(path) or is_samba(path) or is_gvfs(path))
+
+
 def removes_first(path: str) -> bool:
     """Partage où « remplacer » se fait en DEUX temps : la bibliothèque de Samba (SMB), GVfs lui-même (SFTP, AFP) y
     suppriment l'ancien fichier, puis renomment le nouveau ; le noyau aussi (NAS monté par fstab, cifs_rename2), dès que
     le serveur refuse. Connexion coupée entre les deux, fichier ouvert sur un autre PC : le renommage échoue, et
     l'ancien est perdu. Ailleurs (WebDAV, FTP, NFS, disque), c'est d'un bloc."""
-    return fs_type(path) in ("cifs", "smb3") or _gvfs_share(path, ("smb-share:", "sftp:", "afp-volume:"))
+    return is_samba(path) or _gvfs_share(path, ("sftp:", "afp-volume:"))
 
 
 def is_gvfs_device(path: str) -> bool:
@@ -233,12 +363,7 @@ def is_gio_only(path: str) -> bool:
     service (« 0ALd6LEox2-EBUk9PVA », « GVfsSharedWithMe »), et chaque stat interroge le service — la
     lecture n'en finissait pas. Comme Nautilus, on les parcourt par GIO (google-drive://…), qui donne
     les vrais noms (standard::display-name)."""
-    if not path or "://" in path:
-        return False
-    marker = "/gvfs/"
-    i = path.find(marker)
-    return i >= 0 and path[i + len(marker):].startswith(GIO_ONLY) and \
-        fs_type(path[:i + len(marker) - 1]) == "fuse.gvfsd-fuse"
+    return _gvfs_share(path, GIO_ONLY)
 
 
 def is_gio_only_uri(uri: str) -> bool:
@@ -248,8 +373,9 @@ def is_gio_only_uri(uri: str) -> bool:
 def by_uri(path: str) -> str:
     """Ce chemin (ou cette URI), tel quel. Google Drive / OneDrive : l'URI, leur chemin FUSE n'a que des identifiants
     (« 1AbC… ») — copié par lui, chaque élément prenait son identifiant pour nom, un couper-coller supprimait les
-    originaux, et tout envoi échouait (« copie incomplète »)."""
-    return Gio.File.new_for_path(path).get_uri() if is_gio_only(path) else path
+    originaux, et tout envoi échouait (« copie incomplète »). Un raccourci vers Drive reste un raccourci : le déplacer
+    n'emporte pas ce qui est là-bas (« path/ » : où il mène)."""
+    return Gio.File.new_for_path(place(path)[0]).get_uri() if is_gio_only(path) else path
 
 
 def location(f: Gio.File) -> Optional[str]:
@@ -264,11 +390,8 @@ def is_removable_or_slow(path: str) -> bool:
     """Clé USB, disque externe, carte SD, partage réseau : écrire au rythme du support (voir
     fileops._Copier.stream), sinon le noyau avale des centaines de Mo en cache — barre à 96 % d'un coup,
     puis bloquée, annulation sans effet."""
-    path = os.path.abspath(path)
-    if path.startswith(("/media/", "/run/media/")):
-        return True
-    kind = fs_type(path)
-    return kind in WINDOWS_LIKE or kind in NETWORK
+    where, _point, kind = place(path)
+    return where.startswith(("/media/", "/run/media/")) or kind in WINDOWS_LIKE or kind in NETWORK
 
 
 def is_windows_like(path: str) -> bool:

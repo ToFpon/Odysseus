@@ -18,6 +18,7 @@ from ..backend.engine import human_size
 from ..i18n import ntr, tr
 from ..settings import settings
 from .common import SpringLoad, alert, ask_text, drop_locations, drop_mode, popup_menu, shown, space_later, toast
+from .jobs import manager
 
 UNMOUNT_NOTIFICATION = "unmount"        # même identifiant : « Écriture… » est remplacée par « … retiré »
 
@@ -115,27 +116,14 @@ def places(desktop: bool = True, trash: bool = True) -> list[tuple[str, str, str
     return out
 
 
-def _network_target(p: str) -> bool:
-    """Dossier sur un partage réseau, ou lien (« ~/Musique » → NAS) qui y mène : lu sans le suivre."""
-    if fsinfo.is_network(p):
-        return True
-    try:
-        if os.path.islink(p):                   # lstat du lien, sur le disque local
-            target = os.path.join(os.path.dirname(p), os.readlink(p))
-            return fsinfo.is_network(os.path.abspath(target))
-    except OSError:
-        pass
-    return False
-
-
 def _local_isdir(p: str) -> bool:
     """Dossier utilisateur (Musique, Vidéos…) : sur un partage réseau, montré sans vérification — un NAS
     éteint figeait sinon la fenêtre à l'ouverture (isdir sur le fil principal ; audit de novembre 2026)."""
-    return True if _network_target(p) else os.path.isdir(p)
+    return True if fsinfo.is_network(p) else os.path.isdir(p)
 
 
 def _local_realpath(p: str) -> str:
-    return p if _network_target(p) else os.path.realpath(p)
+    return p if fsinfo.is_network(p) else os.path.realpath(p)
 
 
 def _gvfs(scheme: str) -> bool:
@@ -255,9 +243,10 @@ class Sidebar(Gtk.Box):
             # comptages superposés (corbeille vidée, clé lente) : seul le plus récent s'affiche, sinon
             # un comptage lent fini en dernier laissait « 523 » sur une corbeille vide
             self._trash_seq = seq = getattr(self, "_trash_seq", 0) + 1
+            busy = bool(manager.running)         # ne pas relancer GVfs sous une opération : recompté à la fin
 
             def work():
-                n = trashwatch.count_and_sync()
+                n = trashwatch.expected_count() if busy else trashwatch.count_and_sync()
                 dirs = [d for d in trashwatch.trash_dirs() if os.path.isdir(d)]
                 GLib.idle_add(lambda: (seq == self._trash_seq and self._trash_counted(n, dirs), False)[1])
             threading.Thread(target=work, daemon=True).start()
@@ -363,7 +352,7 @@ class Sidebar(Gtk.Box):
             p = b.path
             # signet vers un disque réseau : montré sans vérification (serveur mort : stat et realpath
             # bloquaient le démarrage et chaque relecture des signets)
-            if p is not None and not _network_target(p) and (not os.path.exists(p) or os.path.realpath(p) in shown):
+            if p is not None and not fsinfo.is_network(p) and (not os.path.exists(p) or os.path.realpath(p) in shown):
                 continue
             icon = "folder-symbolic" if p else "folder-remote-symbolic"
             self.bm_list.append(SidebarRow(icon, b.title, p or b.uri, kind="bookmark",
@@ -767,7 +756,7 @@ class Sidebar(Gtk.Box):
         added = 0
         try:
             for p in paths:
-                if os.path.isdir(p) and bookmarks.toggle(p, add_only=True):
+                if fsinfo.is_folder(p) and bookmarks.toggle(p, add_only=True):
                     added += 1
         except OSError as e:
             alert(self, tr("Enregistrement impossible"), str(e))

@@ -195,8 +195,8 @@ class GioTransferTest(unittest.TestCase):
         """Nom pris entre-temps par quelqu'un d'autre : le sien n'est pas effacé."""
         real = gioops.unique_child
 
-        def taken(folder, name):
-            child = real(folder, name)
+        def taken(*args):
+            child = real(*args)
             self.file("dst/film.mkv", "à lui")
             return child
         with mock.patch.object(gioops, "unique_child", taken):
