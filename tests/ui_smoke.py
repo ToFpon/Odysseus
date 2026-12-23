@@ -2543,6 +2543,10 @@ def plusieurs_fichiers_un_lecteur(win):
     """Plusieurs vidéos / morceaux ouverts ensemble : UN seul lancement du lecteur par défaut (VLC…)
     avec tous les fichiers, dans l'ordre naturel des noms ((2) avant (10), pistes 01, 02…)."""
     from odysseus.ui.common import launch_defaults
+
+    def known(ctype, name):
+        """GIO relit la liste des applications quand il la voit changer : pas toujours tout de suite."""
+        return Wait(5, until=lambda: (a := Gio.AppInfo.get_default_for_type(ctype, False)) and a.get_id() == name)
     log = os.path.join(TMP, "lecteur.log")
     apps = os.path.join(os.environ["XDG_DATA_HOME"], "applications")
     os.makedirs(apps, exist_ok=True)
@@ -2565,6 +2569,7 @@ def plusieurs_fichiers_un_lecteur(win):
             f.write(b"\0" * (100 * (i + 1)))
     open(log, "w").close()
     files = [Gio.File.new_for_path(os.path.join(folder, n)) for n in names]
+    yield known("video/mp4", "lecteur-test.desktop")
     left = launch_defaults(win, files)
     yield Wait(5, until=lambda: open(log).read().count("\n") >= 1)
     yield pump(0.5)
@@ -2607,6 +2612,7 @@ def plusieurs_fichiers_un_lecteur(win):
         with open(os.path.join(folder, n), "wb") as f:
             f.write(b"\x1a\x45\xdf\xa3" + b"\0" * 64)
     open(vlc_log, "w").close()
+    yield known("video/x-matroska", "vlc-test.desktop")
     left = launch_defaults(win, [Gio.File.new_for_path(os.path.join(folder, n)) for n in mkv])
     yield Wait(5, until=lambda: "#EXTM3U" in open(vlc_log).read())
     yield pump(0.3)

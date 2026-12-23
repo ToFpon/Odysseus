@@ -13,6 +13,7 @@ des fichiers d'ici, rendus par Ctrl+Z, sont comparés aussi."""
 import contextlib
 import importlib
 import os
+import pathlib
 import random
 import subprocess
 import sys
@@ -147,10 +148,12 @@ def marathon(kind: str, seed: int, seconds: float, *options):
         return oct(os.stat(path).st_mode) if kept else ""
 
     def write(path: str, data: str):
-        """En lecture seule sur un NAS Windows, même root n'y écrit pas ; serveur coupé : l'essai, lui, insiste."""
-        if there(path) == path:
-            return plain_write(path, data)
+        """En lecture seule sur un NAS Windows, même root n'y écrit pas ; serveur coupé : l'essai, lui, insiste. En NFS,
+        un dossier que le collègue a rangé ailleurs garderait sinon, pour le noyau, son ancien nom pendant une minute."""
+        if there(path) == path or any(map(os.path.isfile, pathlib.Path(there(path)).parents)):
+            return plain_write(path, data)                            # ici ; ou un fichier là où il faudrait un dossier
         for _i in range(60):
+            q.fsinfo.ask_server(path)
             with contextlib.suppress(OSError):
                 plain_write(path, data)
                 with open(path, "rb") as f:
