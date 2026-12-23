@@ -1,3 +1,25 @@
+odysseus (2.9.18~noble1) noble; urgency=medium
+
+  * « Remplacer » avec « Appliquer à tous » ne vaut plus que pour des
+    éléments pareils à ceux de la question. Donné pour deux fichiers, il
+    pouvait emporter tout un dossier.
+  * Extraire avec « Remplacer » : l'ancien fichier part à la corbeille,
+    et Ctrl+Z annule l'extraction.
+  * Compresser, outils PDF et images, extraire le son : Ctrl+Z annule
+    bien cette opération-là, et non celle d'avant. Les originaux
+    remplacés ou « supprimés après » vont à la corbeille, et Ctrl+Z les
+    rend.
+  * Compresser : un dossier illisible n'est plus laissé de côté sans
+    rien dire.
+  * Un Ctrl+Z arrêté en route peut être fini avec la même touche ; un
+    Ctrl+Z qui dure finit avant le suivant.
+  * Ctrl+Z ramène des milliers de fichiers de la corbeille en quelques
+    secondes ; un dossier garde sa couleur et ses emblèmes.
+  * Dossier ouvert effacé par un autre programme : le panneau remonte
+    toujours jusqu'à un dossier qui existe.
+
+ -- Tof <nourpon@gmail.com>  Wed, 23 Dec 2026 08:21:43 +0000
+
 odysseus (2.9.17~noble1) noble; urgency=medium
 
   * Remplacer, fusionner : si un fichier change pendant que la question

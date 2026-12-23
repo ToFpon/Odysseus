@@ -96,6 +96,19 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.18" date="2026-12-23">
+      <description>
+        <ul>
+          <li>“Replace” with “Apply to all” now only covers items like those shown in the question. Given for two files, it could remove a whole folder</li>
+          <li>Extracting with “Replace”: the old file goes to the trash, and Ctrl+Z undoes the extraction</li>
+          <li>Compressing, PDF and image tools, extracting audio: Ctrl+Z now undoes that very operation, not the one before it. Originals replaced or “deleted after” go to the trash, and Ctrl+Z brings them back</li>
+          <li>Compressing: an unreadable folder is no longer skipped silently</li>
+          <li>A Ctrl+Z stopped midway can be finished with the same key; a long Ctrl+Z finishes before the next one starts</li>
+          <li>Ctrl+Z brings thousands of files back from the trash in seconds; a folder keeps its color and emblems</li>
+          <li>When another program deletes the open folder, the pane always goes up to a folder that exists</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.17" date="2026-12-23">
       <description>
         <ul>
