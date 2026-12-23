@@ -33,6 +33,9 @@ class QuestionProcessTest(unittest.TestCase):
     def test_extraction(self):
         self.run_cases("ExtractionTest")
 
+    def test_refused(self):
+        self.run_cases("RefusedTest")
+
     def test_stopped(self):
         self.run_cases("StoppedTest")
 

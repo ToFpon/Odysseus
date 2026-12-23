@@ -6,6 +6,7 @@ le séparateur nul (--null) rend fiables les chemins qui contiennent « : ».
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import os
 import re
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from ..i18n import tr
-from .engine import Original
+from .engine import Job, Original
 
 MAX_RESULTS = 5000
 BOM = "\ufeff"                   # marque en tête d'un fichier UTF-8 de Windows : jamais dans la première ligne
@@ -289,16 +290,23 @@ def backup_name(path: str) -> str:
 
 
 def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True,
-                  backups: Optional[list] = None) -> tuple[int, int, list]:
+                  backups: Optional[list] = None, job: Optional[Job] = None) -> tuple[int, int, list]:
     """targets : chemin → numéros de ligne, ou {numéro: texte montré dans l'aperçu} : le fichier a changé depuis
     (lignes décalées), il est laissé tel quel — sinon une AUTRE ligne, jamais montrée, était modifiée.
     Renvoie (remplacements, fichiers, erreurs).
-    backups, si fourni, reçoit les sauvegardes créées."""
+    backups, si fourni, reçoit les sauvegardes créées. job : avancement, « Annuler », et la version d'avant de chaque
+    fichier remplacé, pour Ctrl+Z (`fileops.trail`)."""
+    from . import keep
+    from .fileops import _fsync_dir, pose, swap_in, trail, work_name
     rx = compile_rx(q)
     repl = replacement if q.regex else replacement.replace("\\", "\\\\")
     total = files = 0
     errors = []
-    for path, lines in targets.items():
+    versions = keep.Backups("remplacer")
+    for at, (path, lines) in enumerate(targets.items()):
+        if job:
+            job.check_cancel()
+            job.progress(at / len(targets), os.path.basename(path))
         try:
             original = Original.read(path)
             real = original.target
@@ -329,20 +337,22 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
         if not n_file:
             continue
         tmp = None
+        before, bak = "", []
         try:
-            from .fileops import _fsync_dir, pose, swap_in, work_name
             # lien symbolique : c'est le VRAI fichier qu'on remplace, le lien reste (audit 2026 : le lien
             # devenait un fichier, le vrai restait tel quel)
             folder = os.path.dirname(real)
+            if job:
+                before, original = versions.take(path, original)
             if backup:
                 original.check(path)
-                bak = backup_name(path)
-                tmp = work_name(os.path.dirname(bak), "remplacer")
+                name = backup_name(path)
+                tmp = work_name(os.path.dirname(name), "remplacer")
                 shutil.copy2(real, tmp)
-                pose(tmp, bak)
+                pose(tmp, name)
+                bak = [name]
                 if backups is not None:
-                    backups.append(bak)
-            st = os.stat(real)
+                    backups.append(name)
             tmp = work_name(folder, "remplacer")
             # création exclusive (jamais à travers un lien posé sous ce nom), mise sur disque avant l'échange
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -350,15 +360,22 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
                 fh.write(bom + "\n".join(parts))
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.chmod(tmp, st.st_mode & 0o7777)
-            swap_in(tmp, original, path)
+            swap_in(tmp, original, path, job and job.part(at / len(targets), 0))
             tmp = None
             _fsync_dir(folder)
+            if job:
+                trail(job).kept.append((path, before, "", versions.stamp(path), *bak))
             total += n_file
             files += 1
+            before, bak = "", []
         except OSError as e:
             errors.append((path, e.strerror or str(e)))
         finally:
             if tmp is not None and os.path.lexists(tmp):
                 os.unlink(tmp)
+            if bak:                          # laissé tel quel, et toujours là : sa sauvegarde ne sert à rien
+                with contextlib.suppress(OSError):
+                    original.check(path)
+                    os.unlink(bak[0])
+            versions.drop(before)
     return total, files, errors

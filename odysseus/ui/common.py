@@ -45,11 +45,11 @@ def markup_safe(text) -> str:
 
 
 def toast(widget: Gtk.Widget, text: str, button: str = "", callback: Optional[Callable] = None,
-          timeout: int = 4):
+          timeout: int = 4) -> Optional[Adw.Toast]:
     win = widget.get_root() if widget else None
     overlay = getattr(win, "toast_overlay", None)
     if overlay is None:
-        return
+        return None
     # texte brut : un nom « Tom & Jerry » donnait un toast vide (libadwaita lit le titre comme du
     # balisage), un nom non UTF-8 une exception qui interrompait la fin de l'opération
     t = Adw.Toast.new("")
@@ -60,6 +60,7 @@ def toast(widget: Gtk.Widget, text: str, button: str = "", callback: Optional[Ca
         t.set_button_label(button)
         t.connect("button-clicked", lambda *_: callback())
     overlay.add_toast(t)
+    return t
 
 
 # ---------------------------------------------------------------------------

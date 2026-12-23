@@ -685,6 +685,7 @@ def steps(win):
           f"simple clic dans une sélection : lui seul ({[r.name for r in p.selected_recs()]})")
     yield from star_steps(win)
     yield from properties_steps(win)
+    yield from replace_steps(win)
     yield from archive_window_steps(win)
     yield from columns_middle_click_steps(win)
     yield from columns_multi_select_steps(win)
@@ -717,6 +718,64 @@ def properties_steps(win):
           f"Propriétés ouvertes : un clic dans la fenêtre principale sélectionne ({[r.name for r in p.selected_recs()]})")
     for w in props:
         w.close()
+    yield
+
+
+def replace_steps(win):
+    """F8 : Ctrl+Z annule d'abord la frappe du champ qui a le clavier ; après un remplacement, il le défait."""
+    from odysseus.i18n import tr
+    from odysseus.ui.common import AlertDialog
+    from odysseus.ui.search_dialog import ContentSearchWindow
+    folder = os.path.join(TMP, "chats")
+    os.makedirs(folder)
+    path = os.path.join(folder, "a.txt")
+
+    def write(text):
+        with open(path, "w") as f:
+            f.write(text)
+
+    def state():
+        return {n: open(os.path.join(folder, n)).read() for n in sorted(os.listdir(folder))}
+    write("un chat\n")
+    win.pane.open(folder)
+    yield
+    xdo("key", "F8")
+    yield
+    yield
+    w = next(w for w in Gtk.Window.list_toplevels() if isinstance(w, ContentSearchWindow))
+    xdo("mousemove", *label_point(w, w, tr("Rechercher et remplacer")), "click", 1)
+    yield
+    for field, typed in ((w.entry, "chat"), (w.replace, "tigre")):
+        xdo("mousemove", *screen_point(w, field, field.get_width() // 2, field.get_height() // 2), "click", 1)
+        yield
+        xdo("type", typed)
+        yield
+    xdo("key", "ctrl+z")
+    yield
+    check((w.entry.get_text(), w.replace.get_text(), state()) == ("chat", "", {"a.txt": "un chat\n"}),
+          f"F8 : Ctrl+Z dans un champ annule la frappe ({w.entry.get_text()!r}, {w.replace.get_text()!r})")
+    xdo("type", "tigre")
+    yield
+    xdo("key", "Return")
+    yield
+    yield
+    xdo("mousemove", *screen_point(w, w.apply_btn, 20, 12), "click", 1)
+    yield
+    yield
+    question = next(d for d in Gtk.Window.list_toplevels() if isinstance(d, AlertDialog) and d.get_visible())
+    xdo("mousemove", *label_point(question, question, tr("Remplacer")), "click", 1)
+    yield
+    yield
+    check(state() == {"a.txt": "un tigre\n", "a.txt.bak": "un chat\n"}, f"F8 : vrais clics, remplacé ({state()})")
+    xdo("key", "ctrl+z")
+    yield
+    yield
+    check(state() == {"a.txt": "un chat\n"} and (w.entry.get_text(), w.replace.get_text()) == ("chat", "tigre"),
+          f"F8 : Ctrl+Z défait le remplacement qu'on vient de faire ({state()})")
+    xdo("key", "Escape")
+    yield
+    check(not w.get_visible(), "F8 : Échap ferme la fenêtre")
+    win.present()
     yield
 
 

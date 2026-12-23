@@ -193,10 +193,6 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     tmp = work_name(folder, "liste")
     try:
         _write(tmp, text)
-        try:
-            shutil.copymode(original.target, tmp)
-        except OSError:
-            pass
         swap_in(tmp, original, playlist, job)        # le lien éventuel reste, sa cible change
         _fsync_dir(folder)
     finally:

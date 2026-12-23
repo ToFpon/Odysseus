@@ -12,7 +12,7 @@ import math
 import os
 
 import cairo
-from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from ..backend import images
 from ..backend.engine import Original, ToolError
@@ -125,12 +125,17 @@ def draw_shape(ctx, s: Shape, base: cairo.ImageSurface):
     ctx.restore()
 
 
+def _version(original: Original | None):
+    return original and (original.target, original.size, original.mtime_ns)
+
+
 class AnnotateWindow(Adw.Window):
     __gtype_name__ = "OdysseusAnnotate"
 
     def __init__(self, main_window, path: str):
+        # rattachée à l'application : fermer la fenêtre principale emportait un dessin pas encore enregistré, sans un mot
         super().__init__(title=tr("Annoter — {0}").format(os.path.basename(path)), default_width=1100,
-                         default_height=760)
+                         default_height=760, application=Gio.Application.get_default())
         self.main = main_window
         self.path = path
         self.shapes: list[Shape] = []
@@ -145,6 +150,7 @@ class AnnotateWindow(Adw.Window):
             self._original = Original.read(path)     # revérifié à chaque enregistrement sur place
         except OSError:
             self._original = None
+        self._ours = {_version(self._original)}      # celles qu'un Ctrl+Z, dans la fenêtre principale, peut rendre
         try:
             pb = GdkPixbuf.Pixbuf.new_from_file(path)
             pb = pb.apply_embedded_orientation() or pb
@@ -421,16 +427,23 @@ class AnnotateWindow(Adw.Window):
                 pb.savev(tmp, fmt, [], [])
         in_place = path == self.path
         try:
-            # sur place : l'image relevée à l'ouverture ; « Enregistrer sous » un nom existant : celle de ce moment
-            original = self._original if in_place else (Original.read(path) if os.path.lexists(path) else None)
-            images.write_safely(path, write, original)
+            # sur place : l'image relevée à l'ouverture, ou rendue par un Ctrl+Z ; « Enregistrer sous » un nom existant :
+            # celle de ce moment
+            original = Original.read(path) if os.path.lexists(path) else None
+            if in_place and _version(original) not in self._ours:
+                original = self._original
+            entry = images.write_safely(path, write, original)
             if in_place:
                 self._original = Original.read(path)
+                self._ours.add(_version(self._original))
         except (GLib.Error, OSError, ToolError) as e:
             why = getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)
             alert(self, tr("Enregistrement impossible"), why)
             return
         self.dirty = False
+        if self.main is not None:             # Ctrl+Z, dans la fenêtre principale, rend l'image d'avant
+            self.main._push_undo(entry)
+            self.main._refresh_devices()
         toast(self, tr("Image enregistrée : {0}").format(os.path.basename(path)))
 
     def save_as(self):

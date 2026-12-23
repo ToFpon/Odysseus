@@ -12,7 +12,7 @@ import time
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from ..backend import fileinfo, fileops, folder_colors, scanner
+from ..backend import fileinfo, fileops, folder_colors, fsinfo, scanner
 from ..backend.engine import human_size
 from ..i18n import ntr, tr
 from . import icons
@@ -103,10 +103,7 @@ class PropertiesDialog(DialogWindow):
     def _host(self):
         """Fenêtre principale où agir : celle d'origine, ou une autre si elle a été fermée entre-temps
         (Propriétés n'est pas modale) — sinon « Ouvrir le dossier parent » ranimait une fenêtre vide."""
-        if not getattr(self.window, "_torn_down", False):
-            return self.window
-        app = Gio.Application.get_default()
-        return app._window() or app._new_window(startup=False)
+        return self.window.live()
 
     def _open_in_host(self, folder: str):
         self.close()
@@ -404,8 +401,16 @@ class PropertiesDialog(DialogWindow):
         page.add(g)
         self._mode_path = rec.path
         self._is_dir = rec.is_dir
+        self._rereading = False
         self.nav.add(self._permissions_page(rec, s))
         self._sync_summary()
+        if not fsinfo.is_network(rec.path):       # poser la surveillance attendrait un serveur muet
+            try:
+                monitor = Gio.File.new_for_path(rec.path).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            except GLib.Error:
+                return
+            monitor.connect("changed", lambda *_: self._reread_rights())
+            self.connect("closed", lambda *_: monitor.cancel())
 
     # ------------------------------------------------------------------
     # « Propriétés de l'image » / « Propriétés audio et vidéo » (extensions livrées avec Nautilus 46)
@@ -467,6 +472,38 @@ class PropertiesDialog(DialogWindow):
             return
         self.perm_summary.set_label(access_label((mode >> 6) & 7, self._is_dir))
 
+    def _reread_rights(self):
+        """Droits changés ailleurs (Ctrl+Z dans la fenêtre principale, terminal) : la page suit, comme dans Nautilus."""
+        try:
+            s = os.lstat(self._mode_path)
+        except OSError:
+            return
+        self._rereading = True
+        for row in self._access_rows:
+            self._show_access(row, s.st_mode)
+        if self.exec_row is not None:
+            self.exec_row.set_active(bool(s.st_mode & 0o100))
+        if self.group_row is not None and s.st_gid in self.group_row._gids:
+            self.group_row.set_selected(self.group_row._gids.index(s.st_gid))
+        self._rereading = False
+        self._sync_summary()
+
+    def _show_access(self, row, mode: int):
+        bits = (mode >> row._shift) & 7
+        key = bits if self._is_dir else bits & 6
+        idx = next((i for i, (_l, b) in enumerate(row._opts) if b == key), -1)
+        if idx < 0:                                   # « -wx », « écriture seule »… : montré tel quel
+            idx = len(row._opts)
+            row._opts.append((access_label(bits, self._is_dir), key))
+            row.get_model().append(row._opts[idx][0])
+        row.set_selected(idx)
+
+    def _rights_changed(self, before, after):
+        """Ctrl+Z, dans la fenêtre principale, rend les droits d'avant, comme dans Nautilus."""
+        step = fileops.rights_step(fileops._real_location(self._mode_path), before, after)
+        if step:
+            self.window._push_undo(("chmod", [step]))
+
     def _permissions_page(self, rec, s) -> Adw.NavigationPage:
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar())
@@ -489,15 +526,9 @@ class PropertiesDialog(DialogWindow):
         self._access_rows = []
 
         def access_row(shift):
-            bits = (mode >> shift) & 7
-            key = bits if rec.is_dir else bits & 6
-            opts = list(choices)
-            idx = next((i for i, (_l, b) in enumerate(opts) if b == key), -1)
-            if idx < 0:                                   # « -wx », « écriture seule »… : montré tel quel
-                opts.append((access_label(bits, rec.is_dir), key))
-                idx = len(opts) - 1
-            row = combo_row(tr("Accès"), [label for label, _b in opts], idx)
-            row._shift, row._opts = shift, opts
+            row = combo_row(tr("Accès"), [label for label, _b in choices])
+            row._shift, row._opts = shift, list(choices)
+            self._show_access(row, mode)
             row.set_sensitive(mine)
             row.connect("notify::selected", lambda r, _p: self._apply_mode(changed=r))
             self._access_rows.append(row)
@@ -552,11 +583,15 @@ class PropertiesDialog(DialogWindow):
         return Adw.NavigationPage(title=tr("Définir des permissions personnalisées"), child=tv, tag="permissions")
 
     def _apply_group(self, row):
+        if self._rereading:
+            return
         gid = row._gids[row.get_selected()]
         try:
-            if st.S_ISLNK(os.lstat(self._mode_path).st_mode):
+            before = os.lstat(self._mode_path)
+            if st.S_ISLNK(before.st_mode):
                 return                  # un lien : rien (et lchown ci-dessous ne le suivrait jamais)
             os.chown(self._mode_path, -1, gid, follow_symlinks=False)
+            self._rights_changed(before, os.lstat(self._mode_path))
         except OSError as e:
             toast(self, e.strerror or str(e))
 
@@ -564,6 +599,8 @@ class PropertiesDialog(DialogWindow):
         """Ne touche que la catégorie modifiée (ou le bit d'exécution) : les autres gardent leurs bits
         exacts, même ceux que la liste ne sait pas montrer (« écriture seule », « -wx »). Avant, tout
         était recalculé depuis les listes : dossier 0754, propriétaire → lecture donnait 0555."""
+        if self._rereading:
+            return
         try:
             s = os.lstat(self._mode_path)
         except OSError:
@@ -588,7 +625,9 @@ class PropertiesDialog(DialogWindow):
             return
         try:
             # jamais à travers un lien, même posé depuis le lstat ci-dessus (audit 2026)
-            fileops.chmod_nofollow(self._mode_path, lambda s: mode if st.S_IMODE(s.st_mode) == old else None)
+            done = fileops.chmod_nofollow(self._mode_path, lambda s: mode if st.S_IMODE(s.st_mode) == old else None)
+            if done:
+                self._rights_changed(*done)
         except OSError as e:
             toast(self, e.strerror or str(e))
         self._sync_summary()
@@ -628,7 +667,8 @@ class PropertiesDialog(DialogWindow):
             dialog.close()
             self._host()._run(tr("Changement des permissions"),
                              lambda j: chmod_tree(j, folder, fperm, fmask, dperm, dmask),
-                             on_done=lambda _j: self._sync_summary())
+                             undo=lambda r: ("chmod", r.kept) if r.kept else None,
+                             on_done=lambda _j: self._reread_rights())
         action.connect("clicked", go)
         self._enclosed_go = go
         dialog.present(self)
@@ -688,21 +728,27 @@ def chmod_tree(job, folder: str, fperm: int, fmask: int, dperm: int, dmask: int)
     fichiers : lecture / écriture (l'exécution reste), dossiers : lecture / écriture / accès. Les liens
     symboliques ne sont ni suivis ni modifiés : parcours par descripteurs (chaque dossier ouvert en O_NOFOLLOW
     RELATIVEMENT à son parent), un lien glissé entre deux étapes ne mène nulle part. Un dossier dont le
-    propriétaire perd la lecture ou l'accès est changé APRÈS son contenu (sinon on s'enfermait dehors)."""
-    res = fileops.Result("chmod")
+    propriétaire perd la lecture ou l'accès est changé APRÈS son contenu (sinon on s'enfermait dehors) ; Ctrl+Z refait
+    donc le chemin exactement à l'envers."""
+    res = job.partial = fileops.Result("chmod")
+    folder = fileops._real_location(folder)
     done = 0
 
-    def dir_mode(fd):
-        return (st.S_IMODE(os.fstat(fd).st_mode) & ~dmask) | dperm
+    def note(path, before, after):
+        nonlocal done
+        done += 1
+        step = fileops.rights_step(path, before, after)
+        if step:
+            res.kept.append(step)
 
     def enter(fd, path):
         """Dossier ouvert : changé tout de suite, ou noté pour après son contenu ; ses éléments listés."""
-        nonlocal done
-        mode = dir_mode(fd)
+        before = os.fstat(fd)
+        mode = (st.S_IMODE(before.st_mode) & ~dmask) | dperm
         later = (mode & 0o500) != 0o500
         if not later:
             os.fchmod(fd, mode)
-            done += 1
+            note(path, before, os.fstat(fd))
         with os.scandir(fd) as it:
             entries = [(e.name, e.is_dir(follow_symlinks=False), e.is_file(follow_symlinks=False)) for e in it]
         return [fd, path, entries, mode if later else None]
@@ -727,8 +773,9 @@ def chmod_tree(job, folder: str, fperm: int, fmask: int, dperm: int, dmask: int)
                 stack.pop()
                 try:
                     if later is not None:
+                        before = os.fstat(fd)
                         os.fchmod(fd, later)
-                        done += 1
+                        note(path, before, os.fstat(fd))
                 except OSError as err:
                     res.errors.append((path, err.strerror or str(err)))
                 finally:
@@ -746,9 +793,10 @@ def chmod_tree(job, folder: str, fperm: int, fmask: int, dperm: int, dmask: int)
                         os.close(cfd)
                         raise
                 elif is_file:
-                    if fileops.chmod_nofollow(name, lambda s: (st.S_IMODE(s.st_mode) & ~fmask) | fperm
-                                              if st.S_ISREG(s.st_mode) else None, dir_fd=fd):
-                        done += 1
+                    states = fileops.chmod_nofollow(name, lambda s: (st.S_IMODE(s.st_mode) & ~fmask) | fperm
+                                                    if st.S_ISREG(s.st_mode) else None, dir_fd=fd)
+                    if states:
+                        note(child, *states)
             except OSError as err:
                 res.errors.append((child, err.strerror or str(err)))
     finally:
