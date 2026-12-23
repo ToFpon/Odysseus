@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import shutil
 import subprocess
 import threading
-from typing import Optional
+from typing import Callable, Optional
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -380,17 +381,25 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 if os.path.lexists(old):
                     full.update(parents(old))
                 continue
+            here = str(old)
             try:
                 if back and str(old) in full:
                     # le ramener emporterait chez lui un élément qui vient d'ailleurs et n'a pas pu y retourner
                     raise OSError(0, tr("Contient encore un élément qui n'a pas pu revenir : laissé en place"))
                 fileops.check_ours(old)
+                if back and str(new).startswith(here + "/"):
+                    # sorti du dossier dont il a pris la place (« Film.mkv/Film.mkv ») : celui-ci revient d'abord
+                    folder, name = os.path.split(here)
+                    here = os.path.join(folder, fileops.unique_name(folder, name, os.path.isdir(here)))
+                    fileops.move_new(str(old), here)
+                    if str(old) in thrown:
+                        put_back(str(old))
                 fileops.remake_home(new)             # vérifié, et recréé s'il a été vidé puis retiré
                 if os.path.lexists(new):
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
                 left = fileops.vacant(str(old), homes)
                 # jamais par-dessus un élément arrivé entre-temps
-                fileops.move_new(str(old), str(new), job.part(i / len(items), 1 / len(items)))
+                fileops.move_new(here, str(new), job.part(i / len(items), 1 / len(items)))
                 now = fileops.placed(str(new), homes)
                 res.created.append(now)
                 res.moved.append((str(old), now))
@@ -404,6 +413,9 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                     res.new_moves.append((left, now))
             except OSError as e:
                 res.errors.append((old, e.strerror or str(e)))
+                if here != old:                      # mis de côté pour rien : il reprend sa place, si elle est libre
+                    with contextlib.suppress(OSError):
+                        fileops._rename_new(here, str(old))
                 if os.path.lexists(old):
                     full.update(parents(old))
         for path in sorted(waiting):
@@ -683,9 +695,10 @@ class FileActions:
         detail = (tr("Impossible d’utiliser ce lien car sa cible « {0} » n’existe pas.").format(target) if target
                   else tr("Impossible d’utiliser ce lien car il ne pointe sur rien."))
         if self.pane.mode == "fs":
+            ours = self._as_shown([rec.path])
             alert(self, tr("Le lien « {0} » est cassé. Voulez-vous le mettre à la corbeille ?").format(rec.name),
                   detail, responses=(("cancel", tr("Annuler")), ("trash", tr("Mettre à la corbeille"))),
-                  default="cancel", callback=lambda r: r == "trash" and self._trash_paths([rec.path]))
+                  default="cancel", callback=lambda r: r == "trash" and self._trash_paths([rec.path], ours))
         else:
             alert(self, tr("Le lien « {0} » est cassé.").format(rec.name), detail,
                   responses=(("cancel", tr("Annuler")),), default="cancel")
@@ -886,7 +899,8 @@ class FileActions:
         au-dessus de laquelle la poser (fenêtre d'archive), sinon celle-ci."""
         done = threading.Event()
         answer = {"v": ("cancel", False)}
-
+        # regardés ici, pas dans le fil principal : un NAS muet, un téléphone occupé y figeaient la fenêtre
+        c.told = tuple(self._describe_item(path) for path in (c.dst, c.src))
         shown = {}
 
         def show():
@@ -915,24 +929,29 @@ class FileActions:
                 return ("cancel", False)
         return answer["v"]
 
+    @staticmethod
+    def _describe_item(path: str) -> str:
+        try:
+            s = os.lstat(path)
+        except OSError:
+            return ""
+        size = tr("dossier") if os.path.isdir(path) else human_size(s.st_size)
+        return f"{size} · {full_date(s.st_mtime)}"
+
     def _conflict_dialog(self, c: fileops.Conflict, reply, parent=None):
         name = os.path.basename(c.dst)
+        existing, new = c.told or (self._describe_item(c.dst), self._describe_item(c.src))
         merge = c.src_is_dir and c.dst_is_dir
         heading = tr("Fusionner le dossier « {0} » ?").format(name) if merge else \
             tr("Remplacer « {0} » ?").format(name)
-
-        def describe(path):
-            try:
-                s = os.lstat(path)
-            except OSError:
-                return ""
-            size = tr("dossier") if os.path.isdir(path) else human_size(s.st_size)
-            return f"{size} · {full_date(s.st_mtime)}"
         # le nom du dossier, comme Nautilus : un chemin complet d'un seul tenant ne passe pas à la ligne et
         # faisait déborder la fenêtre (titre et boutons coupés, vu chez Tof)
         folder = os.path.basename(os.path.dirname(c.dst).rstrip("/")) or os.path.dirname(c.dst)
         body = (tr("Un élément du même nom existe déjà dans « {0} ».").format(folder) + "\n\n" +
-                tr("Existant : {0}").format(describe(c.dst)) + "\n" + tr("Nouveau : {0}").format(describe(c.src)))
+                tr("Existant : {0}").format(existing) + "\n" + tr("Nouveau : {0}").format(new))
+        if c.again:
+            # Traducteurs : des deux éléments du même nom que montre la question « Remplacer ? » (l'existant, le nouveau)
+            body = tr("L'un des deux a changé depuis la question précédente.") + "\n\n" + body
         d = AlertDialog.new(heading, body)
         check = Gtk.CheckButton(label=tr("Appliquer à tous les conflits"))
         d.set_extra_child(check)
@@ -1131,8 +1150,9 @@ class FileActions:
         # un déplacement ne s'annule jamais comme une copie (corbeille) : ses fichiers n'existent plus
         # qu'à la destination
         # 3e élément : éléments remplacés (à la corbeille), remis à leur place par l'annulation
-        undo = (lambda r: (("move", list(r.new_moves), list(r.replaced)) if r.new_moves else None) if move else
-                (("copy", list(r.new_items), list(r.replaced)) if r.new_items else None))
+        def undo(r):
+            made = r.new_moves if move else r.new_items
+            return ("move" if move else "copy", list(made), list(r.replaced)) if made or r.replaced else None
         if "://" in dest or any("://" in p for p in paths):
             self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move),
                       undo=lambda r: undo(r) or (("copy", list(r.new_items)) if r.new_items else None))
@@ -1489,13 +1509,25 @@ class FileActions:
         if not paths:
             return
         if settings["confirm_trash"]:
+            ours = self._as_shown(paths)
             alert(self, tr("Mettre à la corbeille ?"), describe_paths(paths),
-                  responses=(("cancel", tr("Annuler")), ("trash", tr("Mettre à la corbeille"))),
-                  destructive="trash", default="trash", callback=lambda r: r == "trash" and self._trash_paths(paths))
+                  responses=(("cancel", tr("Annuler")), ("trash", tr("Mettre à la corbeille"))), destructive="trash",
+                  default="trash", callback=lambda r: r == "trash" and self._trash_paths(paths, ours))
         else:
             self._trash_paths(paths)
 
-    def _trash_paths(self, paths: list[str]):
+    @staticmethod
+    def _as_shown(paths: list, look: Optional[Callable] = None) -> Callable[[], list]:
+        """Une question s'ouvre sur ces éléments : de quoi ne toucher ensuite qu'à EUX (`fileops.only_ours`). Elle peut
+        rester ouverte longtemps ; un autre fichier, qui a pris ce nom entre-temps, était supprimé pour de bon. Relevé
+        dans un fil (100 000 éléments choisis : 2 s), sans appel système sur un partage réseau."""
+        seen, homes = [], {}
+        look = look or (lambda p: fileops.placed(p, homes))
+        thread = threading.Thread(target=lambda: seen.extend(look(p) for p in paths), daemon=True)
+        thread.start()
+        return lambda: thread.join() or seen
+
+    def _trash_paths(self, paths: list[str], ours: Optional[Callable[[], list]] = None):
         def undo(res):
             return ("trash", list(res.trashed), dict(res.trash_uris)) if res.trashed else None
 
@@ -1505,10 +1537,12 @@ class FileActions:
             if left:
                 self._offer_delete(left)
         self._run(ntr("Mise à la corbeille de {0} élément", "Mise à la corbeille de {0} éléments",
-                      len(paths)).format(len(paths)), lambda j: fileops.trash(j, paths), undo=undo, on_done=done)
+                      len(paths)).format(len(paths)), lambda j: _trash_ours(j, ours() if ours else paths),
+                  undo=undo, on_done=done)
 
     def _offer_delete(self, left: list):
         """Support sans corbeille : comme Nautilus, proposer la suppression définitive."""
+        ours = self._as_shown(left)
         alert(self, ntr("Impossible de déplacer le fichier vers la corbeille, voulez-vous le supprimer "
                         "immédiatement ?",
                         "Impossible de déplacer les fichiers vers la corbeille, voulez-vous les supprimer "
@@ -1518,7 +1552,7 @@ class FileActions:
               default="cancel",
               callback=lambda r: r == "delete" and self._run(
                   tr("Suppression définitive"),
-                  lambda j: (gioops if any("://" in p for p in left) else fileops).delete(j, left)))
+                  lambda j: (gioops if any("://" in p for p in left) else fileops).delete(j, ours())))
 
     def delete(self):
         p = self.pane
@@ -1529,7 +1563,7 @@ class FileActions:
         if not sel:
             return
         if p.mode == "trash":
-            uris = [r.uri for r in sel if r.uri]
+            ours = self._as_shown([r.uri for r in sel if r.uri], lambda u: (u, fileops.trashed_as(u)))
 
             def go_trash(r):
                 if r != "delete":
@@ -1537,15 +1571,17 @@ class FileActions:
 
                 def work(j):
                     res = fileops.Result("delete")
-                    for u in uris:
+                    for u, shown_as in ours():
                         j.check_cancel()
                         try:
+                            if fileops.trashed_as(u) != shown_as:
+                                raise fileops._foreign()
                             # l'élément entier : GVfs refuse de toucher au CONTENU d'un dossier de la corbeille
                             # (« ne peuvent pas être modifiés »), un dossier non vide n'y était jamais supprimé
                             Gio.File.new_for_uri(u).delete(None)
                             res.created.append(u)
-                        except GLib.Error as e:
-                            res.errors.append((u, e.message))
+                        except (OSError, GLib.Error) as e:
+                            res.errors.append((u, fileops.why(e)))
                     trashwatch.settle()
                     return res
                 self._run(tr("Suppression définitive"), work, on_done=lambda j: p.refresh())
@@ -1560,12 +1596,11 @@ class FileActions:
             paths = self._sel_locs()
         if not paths:
             return
+        ours = self._as_shown(paths)
 
         def go(r):
-            if r == "delete" and gio:
-                self._run(tr("Suppression définitive"), lambda j: gioops.delete(j, paths))
-            elif r == "delete":
-                self._run(tr("Suppression définitive"), lambda j: fileops.delete(j, paths))
+            if r == "delete":
+                self._run(tr("Suppression définitive"), lambda j: (gioops if gio else fileops).delete(j, ours()))
         if settings["confirm_delete"] or gio:
             # Google Drive : l'URI ne porte qu'un identifiant (« 1AbC… ») — la question montre les vrais noms
             names = [r.name for r in sel if r.path or r.uri] if gio else \

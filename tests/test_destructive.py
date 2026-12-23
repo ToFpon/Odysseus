@@ -911,7 +911,7 @@ class FatKeyTest(unittest.TestCase):
         os.makedirs(self.src)
 
     def tearDown(self):
-        subprocess.run(["fusermount", "-u", self.key], capture_output=True)
+        subprocess.run(["fusermount", "-uz", self.key], capture_output=True)      # GVfs peut être en train d'y regarder
         self.tmp.cleanup()
 
     def copy(self, names, move=False):
@@ -1112,7 +1112,7 @@ class NtfsFuseTest(unittest.TestCase):
         self.src = os.path.join(self.d, "src")
 
     def tearDown(self):
-        subprocess.run(["fusermount", "-u", self.key], capture_output=True)
+        subprocess.run(["fusermount", "-uz", self.key], capture_output=True)      # GVfs peut être en train d'y regarder
         self.tmp.cleanup()
 
     def test_replace_folder_without_exchange(self):

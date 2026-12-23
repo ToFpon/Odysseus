@@ -1315,24 +1315,33 @@ def _settle_asked(job: Job, o: ExtractOptions, src: str, final: str) -> Optional
     d'office). Dossier sur dossier : Fusionner (chaque conflit à l'intérieur est demandé à son tour) ; sinon
     Remplacer. Garder les deux = « nom (2) », Ignorer = laissé tel quel, Annuler = arrêt (ce qui est déjà rangé
     reste). « Appliquer à tous » vaut pour les conflits du même genre (dossiers / fichiers), comme les copies.
-    Rend le chemin posé, None si ignoré."""
-    from .engine import Cancelled
-    from .fileops import Conflict, _swap_into
-    src_dir = os.path.isdir(src) and not os.path.islink(src)
-    dst_dir = os.path.isdir(final) and not os.path.islink(final)
-    kind = "dir" if (src_dir and dst_dir) else "file"
-    sticky = job.__dict__.setdefault("extract_sticky", {})
-    choice = sticky.get(kind)
-    if choice is None:
-        choice, for_all = o.ask(Conflict(src, final, src_dir, dst_dir)) if o.ask else ("rename", False)
-        if choice == "cancel":
-            raise Cancelled()
-        if for_all:
-            sticky[kind] = choice
+    L'élément déjà là a changé pendant la question : elle est reposée (`_Copier.decide`) — l'ancien est supprimé, sans
+    passer par la corbeille. Rend le chemin posé, None si ignoré."""
+    from .fileops import Conflict, _Changed, _Copier, _swap_into
+    copier = job.__dict__.get("extract_copier")
+    if copier is None:
+        copier = job.extract_copier = _Copier(job, o.ask or (lambda _c: ("rename", False)), 0, 0, False)
+    again = 0
+    for _attempt in range(4):
+        if again and not os.path.lexists(final):
+            return _place(src, final)
+        src_dir = os.path.isdir(src) and not os.path.islink(src)
+        dst_dir = os.path.isdir(final) and not os.path.islink(final)
+        try:
+            choice = copier.decide(Conflict(src, final, src_dir, dst_dir, again=again))[0]
+            break
+        except _Changed as e:
+            again = e.args[1]
+        except Cancelled:
+            for _folder, message in copier.stopped:
+                raise ToolError(message) from None
+            raise
+    else:
+        choice = "rename"                         # change sans arrêt : gardés tous les deux
     if choice == "skip":
         job.extract_skipped = True
         return None
-    if choice == "merge" and kind == "dir":
+    if choice == "merge" and src_dir and dst_dir:
         if _merge_into(src, final, "ask", job, o):
             job.extract_skipped = True
         return final

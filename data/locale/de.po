@@ -6238,3 +6238,6 @@ msgstr "{0}. Die geänderte Datei bleibt hier: {1}"
 
 msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
 msgstr "Das Ziel unterstützt keine symbolischen Links; alles andere wurde entpackt."
+
+msgid "L'un des deux a changé depuis la question précédente."
+msgstr "Eines der beiden hat sich seit der vorherigen Frage geändert."

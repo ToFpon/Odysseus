@@ -5834,3 +5834,6 @@ msgstr "{0}. O ficheiro modificado foi guardado aqui: {1}"
 
 msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
 msgstr "O destino não aceita ligações simbólicas; tudo o resto foi extraído."
+
+msgid "L'un des deux a changé depuis la question précédente."
+msgstr "Um dos dois foi alterado desde a pergunta anterior."

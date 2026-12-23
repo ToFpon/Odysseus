@@ -239,6 +239,36 @@ class SftpTest(OnShare, unittest.TestCase):
                         os.remove(mine)
                 shutil.rmtree(there)
 
+    def test_move_within_the_share(self):
+        """Déplacer d'un dossier à l'autre du partage, « Remplacer » ; et le film sorti du dossier « Film.mkv » dont il
+        prend la place. Renommages refusés : le nouveau et l'ancien sont toujours là, et c'est dit."""
+        refused = [(), *((n,) for n in range(1, 6)), *(tuple(range(n, 9)) for n in range(1, 6))]
+        for i, (film, ranks) in enumerate((film, ranks) for film in (False, True) for ranks in refused):
+            with self.subTest(film=film, ranks=ranks):
+                there, far = f"{self.there}/{i}", f"{self.far}/{i}"
+                src = "Film.mkv/Film.mkv" if film else "A/Film.mkv"
+                write(f"{there}/{src}", b"nouveau")
+                write(f"{there}/" + ("Film.mkv/ancien" if film else "Film.mkv"), b"ancien")
+                self.share.refuse(*ranks)
+                job = Job("essai", lambda j: fileops.transfer(j, [f"{far}/{src}"], far, lambda c: ("replace", False),
+                                                              True)).run_sync()
+                self.share.sane()
+                said = job.error or "".join(f"{p} : {m}" for p, m in job.result.errors)
+                files = {}
+                for folder, _dirs, names in os.walk(there):
+                    for name in names:
+                        with open(os.path.join(folder, name), "rb") as f:
+                            files[os.path.relpath(f.name, there)] = f.read()
+                if files.get("Film.mkv") == b"nouveau":
+                    self.assertEqual((list(files), said), (["Film.mkv"], ""))
+                else:
+                    self.assertEqual(sorted(files.values()), [b"ancien", b"nouveau"])
+                    self.assertIn("Film.mkv", said)
+                    for hidden in [p.split("/")[0] for p in files if p.startswith(".")]:
+                        self.assertIn(hidden, said)
+                self.assertTrue(ranks or "Film.mkv" in files, files)
+                shutil.rmtree(there)
+
 
 class DavTest(AnswersLate, unittest.TestCase):
     kind = "dav"
