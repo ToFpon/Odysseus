@@ -160,12 +160,17 @@ class FolderPanel(Gtk.Box):
         self.entry.set_position(-1)             # la fin du chemin (le dossier) reste visible
         if self._monitor is not None:
             self._monitor.cancel()
+            self._monitor = None
+        if not fsinfo.is_network(self.path):
+            self._watch()
+        self.refresh()
+
+    def _watch(self):
         try:
             self._monitor = Gio.File.new_for_path(self.path).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
             self._monitor.connect("changed", lambda *_: self._queue_refresh())
         except GLib.Error:
-            self._monitor = None
-        self.refresh()
+            pass
 
     def stop(self):
         if self._monitor is not None:
@@ -201,6 +206,8 @@ class FolderPanel(Gtk.Box):
     def _fill(self, gen, recs):
         if gen != self._gen:
             return False
+        if self._monitor is None:            # NAS : une fois lu. Avant, le surveiller attendrait qu'il se réveille
+            self._watch()
         cur = self.selection.get_selected_item()
         keep = cur.rec.name if cur is not None else None      # la sélection survit à un rafraîchissement
         self.store.splice(0, self.store.get_n_items(), [FsItem(r) for r in recs])

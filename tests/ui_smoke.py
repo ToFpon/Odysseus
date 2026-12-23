@@ -782,7 +782,8 @@ def partage_gele(win):
     rendre la main tout de suite ; un garde-fou dégèle au bout de 14 s pour ne pas bloquer le test."""
     import signal
     from odysseus.backend import folder_columns, folder_sort, fsinfo
-    from odysseus.ui import icons, menus
+    from odysseus.ui import common, icons, menus
+    from odysseus.ui.archive_window import open_archive_window
     from odysseus.ui.properties import PropertiesDialog
     if not (shutil.which("mkfs.vfat") and shutil.which("fusefat") and shutil.which("fusermount")):
         log.append("partage gelé : fusefat indisponible, sauté")
@@ -866,6 +867,7 @@ def partage_gele(win):
               "dossier avec un raccourci vers le partage gelé : lu, le raccourci y est un dossier")
         beats = [time.monotonic()]
         beat = GLib.timeout_add(50, lambda: bool(beats.append(time.monotonic()) or True))
+        fsinfo.is_network(link + " 2")          # F2 le demande avant : « rien ici » ne doit pas être retenu
         os.rename(link, link + " 2")                                   # vu par la surveillance du dossier
         yield Wait(2, until=lambda: any(r.path == link + " 2" for r in p.model.all))
         p.select_names(["NAS 2"])
@@ -873,6 +875,8 @@ def partage_gele(win):
         win.activate_action("win.preview", None)
         yield pump(0.5)
         timed("menu du raccourci", lambda: menus.context_menu(win, p, True))
+        timed("application par défaut d'une photo du partage",
+              lambda: common._default_app(Gio.File.new_for_path(os.path.join(link, "photos", "vacances.jpg"))))
         win.activate_action("win.preview", None)
         yield pump(0.2)
         GLib.source_remove(beat)
@@ -885,6 +889,10 @@ def partage_gele(win):
         timed("propriétés du raccourci", lambda: shown_.append(PropertiesDialog(win, [link])))
         yield pump(0.2)
         shown_[0].close()
+        w = open_archive_window(win.get_application(), os.path.join(D, "paquet.zip"), win)
+        timed("dossier du partage dans la fenêtre d'archive", lambda: w.folder.navigate(os.path.join(link, "froid")))
+        yield pump(0.2)
+        w.close()
         # chercher dans ce dossier, le copier : le raccourci n'est suivi nulle part
         p.start_search("note", True)
         yield Wait(3, until=lambda: p.model.all)

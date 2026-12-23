@@ -104,13 +104,19 @@ def place(path: str) -> tuple[str, str, Optional[str]]:
             return where, point, kind
         out = where, point, kind
         if kind not in NETWORK and hops < 40:    # 40 : comme le noyau, pour ceux qui tournent en rond
-            with contextlib.suppress(OSError):
+            try:
                 target = os.path.join(os.path.dirname(where), os.readlink(where))
                 hops += 1
                 out = find(os.path.normpath(target), True)
+            except FileNotFoundError:
+                return out                       # pas retenu : un raccourci arrive peut-être sous ce nom
+            except OSError:
+                pass
         known[path] = out
         return out
-    return find("/" + os.path.abspath(path).lstrip("/"), path.endswith("/"))
+    follow, path = path.endswith("/"), "/" + os.path.abspath(path).lstrip("/")
+    known.pop(path, None)                        # lui, toujours regardé : seuls ses dossiers sont retenus
+    return find(path, follow)
 
 
 def fs_type(path: str) -> Optional[str]:

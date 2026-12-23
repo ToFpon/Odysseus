@@ -391,17 +391,22 @@ def choose_save(parent: Gtk.Widget, title: str, initial_path: str, callback: Cal
 
 
 def _default_app(f: Gio.File) -> Optional[Gio.AppInfo]:
-    try:
-        info = f.query_info("standard::content-type,standard::fast-content-type",
-                            Gio.FileQueryInfoFlags.NONE, None)
-        ctype = info.get_content_type() or info.get_attribute_string("standard::fast-content-type")
-        # « doit accepter les URI » seulement sans chemin local, comme Nautilus
-        # (nautilus_file_has_local_path) : un fichier smb:// a son chemin FUSE de GVfs, qu'une
-        # application en %F reçoit. Avant : not is_native() → TextMaker (%F) écarté au double-clic
-        # sur le NAS, LibreOffice (%U) ouvert à sa place (retour d'utilisateur).
-        return Gio.AppInfo.get_default_for_type(ctype, f.get_path() is None) if ctype else None
-    except GLib.Error:
-        return None
+    def ask(_where):
+        try:
+            info = f.query_info("standard::content-type,standard::fast-content-type",
+                                Gio.FileQueryInfoFlags.NONE, None)
+            return info.get_content_type() or info.get_attribute_string("standard::fast-content-type")
+        except GLib.Error:
+            return None
+    path = f.get_path()
+    # NAS qui dort, ou éteint : son type d'après son nom ; l'application l'attendra, pas la fenêtre
+    guess, unsure = Gio.content_type_guess(f.get_basename(), None)
+    ctype = fsinfo.bounded(ask, path or f.get_uri(), timeout=5 if unsure else 0.3, default=guess)
+    # « doit accepter les URI » seulement sans chemin local, comme Nautilus
+    # (nautilus_file_has_local_path) : un fichier smb:// a son chemin FUSE de GVfs, qu'une
+    # application en %F reçoit. Avant : not is_native() → TextMaker (%F) écarté au double-clic
+    # sur le NAS, LibreOffice (%U) ouvert à sa place (retour d'utilisateur).
+    return Gio.AppInfo.get_default_for_type(ctype, path is None) if ctype else None
 
 
 def _launch_context(parent: Optional[Gtk.Widget]):

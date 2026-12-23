@@ -750,7 +750,9 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
 - PAR UN RACCOURCI (« ~/Vidéos » → /mnt/nas/Vidéos, courant chez qui a un NAS) : seul comptait le chemin ÉCRIT ; un NAS, une
   clé, un partage de GVfs y passaient pour un disque ordinaire, sans aucune des précautions ci-dessus (2.9.19 et avant), et un
   NAS éteint figeait la fenêtre. `fsinfo.place` suit les raccourcis tant qu'on est ici, s'arrête à la porte du réseau (rien ne
-  lui est demandé) et le retient une seconde ; `fs_type`, `trust`, `is_samba`, `is_gvfs`… en viennent tous. « chemin » =
+  lui est demandé) et le retient une seconde, pour les dossiers traversés seulement : l'élément lui-même est toujours regardé
+  (F2 sur un raccourci : « rien ici », demandé juste avant, le faisait passer pour un élément ordinaire, fenêtre figée) ;
+  `fs_type`, `trust`, `is_samba`, `is_gvfs`… en viennent tous. « chemin » =
   l'élément (un raccourci est ici) ; « chemin/ » = où il mène : TOUJOURS la barre pour un dossier affiché ou de destination.
   `is_network` suit toujours. GIO ne reconnaît un partage de GVfs qu'à son vrai chemin (`_gio`), et la corbeille d'un NAS note
   le vrai chemin (`_trash_names`). Miniatures « de cet ordinateur seulement » : d'après le chemin écrit, exprès (elles restent par
@@ -1090,7 +1092,8 @@ principal), puis le montre comme un dossier (un film, si son nom le dit), pas co
 (`test_shortcut_to_a_silent_share`, `test_walk`, `partage_gele`).
 UN NAS QUI DORT (ses disques mettent 5 à 10 s à se réveiller) n'est pas un NAS absent : sans réponse à temps, `default=True`
 dès que la suite se passe dans un fil. Des fichiers déposés dessus étaient ignorés, sans un mot (2.9.19 et avant). Propriétés
-d'un fichier de NAS : la fenêtre d'abord, sa fiche quand il répond (`_when_read`) ; fin de `partage_gele`. Ignorés sur le réseau : vérification
+d'un fichier de NAS : la fenêtre d'abord, sa fiche quand il répond (`_when_read`). Double-clic : son type d'après son nom
+(`_default_app`), l'application attendra. Fin de `partage_gele`. Ignorés sur le réseau : vérification
 au clic (`_check_location`), cadenas (`_parent_writable`), existence des signets. Surveillance posée
 après la lecture réussie (`DirModel._monitor_after_load`). Travaux paresseux sur le réseau : `net_pool`
 (`workers.pool_for`), lectures réseau sans `scan_slot` (un serveur mort garderait le tour : chaque lecture

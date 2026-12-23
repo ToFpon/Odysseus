@@ -1260,6 +1260,16 @@ class FsInfoTest(unittest.TestCase):
                 self.assertEqual((fsinfo.trust(f"{d}/{path}"), fsinfo.is_network(f"{d}/{path}")), ("firm", False), path)
             self.assertEqual([fsinfo.is_fat(f"{d}/Clé/a"), fsinfo.is_fat(f"{d}/Clé")], [True, False])
             self.assertEqual([fsinfo.is_samba(f"{d}/Photos/a"), fsinfo.answers_late(f"{d}/Photos/a")], [True, False])
+            # renommé ou remplacé à l'instant : ce qu'on retient de ses dossiers ne vaut pas pour lui
+            for name in "neuf", "x/relatif", "clé":
+                with self.subTest(name):
+                    fsinfo.is_network(f"{d}/{name}")
+                    if os.path.lexists(f"{d}/{name}"):
+                        os.rename(f"{d}/{name}", f"{d}/x/ancien-{os.path.basename(name)}")
+                    self.assertEqual([fsinfo.is_network(f"{d}/{name}"), fsinfo.trust(f"{d}/{name}/a") == "network"],
+                                     [False, False])
+                    os.symlink(f"{d}/nas/Vidéos", f"{d}/{name}")
+                    self.assertEqual([fsinfo.trust(f"{d}/{name}/a"), fsinfo.is_network(f"{d}/{name}")], ["network", True])
             self.assertEqual(fsinfo.volume_key(f"{d}/Photos/"), f"{gvfs}/smb-share:server=nas,share=photos")
             # le raccourci vers Drive, déplacé, n'emporte pas ce qui est là-bas
             self.assertEqual([n for n in ("Drive", "Drive/", "Drive/x", "Photos/") if fsinfo.is_gio_only(f"{d}/{n}")],
