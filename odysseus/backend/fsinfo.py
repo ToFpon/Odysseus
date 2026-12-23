@@ -6,6 +6,7 @@ caractères interdits (: ? * " < > | \\), pas de liens symboliques, fichiers lim
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import select
@@ -92,6 +93,41 @@ NETWORK = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "afs", "ceph", "gluster
            # point d'automontage pas encore monté : y toucher (stat, isdir) déclenche le montage, qui peut
            # attendre le serveur jusqu'à son délai (90 s) — traité avec les mêmes précautions
            "autofs"}
+
+
+# Montés par le noyau (fstab), qui se souvient de ce que le serveur lui a dit
+REMEMBERED = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "afs", "ceph"}
+FORCE_SYNC, NOFOLLOW, BASIC = 0x2000, 0x100, 0x7ff       # statx
+_statx, _asked = None, ("", 0.0)       # le dossier redemandé en dernier, et quand
+
+
+def full_stat(path: str, flags: int, mask: int) -> Optional[ctypes.Array]:
+    """struct statx : ce qu'os.stat ne sait ni donner ni demander. None : indisponible."""
+    global _statx
+    if _statx is None:
+        try:
+            _statx = ctypes.CDLL(None).statx
+            _statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_char_p]
+        except (OSError, AttributeError):
+            _statx = False
+    at_fdcwd, buf = -100, ctypes.create_string_buffer(256)
+    return buf if _statx and _statx(at_fdcwd, os.fsencode(path), flags, mask, buf) == 0 else None
+
+
+def ask_server(path: str) -> None:
+    """À appeler avant tout contrôle « est-ce encore lui ? », « ce nom est-il libre ? ». Sur un NAS monté par fstab, le
+    noyau y répond de mémoire : une seconde en SMB, jusqu'à une minute en NFS. Ce qu'un collègue venait d'enregistrer
+    ou de ranger depuis un autre PC ne se voyait pas, et partait avec la réponse à « Remplacer ? ». Il redemande donc au
+    serveur, pour ce fichier et, en NFS, pour son dossier (un autre a pu prendre ce nom), une fois par rafale."""
+    global _asked
+    kind = fs_type(path)
+    if kind not in REMEMBERED:
+        return
+    folder, now = os.path.dirname(os.path.abspath(path)), time.monotonic()
+    if not kind.startswith(("cifs", "smb")) and (folder != _asked[0] or now - _asked[1] > 0.1):
+        full_stat(folder, FORCE_SYNC | NOFOLLOW, BASIC)
+        _asked = folder, now
+    full_stat(path, FORCE_SYNC | NOFOLLOW, BASIC)
 
 
 def is_network(path: str) -> bool:

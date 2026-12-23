@@ -40,13 +40,24 @@ def _count(folder: str) -> int:
     return sum(1 for n in names if n + ".trashinfo" in infos)
 
 
+def _ignored() -> set[str]:
+    """Disques dont GVfs ne montre pas la corbeille, exprès : montés à une place du système (/, /srv, /mnt lui-même),
+    sous-volumes btrfs, « x-gvfs-notrash ». Comptés, GVfs passait pour en retard, et relancé pour rien chaque minute."""
+    try:
+        from gi.repository import Gio
+        return {Gio.unix_mount_get_mount_path(m) for m in Gio.unix_mounts_get()[0]
+                if Gio.unix_mount_is_system_internal(m) or "x-gvfs-notrash" in (Gio.unix_mount_get_options(m) or "")}
+    except Exception:  # noqa: BLE001 — ces fonctions ont changé de nom dans GLib 2.84
+        return set()
+
+
 def trash_dirs(uid: int = -1) -> list[str]:
     """Dossiers « files » de toutes les corbeilles visibles : personnelle et disques montés."""
     uid = os.getuid() if uid < 0 else uid
     data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    out = [os.path.join(data, "Trash", "files")]
+    out, ignored = [os.path.join(data, "Trash", "files")], _ignored()
     for point, kind in fsinfo.mounts():
-        if kind in SKIP_TYPES or kind.startswith("fuse.gvfs"):
+        if kind in SKIP_TYPES or kind.startswith("fuse.gvfs") or point in ignored:
             continue
         for d in (os.path.join(point, f".Trash-{uid}", "files"), os.path.join(point, ".Trash", str(uid), "files")):
             if d not in out:
@@ -93,13 +104,15 @@ def compare() -> tuple[int, bool]:
     """(éléments des corbeilles, GVfs en montre moins). Son compte est pris avant ET après le nôtre, deux fois plutôt
     qu'une : pendant qu'on y jette ou qu'on la vide, ils bougent tous, et le relancer à ce moment-là faisait échouer
     l'opération en cours (« Vider la corbeille » : un ou deux fichiers restaient, avec une erreur)."""
-    for again in (False, True):
+    seen = None
+    for _i in range(2):
         before, n, after = gvfs_count(), expected_count(), gvfs_count()
         if None in (before, after) or max(before, after) >= n:
             return n, False
-        if not again:
+        if seen is None:
+            seen = after
             time.sleep(0.3)
-    return n, True
+    return n, after == seen              # son compte bouge : il n'a rien perdu, il est en train de les apprendre
 
 
 def count_and_sync() -> int:

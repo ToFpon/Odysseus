@@ -185,26 +185,10 @@ def _ident(path: str, follow: bool = False) -> tuple:
 
 
 _dated: dict = {}        # st_dev -> faux sur overlay (session d'essai) : un dossier y change de date dès qu'on y touche
-_statx = None
-
-
-def _full_stat(path: str, flags: int, mask: int) -> Optional[ctypes.Array]:
-    """struct statx : ce qu'os.stat ne sait ni donner ni demander. None : indisponible."""
-    global _statx
-    if _statx is None:
-        try:
-            _statx = ctypes.CDLL(None).statx
-            _statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_char_p]
-        except (OSError, AttributeError):
-            _statx = False
-    at_fdcwd, buf = -100, ctypes.create_string_buffer(256)
-    return buf if _statx and _statx(at_fdcwd, os.fsencode(path), flags, mask, buf) == 0 else None
-
-
 def _born(path: str, follow: bool) -> int:
     """Date de création de l'inode, en ns ; 0 si le support ne la tient pas."""
-    nofollow, btime = 0x100, 0x800
-    buf = _full_stat(path, 0 if follow else nofollow, btime)
+    btime = 0x800
+    buf = fsinfo.full_stat(path, 0 if follow else fsinfo.NOFOLLOW, btime)
     if buf is None or not struct.unpack_from("=I", buf)[0] & btime:
         return 0
     sec, ns = struct.unpack_from("=qI", buf, 80)
@@ -223,8 +207,7 @@ def _look_again(folder: str):
         with contextlib.suppress(OSError):
             os.utime(folder, (date := next(_past), date))
     elif fsinfo.trust(folder) != "firm":
-        force_sync, basic = 0x2000, 0x7ff
-        _full_stat(folder, force_sync, basic)
+        fsinfo.full_stat(folder, fsinfo.FORCE_SYNC, fsinfo.BASIC)
 
 
 def _home(path: str, homes: Optional[dict]) -> Optional[Place]:
@@ -396,8 +379,15 @@ def _seen(path: str, homes: dict, again: int = 0) -> Place:
     out = placed(str(path), homes)
     if again != 2 or out.ident is None:
         with contextlib.suppress(OSError):
-            out.state = _state(path, _trust(path))
+            out.state = _state(path, _trust(path)) if again == 2 else _shown_state(out)
     return out
+
+
+def _shown_state(place: Place) -> tuple:
+    """Son état, et pour un dossier sans fiche (clé, NAS) sa date : elle change dès qu'on y range ou qu'on en retire
+    quelque chose, et un autre du même nom n'a pas la même."""
+    state = _state(place, _trust(place))
+    return (*state, os.lstat(place).st_mtime_ns) if state == FOLDER and place.ident is None else state
 
 
 def shown(path: str, homes: dict) -> str:
@@ -406,18 +396,21 @@ def shown(path: str, homes: dict) -> str:
     out = placed(path, homes)
     if isinstance(out, Place) and out.ident is None and not fsinfo.answers_late(out):
         with contextlib.suppress(OSError):
-            out.state = _state(out, _trust(out))
+            out.state = _shown_state(out)
     return out
 
 
-def _moved_on(seen: Place) -> int:
+def _moved_on(seen: Place, gone: bool = False) -> int:
     """0 : toujours ce que montrait la question ; 1 : un autre élément, ou plus rien ; 2 : lui, enregistré depuis. Clé,
-    partage réseau : seules sa taille et sa date le distinguent d'un autre."""
+    partage réseau : seules sa taille et sa date le distinguent d'un autre. gone : un dossier va disparaître, avec tout
+    ce qu'il contient (remplacé, supprimé) ; pour y verser quelque chose, sa date n'importe pas."""
     try:
         if seen.ident is not None and not _still(seen):
             return 1
         if seen.ident is not None and seen.state is None or _state(seen, _trust(seen)) == seen.state:
             return 0
+        if seen.state and seen.state[:1] == FOLDER and os.path.isdir(seen) and not os.path.islink(seen):
+            return 2 if gone and _shown_state(seen) != seen.state else 0
         return 1 if seen.ident is None else 2
     except OSError:
         return 1
@@ -430,8 +423,9 @@ def only_ours(paths: list, res: "Result", exact: bool = False) -> list:
     out = []
     for p in paths:
         try:
-            if exact and (replaced(p) or getattr(p, "state", None) and os.path.lexists(p) and _moved_on(p)):
-                raise _foreign()
+            changed = exact and (replaced(p) or getattr(p, "state", None) and os.path.lexists(p) and _moved_on(p, True))
+            if changed:
+                raise OSError(0, tr("Modifié depuis : laissé tel quel")) if changed == 2 else _foreign()
             check_ours(p)
             out.append(p)
         except OSError as e:
@@ -615,8 +609,11 @@ class _Copied:
 _trust = fsinfo.trust
 
 
-def _state(path: str, trust: str) -> tuple:
-    s = os.lstat(path)
+def _state(path: str, trust: str, s: Optional[os.stat_result] = None) -> tuple:
+    if s is None:
+        if trust == "network":
+            fsinfo.ask_server(path)
+        s = os.lstat(path)
     if st.S_ISLNK(s.st_mode):
         return ("lien", os.readlink(path))
     if st.S_ISDIR(s.st_mode):
@@ -992,6 +989,7 @@ class _Copier:
         self.move = move
         self.sticky: dict = {}       # décision « pour tous » par type de conflit (voir decide)
         self.told: dict = {}         # « Remplacer » pour tous : date de la question ; 0, redit malgré un changement
+        self.listed: dict = {}       # … dossier -> ce qu'il contenait alors (`_around`), sur une clé ou un NAS
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
@@ -1044,13 +1042,35 @@ class _Copier:
             status += f" · {human_size(speed)}/s"
         self.job.progress(self.done / self.total, status)
 
+    def _around(self, dst: str) -> Callable[[], Optional[dict]]:
+        """Question sur dst : ce que contient alors son dossier, {nom : (taille, date)}. Clé, NAS : un document qu'on y
+        dépose garde sa date d'origine, et rien d'autre ne dit qu'il vient d'arriver. Relevé avant de la poser, ou pendant
+        qu'elle attend si c'est long. Pas par GVfs : une requête par fichier."""
+        found: dict = {}
+
+        def look():
+            with contextlib.suppress(OSError), os.scandir(os.path.dirname(dst)) as entries:
+                for e in entries:
+                    s = e.stat(follow_symlinks=False)
+                    found[e.name] = s.st_size, s.st_mtime_ns
+        thread = threading.Thread(target=look, daemon=True)
+        if _trust(dst) != "firm" and not fsinfo.is_gvfs(dst):
+            thread.start()
+            thread.join(0.3)
+            return lambda: thread.join(2) or (None if thread.is_alive() else found)
+        return lambda: None
+
     def _later(self, dst: str, told: int) -> bool:
-        """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous.
-        FAT tient ses dates à 2 secondes près, un partage à la seconde, et l'horloge d'un NAS n'est pas la nôtre : à
-        venir, elle ne dit rien."""
-        s, firm, margin = os.lstat(dst), _trust(dst) == "firm", 2 * 10**9
-        changed = s.st_ctime_ns if firm and s.st_nlink == 1 else 0
-        return told - (0 if firm else margin) < max(s.st_mtime_ns, changed) < time.time_ns() + margin
+        """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous :
+        d'après ce que contenait alors le dossier, sinon d'après sa date. FAT la tient à 2 secondes près, un partage à la
+        seconde, et l'horloge d'un NAS n'est pas la nôtre : à venir, elle ne dit rien."""
+        fsinfo.ask_server(dst)
+        s, trust, margin = os.lstat(dst), _trust(dst), 2 * 10**9
+        if (then := self.listed.get(os.path.dirname(dst))) is not None:
+            return then.get(os.path.basename(dst)) != (s.st_size, s.st_mtime_ns)
+        changed = s.st_ctime_ns if trust != "loose" and s.st_nlink == 1 else 0
+        since, until = told - (0 if trust == "firm" else margin), time.time_ns() + margin
+        return any(since < date < until for date in (s.st_mtime_ns, changed))
 
     def decide(self, c: Conflict, answer: tuple = ()) -> tuple:
         """Réponse à un conflit : (choix, l'élément, celui qui est déjà là) ; l'élément est None : décision « pour tous ».
@@ -1077,7 +1097,7 @@ class _Copier:
             me, there = _seen(c.src, homes), _seen(c.dst, homes, c.again)
             self.chosen.update((s, placed(str(s), homes)) for s in self.waiting)
             self.waiting = []
-            start = time.monotonic()
+            around, start = self._around(c.dst), time.monotonic()
             choice, for_all = self.ask(c)
             self.waited += time.monotonic() - start
             self.exposed = len(self.copied)
@@ -1093,12 +1113,14 @@ class _Copier:
             except OSError as e:
                 self.stopped.append((os.path.dirname(place), e.strerror or str(e)))
                 raise Cancelled() from None
-        changed = _moved_on(there) if choice in ("replace", "merge") else 0
+        changed = _moved_on(there, choice == "replace") if choice in ("replace", "merge") else 0
         if for_all and not changed:
             self.sticky.pop(alike, None)                       # la dernière réponse compte
             self.sticky[alike if choice == "replace" else kind] = choice
             # redit : un programme y écrit sans arrêt, une autre copie arrive là aussi. Pas une question par fichier
             self.told[alike] = 0 if c.again and told else when
+            if choice == "replace":
+                self.listed[os.path.dirname(c.dst)] = around()
         if choice != "skip":
             check_ours(me)
             os.lstat(me)
@@ -1122,14 +1144,15 @@ class _Copier:
             names = self._names[folder] = {n.casefold(): n for n in found} | {n: n for n in found}
         return names.get(name) or names.get(name.casefold())
 
-    def _look(self, path: str) -> Optional[tuple]:
-        """(_trust, _state) pour un déplacement ; une copie simple ne supprimera rien : rien à retenir."""
+    def _look(self, path: str, fd: Optional[int] = None) -> Optional[tuple]:
+        """(_trust, _state) pour un déplacement ; une copie simple ne supprimera rien : rien à retenir. fd : le fichier
+        que nous lisons, quoi que path désigne maintenant."""
         if not self.move:
             return None
-        dev = os.lstat(path).st_dev
-        if dev not in self._trusts:
-            self._trusts[dev] = _trust(path)
-        return self._trusts[dev], _state(path, self._trusts[dev])
+        s = os.lstat(path) if fd is None else os.fstat(fd)
+        if s.st_dev not in self._trusts:
+            self._trusts[s.st_dev] = _trust(path)
+        return self._trusts[s.st_dev], _state(path, self._trusts[s.st_dev], s)
 
     def _now(self, c: _Copied, fresh: bool = False) -> tuple:
         """La copie telle qu'elle est maintenant (voir `identical`). Un dossier disparu, un support qui ne répond plus
@@ -1260,9 +1283,9 @@ class _Copier:
         # restait sous son vrai nom (fichier remplacé sur un NAS : introuvable depuis un PC Windows).
         tmp = dst if dst == self.staged else _tmp_name(os.path.dirname(dst) or ".", "copie")
         tmp_created = False
-        src_state = self._look(src)      # avant la lecture : modifié pendant ou après, il restera
         try:
             with open(src, "rb") as fin:
+                src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.S_IMODE(s.st_mode) | 0o200)
                 tmp_created = True
                 try:
@@ -1542,7 +1565,7 @@ class _Copier:
             self._forget(src, roots_before)
             return None
         try:
-            if there is not None and (changed := _moved_on(there)):
+            if there is not None and (changed := _moved_on(there, True)):
                 raise _Changed(dst, changed)
             twin = self._twin(dst)
             thrown = self.take_place(tmp, dst, keep=twin is None)
@@ -1787,11 +1810,14 @@ def _rename_on_device(src: str, dst: str):
 
 
 def _rename_new(src: str, dst: str):
-    """os.rename qui n'écrase jamais : FileExistsError si dst existe, même apparu à l'instant
-    (renameat2 RENAME_NOREPLACE ; là où ce n'est pas géré, vérification juste avant)."""
+    """os.rename qui n'écrase jamais : FileExistsError si dst existe, même apparu à l'instant (renameat2
+    RENAME_NOREPLACE). Là où ce n'est pas géré (NFS, FUSE), vérification juste avant ; et pour un fichier à nous, un
+    second nom, que le serveur refuse si celui-ci est pris : deux PC copient au même endroit en même temps."""
     if fsinfo.is_gvfs_device(dst) and fsinfo.volume_key(src) == fsinfo.volume_key(dst):
         return _rename_on_device(src, dst)
-    if not _rename2(src, dst, _RENAME_NOREPLACE):
+    if not _rename2(src, dst, _RENAME_NOREPLACE) and not (
+            os.path.basename(src).startswith(".odysseus-") and _second_name(src, dst)):
+        fsinfo.ask_server(dst)
         if os.path.lexists(dst):
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
         os.rename(src, dst)
@@ -1800,15 +1826,28 @@ def _rename_new(src: str, dst: str):
         _unhide(dst)
 
 
+def _second_name(src: str, dst: str) -> bool:
+    """Pose src, une copie cachée à nous, en dst par un lien dur. Faux : dossier, support qui n'en a pas."""
+    try:
+        os.link(src, dst, follow_symlinks=False)
+    except FileExistsError:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst) from None
+    except (OSError, NotImplementedError):
+        return False
+    with contextlib.suppress(OSError):
+        os.unlink(src)
+    return True
+
+
 def _unhide(path: str):
     """NAS monté par fstab : Samba dit « caché » tout nom en point, et le noyau le réécrit avec « lecture seule » quand on
     retire le droit d'écrire. Fichier protégé, copié ou réécrit sous un nom caché : introuvable ensuite sous Windows."""
-    attributes, read_only, hidden, force_sync, basic = "user.cifs.dosattrib", 1, 2, 0x2000, 0x7ff
+    attributes, read_only, hidden = "user.cifs.dosattrib", 1, 2
     with contextlib.suppress(OSError, struct.error):
         mode = st.S_IMODE(os.lstat(path).st_mode)
         if mode & 0o222:
             return
-        _full_stat(path, force_sync, basic)               # sinon le noyau répond pour le nom d'avant
+        fsinfo.ask_server(path)                           # sinon le noyau répond pour le nom d'avant
         now = struct.unpack("=I", os.getxattr(path, attributes, follow_symlinks=False))[0]
         if now & hidden:
             os.chmod(path, mode | 0o200)                  # un attribut ne se change pas sans le droit d'écrire

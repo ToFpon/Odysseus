@@ -172,7 +172,11 @@ x11grab`, et cliquer pour de vrai (xdotool) : c'est là qu'on a vu un clic perdu
 
 Avec `ODYSSEUS_UI_GVFS=1`, ui_smoke lance lui-même gvfsd sur son HOME jetable (un gvfsd lancé à part
 garde le vrai HOME et montre la vraie corbeille) ; sans, les étapes qui lisent trash:/// sont sautées.
-Les tests de corbeille du moteur retirent de la vraie corbeille ce qu'ils y ont mis (`_purge_trash`).
+Les tests de corbeille du moteur retirent de la vraie corbeille ce qu'ils y ont mis (`_purge_trash`, sans GVfs aussi). Aucun ne doit
+la vider sans filtrer : même avec un HOME jetable, trash:/// montre celle des autres disques de qui lance les essais
+(`test_empty_trash` de la 2.9.19 l'aurait vidée ; il a emporté celle d'un marathon voisin).
+Avec `ODYSSEUS_DOCK=1` en plus, trash:/// est surveillée comme par le dock de GNOME. À passer aussi en vrai simple utilisateur
+(uid 1000, `setpriv`), comme chez tout le monde : les étapes qui demandent root se sautent d'elles-mêmes.
 
 Faux Google Drive (`tests/fake_drive.py`, root seulement ; aucun compte, rien ne sort de la machine) : un VRAI gvfsd-google devant un
 serveur en mémoire — www.googleapis.com détourné dans un espace de montage à part, comptes en ligne de GNOME imités sur D-Bus.
@@ -189,7 +193,8 @@ Vrai noyau (`tests/kernel_vm.sh`, qui dit tout en tête ; `on_support.py`) : cel
 vrai Samba et un vrai NFS montés comme par fstab, et de vraies clés FAT, exFAT, NTFS — le bac à sable n'a aucun de ces modules.
 `test cifs question_cases.ToolTest`, `marathon vfat 1000 60 --seul`, et SIMPLE=1 devant : en simple utilisateur, comme chez tout le
 monde (root passe outre la lecture seule et peut tout étiqueter). À sortir pour tout ce qui touche un NAS monté ou une clé : treize
-défauts de la 2.9.19 n'étaient visibles que là. Doivent passer : ToolTest, ExtractionTest, marathon `--seul` et `--pertes`. Échecs connus :
+défauts de la 2.9.19 n'étaient visibles que là. Doivent passer : ToolTest, ExtractionTest, ColleagueTest (cifs, nfs : le collègue a
+sa connexion à lui, /autre, ou le dossier du serveur), marathon `--seul` et `--pertes`. Échecs connus :
 QuestionTest (un fichier échangé contre un autre ne se reconnaît pas), AllTest (homonymes : « (2) » sans question), RefusedTest
 (pas de dossier en lecture seule sur une clé), UndoAuditTest (liens, inodes). Rapide, sans machine : `question_cases.py … --comme=cifs`
 (ou vfat : `taken_for`), et `SupportTest`, qui rejoue ici ces défauts.
@@ -385,8 +390,8 @@ tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre 
 lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question
 reposée : remplacé ; clé, NAS : taille et date seulement, et les éléments choisis suivants n'y sont pas vérifiés (« pour
-tous » : un vieux fichier que quelqu'un y range entre-temps, une date à la minute près sur FTP, ne se voient pas) ;
-fichier tout neuf posé là où un autre programme vient
+tous » : un vieux fichier rangé entre-temps dans un AUTRE dossier que celui de la question, sauf en NFS ; une date à la minute
+près sur FTP) ; fichier tout neuf posé là où un autre programme vient
 d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur nom ; dossier
 versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais Ctrl+Z ne
 range pas tout.
@@ -721,7 +726,22 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
 - Samba note « caché » pour Windows ce qui a porté un instant un nom en point : `_tmp_name(lent=True)` pour un élément prêté. Et le
   noyau le réécrit quand un fichier passe en lecture seule sous un nom à nous (document protégé, réécrit ou rendu par Ctrl+Z) →
   `_rename_new` finit par `_unhide`, qui regarde et corrige (`test_protected_but_not_hidden`).
-- « Supprimer définitivement ? » (tout NAS sans corbeille) : `shown` note taille et date, strict comme ailleurs.
+- « Supprimer définitivement ? » (tout NAS sans corbeille) : `shown` note taille et date, strict comme ailleurs. Un dossier :
+  sa date, qui dit qu'on y a rangé quelque chose depuis, ou que c'en est un autre (`_shown_state` ; « Remplacer le dossier »
+  aussi, `test_folder_touched_meanwhile`).
+- UN COLLÈGUE SUR UN AUTRE PC (`ColleagueTest`, imité ici, vrai sur le banc). Le noyau répond de MÉMOIRE : une seconde en SMB,
+  jusqu'à UNE MINUTE en NFS. Ce qu'il venait d'enregistrer, de ranger ou de retirer ne se voyait pas, et partait pour de bon :
+  « Remplacer ? », « Supprimer définitivement ? », « supprimer après », F8, déplacement (2.9.19 : 25 échecs sur un vrai NFS) →
+  `fsinfo.ask_server` (statx FORCE_SYNC) avant TOUT contrôle « est-ce encore lui ? », « ce nom est-il libre ? » : `_state`,
+  `Original.read`, `_later`, `Backups.stamp`, `_source_state`, `_rename_new`. Un nouveau contrôle doit y passer aussi. Pas
+  `_look` : l'état d'une source est celui du fichier OUVERT (fstat), que le serveur vient de donner.
+  NFS ne sait pas renommer « sans écraser » : notre copie cachée prend son nom par un lien dur, que le serveur refuse s'il est
+  pris (`_second_name`) ; un fichier arrivé sous ce nom pendant la copie était écrasé sans un mot.
+  Coût, compté sur le banc (/proc/fs/cifs/Stats, /proc/self/mountstats) : une requête de plus par fichier déplacé, aucune pour
+  copier en SMB. Demandé à chaque regard, c'était dix : recompter après tout changement.
+  « Remplacer » pour tous : un document qu'on dépose garde sa date d'origine, et Samba donne cette date-là pour le changement
+  aussi → `_around` relève le dossier au moment de la question (`test_old_version_put_back`).
+  Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien.
 - Archive avec un lien (NAS, errno 5) ou un nom interdit (clé, `_there`) : le reste sort, avant rien n'était extrait.
 - Support plein (`test_full`) : la vraie raison, pas « Broken pipe » (`_compress`, `_run_decompress_into`) ; l'échec d'un fichier
   ressort en retard au syncfs du lot → `settle` le relance une fois, les originaux bien arrivés partent ; déplacement dont aucun
@@ -1758,8 +1778,9 @@ fenêtre de recherche dans le contenu.
 - Corbeille / GVfs : au bout d'un moment, gvfsd-trash ne voit plus les `.Trash-1000` des autres disques
   (les fichiers y sont, trash:/// ne les montre plus ; `pkill gvfsd-trash` répare). `backend/trashwatch.py` :
   à chaque lecture de la corbeille, on compte nous-mêmes (éléments de `files/` ayant leur `.trashinfo`,
-  disques réseau / FUSE exclus) ; s'il en manque, `pkill -u UID -x gvfsd-trash` (une fois par minute au
-  plus) puis relecture. GVfs corrigé → comptes égaux, rien ne se passe. `_last_restart` part de -inf, pas de 0.0 :
+  disques réseau / FUSE exclus, et ceux dont GVfs ignore la corbeille exprès, `_ignored` : montés à une place du système,
+  /srv ou /mnt lui-même ; comptés, il était relancé pour rien chaque minute) ; s'il en manque, `pkill -u UID -x gvfsd-trash`
+  (une fois par minute au plus) puis relecture. GVfs corrigé → comptes égaux, rien ne se passe. `_last_restart` part de -inf, pas de 0.0 :
   `time.monotonic()` compte depuis le démarrage, une relance était refusée pendant la première minute (et
   `test_restart_throttled` échouait au hasard sur une machine fraîchement démarrée, vu chez Tof et ici). Le smoke test de la corbeille
   a besoin de GVfs : `dbus-run-session` + `/usr/libexec/gvfsd &` (sinon il est sauté).

@@ -376,7 +376,11 @@ class UndoAuditTest(unittest.TestCase):
         write(f"{self.d}/reste", "d")
         w._trash_paths([f"{self.d}/Gros", f"{self.d}/reste"])
         kind = type(Gio.File.new_for_uri("trash:///"))
-        real = kind.delete
+        real, everything = kind.delete, fileops.trash_items
+
+        def ours(job):
+            """Jamais la corbeille des autres disques branchés : celle de qui lance ces essais, ou d'essais voisins."""
+            return [(info, f) for info, f in everything(job) if (fileops.trash_orig_path(info) or "").startswith(self.d)]
 
         def delete(f, cancel):
             asked.append(f.get_basename())
@@ -384,6 +388,7 @@ class UndoAuditTest(unittest.TestCase):
                 raise GLib.Error.new_literal(Gio.io_error_quark(), "refusé", Gio.IOErrorEnum.PERMISSION_DENIED)
             return real(f, cancel)
         with mock.patch.object(kind, "delete", delete, create=True), \
+                mock.patch.object(fileops, "trash_items", ours), \
                 mock.patch.object(af, "alert", lambda *_a, callback, **_k: callback("empty")):
             for refused, left in ((True, ["reste"]), (False, [])):
                 asked.clear(), LOG.clear()
@@ -391,8 +396,7 @@ class UndoAuditTest(unittest.TestCase):
                     w.empty_trash()
                 self.assertEqual(LOG[-1], ("reste", [("reste", "refusé")]) if refused
                                  else ("toast", tr("Corbeille vidée")))
-                ours = [i for i, _f in fileops.trash_items(None) if fileops.trash_orig_path(i).startswith(self.d)]
-                self.assertEqual([i.get_name() for i in ours], left)      # sans ceux d'un disque tout juste démonté
+                self.assertEqual([info.get_name() for info, _f in ours(None)], left)
                 self.assertIn("reste", asked)
                 self.assertNotIn("0", asked)
 

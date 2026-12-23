@@ -2,11 +2,13 @@
 la machine virtuelle de kernel_vm.sh, qui les lance :
 
     on_support.py test TYPE DOSSIER CLASSE…
-    on_support.py marathon TYPE GRAINE SECONDES [--seul] [--pertes] [--sans-corbeille] [--coupures] [--droits]
+    on_support.py marathon TYPE GRAINE SECONDES [--seul] [--pertes] [--collegue] [--sans-corbeille] [--coupures]
+                  [--droits]
 
 --seul : personne d'autre ne touche aux fichiers, donc rien n'est toléré. --pertes : avec un autre programme, seulement ce
-qui est PERDU (un fichier ne s'y reconnaît qu'à sa taille et à sa date : le reste est connu). --coupures : le serveur du
-NAS, tué au hasard. --droits : ceux des fichiers d'ici, rendus par Ctrl+Z, sont comparés aussi."""
+qui est PERDU (un fichier ne s'y reconnaît qu'à sa taille et à sa date : le reste est connu). --collegue : cet autre
+programme est sur un autre PC, avec sa connexion au NAS. --coupures : le serveur du NAS, tué au hasard. --droits : ceux
+des fichiers d'ici, rendus par Ctrl+Z, sont comparés aussi."""
 
 import contextlib
 import importlib
@@ -37,7 +39,21 @@ def as_root(script: str):
                    stderr=subprocess.DEVNULL)
 
 
-def test(where: str, names: list) -> int:
+SERVED = {"cifs": "/srv/nas", "nfs": "/srv/nfs"}
+
+
+def served(kind: str, path: str) -> str:
+    """Le même fichier d'un NAS, du côté du serveur."""
+    return SERVED[kind] + path[4:] if kind in SERVED and path.startswith("/mnt/") else path
+
+
+def from_afar(kind: str, path: str) -> str:
+    """Le même fichier, vu d'un autre PC (NFS : du serveur). SMB : un fichier que nous venons de lire reste ouvert encore
+    une seconde, et le noyau répond pour lui. NFS : voir `fsinfo.ask_server`."""
+    return f"/autre{path[4:]}" if kind == "cifs" and path.startswith("/mnt/") else served(kind, path)
+
+
+def test(kind: str, where: str, names: list) -> int:
     import undo_audit_cases as cases
     from odysseus.backend.engine import Original
     module = importlib.import_module(names[0].split(".")[0])         # les deux modules : jamais dans le même processus
@@ -72,6 +88,11 @@ def test(where: str, names: list) -> int:
             time.sleep(2)
             out = tree(top)
         return out
+    @contextlib.contextmanager
+    def colleague(path):
+        time.sleep(1.3 if kind == "cifs" else 0.15)
+        yield from_afar(kind, path)
+    module.colleague, module.remembering = colleague, lambda _where: contextlib.nullcontext()
     base.setUp, module.write, module.tree, Original.read = there, settled, settled_tree, staticmethod(first_seen)
     suite = unittest.defaultTestLoader.loadTestsFromNames(names)
     return not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
@@ -79,15 +100,14 @@ def test(where: str, names: list) -> int:
 
 def marathon(kind: str, seed: int, seconds: float, *options):
     import question_cases as q
-    served = {"cifs": "/srv/nas", "nfs": "/srv/nfs"}.get(kind, "")
+    root = SERVED.get(kind, "")
     plain_write, plain_check, someone = q.write, q.Marathon.check, q.Marathon.someone
 
-    def there(path: str) -> str:
-        """Ce que le SERVEUR a vraiment, sans passer par le réseau (le noyau garde ce qu'il a lu une seconde)."""
-        return served + path[4:] if served and path.startswith("/mnt/") else path
+    def there(path: str) -> str:                 # sans passer par le réseau : le noyau se souvient de ce qu'il a lu
+        return served(kind, path)
 
     def back(path: str) -> str:
-        return "/mnt" + path[len(served):] if served and path.startswith(served) else path
+        return "/mnt" + path[len(root):] if root and path.startswith(root) else path
 
     def docs(_self, *tops) -> dict:
         out: dict = {}
@@ -112,7 +132,7 @@ def marathon(kind: str, seed: int, seconds: float, *options):
 
     def write(path: str, data: str):
         """En lecture seule sur un NAS Windows, même root n'y écrit pas ; serveur coupé : l'essai, lui, insiste."""
-        if not served or not path.startswith("/mnt/"):
+        if not root or not path.startswith("/mnt/"):
             return plain_write(path, data)
         for _i in range(60):
             with contextlib.suppress(OSError):
@@ -135,6 +155,17 @@ def marathon(kind: str, seed: int, seconds: float, *options):
             someone(self, c)
         finally:
             self.chosen = chosen
+
+    def colleague(self, c=None):
+        """Les mêmes gestes, faits par un autre PC ; un déplacement par une autre fenêtre d'Odysseus reste d'ici."""
+        time.sleep(1.3 if kind == "cifs" else 0.15)
+        rename, plain = os.rename, q.write
+        os.rename = lambda a, b: rename(from_afar(kind, a), from_afar(kind, b))
+        q.write = lambda path, data: plain_write(from_afar(kind, path), data)
+        try:
+            only_files(self, c) if "--pertes" in options else someone(self, c)
+        finally:
+            os.rename, q.write = rename, plain
 
     def check(self) -> str:
         said = plain_check(self)
@@ -163,6 +194,8 @@ def marathon(kind: str, seed: int, seconds: float, *options):
         q.Marathon.busy = property(lambda _self: False, lambda _self, _value: None)
     if "--pertes" in options:
         q.Marathon.someone = only_files
+    if "--collegue" in options:
+        q.Marathon.someone = colleague
     q.write, q.Marathon.docs, q.Marathon.paths, q.Marathon.check = write, docs, paths, check
     q.Marathon.state = lambda self: {p: (q.read(there(p)), rights(p)) for p in self.everything()}
     q.setUpModule()
@@ -183,7 +216,7 @@ def marathon(kind: str, seed: int, seconds: float, *options):
                 bad += 1
                 break
         if not problem:
-            as_root(f"umount -l /mnt/m{seed}; rm -f /dev/shm/m{seed}.img")
+            as_root(f"umount -l /mnt/m{seed}; umount -l /autre/m{seed} 2> /dev/null; rm -f /dev/shm/m{seed}.img")
         seed += 1
     print(f"== {kind} {' '.join(options)} : {steps} pas, {bad} en échec ; {dict(q.DONE)}", flush=True)
     return bad
@@ -191,4 +224,5 @@ def marathon(kind: str, seed: int, seconds: float, *options):
 
 if __name__ == "__main__":
     what, args, sys.argv = sys.argv[1], sys.argv[2:], sys.argv[:1]
-    os._exit(test(args[1], args[2:]) if what == "test" else marathon(args[0], int(args[1]), float(args[2]), *args[3:]))
+    os._exit(test(args[0], args[1], args[2:]) if what == "test" else
+             marathon(args[0], int(args[1]), float(args[2]), *args[3:]))

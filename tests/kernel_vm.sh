@@ -119,7 +119,9 @@ support() {
   case $1 in
     cifs | nfs) rm -rf "/srv/${1/cifs/nas}/$2"; mkdir -m 777 "/srv/${1/cifs/nas}/$2";;&
     cifs) for _i in $(seq 40); do          # serveur coupé au hasard (--coupures) : encore
-        mount -t cifs "//127.0.0.1/nas/$2" "$to" -o guest,$o,iocharset=utf8 && break; sleep 0.5; done;;
+        mount -t cifs "//127.0.0.1/nas/$2" "$to" -o guest,$o,iocharset=utf8 && break; sleep 0.5; done
+      mkdir -p "/autre/$2"                 # le même, vu d'un autre PC : une connexion à lui, à qui Samba parle à part
+      mount -t cifs "//127.0.0.1/nas/$2" "/autre/$2" -o guest,$o,iocharset=utf8,nosharesock,actimeo=0;;
     nfs) mount -t nfs -o vers=4.2 "127.0.0.1:/$2" "$to";;
     *) rm -f "$img"; truncate -s "${3:-300M}" "$img";;&
     vfat) mkfs.vfat -F 32 "$img" > /dev/null
@@ -172,7 +174,7 @@ case $1 in
     for class in "$@"; do
       n=$((n + 1)) name=t$$-$n
       py="$(player "$c" 900)"
-      jobs+="(support $kind $name; $py test $kind /mnt/$name $class; umount -l /mnt/$name; rm -f /dev/shm/$name.img) & "
+      jobs+="(support $kind $name; $py test $kind /mnt/$name $class; umount -l /mnt/$name /autre/$name; rm -f /dev/shm/$name.img) & "
     done
     run "$as; serve $kind; $jobs wait" 930;;
   marathon)

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -365,7 +366,9 @@ class TrashSyncTest(unittest.TestCase):
                 t.expected_count = t.gvfs_count = lambda n=n: next(n)
                 for _turn in range(5):
                     t.count_and_sync()
-            self.assertEqual(calls, [1])
+            n = itertools.count(100)     # un autre programme en jette des centaines : GVfs suit, un peu derrière
+            t.expected_count, t.gvfs_count = (lambda: next(n)), (lambda: next(n) - 50)
+            self.assertEqual((t.count_and_sync() > 100, calls), (True, [1]))
             t.expected_count, t.gvfs_count = (lambda: 3), (lambda shown=iter([1, 1, 1, 1, 3]): next(shown))
             self.assertTrue(t.wake())                  # relancé, puis attendu
             t.restart_gvfs_trash = lambda: False       # déjà relancé depuis moins d'une minute
@@ -373,6 +376,14 @@ class TrashSyncTest(unittest.TestCase):
             self.assertFalse(t.wake())
         finally:
             t.expected_count, t.gvfs_count, t.restart_gvfs_trash = saved
+
+    def test_disks_gvfs_ignores(self):
+        """La corbeille d'un disque monté à une place du système (/srv, /mnt lui-même) n'est montrée par personne."""
+        from odysseus.backend import trashwatch as t
+        mounts = [("/", "ext4"), ("/mnt/data", "ext4"), ("/media/x/CLE", "vfat")]
+        with unittest.mock.patch.object(t.fsinfo, "mounts", lambda: mounts):
+            points = {os.path.dirname(os.path.dirname(d)) for d in t.trash_dirs(1000)[1:]}
+        self.assertEqual(points, {"/mnt/data", "/mnt/data/.Trash", "/media/x/CLE", "/media/x/CLE/.Trash"})
 
 
 class MountTrashTest(unittest.TestCase):

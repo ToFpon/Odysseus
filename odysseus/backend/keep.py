@@ -26,7 +26,7 @@ from typing import Callable, Optional
 from gi.repository import GLib
 
 from ..i18n import tr
-from . import fileops
+from . import fileops, fsinfo
 from .engine import Job, Original
 
 UNDO_DIR = os.path.join(GLib.get_user_cache_dir(), "odysseus", "undo")
@@ -139,7 +139,8 @@ class Backups:
     @staticmethod
     def stamp(path: str) -> tuple:
         """Empreinte légère de l'état d'un fichier (taille, date à la nanoseconde, inode)."""
-        st = os.stat(real(path))
+        fsinfo.ask_server(path := real(path))
+        st = os.stat(path)
         return (st.st_size, st.st_mtime_ns, st.st_ino)
 
     def keep(self, path: str) -> Optional[str]:

@@ -33,6 +33,7 @@ class Original:
     def read(cls, path: str) -> Original:
         """Cible et métadonnées à revérifier avant de remplacer un original."""
         target = os.path.realpath(path, strict=True)
+        fsinfo.ask_server(target)
         st = os.stat(target)
         # partage réseau, clé : l'inode y change tout seul, chaque opération un peu longue était refusée
         ino, ctime = (st.st_ino, st.st_ctime_ns) if fsinfo.trust(target) == "firm" else (0, 0)

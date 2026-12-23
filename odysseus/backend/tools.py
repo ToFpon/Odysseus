@@ -506,6 +506,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
             # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
             for name, expected in zip(parts, signatures, strict=True):
                 job.check_cancel()
+                fsinfo.ask_server(name)
                 if signature(os.lstat(name)) != expected:
                     raise ToolError(f"{os.path.basename(name)} : " + tr("Modifié depuis : laissé tel quel"))
             check_free(f"{base}.{len(parts) + 1:03d}")

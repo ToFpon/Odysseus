@@ -1399,6 +1399,9 @@ def emblemes_droits(win):
     après le nom. Le bac à sable tourne en root (qui a tous les droits) : on se fait passer pour
     l'utilisateur 1000."""
     from odysseus.ui import icons
+    if os.getuid():
+        print("- fichiers à d'autres utilisateurs, impossibles sans être root : test sauté")
+        return
     folder = tempfile.mkdtemp(dir=D, prefix="droits ")
     for name, mode, owner in (("a moi.txt", 0o644, 1000), ("systeme", 0o755, 0), ("lost+found", 0o700, 0)):
         path = os.path.join(folder, name)

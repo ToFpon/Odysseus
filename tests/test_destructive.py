@@ -17,6 +17,7 @@ import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -69,14 +70,20 @@ def write(path, data):
 
 
 def _purge_trash(prefix):
-    """Les tests de corbeille passent par la VRAIE corbeille (GIO) : on en retire ce qu'ils y ont mis."""
-    for info, f in fileops.trash_items(None):
-        orig = info.get_attribute_byte_string("trash::orig-path") or ""
-        if orig == prefix or orig.startswith(prefix.rstrip("/") + "/"):
-            try:
-                f.delete(None)
-            except Exception:  # noqa: BLE001
-                pass
+    """Les tests de corbeille passent par la VRAIE corbeille (GIO) : on en retire ce qu'ils y ont mis, même sans GVfs."""
+    def ours(path: str) -> bool:
+        return (path + "/").startswith(prefix.rstrip("/") + "/")
+    fileops.expunge(Job("", None), [(info, f) for info, f in fileops.trash_items(None)
+                                    if ours(info.get_attribute_byte_string("trash::orig-path") or "")])
+    trash = os.path.join(GLib.get_user_data_dir(), "Trash")
+    for note in os.scandir(f"{trash}/info") if os.path.isdir(f"{trash}/info") else ():
+        if note.stat().st_mtime > time.time() - 3600:
+            with open(note.path, errors="surrogateescape") as f:
+                path = next((line[5:].strip() for line in f if line.startswith("Path=")), "")
+            if ours(unquote(path)):
+                left = f"{trash}/files/{note.name.removesuffix('.trashinfo')}"
+                shutil.rmtree(left) if os.path.isdir(left) and not os.path.islink(left) else os.remove(left)
+                os.remove(note.path)
 
 
 class DestructiveTest(unittest.TestCase):

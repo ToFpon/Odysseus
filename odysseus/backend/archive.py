@@ -508,6 +508,7 @@ def _source_snapshot(job, sources):
             path, firm = todo.pop()
             if path in states:
                 continue
+            fsinfo.ask_server(path)
             states[path] = _source_state(os.lstat(path), firm)
             if stat.S_ISDIR(states[path][2]):
                 with os.scandir(path) as entries:
@@ -527,6 +528,7 @@ def _remove_sources(sources, states):
         expected = states[path]
         key = expected[:2] if firm else path
         expected = updated.get(key, expected)
+        fsinfo.ask_server(path)
         try:
             current = _source_state(os.lstat(name, dir_fd=fd), firm)
             if stat.S_ISDIR(expected[2]):
