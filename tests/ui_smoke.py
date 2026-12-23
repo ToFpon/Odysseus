@@ -21,7 +21,7 @@ os.environ["XDG_CONFIG_HOME"] = os.path.join(TMP, "home", ".config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(TMP, "home", ".cache")
 os.environ["XDG_DATA_HOME"] = os.path.join(TMP, "home", ".local", "share")
 os.makedirs(os.environ["HOME"])
-GVFSD = DRIVE = None
+GVFSD = DRIVE = DOCK = None
 if os.environ.get("ODYSSEUS_UI_GVFS") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
     sys.path.insert(0, os.path.join(ROOT, "tests"))
     import fake_drive
@@ -33,6 +33,11 @@ if os.environ.get("ODYSSEUS_UI_GVFS") and os.environ.get("DBUS_SESSION_BUS_ADDRE
     # (lancé à part, il garde le vrai HOME et montre la vraie corbeille). Sous dbus-run-session.
     GVFSD = subprocess.Popen(["/usr/libexec/gvfsd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
+    if os.environ.get("ODYSSEUS_DOCK"):          # la corbeille surveillée, comme par le dock de GNOME (undo_audit_cases)
+        os.makedirs(os.environ["XDG_DATA_HOME"])
+        DOCK = subprocess.Popen(["gio", "monitor", "-d", "trash:///"], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        time.sleep(1)
 
 import gi  # noqa: E402
 
@@ -4534,6 +4539,18 @@ def compteur_corbeille(win):
     win._ask_conflict = ask
     check(sb._trash_n == 1 and os.listdir(files) == ["lettre.txt"],
           f"« Remplacer » : l'ancien est compté dans la corbeille ({sb._trash_n})")
+    # GVfs en annonce moins : relancé, mais à la fin de l'opération. Au milieu de « Vider la corbeille », où les comptes
+    # bougent, un ou deux fichiers restaient, avec une erreur
+    from odysseus.backend import trashwatch
+    real, calls = (trashwatch.gvfs_count, trashwatch.restart_gvfs_trash), []
+    trashwatch.gvfs_count, trashwatch.restart_gvfs_trash = (lambda: 0), (lambda: calls.append(1))
+    win._run("", lambda _j: time.sleep(1.6))
+    sb.refresh_trash_count()
+    yield pump(1.4)
+    during = len(calls)
+    yield Wait(5, until=lambda: calls)
+    trashwatch.gvfs_count, trashwatch.restart_gvfs_trash = real
+    check((during, len(calls)) == (0, 1), f"GVfs relancé à la fin de l'opération, pas pendant ({during}, {len(calls)})")
     shutil.rmtree(trash)
 
 
@@ -6917,8 +6934,8 @@ def on_window(_a, w):
 
 app.connect("window-added", on_window)
 app.run([sys.argv[0], D])
-if GVFSD is not None:
-    GVFSD.terminate()
+for program in filter(None, (DOCK, GVFSD)):
+    program.terminate()
 shutil.rmtree(TMP, ignore_errors=True)
 sys.stderr.flush()
 time.sleep(0.2)                 # le fil de relecture finit de lire la sortie d'erreur

@@ -1208,13 +1208,10 @@ class Pane(Gtk.Box):
     def _check_trash(self):
         """Bug de GVfs : gvfsd-trash finit par ne plus voir les corbeilles des autres disques. On compte
         nous-mêmes (dans un fil : un disque peut être lent) ; s'il en manque, relance et relecture."""
-        shown = len(self.model.all)
-
         def work():
-            expected = trashwatch.expected_count()
-            if expected > shown and trashwatch.restart_gvfs_trash():
-                GLib.timeout_add(1500, lambda: (self.mode == "trash" and not getattr(self, "_retired", False)
-                                                and self.refresh(), False)[1])
+            if trashwatch.wake():
+                GLib.idle_add(lambda: (self.mode == "trash" and not getattr(self, "_retired", False)
+                                       and self.refresh(), False)[1])
         threading.Thread(target=work, daemon=True).start()
 
     def _on_items_changed(self, _m, pos, removed, added):

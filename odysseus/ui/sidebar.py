@@ -18,6 +18,7 @@ from ..backend.engine import human_size
 from ..i18n import ntr, tr
 from ..settings import settings
 from .common import SpringLoad, alert, ask_text, drop_locations, drop_mode, popup_menu, shown, space_later, toast
+from .jobs import manager
 
 UNMOUNT_NOTIFICATION = "unmount"        # même identifiant : « Écriture… » est remplacée par « … retiré »
 
@@ -255,9 +256,10 @@ class Sidebar(Gtk.Box):
             # comptages superposés (corbeille vidée, clé lente) : seul le plus récent s'affiche, sinon
             # un comptage lent fini en dernier laissait « 523 » sur une corbeille vide
             self._trash_seq = seq = getattr(self, "_trash_seq", 0) + 1
+            busy = bool(manager.running)         # ne pas relancer GVfs sous une opération : recompté à la fin
 
             def work():
-                n = trashwatch.count_and_sync()
+                n = trashwatch.expected_count() if busy else trashwatch.count_and_sync()
                 dirs = [d for d in trashwatch.trash_dirs() if os.path.isdir(d)]
                 GLib.idle_add(lambda: (seq == self._trash_seq and self._trash_counted(n, dirs), False)[1])
             threading.Thread(target=work, daemon=True).start()

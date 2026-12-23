@@ -1,0 +1,194 @@
+"""Les essais de question_cases et d'undo_audit_cases sur un VRAI support (cifs, nfs, vfat, exfat, ntfs3, ntfs-3g), dans
+la machine virtuelle de kernel_vm.sh, qui les lance :
+
+    on_support.py test TYPE DOSSIER CLASSE…
+    on_support.py marathon TYPE GRAINE SECONDES [--seul] [--pertes] [--sans-corbeille] [--coupures] [--droits]
+
+--seul : personne d'autre ne touche aux fichiers, donc rien n'est toléré. --pertes : avec un autre programme, seulement ce
+qui est PERDU (un fichier ne s'y reconnaît qu'à sa taille et à sa date : le reste est connu). --coupures : le serveur du
+NAS, tué au hasard. --droits : ceux des fichiers d'ici, rendus par Ctrl+Z, sont comparés aussi."""
+
+import contextlib
+import importlib
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(HERE), HERE]
+os.chdir(HERE)
+
+
+def settle(path: str, ago: int = 10):
+    """Sur un NAS, la date d'un fichier tout neuf bouge pendant une seconde ; FAT la tient à 2 secondes près. Ceux des
+    essais sont là depuis un moment (ago) ; ceux qu'ils enregistrent de nouveau, à l'instant."""
+    os.utime(path, ns=(time.time_ns() - ago * 10**9,) * 2)
+
+
+def as_root(script: str):
+    """Monter, démonter : l'affaire de root, même quand les essais tournent en simple utilisateur (`simple`)."""
+    up = ["/srv/ici/racine", "-p", "-c", 'exec setpriv --reuid=0 --regid=0 --clear-groups bash -c "$0"']
+    subprocess.run([*(up if os.getuid() else ["bash", "-c"]), f". /partage/support.sh; {script}"], check=True,
+                   stderr=subprocess.DEVNULL)
+
+
+def test(where: str, names: list) -> int:
+    import undo_audit_cases as cases
+    from odysseus.backend.engine import Original
+    module = importlib.import_module(names[0].split(".")[0])         # les deux modules : jamais dans le même processus
+    base = module._Quiet if hasattr(module, "_Quiet") else module.UndoAuditTest
+    set_up, write, read, seen, tree = base.setUp, module.write, Original.read, set(), getattr(module, "tree", None)
+
+    def there(self):
+        set_up(self)
+        self.d = self.support = tempfile.mkdtemp(dir=where)
+        # l'essai où un autre programme vide la corbeille y laisse un fantôme. Il est cherché dès qu'un élément manque :
+        # les comptes ne disent rien ici, les essais lancés en même temps jettent dans les mêmes corbeilles
+        cases.trashwatch.compare = lambda: (cases.trashwatch.expected_count(), True)
+        cases.trashwatch.restart_gvfs_trash = lambda: print("GVfs relancé :", self.id()) or cases.restart_ours()
+
+    def settled(path, *args, **more):
+        again = os.path.lexists(path)
+        write(path, *args, **more)
+        if path.startswith(where):
+            seen.add(path)
+            settle(path, 0 if again else 10)
+
+    def first_seen(path, *args, **more):                              # images et PDF que l'essai fabrique lui-même
+        real = os.path.realpath(path)
+        if path.startswith(where) and real not in seen and os.path.exists(real):
+            seen.add(real)
+            settle(real)
+        return read(path, *args, **more)
+
+    def settled_tree(top):                       # NAS : supprimé, mais encore listé une seconde, si un programme le tenait
+        out = tree(top)
+        if any("/.odysseus-" in f"/{name}" for name in out):
+            time.sleep(2)
+            out = tree(top)
+        return out
+    base.setUp, module.write, module.tree, Original.read = there, settled, settled_tree, staticmethod(first_seen)
+    suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+    return not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
+
+
+def marathon(kind: str, seed: int, seconds: float, *options):
+    import question_cases as q
+    served = {"cifs": "/srv/nas", "nfs": "/srv/nfs"}.get(kind, "")
+    plain_write, plain_check, someone = q.write, q.Marathon.check, q.Marathon.someone
+
+    def there(path: str) -> str:
+        """Ce que le SERVEUR a vraiment, sans passer par le réseau (le noyau garde ce qu'il a lu une seconde)."""
+        return served + path[4:] if served and path.startswith("/mnt/") else path
+
+    def back(path: str) -> str:
+        return "/mnt" + path[len(served):] if served and path.startswith(served) else path
+
+    def docs(_self, *tops) -> dict:
+        out: dict = {}
+        for top in map(there, tops):
+            for path in [top] if os.path.isfile(top) else [os.path.join(r, f) for r, _d, fs in os.walk(top) for f in fs]:
+                if "/.Trash-" not in path or "/.Trash-" in top:
+                    out.setdefault((q.read(path) or "").replace(":", "."), []).append(back(path))
+        return out
+
+    def paths(self, folders=False) -> list:
+        out = []
+        for root in self.roots:
+            for folder, dirs, files in os.walk(there(root)):
+                dirs[:] = sorted(d for d in dirs if d not in ("réserve", "ailleurs") and not d.startswith(".Trash-"))
+                if back(folder) != root or folders:
+                    out += [os.path.join(back(folder), n) for n in dirs + ([] if folders else sorted(files))]
+        return out
+
+    def rights(path: str) -> str:                                     # une clé, un NAS Windows n'en gardent pas
+        kept = "--droits" in options and (kind == "nfs" or not path.startswith("/mnt/"))
+        return oct(os.stat(path).st_mode) if kept else ""
+
+    def write(path: str, data: str):
+        """En lecture seule sur un NAS Windows, même root n'y écrit pas ; serveur coupé : l'essai, lui, insiste."""
+        if not served or not path.startswith("/mnt/"):
+            return plain_write(path, data)
+        for _i in range(60):
+            with contextlib.suppress(OSError):
+                plain_write(path, data)
+                with open(path, "rb") as f:
+                    os.fsync(f.fileno())
+                if q.read(there(path)) == data:
+                    return
+            subprocess.run(["setfattr", "-x", "user.DOSATTRIB", there(path)], stderr=subprocess.DEVNULL)
+            with contextlib.suppress(OSError):
+                os.chmod(there(path), 0o744)
+            time.sleep(0.3)
+        raise SystemExit(f"l'essai n'a pas pu écrire {path}")
+
+    def only_files(self, c=None):                                     # un dossier échangé contre un autre ne se voit pas
+        chosen = self.chosen
+        if c is None:
+            self.chosen = [p for p in chosen if os.path.isfile(p) and not any(p.startswith(o + "/") for o in chosen)]
+        try:
+            someone(self, c)
+        finally:
+            self.chosen = chosen
+
+    def check(self) -> str:
+        said = plain_check(self)
+        known = {"--pertes": "touché sans", "--coupures": "resté caché"}
+        return "" if any(o in options and said.startswith(known[o]) for o in known) else said or hidden(self.roots[-1])
+
+    def hidden(root: str) -> str:
+        """« Caché » pour un PC Windows, sans point devant son nom : il a porté un des nôtres, un instant."""
+        for folder, dirs, files in os.walk(there(root)) if kind == "cifs" else ():
+            for path in (os.path.join(folder, n) for n in dirs + files if not n.startswith(".")):
+                with contextlib.suppress(OSError):
+                    if os.getxattr(path, "user.DOSATTRIB", follow_symlinks=False)[12] & 2:
+                        return f"caché pour Windows : {path}"
+        return ""
+
+    def cuts():
+        while True:
+            time.sleep(random.uniform(2, 8))
+            as_root("pkill -9 -x smbd")
+            time.sleep(random.choice([0.2, 0.9, 3]))
+            as_root("rm -f /srv/etat/*.pid; nas")
+    if "--coupures" in options:
+        as_root("nas")
+        threading.Thread(target=cuts, daemon=True).start()
+    if "--seul" in options:
+        q.Marathon.busy = property(lambda _self: False, lambda _self, _value: None)
+    if "--pertes" in options:
+        q.Marathon.someone = only_files
+    q.write, q.Marathon.docs, q.Marathon.paths, q.Marathon.check = write, docs, paths, check
+    q.Marathon.state = lambda self: {p: (q.read(there(p)), rights(p)) for p in self.everything()}
+    q.setUpModule()
+    case = q.MarathonTest()
+    case.setUp()
+    end, steps, bad = time.monotonic() + seconds, 0, 0
+    while time.monotonic() < end and bad < 4:
+        as_root(f"support {kind} m{seed}")
+        world = q.Marathon(seed, tempfile.mkdtemp(dir=case.d), f"/mnt/m{seed}", "--sans-corbeille" not in options)
+        world.plain |= "--coupures" in options                        # un refus est permis, s'il est dit
+        problem = ""
+        for n in range(200):
+            if time.monotonic() > end:
+                break
+            steps += 1
+            if problem := world.step():
+                print(f"## graine {seed}, pas {n} : {problem}\n", flush=True)
+                bad += 1
+                break
+        if not problem:
+            as_root(f"umount -l /mnt/m{seed}; rm -f /dev/shm/m{seed}.img")
+        seed += 1
+    print(f"== {kind} {' '.join(options)} : {steps} pas, {bad} en échec ; {dict(q.DONE)}", flush=True)
+    return bad
+
+
+if __name__ == "__main__":
+    what, args, sys.argv = sys.argv[1], sys.argv[2:], sys.argv[:1]
+    os._exit(test(args[1], args[2:]) if what == "test" else marathon(args[0], int(args[1]), float(args[2]), *args[3:]))

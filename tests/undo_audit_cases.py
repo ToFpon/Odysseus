@@ -31,29 +31,43 @@ gi.require_version("Adw", "1")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import batchrename, fileops, folder_colors, folder_columns, folder_prefs, folder_sort  # noqa: E402
+from odysseus.backend import trashwatch  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 from odysseus.ui import actions_files as af  # noqa: E402
 
-GVFSD = None
+GVFSD = DOCK = None
 LOG: list = []
 
 
 def setUpModule():
-    global GVFSD
+    """ODYSSEUS_DOCK=1 : la corbeille est surveillée, comme par le dock de GNOME. GVfs la suit alors par inotify, au lieu
+    de la relire à chaque question si sa date a changé : deux façons de se tromper différentes."""
+    global GVFSD, DOCK
     if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and os.path.exists("/usr/libexec/gvfsd"):
         GVFSD = subprocess.Popen(["/usr/libexec/gvfsd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
+        if os.environ.get("ODYSSEUS_DOCK"):
+            os.makedirs(os.environ["XDG_DATA_HOME"], exist_ok=True)      # sinon GVfs ne voit jamais la corbeille naître
+            DOCK = subprocess.Popen(["gio", "monitor", "-d", "trash:///"], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            time.sleep(1.0)
+    trashwatch.restart_gvfs_trash = lambda: False       # d'autres essais en ont un aussi ; et aucun ne doit y compter
 
 
 def tearDownModule():
-    if GVFSD:
-        GVFSD.terminate()
+    for program in filter(None, (DOCK, GVFSD)):
+        program.terminate()
     shutil.rmtree(BASE, ignore_errors=True)
 
 
 def gvfs() -> bool:
     return GVFSD is not None and GVFSD.poll() is None
+
+
+def restart_ours() -> bool:
+    """`restart_gvfs_trash`, celui de ces essais seulement."""
+    return subprocess.run(["pkill", "-P", str(GVFSD.pid), "-x", "gvfsd-trash"]).returncode == 0
 
 
 class _Mgr:
@@ -377,7 +391,8 @@ class UndoAuditTest(unittest.TestCase):
                     w.empty_trash()
                 self.assertEqual(LOG[-1], ("reste", [("reste", "refusé")]) if refused
                                  else ("toast", tr("Corbeille vidée")))
-                self.assertEqual([i.get_name() for i, _f in fileops.trash_items(None)], left)
+                ours = [i for i, _f in fileops.trash_items(None) if fileops.trash_orig_path(i).startswith(self.d)]
+                self.assertEqual([i.get_name() for i in ours], left)      # sans ceux d'un disque tout juste démonté
                 self.assertIn("reste", asked)
                 self.assertNotIn("0", asked)
 

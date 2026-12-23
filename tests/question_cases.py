@@ -206,7 +206,7 @@ class _Quiet(unittest.TestCase):
                     self.addCleanup(patch.stop)
         SAID.clear()
         cases.LOG.clear()
-        self.d = tempfile.mkdtemp(dir=cases.HOME)          # même disque que la corbeille
+        self.d = self.support = tempfile.mkdtemp(dir=cases.HOME)       # même disque que la corbeille ; voir on_support
 
 
 class QuestionTest(_Quiet):
@@ -833,6 +833,34 @@ class SupportTest(_Quiet):
                             self.assertEqual((tree(d), os.path.exists(f"{nas}/P")), (before, False))
                     self.assertEqual(len(SAID), link)
 
+    def test_protected_but_not_hidden(self):
+        """Un NAS Windows dit « caché » un nom en point, et le noyau le réécrit avec « lecture seule » : document protégé
+        rendu par Ctrl+Z, dossier protégé qui en remplace un autre, introuvables ensuite depuis un PC Windows."""
+        chmod, name, read_only, hidden = os.chmod, "user.cifs.dosattrib", 1, 2
+
+        def bits(path) -> int:
+            return os.getxattr(path, name)[0] if name in os.listxattr(path) else 0
+
+        def server(path, mode, **k):
+            now = bits(path) & ~read_only
+            if not mode & 0o222:
+                now |= read_only | (hidden if os.path.basename(path).startswith(".") else 0)
+            chmod(path, mode | 0o200, **k)
+            os.setxattr(path, name, bytes([now, 0, 0, 0]))
+            chmod(path, mode, **k)
+        d, w = self.folder("doc", "A/P/x", "P/x")
+        with taken_for("cifs", d), mock.patch.object(os, "chmod", server):
+            os.chmod(f"{d}/doc", 0o444)
+            os.chmod(f"{d}/A/P", 0o555)
+            replace_in(w, [f"{d}/doc"], "doc", "neuf")
+            for text, key in (("neuf", w.undo), ("doc", w.redo), ("neuf", w.undo)):
+                self.assertEqual((read(f"{d}/doc"), bits(f"{d}/doc")), (text, read_only))
+                key()
+            w.run_transfer([f"{d}/A/P"], d, move=False)
+            self.assertEqual((read(f"{d}/P/x"), bits(f"{d}/P"), SAID), ("A/P/x", read_only, []))
+            os.chmod(f"{d}/A/P", 0o755)
+            os.chmod(f"{d}/P", 0o755)
+
     def test_archive_with_one_impossible_name(self):
         """Un seul nom interdit sur une clé (« 10:30 »), un seul lien sur un NAS, et RIEN n'était extrait de l'archive."""
         d, w = self.folder("s/10:30/a?", "s/10:30/b", "s/c", "nas/x")
@@ -937,6 +965,67 @@ class SupportTest(_Quiet):
                         w.undo()
                 self.assertEqual((tree(d), SAID), (before, []))
                 self.assertEqual({f: read(f"{key}/{f}") for f in before}, {f: f"ancien {f}" for f in before})
+
+    def test_ghosts_in_the_trash(self):
+        """GVfs relit la corbeille avant chaque départ, mais seulement si sa date a changé (toutes les 4 ms au mieux avant
+        Linux 6.13, toutes les 2 s sur une clé) : il gardait un fantôme du dernier parti, et le même nom jeté de nouveau
+        restait invisible. Ctrl+Z : « n'est plus dans la corbeille ». Laissé par un autre programme : GVfs est relancé."""
+        kind = type(Gio.File.new_for_uri("trash:///"))
+        delete, items, clock, restarts = kind.delete, fileops.trash_items, [10**9], []
+
+        def folder_of(f) -> str:
+            with contextlib.suppress(GLib.Error):
+                uri = f.query_info("standard::target-uri", 0, None).get_attribute_string("standard::target-uri")
+                return os.path.dirname(Gio.File.new_for_uri(uri).get_path())
+            return ""                        # d'autres essais, en même temps, vident la leur
+
+        def ours(job):
+            return [(info, f) for info, f in items(job) if folder_of(f) == files]
+
+        def same_date(f, cancel):
+            out = delete(f, cancel)
+            os.utime(files, (clock[0],) * 2)
+            return out
+
+        def wait(seconds):
+            clock[0] += 2 * (seconds > 0.004)
+
+        def another_program():
+            for _info, f in fileops.trash_items(None):
+                same_date(f, None)
+
+        def from_the_page():
+            self.w._sel = lambda: [SimpleNamespace(uri=f.get_uri(), name="") for _info, f in fileops.trash_items(None)]
+            self.w.pane = SimpleNamespace(mode="trash", refresh=lambda: None)
+            self.w.delete()
+
+        def restart():
+            restarts.append(1)
+            return cases.restart_ours()
+        for name, empty, disk in (("autre programme", another_program, "ext4"),
+                                  *((n, act, d) for n, act in (("vider", lambda: self.w.empty_trash()),
+                                                               ("supprimer", from_the_page)) for d in ("ext4", "vfat"))):
+            with self.subTest(name, disk=disk):
+                d, self.w = self.folder(*"abc")
+                before, paths = tree(d), [f"{d}/{n}" for n in "abc"]
+                self.w._trash_paths(paths)
+                files = folder_of(Gio.File.new_for_uri(self.w.undo_stack[-1][2][paths[0]]))
+                with mock.patch.object(af, "alert", lambda *a, callback=None, **_k: callback(
+                        "empty" if name == "vider" else "delete") if callback else SAID.append(a[2])), \
+                        taken_for(disk, files), \
+                        mock.patch.object(kind, "delete", same_date, create=True), \
+                        mock.patch.object(fileops, "trash_items", ours), \
+                        mock.patch.object(fileops.time, "sleep", wait if disk == "ext4" else time.sleep):
+                    empty()
+                self.assertEqual(os.listdir(files), [])
+                for p in paths:
+                    write(p, os.path.basename(p))
+                restarts.clear()
+                with mock.patch.object(cases.trashwatch, "restart_gvfs_trash", restart):
+                    self.w._trash_paths(paths)
+                    self.w.undo()
+                self.assertEqual((tree(d), SAID), (before, []))
+                self.assertEqual(len(restarts), name == "autre programme" and not cases.DOCK)
 
     def test_not_hidden_from_windows(self):
         """Samba note « caché » un fichier renommé vers un nom à point, et il le reste sous son vrai nom ensuite :
@@ -1115,12 +1204,28 @@ class ToolTest(_Quiet):
     def fresh(self, *files) -> dict:
         """Un dossier neuf ; l'opération d'avant est un renommage. Rend l'arbre."""
         SAID.clear()
-        self.d, self.w = tempfile.mkdtemp(dir=cases.HOME), Host()
+        self.d, self.w = tempfile.mkdtemp(dir=self.support), Host()
         for f in files:
             write(f"{self.d}/{f}", os.urandom(20000).hex())
         write(f"{self.d}/rapport", "")
         self.w._push_undo(("rename", f"{self.d}/rapport", fileops.placed(fileops.rename(f"{self.d}/rapport", "final"))))
         return tree(self.d)
+
+    @contextlib.contextmanager
+    def if_possible(self):
+        """Liens, droits : l'essai est sans objet sur un support qui n'en a pas (clé, NAS : voir on_support)."""
+        try:
+            yield
+        except OSError as exc:
+            self.skipTest(str(exc))
+
+    def link(self, target: str, name: str) -> str:
+        """Un lien vers target ; sa cible elle-même sur un support qui n'en a pas."""
+        try:
+            os.symlink(target, f"{self.d}/{name}")
+        except OSError:
+            return target
+        return name
 
     def compress(self, *names, fmt="zip", each=False, **options) -> dict:
         self.w._run_create([f"{self.d}/{n}" for n in names], f"{self.d}/x.{fmt}",
@@ -1192,7 +1297,7 @@ class ToolTest(_Quiet):
                 self.w.undo()
                 if how == "un seul":
                     after["note"] = before["note"]                       # celui-là revient
-                self.assertEqual(tree(self.d), after)
+                self.assertEqual(tree(self.d), after, self.said())
                 self.assertIn(tr("Laissé en place : c'est peut-être la seule copie"), self.said())
                 self.previous()
 
@@ -1286,15 +1391,15 @@ class ToolTest(_Quiet):
                 self.fresh()
                 for photo in ("un", "deux"):
                     subprocess.run(["convert", "-size", "40x20", "plasma:", f"{self.d}/{photo}.png"], check=True)
-                os.symlink("un.png", f"{self.d}/lien.png")               # choisie sous ses deux noms
-                before, chosen = tree(self.d), [f"{self.d}/{n}.png" for n in ("un", "lien", "deux")]
+                link = self.link("un.png", "lien.png")                   # choisie sous ses deux noms
+                before, chosen = tree(self.d), [f"{self.d}/{n}" for n in ("un.png", link, "deux.png")]
                 o = images.Options(replace=True, **options)
                 chosen = chosen if "rotate" in options else chosen[::2]
                 self.w._run("", lambda j: images.process(j, chosen, o),
                             undo=lambda r: ("edit", r.new_items, r.replaced, [], r.thrown))
                 self.assertNotEqual(tree(self.d), before)
                 self.undone(before, tr("Annuler la modification"))
-                self.assertTrue(os.path.islink(f"{self.d}/lien.png"))
+                self.assertEqual(os.path.islink(f"{self.d}/{link}"), link == "lien.png")
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg")
     def test_sound_and_playlist(self):
@@ -1320,23 +1425,23 @@ class ToolTest(_Quiet):
         """F8 : chaque fichier reprend sa version d'avant, date, droits et étiquettes compris ; les .bak s'en vont."""
         def states():
             return {n: (os.stat(f"{self.d}/{n}").st_mtime_ns, os.stat(f"{self.d}/{n}").st_mode,
-                        os.listxattr(f"{self.d}/{n}")) for n in ("note", "P/doc")}
+                        sorted(os.listxattr(f"{self.d}/{n}"))) for n in ("note", "P/doc")}
         for backup in (False, True):
             with self.subTest(backup=backup):
                 self.fresh("note", "P/doc", "P/autre")
-                os.symlink("P/doc", f"{self.d}/lien")
-                os.chmod(f"{self.d}/note", 0o640)
+                link = self.link("P/doc", "lien")
                 with contextlib.suppress(OSError):
+                    os.chmod(f"{self.d}/note", 0o640)
                     os.setxattr(f"{self.d}/note", "user.note", b"important")
                 before, was = tree(self.d), states()
-                replace_in(self.w, [f"{self.d}/{n}" for n in ("note", "lien")], "a", "Z", backup)
+                replace_in(self.w, [f"{self.d}/{n}" for n in ("note", link)], "a", "Z", backup)
                 after = tree(self.d)
                 self.assertEqual((len(after) - len(before), after["P/autre"]), (2 * backup, before["P/autre"]))
-                self.assertEqual([after["note"], after["lien"]], [before[n].replace("a", "Z") for n in ("note", "P/doc")])
+                self.assertEqual([after["note"], after[link]], [before[n].replace("a", "Z") for n in ("note", "P/doc")])
                 self.assertEqual({n: s[1:] for n, s in states().items()}, {n: s[1:] for n, s in was.items()})
                 self.undone(before, tr("Annuler la modification"), after)
                 self.assertEqual(states(), was)
-                self.assertTrue(os.path.islink(f"{self.d}/lien"))
+                self.assertEqual(os.path.islink(f"{self.d}/{link}"), link == "lien")
 
     def test_replace_changed_since(self):
         """Fichier enregistré depuis par un autre programme : il garde cette version, et sa sauvegarde ; les autres
@@ -1372,7 +1477,8 @@ class ToolTest(_Quiet):
     def test_replace_other_name(self):
         """Fichier qui a un autre nom ailleurs (lien dur) : ce qu'on y écrit ensuite ne change pas la version gardée."""
         self.fresh("note")
-        os.link(f"{self.d}/note", f"{self.d}/autre")
+        with self.if_possible():
+            os.link(f"{self.d}/note", f"{self.d}/autre")
         before = tree(self.d)
         replace_in(self.w, [f"{self.d}/note"], "a", "Z")
         with open(f"{self.d}/autre", "r+") as fh:
@@ -1472,6 +1578,9 @@ class ToolTest(_Quiet):
     def test_permissions(self):
         """« Changer les permissions des fichiers inclus », arrêté partout où il peut l'être : Ctrl+Z refait le chemin à
         l'envers, dossiers dont le propriétaire a perdu l'accès compris."""
+        self.fresh()
+        with self.if_possible():
+            os.chmod(self.d, 0o2750)
         for files, folders in ((0o666, 0o777), (0o600, 0o700), (0, 0), (0o444, 0o444)):
             for stop in range(40):
                 with self.subTest(fichiers=oct(files), dossiers=oct(folders), arrêt=stop):
@@ -1506,14 +1615,18 @@ class ToolTest(_Quiet):
         """Droits changés par quelqu'un d'autre, lien apparu en chemin : laissés. Document enregistré depuis par un
         éditeur (autre inode, mêmes droits) : il les reprend."""
         self.fresh("P/note", "P/doc", "P/Q/autre", "ailleurs/autre")
+        with self.if_possible():
+            os.symlink(f"{self.d}/ailleurs", f"{self.d}/lien")
+            os.chmod(f"{self.d}/ailleurs/autre", 0o600)
+        if os.stat(f"{self.d}/ailleurs/autre").st_mode & 0o777 != 0o600:
+            self.skipTest("droits ignorés sur ce support (ntfs-3g)")
         change_rights(self.w, f"{self.d}/P", 0o600, 0o700)
         os.chmod(f"{self.d}/P/note", 0o666)
         write(f"{self.d}/P/neuf", "enregistré")
         os.chmod(f"{self.d}/P/neuf", 0o600)
         os.rename(f"{self.d}/P/neuf", f"{self.d}/P/doc")
         shutil.rmtree(f"{self.d}/P/Q")
-        os.symlink(f"{self.d}/ailleurs", f"{self.d}/P/Q")
-        os.chmod(f"{self.d}/ailleurs/autre", 0o600)
+        os.rename(f"{self.d}/lien", f"{self.d}/P/Q")
         self.w.undo()
         self.assertEqual([oct(os.stat(f"{self.d}/{n}").st_mode & 0o777) for n in ("P/note", "P/doc", "ailleurs/autre")],
                          ["0o666", "0o644", "0o600"])

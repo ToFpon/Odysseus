@@ -1,4 +1,5 @@
 """Tests du moteur d'Odysseus (sans interface)."""
+import itertools
 import shutil
 import os
 import sys
@@ -359,6 +360,17 @@ class TrashSyncTest(unittest.TestCase):
             t.expected_count = lambda: 0
             t.count_and_sync()
             self.assertEqual(calls, [1])
+            for step in (-1, 1):         # on la vide, on y jette : les comptes bougent entre deux, rien n'est perdu
+                n = itertools.count(100, step)
+                t.expected_count = t.gvfs_count = lambda n=n: next(n)
+                for _turn in range(5):
+                    t.count_and_sync()
+            self.assertEqual(calls, [1])
+            t.expected_count, t.gvfs_count = (lambda: 3), (lambda shown=iter([1, 1, 1, 1, 3]): next(shown))
+            self.assertTrue(t.wake())                  # relancé, puis attendu
+            t.restart_gvfs_trash = lambda: False       # déjà relancé depuis moins d'une minute
+            t.gvfs_count = lambda: 1
+            self.assertFalse(t.wake())
         finally:
             t.expected_count, t.gvfs_count, t.restart_gvfs_trash = saved
 

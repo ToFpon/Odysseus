@@ -13,7 +13,7 @@ import os
 import shutil
 import subprocess
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from . import fsinfo
 
@@ -89,16 +89,52 @@ def settle():
     gvfs_count()
 
 
+def compare() -> tuple[int, bool]:
+    """(éléments des corbeilles, GVfs en montre moins). Son compte est pris avant ET après le nôtre, deux fois plutôt
+    qu'une : pendant qu'on y jette ou qu'on la vide, ils bougent tous, et le relancer à ce moment-là faisait échouer
+    l'opération en cours (« Vider la corbeille » : un ou deux fichiers restaient, avec une erreur)."""
+    for again in (False, True):
+        before, n, after = gvfs_count(), expected_count(), gvfs_count()
+        if None in (before, after) or max(before, after) >= n:
+            return n, False
+        if not again:
+            time.sleep(0.3)
+    return n, True
+
+
 def count_and_sync() -> int:
     """Compte des corbeilles (le nôtre, juste même quand GVfs se trompe) ; si GVfs en annonce moins,
     gvfsd-trash est relancé (une fois par minute au plus) : le dash et Nautilus revoient les éléments
     des autres disques. À appeler dans un fil (stat des disques)."""
-    n = expected_count()
-    if n:
-        shown = gvfs_count()
-        if shown is not None and shown < n:
-            restart_gvfs_trash()
+    n, blind = compare()
+    if blind:
+        restart_gvfs_trash()
     return n
+
+
+def wake() -> bool:
+    """GVfs montre moins d'éléments que les corbeilles n'en ont : relancé, et attendu (2 s au plus). False : il les
+    montrait tous, ou il l'a déjà été depuis moins d'une minute."""
+    n, blind = compare()
+    if not blind or not restart_gvfs_trash():
+        return False
+    for _i in range(20):
+        time.sleep(0.1)
+        if (gvfs_count() or 0) >= n:
+            break
+    return True
+
+
+def insist(look: Callable[[], bool]):
+    """Cherche dans la corbeille (look : « tout y est ») ce qu'on vient d'y jeter ou d'y noter. Surveillée par un dock,
+    GVfs n'apprend une arrivée que par inotify, jusqu'à 0,1 s après, plus sur une machine chargée ; sinon il la relit à
+    chaque question, mais il lui arrive d'en perdre (fantôme, disque). Ctrl+Z disait « n'est plus dans la corbeille »."""
+    for pause in (0.02, 0.05, 0.1, 0.2, 0.3):
+        if look():
+            return
+        time.sleep(pause)
+    if not look() and wake():
+        look()
 
 
 # -- corbeille d'un support qu'on démonte (comme Nautilus) -------------------------------------

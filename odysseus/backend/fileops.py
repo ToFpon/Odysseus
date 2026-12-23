@@ -215,11 +215,11 @@ _past = itertools.count(10**9 + 2 * secrets.randbelow(10**8), 2)
 
 
 def _look_again(folder: str):
-    """GVfs ne relit une corbeille que si la date de son dossier a changé. Clé FAT : elle y est tenue à 2 secondes près,
-    un second changement passait inaperçu (une date jamais vue, dans le passé, le lui signale). NAS monté par fstab :
-    après un renommage « sans écraser », le noyau rend encore l'ancienne. L'élément lui échappait : Ctrl+Z répondait
-    « n'est plus dans la corbeille »."""
-    if fsinfo.fs_type(folder) in fsinfo.FAT:
+    """GVfs ne relit une corbeille que si la date de son dossier a changé. Clé USB : elle y est tenue à 2 secondes près
+    (FAT), un second changement passait inaperçu ; une date jamais vue, dans le passé, le lui signale. NAS monté par
+    fstab : après un renommage « sans écraser », le noyau rend encore l'ancienne. L'élément lui échappait : Ctrl+Z
+    répondait « n'est plus dans la corbeille »."""
+    if fsinfo.is_windows_like(folder):
         with contextlib.suppress(OSError):
             os.utime(folder, (date := next(_past), date))
     elif fsinfo.trust(folder) != "firm":
@@ -1045,11 +1045,12 @@ class _Copier:
         self.job.progress(self.done / self.total, status)
 
     def _later(self, dst: str, told: int) -> bool:
-        """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous. Sur
-        un NAS, la date vient d'une autre horloge : à venir, elle ne dit rien."""
-        s = os.lstat(dst)
-        changed = s.st_ctime_ns if s.st_nlink == 1 and _trust(dst) == "firm" else 0
-        return told < max(s.st_mtime_ns, changed) < time.time_ns() + 2 * 10**9
+        """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous.
+        FAT tient ses dates à 2 secondes près, un partage à la seconde, et l'horloge d'un NAS n'est pas la nôtre : à
+        venir, elle ne dit rien."""
+        s, firm, margin = os.lstat(dst), _trust(dst) == "firm", 2 * 10**9
+        changed = s.st_ctime_ns if firm and s.st_nlink == 1 else 0
+        return told - (0 if firm else margin) < max(s.st_mtime_ns, changed) < time.time_ns() + margin
 
     def decide(self, c: Conflict, answer: tuple = ()) -> tuple:
         """Réponse à un conflit : (choix, l'élément, celui qui est déjà là) ; l'élément est None : décision « pour tous ».
@@ -1790,11 +1791,31 @@ def _rename_new(src: str, dst: str):
     (renameat2 RENAME_NOREPLACE ; là où ce n'est pas géré, vérification juste avant)."""
     if fsinfo.is_gvfs_device(dst) and fsinfo.volume_key(src) == fsinfo.volume_key(dst):
         return _rename_on_device(src, dst)
-    if _rename2(src, dst, _RENAME_NOREPLACE):
-        return
-    if os.path.lexists(dst):
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
-    os.rename(src, dst)
+    if not _rename2(src, dst, _RENAME_NOREPLACE):
+        if os.path.lexists(dst):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
+        os.rename(src, dst)
+    if os.path.basename(src).startswith(".") and not os.path.basename(dst).startswith(".") and \
+            fsinfo.is_samba(dst) and not fsinfo.is_gvfs(dst):
+        _unhide(dst)
+
+
+def _unhide(path: str):
+    """NAS monté par fstab : Samba dit « caché » tout nom en point, et le noyau le réécrit avec « lecture seule » quand on
+    retire le droit d'écrire. Fichier protégé, copié ou réécrit sous un nom caché : introuvable ensuite sous Windows."""
+    attributes, read_only, hidden, force_sync, basic = "user.cifs.dosattrib", 1, 2, 0x2000, 0x7ff
+    with contextlib.suppress(OSError, struct.error):
+        mode = st.S_IMODE(os.lstat(path).st_mode)
+        if mode & 0o222:
+            return
+        _full_stat(path, force_sync, basic)               # sinon le noyau répond pour le nom d'avant
+        now = struct.unpack("=I", os.getxattr(path, attributes, follow_symlinks=False))[0]
+        if now & hidden:
+            os.chmod(path, mode | 0o200)                  # un attribut ne se change pas sans le droit d'écrire
+            try:
+                os.setxattr(path, attributes, struct.pack("=I", now & ~(hidden | read_only)), follow_symlinks=False)
+            finally:
+                os.chmod(path, mode)
 
 
 _syncfs = None
@@ -2123,24 +2144,31 @@ def trashed_uris(job: Job, origs: list, since: str = "") -> list:
     for i, o in enumerate(origs):
         for name in set(_trash_names(o)):
             names.setdefault(name, []).append(i)
-    for mount in {fsinfo.mount_point(name) for name in names if fsinfo.fs_type(name) in fsinfo.FAT}:
+    for mount in {fsinfo.mount_point(name) for name in names if fsinfo.is_windows_like(name)}:
         for trash in trashwatch.mount_trash_dirs(mount):
             _look_again(trash + "/files")
-    found = []
-    for info, f in trash_items(job) if names else ():
-        date = info.get_attribute_string("trash::deletion-date") or ""
-        for i in names.get(trash_orig_path(info), ()):
-            sure = _same_trashed(info, origs[i])
-            if sure or sure is None and date >= since:
-                look = info.get_attribute_uint64("standard::size"), _micro(info, "time::modified")
-                same = sum(a == b for a, b in zip(look, getattr(origs[i], "look", None) or ()))
-                uri = f.get_uri()
-                found.append((bool(sure), same, date, len(uri), uri, i))
-    out, taken = [None] * len(origs), set()
-    for *_how, uri, i in sorted(found, reverse=True):
-        if out[i] is None and uri not in taken:
-            out[i] = uri
-            taken.add(uri)
+
+    out: list = [None] * len(origs)
+
+    def look() -> bool:
+        found, taken = [], set()
+        for info, f in trash_items(job):
+            date = info.get_attribute_string("trash::deletion-date") or ""
+            for i in names.get(trash_orig_path(info), ()):
+                sure = _same_trashed(info, origs[i])
+                if sure or sure is None and date >= since:
+                    state = info.get_attribute_uint64("standard::size"), _micro(info, "time::modified")
+                    same = sum(a == b for a, b in zip(state, getattr(origs[i], "look", None) or ()))
+                    uri = f.get_uri()
+                    found.append((bool(sure), same, date, len(uri), uri, i))
+        out[:] = [None] * len(origs)
+        for *_how, uri, i in sorted(found, reverse=True):
+            if out[i] is None and uri not in taken:
+                out[i] = uri
+                taken.add(uri)
+        return None not in out
+    if names:
+        trashwatch.insist(look)
     return out
 
 
@@ -2798,7 +2826,7 @@ def trash_items(job: Job) -> list[Gio.File]:
     out = []
     try:
         en = Gio.File.new_for_uri("trash:///").enumerate_children(
-            "standard::name,trash::deletion-date," + _TRASHED,
+            "standard::name,standard::target-uri,trash::deletion-date," + _TRASHED,
             Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
         root = Gio.File.new_for_uri("trash:///")
         while True:
@@ -2811,30 +2839,55 @@ def trash_items(job: Job) -> list[Gio.File]:
     return out
 
 
-def empty_trash(job: Job) -> list:
-    """Vide la corbeille, chaque élément d'un bloc : GVfs refuse qu'on touche à son contenu (le demander pour chaque
-    fichier ne servait à rien, et prenait une minute pour 100 000). Rend ce qui n'a pas pu partir [(nom, message)]."""
-    items, left = trash_items(job), []
-    for i, (info, f) in enumerate(items):
-        job.check_cancel()
-        job.progress(i / len(items), tr("Vidage de la corbeille…"))
-        try:
-            f.delete(None)
-        except GLib.Error as e:
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
-                left.append((info.get_name(), e.message))
-    trashwatch.settle()
+def _trash_folder(info: Optional[Gio.FileInfo]) -> str:
+    """Le dossier « files » de la corbeille où est rangé cet élément."""
+    uri = info and info.get_attribute_string("standard::target-uri")
+    return os.path.dirname(uri and Gio.File.new_for_uri(uri).get_path() or "")
+
+
+def expunge(job: Job, items: list, check: Callable[[Gio.File], None] = lambda _f: None, status: str = "") -> list:
+    """Supprime pour de bon ces éléments de la corbeille [(informations, Gio.File)], chacun d'un bloc : GVfs refuse qu'on
+    touche à leur contenu. Rend ceux qui restent [(Gio.File, erreur)]. GVfs relit la corbeille avant chaque départ, mais
+    seulement si sa date a changé : toutes les 4 ms au mieux (avant Linux 6.13), toutes les 2 s sur une clé. Il gardait
+    un fantôme du dernier parti, et le même nom jeté de nouveau restait invisible (page Corbeille, Ctrl+Z)."""
+    last, left = {_trash_folder(info): i for i, (info, _f) in enumerate(items)}, []
+    try:
+        for i, (_info, f) in enumerate(items):
+            job.check_cancel()
+            if status:
+                job.progress(i / len(items), status)
+            if i in last.values():
+                time.sleep(0.005)
+            try:
+                check(f)
+                f.delete(None)
+            except (OSError, GLib.Error) as e:
+                left.append((f, e))
+    finally:
+        for folder in filter(None, last):
+            _look_again(folder)
+        trashwatch.settle()
     return left
+
+
+def empty_trash(job: Job) -> list:
+    """Vide la corbeille. Rend ce qui n'a pas pu partir [(nom, message)]."""
+    return [(f.get_basename(), e.message) for f, e in expunge(job, trash_items(job), status=tr("Vidage de la corbeille…"))
+            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)]
 
 
 def look_in_trash(uris) -> dict:
     """{URI trash:/// : ses informations} de ceux qui y sont encore. À lire en une fois, avant d'en sortir un seul : GVfs
     relit toute la corbeille à la première question qui suit un changement (3000 fichiers un par un : 40 s)."""
-    out = {}
-    for uri in uris:
-        with contextlib.suppress(GLib.Error):
-            out[uri] = Gio.File.new_for_uri(uri).query_info(_TRASHED + ",standard::target-uri",
-                                                            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    out, uris = {}, set(uris)
+
+    def look() -> bool:
+        for uri in uris - out.keys():
+            with contextlib.suppress(GLib.Error):
+                out[uri] = Gio.File.new_for_uri(uri).query_info(_TRASHED + ",standard::target-uri",
+                                                                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+        return len(out) == len(uris)
+    trashwatch.insist(look)
     return out
 
 
@@ -2858,7 +2911,6 @@ def _leave_trash(uri: str, info: Gio.FileInfo, target: str):
             raise OSError(errno.ENOENT, os.strerror(errno.ENOENT))
         _rename_new(real, target)
         os.remove(note)
-        _look_again(folder)
     except FileExistsError:
         raise
     except OSError:                          # autre disque, corbeille en lecture seule : GVfs sait faire, ou dit pourquoi
@@ -2866,6 +2918,7 @@ def _leave_trash(uri: str, info: Gio.FileInfo, target: str):
             Gio.File.new_for_uri(uri).move(Gio.File.new_for_path(target), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,
                                            None, None, None)
     if real:
+        _look_again(folder)
         folder_prefs.moved(real, target)
 
 

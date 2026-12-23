@@ -105,7 +105,6 @@ class OnShare:
             if len(asked) > 1:
                 return "skip", False
             write(f"{self.there}/3.txt", b"celui du collegue")
-            os.utime(f"{self.there}/3.txt", (time.time() + 1,) * 2)        # dates à la seconde près
             return "replace", True
         self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/{n}" for n in names], self.far, ask))
         self.assertEqual(asked, [("0.txt", False), ("3.txt", True)])

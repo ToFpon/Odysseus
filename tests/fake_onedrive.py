@@ -96,4 +96,5 @@ class OneDrive(fake_drive.Drive):
         return {"id": f["id"], "name": f["title"], "size": len(f["data"] or b""), "eTag": f'"{f["id"]},{f["version"]}"',
                 "createdDateTime": f["created"], "lastModifiedDateTime": f["modified"],
                 "createdBy": {"user": {"displayName": "Essai"}},
-                "parentReference": {"driveId": IDENT, "driveType": "personal", **dict(zip(("id",), f["parents"]))}, **what}
+                "parentReference": {"driveId": IDENT, "driveType": "personal", **dict(zip(("id",), f["parents"]))},
+                **what}
