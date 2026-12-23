@@ -1,3 +1,19 @@
+odysseus (2.9.17~noble1) noble; urgency=medium
+
+  * Remplacer, fusionner : si un fichier change pendant que la question
+    est ouverte, elle est posée de nouveau. La réponse pouvait en
+    emporter un autre.
+  * Extraire, supprimer définitivement : seul le fichier que montrait la
+    question peut être supprimé.
+  * Déplacer avec « Remplacer » : l'ancien ne part à la corbeille qu'une
+    fois le nouveau arrivé.
+  * Un film et ses sous-titres sortis d'un dossier qui porte le même nom
+    ne partent plus à la corbeille avec lui.
+  * Ctrl+Z rend tout après la copie de plusieurs fichiers du même nom au
+    même endroit.
+
+ -- Tof <nourpon@gmail.com>  Wed, 23 Dec 2026 05:14:02 +0000
+
 odysseus (2.9.16~noble1) noble; urgency=medium
 
   * Fichier d'un NAS ouvert sur un autre PC : le modifier (photo,
