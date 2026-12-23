@@ -535,8 +535,8 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
 def replay(job: Job, res: Result, pairs: list, back: bool):
     """Annuler (back) ou rétablir des déplacements faits par GIO [(place quittée, place d'arrivée)] : chaque élément
     retourne dans le dossier qu'il a quitté, sous son nom, « (copie) » si un autre l'a pris. res.new_moves reçoit ce qui
-    a vraiment été fait, dans l'ordre et le sens d'origine : l'entrée de l'autre pile."""
-    res.back = back
+    a vraiment été fait, dans l'ordre et le sens d'origine : l'entrée de l'autre pile. res.left, ce qui ne l'est pas."""
+    res.back, res.left = back, list(pairs)
     for i, pair in enumerate(reversed(pairs) if back else pairs):
         job.check_cancel()
         old, new = reversed(pair) if back else pair
@@ -550,6 +550,8 @@ def replay(job: Job, res: Result, pairs: list, back: bool):
         except (OSError, GLib.Error) as e:
             res.errors.append((old, why(e)))
         finally:
+            if not job.cancelled or step.partial is not None and step.partial.new_moves:
+                res.left.remove(pair)
             if step.partial is not None:
                 res.errors += step.partial.errors
                 res.moved += step.partial.moved

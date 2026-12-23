@@ -125,7 +125,7 @@ class Pane(Gtk.Box):
         self.model.connect("reset", lambda *_: self._on_reset())
         self._empty_check_id = self._chosen = 0          # _chosen : nombre d'éléments choisis, annoncé
         self.model.connect("items-changed", self._on_items_changed)
-        self.model.connect("gone", lambda *_: GLib.idle_add(self._on_gone))
+        self.model.connect("gone", lambda m: self._climb_soon(m.location))
 
         self.top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)     # barre de chemin du double panneau
         self.append(self.top)
@@ -1257,9 +1257,14 @@ class Pane(Gtk.Box):
             return False
         GLib.idle_add(restore)
 
-    def _on_gone(self):
+    def _climb_soon(self, place: str):
+        """Le dossier affiché n'est plus là. Un instant après : « rm -rf » emporte aussi ses parents, un par un, et un
+        dossier vidé puis recréé (compilation, git) est déjà revenu."""
+        GLib.timeout_add(100, self._on_gone, place)
+
+    def _on_gone(self, place: str):
         """Dossier affiché supprimé, jeté ou déplacé : remonter au plus proche parent existant."""
-        if getattr(self, "_retired", False) or self.mode != "fs" or not self.location:
+        if getattr(self, "_retired", False) or self.mode != "fs" or not place or self.location != place:
             return False
         if _isdir(self.location):
             self.refresh()
@@ -1274,6 +1279,8 @@ class Pane(Gtk.Box):
         gone = [*self._gone, (self.location, time.time())]
         self.open(up or "/", push=False, select=[os.path.basename(child)] if there else None)
         self._gone = gone
+        if not _isdir(self.location):           # parti à son tour, avant d'être surveillé : personne d'autre ne le dira
+            self._climb_soon(self.location)
         return False
 
     def place_since(self, since: float) -> str:
@@ -1288,7 +1295,7 @@ class Pane(Gtk.Box):
         if (self.mode == "fs" and self.location and not is_uri(self.location)
                 and not fsinfo.is_network(self.location)        # serveur mort : stat bloquerait
                 and not os.path.isdir(self.location)):
-            GLib.idle_add(self._on_gone)
+            self._climb_soon(self.location)
 
     def follow_move(self, old: str, new: str, place: str = ""):
         """Un dossier affiché (ou un de ses parents) a été renommé / déplacé dans Odysseus : suivre. place : voir

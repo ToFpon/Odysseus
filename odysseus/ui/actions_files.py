@@ -296,7 +296,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
     (`Place.folder`) est recréé avec ses droits et ses dates, ou retiré de nouveau s'il est vide. Pour chacun, deux
     contrôles SÉPARÉS : l'élément qu'on reprend (`check_ours`) et le dossier où on le remet (`remake_home`) — remplacé
     par un autre depuis, rien n'y est versé. replaced (annuler) : ce que l'opération avait remplacé
-    (`Result.replaced`)."""
+    (`Result.replaced`). « Annuler » en route : ce qui n'est pas encore fait reste dans res.left et res.replaced."""
     if any("://" in place for pair in pairs for place in pair):       # Google Drive, admin://…
         return gioops.replay(job, res, pairs, back)
     folders = [p for p in pairs if getattr(p[0], "folder", None)]
@@ -306,6 +306,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
     homes: dict = {}
     full: set = set()                # annuler : dossiers d'arrivée où quelque chose est resté
     thrown = {str(place): (place, uri) for place, uri in replaced}
+    infos = fileops.look_in_trash(uri for _place, uri in thrown.values() if uri)
+    todo = {id(pair): pair for pair in pairs}
     res.back = back
 
     def refuse(src, where, e):
@@ -341,13 +343,17 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 refuse(src, src if not os.path.isdir(src) else dst, e)
 
     def put_back(where):
-        """L'élément remplacé sort de la corbeille, à sa place."""
-        place, uri = thrown.pop(where)
-        res.errors += fileops.restore_trashed_uris(job, {place: uri}, partial_ok=True, settle=False).errors
+        """L'élément remplacé sort de la corbeille, à sa place. D'un trait : arrêté ici, celui qui l'avait remplacé
+        resterait à côté, sous un autre nom."""
+        place, uri = thrown[where]
+        res.errors += fileops.restore_trashed_uris(Job("", None), {place: uri}, partial_ok=True, settle=False,
+                                                   infos=infos).errors
+        del thrown[where]
     try:
-        for src, dst in folders if back else ():
+        for pair in folders if back else ():
             job.check_cancel()
             guard()
+            src, dst = todo.pop(id(pair))
             if is_barred(src):
                 continue
             try:
@@ -367,7 +373,8 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 res.new_moves.append((now, dst))
             except OSError as e:
                 refuse(src, src, e)
-        for i, (src, dst) in enumerate(reversed(items) if back else items):
+        for i, pair in enumerate(reversed(items) if back else items):
+            src, dst = pair
             job.check_cancel()
             guard()
             enter(os.path.dirname(src))
@@ -378,6 +385,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 except OSError as e:
                     refuse(os.path.dirname(src), new.home, e)
             if is_barred(src):
+                del todo[id(pair)]
                 if os.path.lexists(old):
                     full.update(parents(old))
                 continue
@@ -400,6 +408,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 left = fileops.vacant(str(old), homes)
                 # jamais par-dessus un élément arrivé entre-temps
                 fileops.move_new(here, str(new), job.part(i / len(items), 1 / len(items)))
+                del todo[id(pair)]
                 now = fileops.placed(str(new), homes)
                 res.created.append(now)
                 res.moved.append((str(old), now))
@@ -412,6 +421,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                     left.merged = getattr(src, "merged", False)
                     res.new_moves.append((left, now))
             except OSError as e:
+                todo.pop(id(pair), None)
                 res.errors.append((old, e.strerror or str(e)))
                 if here != old:                      # mis de côté pour rien : il reprend sa place, si elle est libre
                     with contextlib.suppress(OSError):
@@ -429,12 +439,17 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
             fileops.folder_prefs.removed(src)
             res.created.append(str(dst))
             res.new_moves.insert(0, (src, dst))
+        todo.clear()
         if replaced:
             guard()
             for where in list(thrown):               # le nouveau n'a pas pu partir : « nom (2) », à côté
+                job.check_cancel()
                 put_back(where)
-            trashwatch.settle()
     finally:
+        res.left, res.replaced = list(todo.values()), list(thrown.values())
+        if replaced:
+            trashwatch.settle()
+            fileops.folder_prefs.settle()
         for src in reversed(made):
             fileops.restore_folder(src)
 
@@ -505,6 +520,8 @@ def _prune_empty_folder(created_dir: str, dst_paths: list[str]) -> bool:
 
 class FileActions:
     """Mélangé à MainWindow."""
+    _last_job: Optional[Job] = None
+    _replays: tuple = ()        # (Ctrl+Z ou Ctrl+Maj+Z en cours, l'opération qui serait annulée ensuite) : `_replaying`
 
     def setup_file_actions(self):
         acts = {
@@ -943,12 +960,15 @@ class FileActions:
         existing, new = c.told or (self._describe_item(c.dst), self._describe_item(c.src))
         merge = c.src_is_dir and c.dst_is_dir
         heading = tr("Fusionner le dossier « {0} » ?").format(name) if merge else \
+            tr("Remplacer le dossier « {0} » ?").format(name) if c.dst_is_dir else \
             tr("Remplacer « {0} » ?").format(name)
         # le nom du dossier, comme Nautilus : un chemin complet d'un seul tenant ne passe pas à la ligne et
         # faisait déborder la fenêtre (titre et boutons coupés, vu chez Tof)
         folder = os.path.basename(os.path.dirname(c.dst).rstrip("/")) or os.path.dirname(c.dst)
         body = (tr("Un élément du même nom existe déjà dans « {0} ».").format(folder) + "\n\n" +
                 tr("Existant : {0}").format(existing) + "\n" + tr("Nouveau : {0}").format(new))
+        if c.dst_is_dir and not merge:
+            body += "\n\n" + tr("Le remplacement va effacer tous les fichiers dans ce dossier.")
         if c.again:
             # Traducteurs : des deux éléments du même nom que montre la question « Remplacer ? » (l'existant, le nouveau)
             body = tr("L'un des deux a changé depuis la question précédente.") + "\n\n" + body
@@ -1029,6 +1049,13 @@ class FileActions:
                     on_failure(job)
                 finished_toast(self, job, "")
 
+        def finished(job):
+            try:
+                done(job)
+            finally:
+                job.closed = True
+                self._update_undo_actions()
+
         def marked(j):
             # l'identité de ce qui vient d'être posé, pour l'annulation, lue dans le fil de l'opération
             res = None
@@ -1037,7 +1064,7 @@ class FileActions:
                 return res
             finally:
                 fileops.mark_places(res if res is not None else getattr(j, "partial", None))
-        job = manager.submit(title, marked, done)
+        self._last_job = job = manager.submit(title, marked, finished)
         self._watch_progress(job)
         return job
 
@@ -1635,7 +1662,7 @@ class FileActions:
                             p.refresh()
                     # ce qui passait par la corbeille ne peut plus être annulé / rétabli
                     self.undo_stack[:] = [e for e in self.undo_stack if e[0] != "trash"]
-                    self.redo_stack[:] = [e for e in self.redo_stack if e[0] not in ("copy", "create")]
+                    self.redo_stack[:] = [e for e in self.redo_stack if e[0] not in ("copy", "create", "extract")]
                     self._update_undo_actions()
                     toast(self, tr("Corbeille vidée"))
                 self._run(tr("Vidage de la corbeille"), fileops.empty_trash, on_done=done)
@@ -1748,11 +1775,26 @@ class FileActions:
         top = self.redo_stack[-1]
         return bool(top[2] if top[0] == "folder-selection" else top[1])
 
+    def _replaying(self) -> bool:
+        """Un Ctrl+Z (ou Ctrl+Maj+Z) est en cours, et rien n'a été fait depuis."""
+        top = self.undo_stack[-1] if self.undo_stack else None
+        return any(not job.closed and below is top for job, below in self._replays)
+
+    def _one_step(self, act):
+        """Un pas à la fois, comme Nautilus : celui qui dure (gros fichiers, autre disque) grise le suivant. Avant,
+        appuyer encore défaisait en même temps l'opération d'AVANT, qui ne trouvait pas toujours ses fichiers."""
+        self._last_job = None
+        act()
+        self._replays = tuple(r for r in self._replays if not r[0].closed)
+        if self._last_job is not None:
+            self._replays += ((self._last_job, self.undo_stack[-1] if self.undo_stack else None),)
+        self._update_undo_actions()
+
     def _update_undo_actions(self):
         for name, stack in (("undo", self.undo_stack), ("redo", self.redo_stack)):
             a = self.lookup_action(name)
             if a is not None:
-                a.set_enabled(self._can_redo() if name == "redo" else bool(stack))
+                a.set_enabled(not self._replaying() and (self._can_redo() if name == "redo" else bool(stack)))
 
     @staticmethod
     def undo_label(entry, redo: bool = False) -> str:
@@ -1767,12 +1809,22 @@ class FileActions:
                     "tags": tr("Rétablir la modification des étiquettes"),
                     "photo-meta": tr("Rétablir la modification des métadonnées"),
                     "trash": tr("Rétablir la mise à la corbeille"), "copy": tr("Rétablir la copie"),
+                    "extract": tr("Rétablir l'extraction"),
                     "create": tr("Rétablir la création")}.get(kind, tr("Rétablir"))
         return {"rename": tr("Annuler le renommage"), "move": tr("Annuler le déplacement"),
                 "tags": tr("Annuler la modification des étiquettes"),
                 "photo-meta": tr("Annuler la modification des métadonnées"),
                 "trash": tr("Annuler la mise à la corbeille"), "copy": tr("Annuler la copie"),
+                "extract": tr("Annuler l'extraction"),
                 "create": tr("Annuler la création")}.get(kind, tr("Annuler la dernière opération"))
+
+    def _keep_rest(self, job, stack: list, *entry):
+        """« Annuler » pendant un Ctrl+Z ou un Ctrl+Maj+Z : ce qui n'est pas encore défait (ou refait) garde son entrée.
+        Avant, elle disparaissait : des photos remplacées restaient à la corbeille, les anciennes comme les nouvelles,
+        et la touche suivante s'en prenait à l'opération d'AVANT."""
+        if job.state == "cancelled" and any(entry[1:]):
+            stack.append(entry)
+            self._update_undo_actions()
 
     def _batch_rename_steps(self, pairs, redo: bool):
         """Annuler (ou refaire) un renommage multiple : les mêmes renommages à l'envers, dans un ordre
@@ -1798,7 +1850,7 @@ class FileActions:
                 # l'entrée garde le sens d'origine (ancien → nouveau) ; ici res.moved va du nouveau à l'ancien
                 self.redo_stack.append(("batch-rename", [(dst, src) for src, dst in res.moved]))
                 self._update_undo_actions()
-        self._run(tr("Renommage"), work, on_done=finished)
+        self._run(tr("Renommage"), work, on_done=finished, on_failure=finished)     # « Annuler » arrive trop tard
 
     def _keep_steps(self, entry, redo: bool):
         """Annuler / rétablir les étiquettes audio ou les métadonnées photo : chaque fichier reprend sa version
@@ -1810,9 +1862,9 @@ class FileActions:
         def work(job):
             res = fileops.Result("tags" if kind == "tags" else "photo")
             res.count = 0
-            done = []
-            for p, before, after, stamp in items:
-                job.check_cancel()
+            done, res.left = [], list(items)
+            while res.left and not job.cancelled:
+                p, before, after, stamp = res.left.pop(0)
                 src = after if redo else before
                 try:
                     values = isinstance(src, tuple) and src and src[0] == "values"     # MKV modifié sur place
@@ -1841,17 +1893,21 @@ class FileActions:
 
         def finished(job):
             done = getattr(job.result, "kept", None)
-            if not done:
-                return
-            if redo:
+            if done and redo:
                 self._push_undo((kind, done), keep_redo=True)
-            else:
+            elif done:
                 self.redo_stack.append((kind, done))
                 self._update_undo_actions()
-        self._run(tr("Étiquettes") if kind == "tags" else tr("Métadonnées des photos"), work, on_done=finished)
+            if done is not None:
+                self._keep_rest(job, self.redo_stack if redo else self.undo_stack, kind, job.result.left)
+        self._run(tr("Étiquettes") if kind == "tags" else tr("Métadonnées des photos"), work, on_done=finished,
+                  on_failure=finished)
 
     def redo(self):
         """Refait la dernière opération annulée."""
+        self._one_step(self._redo)
+
+    def _redo(self):
         if not self._can_redo():
             return
         entry = self.redo_stack.pop()
@@ -1879,12 +1935,13 @@ class FileActions:
                 moved = _moved_by(j)
                 if moved:
                     self._push_undo(("move", moved), keep_redo=True)
+                self._keep_rest(j, self.redo_stack, "move", j.partial.left)
             self._run(tr("Déplacement"), work, on_done=redone, on_failure=redone)
         elif kind == "folder-selection":
             _k, created_dir, pairs, kept = entry
 
             def work(j):
-                res = fileops.Result("move")
+                res = fileops.Result("move", left=list(pairs))
                 j.partial = res
                 made_dir = False
                 try:
@@ -1923,16 +1980,19 @@ class FileActions:
                 moved = _moved_by(j) if j.state == "cancelled" else []
                 if moved:
                     self._push_undo(("folder-selection", created_dir, moved, []), keep_redo=True)
+                self._keep_rest(j, self.redo_stack, "folder-selection", created_dir, j.partial.left, kept or bool(moved))
             self._run(tr("Déplacement"), work, on_done=redone, on_failure=failed)
         elif kind == "trash":
             originals = [p for p in entry[1] if os.path.lexists(p)]
 
             def done(j):
-                res = j.result
-                if isinstance(res, fileops.Result) and res.trashed:
-                    self._push_undo(("trash", list(res.trashed), dict(res.trash_uris)), keep_redo=True)
-            self._run(tr("Mise à la corbeille"), lambda j: _trash_ours(j, originals), on_done=done)
-        elif kind in ("copy", "create"):
+                res = j.result or j.partial
+                if isinstance(res, fileops.Result):
+                    if res.trashed:
+                        self._push_undo(("trash", list(res.trashed), dict(res.trash_uris)), keep_redo=True)
+                    self._keep_rest(j, self.redo_stack, "trash", res.left)
+            self._run(tr("Mise à la corbeille"), lambda j: _trash_ours(j, originals), on_done=done, on_failure=done)
+        elif kind in ("copy", "create", "extract"):
             # l'annulation les avait mis à la corbeille : on sort de la corbeille CES éléments-là (URI
             # notées à l'annulation), et l'entrée suivante vise l'endroit où ils sont réellement revenus
             # (« a (2).txt » si un autre « a.txt » est apparu entre-temps — avant, le Ctrl+Z suivant mettait
@@ -1945,10 +2005,12 @@ class FileActions:
                 return fileops.restore_trashed_paths(j, entry[1])
 
             def redone(j):
-                back = list(j.result.created) if isinstance(j.result, fileops.Result) else []
-                if back:
-                    self._push_undo((kind, back), keep_redo=True)
-            self._run(tr("Restauration depuis la corbeille"), work, on_done=redone)
+                res = j.result or j.partial
+                if isinstance(res, fileops.Result):
+                    if res.created:
+                        self._push_undo((kind, list(res.created)), keep_redo=True)
+                    self._keep_rest(j, self.redo_stack, kind, [p for p, _uri in res.left], [], dict(res.left))
+            self._run(tr("Restauration depuis la corbeille"), work, on_done=redone, on_failure=redone)
 
     def _rename_again(self, now: str, then: str, done, failure: str, refused=lambda: None):
         """Annuler, rétablir un renommage : now reprend le nom qu'il a en then, dans un fil si ça peut attendre (`_away`).
@@ -1980,12 +2042,15 @@ class FileActions:
         """Bouton « Annuler » d'une notification : annule CETTE opération, seulement si elle est encore
         la dernière (avant : le sommet de la pile — un renommage fait entre-temps, ou une copie finie
         après, était défait à sa place)."""
-        if self.undo_stack and self.undo_stack[-1] is entry:
+        if self.undo_stack and self.undo_stack[-1] is entry and not self._replaying():
             self.undo()
         else:
             toast(self, tr("Une autre opération a été faite depuis : rien n'a été annulé"))
 
     def undo(self):
+        self._one_step(self._undo)
+
+    def _undo(self):
         if not self.undo_stack:
             toast(self, tr("Rien à annuler"))
             return
@@ -1993,7 +2058,7 @@ class FileActions:
         kind = entry[0]
         # place réservée, sans rien à rejouer : l'entrée de rétablissement est faite à la fin, avec ce qui a
         # VRAIMENT été annulé (avant : l'entrée entière, et Ctrl+Maj+Z emportait un nouveau fichier du même nom)
-        if kind in ("trash", "move", "copy", "create"):
+        if kind in ("trash", "move", "copy", "create", "extract"):
             pending = (kind, [])
         elif kind == "folder-selection":
             pending = ("folder-selection", entry[1], [])
@@ -2034,6 +2099,7 @@ class FileActions:
                     self._set_redo(pending, ("move", forward))
                 else:
                     self._drop_redo(pending)
+                self._keep_rest(j, self.undo_stack, "move", j.partial.left, j.partial.replaced)
             self._run(tr("Annulation du déplacement"), work, on_done=undone_move, on_failure=undone_move)
         elif kind == "folder-selection":
             _k, created_dir, pairs, replaced = entry
@@ -2073,6 +2139,7 @@ class FileActions:
 
             def undone(j):
                 finish_undo(_moved_by(j) if j.state in ("done", "cancelled") else [])
+                self._keep_rest(j, self.undo_stack, "folder-selection", created_dir, j.partial.left, j.partial.replaced)
             self._run(tr("Annulation du déplacement"), work, on_done=undone, on_failure=undone)
         elif kind == "trash":
             originals = entry[1]
@@ -2081,54 +2148,59 @@ class FileActions:
             def work_trash(j):
                 # les éléments jetés par CETTE opération (URI notées), pas le plus récent homonyme de la
                 # corbeille ; ceux sans URI connue (pas de GVfs) : par leur chemin d'origine, comme avant
-                known = {p: uris[p] for p in originals if p in uris}
                 rest = [p for p in originals if p not in uris]
-                res = fileops.restore_trashed_uris(j, known, partial_ok=True)
-                if rest:
-                    try:
-                        r = fileops.restore_trashed_paths(j, rest)
-                        res.created += r.created
-                        res.errors += r.errors
-                    except ToolError as e:
-                        res.errors.append((rest[0], e.args[0] if e.args else str(e)))
-                fileops._raise_partial(res)
-                return res
+                known = {**uris, **dict(zip(rest, fileops.trashed_uris(j, rest)))}
+                return fileops.restore_trashed_uris(j, {p: known[p] for p in originals})
 
             def restored(j):
                 # Rétablir doit renvoyer à la corbeille ce qui vient d'en sortir, là où c'est arrivé :
                 # « a (2).txt » si un nouveau « a.txt » a été créé entre-temps (et pas ce dernier)
-                back = list(j.result.created) if isinstance(j.result, fileops.Result) else []
-                if back:
-                    self._set_redo(pending, ("trash", back))
+                res = j.result or j.partial
+                if isinstance(res, fileops.Result) and res.created:
+                    self._set_redo(pending, ("trash", list(res.created)))
                 else:
                     self._drop_redo(pending)
-            self._run(tr("Restauration depuis la corbeille"), work_trash, on_done=restored,
-                      on_failure=lambda j: self._drop_redo(pending))
+                if isinstance(res, fileops.Result):
+                    self._keep_rest(j, self.undo_stack, "trash", [p for p, _uri in res.left], dict(res.left))
+            self._run(tr("Restauration depuis la corbeille"), work_trash, on_done=restored, on_failure=restored)
         elif kind in ("copy", "create") and any("://" in p for p in entry[1]):
             self._drop_redo(pending)
             self._offer_delete(entry[1])             # pas de corbeille par GIO : supprimer, si l'on veut
-        elif kind in ("copy", "create"):
+        elif kind in ("copy", "create", "extract"):
             paths = [p for p in entry[1] if os.path.lexists(p)]
             replaced = entry[2] if len(entry) > 2 else []
+            aside = entry[3] if len(entry) > 3 else []        # extraction : renommés pour lui laisser la place
 
             def work_copy(j):
                 res = _trash_ours(j, paths)
-                if replaced:
-                    res.errors += fileops.restore_trashed_uris(j, dict(replaced), partial_ok=True).errors
+                if replaced or aside:
+                    back = j.partial = fileops.Result("move")
+                    _replay_moves(j, back, aside, back=True, replaced=replaced)
+                    res.errors += back.errors
                 return res
+
+            def stopped(j):
+                res = j.partial if j.state == "cancelled" and isinstance(j.partial, fileops.Result) else None
+                if res is None or replaced or aside or not res.trashed:
+                    self._drop_redo(pending)
+                else:
+                    self._set_redo(pending, (kind, list(res.trashed), [], dict(res.trash_uris)))
+                if res is not None and res.kind == "trash":
+                    self._keep_rest(j, self.undo_stack, kind, res.no_trash + res.left, replaced, aside)
+                elif res is not None:
+                    self._keep_rest(j, self.undo_stack, kind, [], res.replaced, res.left)
 
             def undone(j):
                 res = j.result if isinstance(j.result, fileops.Result) else None
                 if res is not None and res.no_trash:
                     # support sans corbeille : rien n'a été retiré, on le dit et on propose de supprimer
                     self._offer_delete(res.no_trash)
-                if res is None or replaced or not res.trashed:
+                if res is None or replaced or aside or not res.trashed:
                     self._drop_redo(pending)           # rien à rétablir (ou un remplacement)
                 else:
                     self._set_redo(pending, (kind, list(res.trashed), [], dict(res.trash_uris)))
-            if paths or replaced:
-                self._run(tr("Annulation : mise à la corbeille"), work_copy, on_done=undone,
-                          on_failure=lambda j: self._drop_redo(pending))
+            if paths or replaced or aside:
+                self._run(tr("Annulation : mise à la corbeille"), work_copy, on_done=undone, on_failure=stopped)
             else:
                 self._drop_redo(pending)
 

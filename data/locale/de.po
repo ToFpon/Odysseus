@@ -6241,3 +6241,15 @@ msgstr "Das Ziel unterstützt keine symbolischen Links; alles andere wurde entpa
 
 msgid "L'un des deux a changé depuis la question précédente."
 msgstr "Eines der beiden hat sich seit der vorherigen Frage geändert."
+
+msgid "Remplacer le dossier « {0} » ?"
+msgstr "Ordner „{0}“ ersetzen?"
+
+msgid "Le remplacement va effacer tous les fichiers dans ce dossier."
+msgstr "Ersetzen führt zur Löschung aller Dateien in diesem Ordner."
+
+msgid "Annuler l'extraction"
+msgstr "Entpacken rückgängig machen"
+
+msgid "Rétablir l'extraction"
+msgstr "Entpacken wiederholen"

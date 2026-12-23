@@ -244,6 +244,14 @@ Un test ne doit pas dépendre de l'ordre où le disque rend les noms (deux tests
 Pile Rétablir : `undo` y réserve une entrée VIDE (`pending`), remplie à la fin par ce qui a vraiment été annulé
 (`_moved_by`, opération arrêtée comprise). L'entrée entière posée d'avance faisait emporter par Ctrl+Maj+Z un nouveau
 fichier au nom repris (`test_folder_selection.test_redo_only_what_was_undone`).
+« Annuler » pendant un Ctrl+Z ou un Ctrl+Maj+Z : ce qui reste à faire garde son entrée (`Result.left`, remis sur la pile
+par `_keep_rest`), la même touche finit. Avant : entrée perdue, un remplacement laissait l'ancien ET le nouveau à la
+corbeille, et la touche suivante défaisait l'opération d'AVANT. Tout nouveau genre de l'historique doit remplir `left`.
+Testé à CHAQUE point d'arrêt : `StoppedTest` (`stopped_at`), `test_gio_transfer.test_undo_stopped_midway` (Drive).
+Un pas à la fois, comme Nautilus (`_one_step`, `_replaying`) : Ctrl+Z et Ctrl+Maj+Z sont grisés pendant qu'un pas dure,
+sauf si l'on a fait autre chose depuis (cette opération-là s'annule tout de suite). Avant, appuyer trois fois pendant un
+long Ctrl+Z défaisait en même temps l'opération d'avant, qui cherchait des fichiers encore en route
+(`ctrl_z_impatient` d'ui_smoke). `Job.closed` : la fenêtre en a fini avec cette tâche.
 Fusion : `copystat` seulement sur un dossier CRÉÉ ; le dossier déjà là garde ses droits et sa date.
 `Result.moved` d'un déplacement = correspondances exactes (`_follow_copied` : une par élément parti dont la place ne se
 déduit pas de son dossier) — signets, étoiles, réglages, onglets, recherches suivent, GVfs prévenu pareil ; aussi après
@@ -252,6 +260,10 @@ Voir `fusion_partielle_suivie` d'ui_smoke.
 Onglet ouvert sur un dossier déplacé par copie : la surveillance le voit disparaître avant la fin, le panneau remonte au parent et
 ne suivait plus rien → `Pane._gone` (dossiers disparus et quand, oubliés dès qu'on ouvre autre chose) et `place_since(job.started)`,
 lus par `_follow_moves` à la fin. Disparu AVANT l'opération : pas suivi (un homonyme recréé peut être déplacé). Voir `long_retrait_suivi`.
+Dossier affiché effacé AVEC ses parents (« rm -rf » d'un autre programme) : remonter aussitôt tombait sur un parent sur le point
+de partir, disparu avant d'être surveillé → panneau resté sur un dossier absent, plus d'une fois sur deux. `Pane._climb_soon` :
+100 ms après, et revérifié une fois ouvert ; un dossier vidé puis recréé (compilation, git) n'est plus quitté
+(`disparu_avec_ses_parents` d'ui_smoke).
 Historique (Ctrl+Z / Ctrl+Maj+Z) : chaque chemin où Odysseus a posé un élément est un `fileops.Place` (str + de quoi le
 reconnaître), marqué dans le fil de l'opération (`_run` → `mark_places`, `placed` pour renommer / créer). DEUX contrôles
 SÉPARÉS (principe de Codex), pour TOUTES les entrées (déplacer, copier, renommer, lot, créer, corbeille) :
@@ -322,7 +334,15 @@ question est reposée avec son nouvel état (`Conflict.again`, 4 fois au plus) ;
 et c'est dit ; un de leurs dossiers n'est plus le même → tout s'arrête (`stopped`). Les éléments choisis suivants sont relevés à la
 première question (`waiting` → `chosen`) et vérifiés à leur tour. Remplacer par copie : contrôlé encore juste avant l'échange.
 Enregistré depuis : reposée une seule fois pour ça (`again` = 2), sinon un fichier écrit sans arrêt la reposerait sans fin.
-Extraction (`archive._settle_asked`) : même `decide`, et là l'ancien est supprimé pour de bon. Corbeille, « Supprimer
+« Appliquer à tous » + « Remplacer » ne vaut que pour les conflits PAREILS à celui montré (`alike` : fichier ou dossier des
+deux côtés, et si l'élément en place vient d'être posé par cette même opération) ; les autres choix, pour tout le genre.
+Avant (2.9.17) : dit pour deux fichiers, il emportait tout un DOSSIER du même nom, sans le montrer — perdu pour de bon sur un
+partage ou à l'extraction ; et de deux homonymes choisis ensemble (résultats de recherche), le second remplaçait le premier.
+La question sur un DOSSIER à remplacer le dit (« effacer tous les fichiers dans ce dossier », libellé de Nautilus). `AllTest`.
+Extraction : même `_Copier` (`job.extract_copier`), mêmes questions ; tout ce qui sort d'une archive est rangé par
+`archive._put`, un seul endroit : l'ancien part à la CORBEILLE (accord de Tof ; avant, supprimé), noté dans `job.extracted` →
+entrée « extract », « Annuler l'extraction » comme Nautilus (avant, Ctrl+Z défaisait l'opération d'AVANT). `ExtractionTest`.
+Corbeille, « Supprimer
 définitivement », support sans corbeille, lien cassé : `_as_shown` relève dans un fil ce que montre la question ; supprimer est
 STRICT (`only_ours(exact=True)`) : même seulement enregistré depuis, le fichier reste. Toute nouvelle question sur des fichiers
 passe par l'un ou l'autre. Ctrl+Z au clavier n'arrive pas pendant une question (GTK bloque toutes nos fenêtres : vraies touches),
@@ -335,11 +355,14 @@ dossier d'où l'on n'a pas le droit de sortir, deux montages d'un même disque (
 qu'un autre élément choisi va remplacer passe d'abord ; Ctrl+Z remet le dossier, puis range l'élément dedans (`_replay_moves`,
 `here`). Dernier renommage refusé : l'ancien revient de la corbeille (`_give_back`). Vrais SFTP (`test_move_within_the_share`,
 renommages refusés à chaque rang) et Samba essayés.
-Marathon (`MarathonTest`) : copier, déplacer, extraire, jeter, supprimer, Ctrl+Z et Ctrl+Maj+Z au hasard, pendant qu'un « autre
-programme » enregistre, échange ou emporte les fichiers des questions ouvertes, avec et sans second disque (ext4 monté, root) ;
-aucun contenu ne doit disparaître sans qu'on l'ait demandé. À la main : `dbus-run-session -- python3.12 tests/question_cases.py
-GRAINE SECONDES [--disque]`. La 2.9.16 y tombe tous les 12 pas.
-LIMITES : « Appliquer à tous » ne contrôle rien ; un dossier est reconnu, son contenu n'est pas surveillé ; clé, NAS : taille et
+Marathon (`MarathonTest`) : copier, déplacer, extraire, jeter, supprimer, Ctrl+Z et Ctrl+Maj+Z au hasard, « Annuler » en route
+compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions ouvertes, avec et sans
+second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on l'ait demandé. À la main :
+`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille]`. La 2.9.16 y tombe tous
+les 12 pas. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
+LIMITES : « Appliquer à tous » ne repose pas la question pour un élément en place enregistré depuis (il part à la corbeille) ;
+un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question reposée :
+remplacé ; clé, NAS : taille et
 date seulement, et les éléments choisis suivants n'y sont pas vérifiés ; fichier tout neuf posé là où un autre programme vient
 d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur nom ; dossier
 versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais Ctrl+Z ne
@@ -460,9 +483,11 @@ ne peut être écrit à travers) ; cible absolue ou qui sort : toujours refusé 
 absolus d'un tar vers l'intérieur du dossier de sortie (notre dossier temporaire caché) :
 `_restore_absolute_links` leur rend leur cible une fois l'extraction finie.
 Toute extraction passe par un dossier temporaire caché dans la destination, puis est rangée par
-nous (`_merge_into` : un lien déjà présent à destination n'est jamais suivi ; 7-Zip, lui, écrivait à
-travers). Choix « Remplacer » sur un fichier déjà là (dossier intelligent, éléments choisis) : `_swap_into`
-(`os.replace`), jamais `os.remove` puis `_place` — un arrêt entre les deux perdait l'ancien (`OverwriteExtractTest`).
+nous (`_merge_into`, `_put` : un lien déjà présent à destination n'est jamais suivi ; 7-Zip, lui, écrivait à
+travers). Choix « Remplacer » sur un fichier déjà là : le nouveau est posé à côté, puis l'ancien va à la corbeille, jamais
+`os.remove` d'abord — un arrêt entre les deux perdait l'ancien (`OverwriteExtractTest`). Lien vers un dossier déjà là :
+remplacé comme un fichier (ré-extraire un thème ne donne pas des « (2) » partout). Clé FAT, même nom dans une autre casse
+(« PROJET » et « projet.zip ») : « projet (2) » (avant, échec ou contenus mélangés, `test_extract_into_folder_in_other_case`).
 « Supprimer l'archive après » : gardée si des éléments ont été ignorés (`archive_kept`).
 Inclure les liens encore refusés après `_restore_inner_links` (`job.skipped_links`) : une seule
 alerte liste ces liens et précise que l’archive est conservée. Un lien interne recréé ne bloque
@@ -684,6 +709,10 @@ cherchés (`_trash_names`) — avant, Ctrl+Z ne rendait rien, sans le dire (`tes
 vrai ext4 monté, sauté sans root). Il revient dans SON dossier (`remake_home`, 0700 compris).
 Bug de GVfs 1.54 : sans surveillance de trash:/// (pas de dock), un élément sorti de la corbeille puis rejeté sous le même
 nom y reste invisible → `trashwatch.settle()` après chaque sortie ou suppression (`test_trash_and_undo_again_and_again`).
+GVfs relit TOUTE la corbeille à la première question qui suit un changement : 3000 fichiers ramenés un par un, 41 s. Les
+renseignements sont donc lus en UNE fois (`look_in_trash`), puis chaque élément sort directement sur le disque
+(`_leave_trash` : `_rename_new`, retrait du `.trashinfo` ; repli `Gio.File.move`) : 4 s. `_leave_trash` rend aussi au dossier
+sa couleur, ses emblèmes, son tri, perdus à la corbeille même par « Restaurer » (`test_back_from_the_trash`).
 Création de liens (menu, Ctrl+M ou dépôt) : même `_create_links`. Vérifier l’annulation avant chaque
 lien et ne garder dans l’historique que les liens créés (`job.partial.created`). Si aucun lien n’a été
 créé, garder les piles intactes (`test_link_undo_after_drop_or_cancel`).
@@ -724,7 +753,8 @@ Une opération en cours garde l'application en vie (`app._sync_hold` : fermer la
 fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait) ; hôte caché des Propriétés
 partagé et compté (`_prop_users`), jamais pris pour « dernier emplacement » ni montré par le dock
 (`app._window(visible_only=True)`) ; dossier ouvert depuis une autre application = nouvel onglet ; automontage
-systemd : la ligne du DESSUS de mountinfo gagne (`fsinfo.mounts`), « autofs » traité comme réseau ; dossiers
+systemd : la ligne du DESSUS de mountinfo gagne (`fsinfo.mounts`, table relue seulement quand le noyau prévient d'un
+changement, `_Mounts` : une question par fichier la relisait à chaque fois), « autofs » traité comme réseau ; dossiers
 utilisateur / signets sur un NAS (ou lien vers lui) montrés sans isdir / realpath (`sidebar._network_target`) ;
 `features` : vrais booléens seulement ; metadata.json non dict ignoré.
 Outils externes (`test_tools_audit`) : .deb dont le chemin contient « : » (partage GVfs « smb-share:server=… »,
@@ -1426,11 +1456,11 @@ fenêtre de recherche dans le contenu.
   panneau, comme avant.
   Extraire depuis la fenêtre d'archive (demande de Tof) : TOUJOURS la question des copies (`overwrite="ask"`,
   `ExtractOptions.ask` = `_ask_conflict(c, parent=fenêtre d'archive)`) — avant, le réglage « Renommer » donnait
-  « nom (2) » / « dossier (2) » sans rien demander. Moteur `archive._settle_asked` : dossier sur dossier = Fusionner
-  (chaque conflit dedans demandé à son tour), sinon Remplacer (`_swap_into`), Garder les deux, Ignorer, Annuler ;
-  « Appliquer à tous » par genre (dossiers / fichiers), noté sur le job. Branché dans `_merge_into`, `_extract_smart`
-  (élément seul, et dossier « nom de l'archive » déjà là → « Fusionner ? » ; sous-dossier « toujours » en « ask » y
-  passe aussi) et `_extract_selected`. « Demander » est aussi un choix de « Fichiers déjà présents » (dialogue
+  « nom (2) » / « dossier (2) » sans rien demander. Moteur `archive._put` : dossier sur dossier = Fusionner
+  (chaque conflit dedans demandé à son tour), sinon Remplacer (corbeille), Garder les deux, Ignorer, Annuler ;
+  « Appliquer à tous » comme pour une copie. Branché dans `_merge_into`, `_extract_smart`
+  (élément seul, et dossier « nom de l'archive » déjà là → « Fusionner ? » ; sous-dossier « toujours » y
+  passe aussi) et `_put_chosen`. « Demander » est aussi un choix de « Fichiers déjà présents » (dialogue
   d'extraction, Préférences). Testé : `AskConflictExtractTest`, fin de `fenetre_archive` d'ui_smoke.
   Glisser hors d'une archive (fenêtre d'archive et panneau) : `ui/archive_drag.DragCache` — la sélection
   est extraite d'avance en fond (350 ms après la sélection, ≤ 4 Go) dans un cache `odysseus-drag-*` ; au

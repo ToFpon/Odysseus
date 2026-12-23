@@ -219,6 +219,12 @@ class ArchiveActions:
             o.password = session_passwords.get(arch, "")
 
         def done(job):
+            # arrêtée ou en échec aussi : ce qui a déjà été posé s'annule (avant, Ctrl+Z défaisait l'opération d'AVANT)
+            r = getattr(job, "extracted", None)
+            if r is not None and (r.new_items or r.replaced or r.new_moves):
+                self._push_undo(("extract", r.new_items, r.replaced, r.new_moves))
+            self._refresh_devices()
+            self.sidebar.refresh_trash_count()
             if job.state == "done":
                 dest = job.result
                 if o.password and settings["remember_passwords"]:

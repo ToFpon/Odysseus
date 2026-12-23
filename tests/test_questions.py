@@ -27,6 +27,15 @@ class QuestionProcessTest(unittest.TestCase):
     def test_questions(self):
         self.run_cases("QuestionTest")
 
+    def test_for_all(self):
+        self.run_cases("AllTest")
+
+    def test_extraction(self):
+        self.run_cases("ExtractionTest")
+
+    def test_stopped(self):
+        self.run_cases("StoppedTest")
+
     def test_marathon(self):
         self.run_cases("MarathonTest")
 

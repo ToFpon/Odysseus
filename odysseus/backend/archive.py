@@ -927,11 +927,6 @@ def _rename_new(src: str, dst: str):
     rn(src, dst)
 
 
-def _swap_into(src: str, dst: str):
-    from .fileops import _swap_into as swap
-    swap(src, dst)
-
-
 def _unique_path(path: str) -> str:
     """« projet (2) », « notes (2).txt »… comme partout ailleurs (et comme Nautilus)."""
     if not os.path.lexists(path):
@@ -1151,81 +1146,16 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
         job.check_cancel()
         entries = os.listdir(tmp)
         if len(entries) == 1 and not folder:
-            src, final = os.path.join(tmp, entries[0]), os.path.join(parent, entries[0])
-            if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
-                placed = _settle_asked(job, o, src, final)
-                if placed is None:
-                    return parent
-                return placed if os.path.isdir(placed) else parent
-            if os.path.lexists(final):
-                if _protected(final):
-                    final = _unique_path(final)      # l'archive elle-même : jamais remplacée
-                elif o.overwrite == "skip":
-                    job.extract_skipped = True
-                    return parent
-                elif o.overwrite == "overwrite" and not os.path.isdir(final):
-                    _swap_into(src, final)           # remplacement d'un coup : l'ancien n'est jamais retiré d'abord
-                    return final if os.path.isdir(final) else parent
-                elif o.overwrite == "rename_existing":
-                    _place(final, _unique_path(final))
-                else:
-                    final = _unique_path(final)
-            final = _place(src, final)
-            return final if os.path.isdir(final) else parent
+            final = _put(job, o, os.path.join(tmp, entries[0]), os.path.join(parent, entries[0]))
+            return final if final and os.path.isdir(final) else parent
         normal_mode(tmp, is_dir=True)     # mkdtemp crée en 0700
-        final = os.path.join(parent, det.base_name or "archive")
-        if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
-            # dossier déjà là : Fusionner ? (ce qui reste dans tmp — ignoré — est retiré par le finally)
-            return _settle_asked(job, o, tmp, final) or parent
-        final = _unique_path(final)
-        final = _place(tmp, final)
-        tmp = ""
-        return final
+        # déjà là : « Fusionner ? » si l'on demande, sinon un dossier NEUF. Y verser mélangeait (ou, avec « Remplacer »,
+        # écrasait) ce qu'il contenait
+        o = o if o.overwrite == "ask" else replace(o, overwrite="rename")
+        return _put(job, o, tmp, os.path.join(parent, det.base_name or "archive")) or parent
     finally:
-        if tmp and os.path.isdir(tmp):
+        if os.path.isdir(tmp):
             shutil.rmtree(tmp, ignore_errors=True)
-
-
-def _extract_selected(job: Job, archive: str, det, o: ExtractOptions) -> str:
-    """Éléments choisis dans l'archive : posés à destination SANS leur chemin dans l'archive
-    (« projet/doc.txt » → « doc.txt »), comme un glisser hors de l'archive. 7-Zip les recréait
-    avec leur chemin, donc dans le dossier source « projet » s'il existait à côté de l'archive."""
-    dest = resolve_destination(archive, o)
-    os.makedirs(dest, exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix=".odysseus-extract-", dir=dest)
-    try:
-        _extract_into(job, archive, det, o, tmp)
-        job.check_cancel()
-        placed = set()                   # « a/n.txt » et « b/n.txt » choisis ensemble : le second ne remplace pas
-        for inner in o.files:
-            src = os.path.join(tmp, inner.strip("/"))
-            if not os.path.lexists(src):
-                continue
-            final = os.path.join(dest, os.path.basename(inner.rstrip("/")))
-            if final in placed:
-                _place(src, _unique_path(final))
-                continue
-            placed.add(final)
-            if o.overwrite == "ask" and os.path.lexists(final) and not _protected(final):
-                _settle_asked(job, o, src, final)
-                continue
-            if os.path.lexists(final):
-                if _protected(final):
-                    final = _unique_path(final)      # l'archive elle-même : jamais remplacée
-                elif o.overwrite == "skip":
-                    job.extract_skipped = True
-                    continue
-                elif o.overwrite == "overwrite" and not os.path.isdir(final):
-                    _swap_into(src, final)           # remplacement d'un coup : l'ancien n'est jamais retiré d'abord
-                    continue
-                elif o.overwrite == "rename_existing":
-                    _place(final, _unique_path(final))
-                else:
-                    final = _unique_path(final)
-            _place(src, final)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    return dest
 
 
 _protect = threading.local()
@@ -1254,20 +1184,24 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
         with contextlib.suppress(OSError):
             ids.add(fsinfo.identity(v, os.stat(v)))
     _protect.ids = ids
+    # le rangement est celui d'une copie : mêmes questions, l'ancien à la corbeille, de quoi tout annuler
+    from .fileops import Result, _Copier, folder_prefs, trashed_uris
+    copier = job.extract_copier = _Copier(job, o.ask or _both, 0, 0, False)
+    copier.windows = fsinfo.is_windows_like(os.path.realpath(o.dest or os.path.dirname(os.path.abspath(archive))))
+    job.extracted = done = Result("extract")
     try:
         return _extract(job, archive, o, originals)
     finally:
         _protect.ids = None
+        done.new_items = [place for _src, place in copier.roots]
+        done.replaced = list(zip(copier.replaced, trashed_uris(job, copier.replaced, copier.since)))
+        folder_prefs.settle()
 
 
 def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Original]) -> str:
     det = formats.detect(archive)
-    if o.subfolder == "smart" and not o.files:
-        dest = _extract_smart(job, archive, det, o)
-    elif o.subfolder == "always" and not o.files and o.overwrite == "ask":
-        dest = _extract_smart(job, archive, det, o, folder=True)      # « Fusionner le dossier X ? »
-    elif o.files and o.keep_paths and det.kind != "stream":
-        dest = _extract_selected(job, archive, det, o)
+    if o.subfolder in ("smart", "always") and not o.files:
+        dest = _extract_smart(job, archive, det, o, folder=o.subfolder == "always")
     else:
         # Extraction dans un dossier temporaire caché, puis rangement par nous-mêmes : 7-Zip, lui,
         # écrivait à travers un lien symbolique déjà présent à destination (« x » → dossier
@@ -1275,19 +1209,22 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         dest = resolve_destination(archive, o)
         created = not os.path.isdir(dest)
         os.makedirs(dest, exist_ok=True)
+        if created:
+            job.extract_copier._made("", dest)       # pour Ctrl+Z : ce dossier entier
         tmp = tempfile.mkdtemp(prefix=".odysseus-extract-", dir=dest)
         try:
             _extract_into(job, archive, det, o, tmp)
             job.check_cancel()
-            if _merge_into(tmp, dest, o.overwrite, job, o):
-                job.extract_skipped = True
+            if o.files and o.keep_paths and det.kind != "stream":
+                _put_chosen(job, o, tmp, dest)
+            else:
+                _merge_into(job, o, tmp, dest)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             if created:                  # échec (codec RAR absent, annulation…) : pas de dossier vide laissé
-                try:
+                with contextlib.suppress(OSError):
                     os.rmdir(dest)
-                except OSError:
-                    pass
+                    job.extract_copier.roots.clear()
             raise
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -1310,87 +1247,83 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
     return dest
 
 
-def _settle_asked(job: Job, o: ExtractOptions, src: str, final: str) -> Optional[str]:
-    """Conflit en mode « ask » : la question des copies (fenêtre d'archive, demande de Tof ; avant, « nom (2) »
-    d'office). Dossier sur dossier : Fusionner (chaque conflit à l'intérieur est demandé à son tour) ; sinon
-    Remplacer. Garder les deux = « nom (2) », Ignorer = laissé tel quel, Annuler = arrêt (ce qui est déjà rangé
-    reste). « Appliquer à tous » vaut pour les conflits du même genre (dossiers / fichiers), comme les copies.
-    L'élément déjà là a changé pendant la question : elle est reposée (`_Copier.decide`) — l'ancien est supprimé, sans
-    passer par la corbeille. Rend le chemin posé, None si ignoré."""
-    from .fileops import Conflict, _Changed, _Copier, _swap_into
-    copier = job.__dict__.get("extract_copier")
-    if copier is None:
-        copier = job.extract_copier = _Copier(job, o.ask or (lambda _c: ("rename", False)), 0, 0, False)
-    again = 0
+def _posed(job: Job, src: str, final: str) -> str:
+    """src, extrait, est arrivé en final : noté pour Ctrl+Z, et pour une clé FAT, où « A » et « a » sont un seul nom."""
+    job.extract_copier._made(src, final)
+    job.extract_copier._created(final)
+    return final
+
+
+def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False) -> Optional[str]:
+    """Range src, extrait, en final. Déjà pris : selon « Fichiers déjà présents » ; « Demander » pose la question des
+    copies (fenêtre d'archive, demande de Tof), chaque conflit d'un dossier fusionné à son tour. « Remplacer » : l'ancien
+    part à la corbeille, comme pour une copie ; sans question, jamais tout un dossier à cause d'un fichier, et jamais
+    l'archive elle-même. merge : sans question non plus, un dossier est versé dans celui du même nom. Un lien symbolique
+    déjà là n'est jamais suivi, il est traité comme un fichier. Rend la place de src, None s'il est ignoré."""
+    from .fileops import Conflict, _Changed, _Taken, folder_prefs, placed, vacant
+    copier, again, (folder, name) = job.extract_copier, 0, os.path.split(final)
     for _attempt in range(4):
-        if again and not os.path.lexists(final):
-            return _place(src, final)
-        src_dir = os.path.isdir(src) and not os.path.islink(src)
-        dst_dir = os.path.isdir(final) and not os.path.islink(final)
-        try:
-            choice = copier.decide(Conflict(src, final, src_dir, dst_dir, again=again))[0]
-            break
-        except _Changed as e:
-            again = e.args[1]
-        except Cancelled:
-            for _folder, message in copier.stopped:
-                raise ToolError(message) from None
-            raise
-    else:
-        choice = "rename"                         # change sans arrêt : gardés tous les deux
-    if choice == "skip":
-        job.extract_skipped = True
-        return None
-    if choice == "merge" and src_dir and dst_dir:
-        if _merge_into(src, final, "ask", job, o):
-            job.extract_skipped = True
-        return final
-    if choice in ("replace", "merge"):
-        _swap_into(src, final)                    # dossier compris : échange atomique, l'ancien retiré après
-        return final
-    return _place(src, _unique_path(final))
-
-
-def _merge_into(src_dir: str, dest_dir: str, overwrite: str, job: Optional[Job] = None,
-                o: Optional[ExtractOptions] = None) -> bool:
-    """Range le contenu extrait (src_dir) dans dest_dir. Un dossier n'est fusionné que s'il est un
-    vrai dossier des deux côtés : un lien symbolique à destination n'est jamais suivi, il est traité
-    comme un fichier. True si des éléments ont été ignorés (déjà présents, choix « Ignorer »).
-    « ask » : chaque conflit est demandé (`_settle_asked`), dossiers compris."""
-    skipped = False
-    for name in os.listdir(src_dir):
-        src, dst = os.path.join(src_dir, name), os.path.join(dest_dir, name)
-        src_dir_real = os.path.isdir(src) and not os.path.islink(src)
-        if not os.path.lexists(dst):
+        if copier.windows:
+            final = os.path.join(folder, copier._existing(final) or name)        # l'élément tel qu'il est nommé
+        if not os.path.lexists(final):
             try:
-                _rename_new(src, dst)
-                continue
+                _rename_new(src, final)
+                return _posed(job, src, final)
             except FileExistsError:
-                pass                     # arrivé à l'instant (autre extraction) : traité comme existant
-        if overwrite == "ask" and job is not None and o is not None and not _protected(dst):
+                again = 0                # arrivé à l'instant (autre extraction) : traité comme existant
+        src_dir, dst_dir = (os.path.isdir(p) and not os.path.islink(p) for p in (src, final))
+        choice = "rename" if _protected(final) else o.overwrite
+        if choice == "ask":
             job.check_cancel()
-            if _settle_asked(job, o, src, dst) is None:
-                skipped = True
+            try:
+                choice = copier.decide(Conflict(src, final, src_dir, dst_dir, again=again))[0]
+            except _Changed as e:
+                again = e.args[1]
+                continue
+            except Cancelled:
+                for _folder, message in copier.stopped:
+                    raise ToolError(message) from None
+                raise
+        if src_dir and dst_dir and (choice == "merge" if o.overwrite == "ask" else merge):
+            _merge_into(job, o, src, final)
+            return final
+        if choice == "skip":
+            job.extract_skipped = True
+            return None
+        if choice == "rename_existing":
+            old, aside = vacant(final, copier.homes), os.path.join(folder, copier._free_name(folder, name, dst_dir))
+            aside = _place(final, aside)
+            folder_prefs.moved(final, aside)
+            job.extracted.new_moves.append((old, placed(aside, copier.homes)))       # Ctrl+Z lui rend son nom
+            copier._names.pop(folder, None)
             continue
-        if src_dir_real and os.path.isdir(dst) and not os.path.islink(dst):
-            skipped |= _merge_into(src, dst, overwrite, job, o)
-            continue
-        if _protected(dst):
-            _place(src, _unique_path(dst))        # l'archive elle-même : jamais remplacée
-            continue
-        if overwrite == "skip":
-            skipped = True
-        elif overwrite == "overwrite" and os.path.isdir(dst) and not os.path.islink(dst):
-            _place(src, _unique_path(dst))        # un fichier ne remplace jamais tout un dossier
-        elif overwrite == "overwrite":
-            from .fileops import _swap_into
-            _swap_into(src, dst)
-        elif overwrite == "rename_existing":
-            _place(dst, _unique_path(dst))
-            _place(src, dst)
-        else:
-            _place(src, _unique_path(dst))
-    return skipped
+        if choice == "rename" or choice == "overwrite" and dst_dir:
+            break
+        try:
+            copier.take_place(src, final)
+            return _posed(job, src, final)
+        except _Taken:                   # un autre vient d'y arriver : à son tour
+            again = 0
+    # gardés tous les deux ; changé quatre fois pendant la question aussi
+    return _posed(job, src, _place(src, os.path.join(folder, copier._free_name(folder, name, src_dir))))
+
+
+def _put_chosen(job: Job, o: ExtractOptions, tmp: str, dest: str):
+    """Éléments choisis dans l'archive : posés à destination SANS leur chemin dans l'archive
+    (« projet/doc.txt » → « doc.txt »), comme un glisser hors de l'archive. 7-Zip les recréait
+    avec leur chemin, donc dans le dossier source « projet » s'il existait à côté de l'archive."""
+    seen = set()                         # « a/n.txt » et « b/n.txt » choisis ensemble : le second ne remplace pas
+    for inner in o.files:
+        src, name = os.path.join(tmp, inner.strip("/")), os.path.basename(inner.rstrip("/"))
+        if os.path.lexists(src):
+            _put(job, replace(o, overwrite="rename") if name in seen else o, src, os.path.join(dest, name))
+            seen.add(name)
+
+
+def _merge_into(job: Job, o: ExtractOptions, src_dir: str, dest_dir: str):
+    """Range le contenu extrait (src_dir) dans dest_dir."""
+    for name in os.listdir(src_dir):
+        _put(job, o, os.path.join(src_dir, name), os.path.join(dest_dir, name), merge=True)
 
 
 def volume_set(archive: str) -> list[str]:

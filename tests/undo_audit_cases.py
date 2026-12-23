@@ -579,6 +579,52 @@ class UndoAuditTest(unittest.TestCase):
                 if kind == "create":
                     self.assertFalse(os.path.exists(out))
 
+    def test_undo_stopped_after_one_file(self):
+        """« Annuler » pendant le Ctrl+Z (ou Ctrl+Maj+Z) d'étiquettes ou d'un renommage multiple : la touche finit."""
+        from unittest.mock import patch
+        from odysseus.backend import keep, tags
+        from odysseus.ui.actions_tools import ToolActions
+
+        class ToolsWin(Win, ToolActions):
+            pass
+
+        def edit(path, *args, dest=None, job=None):
+            write(path + ".tmp", "modifié")
+            os.replace(path + ".tmp", dest or path)
+            return dest or path
+
+        def then_stop(call):
+            def go(*args, **kw):
+                call(*args, **kw)
+                self.mgr.current.cancel()
+            return go
+        for at_redo in (False, True):
+            with self.subTest(rétablir=at_redo):
+                paths = [f"{self.d}/{at_redo}/{n}" for n in "ab"]
+                for p in paths:
+                    write(p, "original")
+                w = ToolsWin()
+                with patch.object(tags, "write", edit):
+                    w.write_tags(paths, {}, None, False)
+                if at_redo:
+                    w.undo()
+                key, stack, done = (w.redo, w.redo_stack, "modifié") if at_redo else (w.undo, w.undo_stack, "original")
+                with patch.object(keep, "restore", then_stop(keep.restore)):
+                    key()
+                self.assertEqual([read(p) for p in paths].count(done), 1)
+                key()
+                self.assertEqual(([read(p) for p in paths], stack), ([done] * 2, []))
+                # renommage multiple : « Annuler » arrive trop tard, mais l'autre pile le sait
+                w._push_undo(("batch-rename", [(p, fileops.placed(fileops.rename(p, os.path.basename(p) * 2)))
+                                               for p in paths]))
+                if at_redo:
+                    w.undo()
+                with patch.object(fileops, "_rename_new", then_stop(fileops._rename_new)):
+                    key()
+                names = ["aa", "bb"] if at_redo else ["a", "b"]
+                self.assertEqual((sorted(os.listdir(os.path.dirname(paths[0]))), stack), (names, []))
+                self.assertEqual((w.undo_stack if at_redo else w.redo_stack)[-1][0], "batch-rename")
+
     def test_cancelled_move_stays_undoable(self):
         S, D = f"{self.d}/S", f"{self.d}/D"
         for i in range(10):
@@ -665,6 +711,16 @@ class FolderPrefsFollowTest(unittest.TestCase):
             self.assertEqual(folder_colors.read(x), {}, x)
             self.assertIsNone(folder_sort.get(x))
             self.assertIsNone(folder_columns.get(x))
+
+    def test_back_from_the_trash(self):
+        """Dossier jeté par erreur, ramené par Ctrl+Z ou « Restaurer » : couleur et emblèmes restaient à la corbeille."""
+        for back in (lambda res: fileops.restore_trashed_uris(Job("", None), res.trash_uris),
+                     lambda res: fileops.restore_from_trash(Job("", None), list(res.trash_uris.values()))):
+            res = fileops.trash(Job("", None), [self.a])
+            self.assertFalse(os.path.exists(self.a))
+            self.assertEqual((back(res).created, res.errors), ([self.a], []))
+            self.assertPainted(self.a)
+            self.assertNotIn(res.trash_uris[self.a], [f.get_uri() for _i, f in fileops.trash_items(None)])
 
     def test_rename_and_undo(self):
         new = fileops.rename(self.a, "Bleu")

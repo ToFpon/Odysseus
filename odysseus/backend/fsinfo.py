@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import select
 import threading
 import time
 from typing import Callable, Optional
@@ -25,25 +26,51 @@ def _unescape(s: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
 
 
+class _Mounts:
+    """La table des montages, relue quand le noyau dit qu'elle a changé (poll), et chaque seconde au cas où. Reconnaître
+    un élément la consulte une dizaine de fois : relue à chaque fois, c'était la moitié du temps d'un Ctrl+Z."""
+
+    def __init__(self):
+        self.lock, self.table, self.file, self.poll, self.read_at = threading.Lock(), [], None, select.poll(), 0.0
+
+    def get(self) -> list[tuple[str, str]]:
+        with self.lock:
+            try:
+                if self.file is None:
+                    self.file = open("/proc/self/mountinfo", encoding="utf-8", errors="replace")
+                    self.poll.register(self.file, select.POLLPRI)
+                now = time.monotonic()
+                if any(event & (select.POLLPRI | select.POLLERR) for _fd, event in self.poll.poll(0)) or \
+                        not self.table or now - self.read_at > 1.0:
+                    self.file.seek(0)
+                    self.table, self.read_at = self.parse(self.file), now
+            except OSError:
+                pass
+            return self.table
+
+    @staticmethod
+    def parse(lines) -> list[tuple[str, str]]:
+        out = []
+        for line in lines:
+            left, _, right = line.partition(" - ")
+            fields = left.split()
+            if len(fields) >= 5 and right:
+                out.append((_unescape(fields[4]), right.split()[0]))
+        # même point de montage plusieurs fois (automontage systemd : « autofs » puis le cifs / nfs monté
+        # par-dessus) : la DERNIÈRE ligne est celle du dessus de la pile, elle passe en premier — sinon un NAS
+        # en x-systemd.automount n'était pas reconnu comme réseau (plus aucune protection : fenêtre figée
+        # NAS éteint ; audit de novembre 2026)
+        order = {id(m): i for i, m in enumerate(out)}
+        out.sort(key=lambda m: (len(m[0]), order[id(m)]), reverse=True)
+        return out
+
+
+_mounts = _Mounts()
+
+
 def mounts() -> list[tuple[str, str]]:
     """[(point de montage, type)], du plus long au plus court."""
-    out = []
-    try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                left, _, right = line.partition(" - ")
-                fields = left.split()
-                if len(fields) >= 5 and right:
-                    out.append((_unescape(fields[4]), right.split()[0]))
-    except OSError:
-        pass
-    # même point de montage plusieurs fois (automontage systemd : « autofs » puis le cifs / nfs monté
-    # par-dessus) : la DERNIÈRE ligne est celle du dessus de la pile, elle passe en premier — sinon un NAS
-    # en x-systemd.automount n'était pas reconnu comme réseau (plus aucune protection : fenêtre figée
-    # NAS éteint ; audit de novembre 2026)
-    order = {id(m): i for i, m in enumerate(out)}
-    out.sort(key=lambda m: (len(m[0]), order[id(m)]), reverse=True)
-    return out
+    return _mounts.get()
 
 
 def fs_type(path: str) -> Optional[str]:
@@ -65,16 +92,6 @@ NETWORK = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "afs", "ceph", "gluster
            # point d'automontage pas encore monté : y toucher (stat, isdir) déclenche le montage, qui peut
            # attendre le serveur jusqu'à son délai (90 s) — traité avec les mêmes précautions
            "autofs"}
-_cached: tuple = (0.0, [])
-
-
-def _mounts_recent() -> list[tuple[str, str]]:
-    """mounts() relu au plus une fois par seconde (consulté à chaque clic, survol de dépôt…)."""
-    global _cached
-    now = time.monotonic()
-    if now - _cached[0] > 1.0:
-        _cached = (now, mounts())
-    return _cached[1]
 
 
 def is_network(path: str) -> bool:
@@ -82,7 +99,7 @@ def is_network(path: str) -> bool:
     if not path or "://" in path:
         return False
     path = os.path.abspath(path)
-    for point, kind in _mounts_recent():
+    for point, kind in mounts():
         if path == point or path.startswith(point.rstrip("/") + "/"):
             return kind in NETWORK
     return False
@@ -108,7 +125,7 @@ def mount_point(path: str) -> str:
     if "://" in path:
         return "/".join(path.split("/", 3)[:3])
     path = os.path.abspath(path)
-    for point, _kind in _mounts_recent():
+    for point, _kind in mounts():
         if path == point or path.startswith(point.rstrip("/") + "/"):
             return point
     return "/"
