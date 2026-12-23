@@ -306,7 +306,7 @@ class DriveTest(unittest.TestCase):
     # -- propre à OneDrive
     @onedrive
     def test_names_differing_by_case(self):
-        """« photo.jpg » et « Photo.jpg » n'y font qu'un : envoyer l'un remplaçait l'autre, sans un mot. Avant la 2.9.20,
+        """« photo.jpg » et « Photo.jpg » n'y font qu'un : envoyer l'un remplaçait l'autre, sans un mot. Avant la 3.0.0,
         copier, « Nouveau document »… et deux fichiers d'un même dossier."""
         DRIVE.add("Photo.jpg", self.folder, b"ancienne")
         files = {"photo.jpg": b"nouvelle", "Lot/a.txt": b"minuscule", "Lot/A.TXT": b"majuscule", "Lot/s/x": b"s",

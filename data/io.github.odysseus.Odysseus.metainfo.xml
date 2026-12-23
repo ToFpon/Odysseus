@@ -96,6 +96,23 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.0" date="2026-12-23">
+      <description>
+        <ul>
+          <li>Odysseus 3.0 is about reliability: copying, moving, replacing, deleting and undoing have been put to the test on real Samba and NFS shares and on FAT, exFAT and NTFS, while other programs were changing the same files</li>
+          <li>Shared NAS: a file that someone saves from another PC during a copy, a question or a deletion is no longer overwritten or deleted</li>
+          <li>A NAS or a USB stick opened through a symbolic link (“~/Videos” pointing to the NAS) is recognised as such; when it is off, the folder that contains the link still opens and can be searched, and the window no longer freezes</li>
+          <li>NAS whose disks are asleep: what you drop on it is copied as soon as it answers, instead of being ignored; opening one of its files, or its properties, no longer freezes the window</li>
+          <li>Extracting to a NAS or a USB stick: a single name not allowed there (“10:30”), or a single link, no longer prevents the rest from being extracted</li>
+          <li>Compressing to a NAS in several volumes, or deleting the originals afterwards, now works</li>
+          <li>Undoing a move to a USB stick or a NAS gives each file its exact name and permissions back</li>
+          <li>OneDrive: “photo.jpg” no longer overwrites “Photo.jpg”, which is the same name there</li>
+          <li>“Replace” with “Apply to all”: a file saved meanwhile by another program is shown in turn instead of being overwritten</li>
+          <li>Trash: Ctrl+Z no longer wrongly says that a file is gone from it; emptying a large trash no longer leaves one or two files behind</li>
+          <li>Windows NAS: a replaced or rewritten file no longer stays “hidden” for Windows PCs</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.19" date="2026-12-23">
       <description>
         <ul>

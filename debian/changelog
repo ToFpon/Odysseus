@@ -1,3 +1,37 @@
+odysseus (3.0.0~noble1) noble; urgency=medium
+
+  * Odysseus 3.0 est la version de la solidité : copier, déplacer,
+    remplacer, supprimer et annuler ont été éprouvés sur de vrais
+    partages Samba et NFS, sur FAT, exFAT et NTFS, pendant que d'autres
+    programmes touchaient aux mêmes fichiers.
+  * NAS partagé : un fichier qu'un collègue enregistre depuis un autre
+    PC, pendant une copie, une question ou une suppression, n'est plus
+    écrasé ni effacé.
+  * NAS ou clé USB ouverts par un raccourci (« ~/Vidéos » vers le NAS) :
+    reconnus comme tels. Éteint, il n'empêche plus d'ouvrir le dossier
+    où se trouve ce raccourci ni d'y chercher, et ne fige plus la
+    fenêtre.
+  * NAS aux disques endormis : ce qu'on y dépose est copié dès qu'il
+    répond, au lieu d'être ignoré ; ouvrir un de ses fichiers, ou ses
+    propriétés, ne fige plus la fenêtre.
+  * Extraire vers un NAS ou une clé USB : un seul nom impossible là-bas
+    (« 10:30 »), un seul lien, n'empêche plus d'extraire le reste.
+  * Compresser vers un NAS en plusieurs volumes, ou en supprimant les
+    originaux, fonctionne.
+  * Annuler un déplacement vers une clé ou un NAS rend à chaque fichier
+    son nom exact et ses droits.
+  * OneDrive : « photo.jpg » n'écrase plus « Photo.jpg », c'est le même
+    nom là-bas.
+  * « Remplacer » et « Appliquer à tous » : un fichier enregistré
+    entre-temps par un autre programme est montré à son tour, au lieu
+    d'être écrasé.
+  * Corbeille : Ctrl+Z ne dit plus à tort qu'un fichier n'y est plus ;
+    vider une grosse corbeille ne laisse plus un ou deux fichiers.
+  * NAS Windows : un fichier remplacé ou réécrit n'y reste plus
+    « caché » pour les PC Windows.
+
+ -- Tof <nourpon@gmail.com>  Wed, 23 Dec 2026 22:46:35 +0000
+
 odysseus (2.9.19~noble1) noble; urgency=medium
 
   * Remplacer du texte dans des fichiers (F8), annoter une image,
