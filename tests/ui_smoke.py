@@ -482,11 +482,13 @@ def annuler_retablir(win):
     src, dst = os.path.join(D, "fichier 7.txt"), os.path.join(D, "dossier B", "fichier 7.txt")
     win.run_transfer([src], os.path.join(D, "dossier B"), move=True)
     yield wait_jobs()
+    yield pump(0.1)
     check(os.path.exists(dst), "déplacement à annuler")
     check(win.lookup_action("undo").get_enabled() and win.undo_label(win.undo_stack[-1]) ==
           tr("Annuler le déplacement"), "menu : « Annuler le déplacement »")
     win.undo()
     yield wait_jobs()
+    yield pump(0.1)
     check(os.path.exists(src) and win.lookup_action("redo").get_enabled(), "annulation, Rétablir disponible")
     win.redo()
     yield wait_jobs()
@@ -788,7 +790,6 @@ def partage_gele(win):
         os.mkdir(os.path.join(nas, d))
     open(os.path.join(nas, "photos", "vacances.jpg"), "w").close()
     fsinfo.NETWORK.add("fuse.fusefat")
-    fsinfo._cached = (0.0, [])
     bm = os.path.join(os.environ["HOME"], ".config", "gtk-3.0", "bookmarks")
     os.makedirs(os.path.dirname(bm), exist_ok=True)
     old_bm = open(bm).read() if os.path.exists(bm) else None
@@ -875,7 +876,6 @@ def partage_gele(win):
     subprocess.run(["fusermount", "-u", nas], capture_output=True)
     proc.wait(5)
     fsinfo.NETWORK.discard("fuse.fusefat")
-    fsinfo._cached = (0.0, [])
     if old_bm is None:
         os.remove(bm)
     else:
@@ -1181,13 +1181,22 @@ def fenetre_archive(win):
         reply("merge" if c.src_is_dir and c.dst_is_dir else "replace", True)
     old_dialog = win._conflict_dialog
     win._conflict_dialog = answer
-    before = sorted(os.listdir(dest2))
+    before, mine = sorted(os.listdir(dest2)), os.path.join(dest2, got[0])
+    with open(mine, "w") as fh:
+        fh.write("retouché")
     aw.extract(selection=False)
     yield wait_jobs()
     yield pump(0.3)
     win._conflict_dialog = old_dialog
     check(asked and asked[0][1] and asked[0][2] is aw, f"tout extraire de nouveau : « Fusionner ? » sur la fenêtre d'archive ({asked})")
     check(sorted(os.listdir(dest2)) == before, f"fusionné, pas de « (2) » ({os.listdir(dest2)})")
+    check(open(mine).read() != "retouché" and win.undo_label(win.undo_stack[-1]) == tr("Annuler l'extraction"),
+          "remplacé, et le menu dit « Annuler l'extraction »")
+    if os.environ.get("ODYSSEUS_UI_GVFS"):
+        win.undo()
+        yield wait_jobs()
+        check(open(mine).read() == "retouché" and win.undo_stack[-1][0] == "extract",
+              "Ctrl+Z : l'ancien revient de la corbeille ; l'extraction d'avant reste à annuler")
     root = aw.drag.root
     aw.close()
     yield Wait(3, until=lambda: aw not in app.get_windows())
@@ -3199,6 +3208,48 @@ def long_retrait_suivi(win):
 
 
 @step
+def disparu_avec_ses_parents(win):
+    """« rm -rf » d'un dossier au-dessus de celui qu'on regarde : le panneau remonte toujours jusqu'à un dossier qui
+    existe (avant, il restait plus d'une fois sur deux sur l'un de ceux qui venaient de partir). Vidé puis recréé aussitôt
+    (compilation, git) : il y reste, et le surveille toujours."""
+    base, missed = os.path.realpath(tempfile.mkdtemp(dir=D, prefix="disparu ")), []
+
+    def remove(top, pause):
+        for folder, _dirs, files in os.walk(top, topdown=False):
+            for n in files:
+                os.remove(os.path.join(folder, n))
+            os.rmdir(folder)
+            time.sleep(pause)
+    for i, pause in enumerate([0] * 8 + [0.001, 0.003, 0.05, 0.15]):
+        shown = os.path.join(base, str(i), "A", "Photos", "Été")
+        os.makedirs(shown)
+        open(os.path.join(shown, "f"), "w").close()
+        ws = win.new_tab(shown)
+        yield Wait(5, until=lambda: not ws.active.model.loading)
+        threading.Thread(target=remove, args=(os.path.join(base, str(i), "A"), pause)).start()
+        yield Wait(2, until=lambda: ws.active.location == os.path.join(base, str(i)))
+        if ws.active.location != os.path.join(base, str(i)):
+            missed.append(ws.active.location[len(base):])
+        win.tab_view.close_page(win.tab_view.get_page(ws))
+        yield pump(0.02)
+    check(not missed, f"dossier effacé avec ses parents : l'onglet remonte ({missed})")
+    shown = os.path.join(base, "build", "cible")
+    os.makedirs(shown)
+    ws = win.new_tab(shown)
+    yield Wait(5, until=lambda: not ws.active.model.loading)
+    shutil.rmtree(shown)
+    os.mkdir(shown)
+    yield pump(0.5)
+    open(os.path.join(shown, "neuf"), "w").close()
+    yield Wait(2, until=lambda: any(r.name == "neuf" for r in ws.active.model.all))
+    check(ws.active.location == shown and [r.name for r in ws.active.model.all] == ["neuf"],
+          f"vidé puis recréé : l'onglet y reste et le suit ({ws.active.location[len(base):]})")
+    win.tab_view.close_page(win.tab_view.get_page(ws))
+    yield pump(0.1)
+    shutil.rmtree(base)
+
+
+@step
 def deplacement_annule_en_route(win):
     """Déplacement d'un dossier vers un autre disque annulé au milieu : la copie entamée disparaît de la clé (et de la
     vue, même ouverte dedans), l'original est complet, Ctrl+Z ne touche pas à l'opération d'avant. Ce qui a été modifié
@@ -4971,6 +5022,8 @@ def question_reposee(win):
     yield wait_jobs()
     yield pump(0.6)
     names = sorted(r.name for r in p.model.items)
+    check(tr("Le remplacement va effacer tous les fichiers dans ce dossier.") in shown[-1],
+          f"un fichier sur un dossier : la question le dit ({shown[-1]})")
     check(names == ["Film.mkv", "Film.srt"] and text("T/Film.mkv") == "Film.mkv",
           f"« Film.mkv » prend la place du dossier dont il sort, avec ses sous-titres ({names})")
     if os.environ.get("ODYSSEUS_UI_GVFS"):
@@ -4981,6 +5034,56 @@ def question_reposee(win):
               "Ctrl+Z : le dossier revient, avec ce qui en était sorti")
     p.open(D)
     yield Wait(5, until=lambda: not p.model.loading)
+    shutil.rmtree(top)
+
+
+@step
+def ctrl_z_impatient(win):
+    """Un Ctrl+Z qui dure (gros fichier, autre disque), et l'on appuie encore : comme dans Nautilus, la touche attend.
+    Avant, l'opération d'AVANT se défaisait en même temps, sans trouver ses fichiers ; son entrée était perdue."""
+    from odysseus.backend import fileops
+    top, before = tempfile.mkdtemp(dir=D, prefix="impatient "), list(win.undo_stack)
+    for name in ("A/film", "A/note", "B/", "C/"):
+        os.makedirs(os.path.dirname(f"{top}/{name}"), exist_ok=True)
+        name.endswith("/") or open(f"{top}/{name}", "w").close()
+    for a, b in ("AB", "BC"):
+        win.run_transfer([f"{top}/{a}/film"], f"{top}/{b}", move=True)
+        yield wait_jobs()
+        yield pump(0.1)
+
+    def where(name="film"):
+        return "".join(f for f in "ABC" if os.path.exists(f"{top}/{f}/{name}"))
+    real = fileops.move_new
+
+    def slow(src, *args, **kw):
+        time.sleep(0.8 if src.endswith("film") else 0)
+        return real(src, *args, **kw)
+    fileops.move_new = slow
+    try:
+        for action, places in (("undo", "BA"), ("redo", "BC")):
+            for place in places:
+                for _n in range(3):
+                    win.activate_action(f"win.{action}", None)
+                    yield pump(0.15)
+                yield wait_jobs()
+                yield pump(0.2)
+                check(where() == place, f"{action} pressé trois fois : un seul pas ({where()})")
+        # une opération faite entre-temps, elle, s'annule tout de suite
+        win.activate_action("win.undo", None)
+        yield pump(0.1)
+        win.run_transfer([f"{top}/A/note"], f"{top}/C", move=True)
+        yield pump(0.2)
+        win.activate_action("win.undo", None)
+        yield pump(0.2)
+        check(where("note") == "A" and where() == "C",
+              f"faite pendant ce temps : annulée tout de suite ({where('note')})")
+        win.activate_action("win.undo", None)
+        win._undo_entry(win.undo_stack[-1])                 # bouton « Annuler » de la notification d'avant
+        yield wait_jobs()
+        yield pump(0.2)
+        check(where() == "B" and len(win.undo_stack) == len(before) + 1, f"et le film est revenu d'un pas ({where()})")
+    finally:
+        fileops.move_new = real
     shutil.rmtree(top)
 
 

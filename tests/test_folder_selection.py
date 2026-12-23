@@ -991,7 +991,8 @@ class FolderSelectionTest(unittest.TestCase):
         self.assertEqual(_read(f"{a}/doc"), "doc")
 
     def test_undo_stopped_midway(self):
-        """« Annuler » arrêté en route, puis Ctrl+Maj+Z arrêté en route : chaque pile garde ce qui a bougé."""
+        """« Annuler » arrêté en route, puis Ctrl+Maj+Z arrêté en route : chaque pile garde ce qui a bougé, et ce qui
+        reste à faire."""
         a, b = os.path.join(self.d, "A"), os.path.join(self.d, "B")
         os.makedirs(b)
         for n in ("un", "deux"):
@@ -1007,9 +1008,13 @@ class FolderSelectionTest(unittest.TestCase):
             win.undo()
             # le dernier déplacé revient le premier
             self.assertEqual(win.redo_stack, [("move", [(f"{a}/deux", f"{b}/deux")])])
+            self.assertEqual(win.undo_stack, [("move", [(f"{a}/un", f"{b}/un")], [])])
             win.redo()
-        self.assertEqual(win.undo_stack, [("move", [(f"{a}/deux", f"{b}/deux")])])
+        self.assertEqual(win.undo_stack[1:], [("move", [(f"{a}/deux", f"{b}/deux")])])
         self.assertEqual((os.listdir(a), sorted(os.listdir(b))), ([], ["deux", "un"]))
+        win.undo()
+        win.undo()
+        self.assertEqual((sorted(os.listdir(a)), os.listdir(b), win.undo_stack), (["deux", "un"], [], []))
 
     def test_common_folder_name(self):
         self.assertEqual(

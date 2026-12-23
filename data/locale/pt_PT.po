@@ -5837,3 +5837,15 @@ msgstr "O destino não aceita ligações simbólicas; tudo o resto foi extraído
 
 msgid "L'un des deux a changé depuis la question précédente."
 msgstr "Um dos dois foi alterado desde a pergunta anterior."
+
+msgid "Remplacer le dossier « {0} » ?"
+msgstr "Substituir a pasta “{0}”?"
+
+msgid "Le remplacement va effacer tous les fichiers dans ce dossier."
+msgstr "Substituí-la irá remover todos os ficheiros na pasta."
+
+msgid "Annuler l'extraction"
+msgstr "Desfazer a extração"
+
+msgid "Rétablir l'extraction"
+msgstr "Refazer a extração"

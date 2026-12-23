@@ -1033,6 +1033,51 @@ class FatKeyTest(unittest.TestCase):
         self.assertEqual(j.state, "done", j.error)
         self.assertEqual(sorted(tree(self.key).values()), [b"ancien", b"nouveau"])
 
+    def test_extract_name_in_other_case(self):
+        """« PHOTO.JPG » déjà sur la clé, « photo.jpg » dans l'archive : l'extraction échouait (« Le fichier existe »)."""
+        import zipfile
+
+        from odysseus.backend import archive
+        self._kernel_vfat_lookup()
+        with zipfile.ZipFile(self.d + "/lot.zip", "w") as z:
+            z.writestr("photo.jpg", "nouveau")
+        both, left = {"PHOTO.JPG": b"ancien", "photo (2).jpg": b"nouveau"}, {"PHOTO.JPG": b"ancien"}
+        with mock.patch.object(fileops, "_retire", lambda _place: False):
+            for mode, answer, wanted in (("ask", "replace", {"PHOTO.JPG": b"nouveau"}), ("ask", "rename", both),
+                                         ("ask", "skip", left), ("overwrite", "", {"PHOTO.JPG": b"nouveau"}),
+                                         ("rename", "", both), ("skip", "", left),
+                                         ("rename_existing", "", {"photo (2).jpg": b"ancien", "photo.jpg": b"nouveau"})):
+                with self.subTest(mode + " " + answer):
+                    there, seen = os.path.join(self.key, mode + answer), []
+                    write(os.path.join(there, "PHOTO.JPG"), "ancien")
+
+                    def asker(c):
+                        seen.append(os.path.basename(c.dst))
+                        return answer, False
+                    o = archive.ExtractOptions(dest=there, subfolder="never", overwrite=mode, ask=asker)
+                    j = Job("x", lambda j: archive.extract(j, self.d + "/lot.zip", o)).run_sync()
+                    self.assertEqual((j.state, j.error, tree(there)), ("done", "", wanted))
+                    self.assertEqual(seen, ["PHOTO.JPG"] if mode == "ask" else [])
+
+    def test_extract_into_folder_in_other_case(self):
+        """« PROJET » sur la clé, « projet.zip » : un dossier neuf « projet (2) », pas un échec ni un mélange."""
+        import zipfile
+
+        from odysseus.backend import archive
+        self._kernel_vfat_lookup()
+        with zipfile.ZipFile(self.d + "/projet.zip", "w") as z:
+            z.writestr("a.txt", "A")
+            z.writestr("b.txt", "B")
+        for sub in ("smart", "always"):
+            for mode in ("rename", "overwrite"):
+                with self.subTest(sub + " " + mode):
+                    there = os.path.join(self.key, sub + mode)
+                    write(os.path.join(there, "PROJET", "ancien.txt"), "ancien")
+                    o = archive.ExtractOptions(dest=there, subfolder=sub, overwrite=mode)
+                    j = Job("x", lambda j: archive.extract(j, self.d + "/projet.zip", o)).run_sync()
+                    self.assertEqual((j.state, j.error, sorted(os.listdir(there)), os.listdir(there + "/PROJET")),
+                                     ("done", "", ["PROJET", "projet (2)"], ["ancien.txt"]))
+
     def test_rename_case_only_with_case_sensitive_lookup(self):
         self._kernel_vfat_lookup()
         write(os.path.join(self.key, "photo.jpg"), "x")
@@ -1148,8 +1193,7 @@ class FsInfoTest(unittest.TestCase):
     def test_removes_first(self):
         """NAS monté par le système ou par GVfs : « remplacer » y supprime l'ancien fichier avant de poser le nouveau."""
         mounts = [("/run/user/1000/gvfs", "fuse.gvfsd-fuse"), ("/mnt/nas", "cifs"), ("/mnt/vieux", "nfs4"), ("/", "ext4")]
-        with mock.patch.object(fsinfo, "mounts", return_value=mounts), \
-                mock.patch.object(fsinfo, "_mounts_recent", return_value=mounts):
+        with mock.patch.object(fsinfo, "mounts", return_value=mounts):
             gvfs = "/run/user/1000/gvfs/"
             self.assertEqual([p for p in (gvfs + "smb-share:server=nas,share=photos/a", gvfs + "sftp:host=nas/a",
                                           gvfs + "dav:host=nas/a", gvfs + "ftp:host=nas/a", "/mnt/nas/a", "/mnt/vieux/a",

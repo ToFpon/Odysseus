@@ -20,6 +20,13 @@ def run(func):
     return j.result
 
 
+def no_trash(case):
+    """Comme sur un support sans corbeille : ce qu'on remplace est supprimé. Avec elle : question_cases.ExtractionTest."""
+    patch = mock.patch.object(fileops, "_retire", lambda _place: False)
+    patch.start()
+    case.addCleanup(patch.stop)
+
+
 class BackendTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1480,6 +1487,7 @@ class AskConflictExtractTest(unittest.TestCase):
 
     def setUp(self):
         import zipfile
+        no_trash(self)
         self.d = tempfile.mkdtemp()
         self.arc = os.path.join(self.d, "lot.zip")
         with zipfile.ZipFile(self.arc, "w") as z:
@@ -1556,6 +1564,7 @@ class OverwriteExtractTest(unittest.TestCase):
 
     def setUp(self):
         import zipfile
+        no_trash(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.d = self.tmp.name
         self.arc = os.path.join(self.d, "lot.zip")

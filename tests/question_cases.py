@@ -3,12 +3,13 @@ autre opération ou un autre programme change les fichiers : la réponse ne vaut
 (rapport de Codex sur la 2.9.16). Vraie classe FileActions, vraie corbeille de GVfs, dossier personnel jetable.
 
     dbus-run-session -- python3.12 -m unittest tests.test_questions
-    dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque]      le marathon, plus longtemps
+    dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille]    le marathon
 """
 
 import contextlib
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,10 +20,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 import undo_audit_cases as cases
-from undo_audit_cases import Win, af, fileops, read, real_disk, write
+from undo_audit_cases import Win, af, fileops, read, real_disk, tr, write
 
 from odysseus.backend import archive
 from odysseus.backend.engine import Job
+from odysseus.ui import actions_archives as aa
 
 setUpModule, tearDownModule = cases.setUpModule, cases.tearDownModule
 SAID: list = []
@@ -37,6 +39,23 @@ def tree(top: str) -> dict:
             path = os.path.join(folder, name)
             out[os.path.relpath(path, top)] = read(path) if os.path.isfile(path) else ""
     return out
+
+
+@contextlib.contextmanager
+def stopped_at(count: int):
+    """« Annuler » au count-ième endroit où l'opération lancée peut s'arrêter (0 : jamais)."""
+    real, first, seen = Job.check_cancel, [], 0
+
+    def check(job):
+        nonlocal seen
+        first or first.append(job._cancel)              # elle et ses étapes, pas les tâches d'à côté
+        if job._cancel is first[0]:
+            seen += 1
+            if seen == count:
+                job.cancel()
+        real(job)
+    with mock.patch.object(Job, "check_cancel", check):
+        yield
 
 
 def answers(window, *given, meanwhile=lambda: None):
@@ -62,6 +81,10 @@ class Window(Win):
         return ours
 
 
+class Host(Window, aa.ArchiveActions):
+    """Une fenêtre qui sait aussi extraire (« Extraire… », fenêtre d'archive)."""
+
+
 def extract(path: str, dest: str, ask) -> Job:
     options = archive.ExtractOptions(dest=dest, overwrite="ask", subfolder="never", ask=ask)
     return Job("extraction", lambda j: archive.extract(j, path, options)).run_sync()
@@ -73,9 +96,10 @@ class _Quiet(unittest.TestCase):
             self.skipTest("corbeille GVfs (dbus-run-session)")
         for name, new in (("manager", cases._Mgr()), ("toast", mock.Mock()), ("finished_toast", mock.Mock()),
                           ("alert", lambda _w, title, text="", **_k: SAID.append(text))):
-            patch = mock.patch.object(af, name, new)
-            patch.start()
-            self.addCleanup(patch.stop)
+            for module in af, aa:
+                patch = mock.patch.object(module, name, new)
+                patch.start()
+                self.addCleanup(patch.stop)
         SAID.clear()
         cases.LOG.clear()
         self.d = tempfile.mkdtemp(dir=cases.HOME)          # même disque que la corbeille
@@ -401,24 +425,309 @@ class QuestionTest(_Quiet):
                     self.assertEqual((tree(top), SAID), (before, []))
 
 
+class AllTest(_Quiet):
+    """« Appliquer à tous » : personne d'autre n'a rien changé, mais le conflit suivant n'est pas toujours pareil à celui
+    que la question montrait. Avant la 2.9.18, un fichier emportait tout le DOSSIER du même nom, et un élément choisi
+    l'autre, sans un mot ; sans corbeille (partage réseau), pour de bon."""
+    WAYS = [{"move": move, "trash": trash} for move in (True, False) for trash in (True, False)]
+
+    def go(self, files: list, chosen: list, answers: list, move=True, trash=True) -> list:
+        """files, chacun contenant son chemin ; chosen va dans B. Rend les destinations des questions posées."""
+        self.d, self.w, asked = tempfile.mkdtemp(dir=self.d), Window(), []
+        for f in files:
+            write(f"{self.d}/{f}", f)
+
+        def ask(c):
+            asked.append(os.path.relpath(c.dst, self.d))
+            return answers[len(asked) - 1]
+        self.w._ask_conflict = ask
+        with mock.patch.object(fileops, "_retire", fileops._retire if trash else lambda _place: False):
+            self.w.run_transfer([f"{self.d}/{c}" for c in chosen], f"{self.d}/B", move=move)
+        self.assertEqual(SAID, [])
+        return asked
+
+    def held(self, *places) -> list:
+        return [read(f"{self.d}/{p}") for p in places]
+
+    def test_a_file_and_a_folder(self):
+        yes, no = ("replace", True), ("skip", False)
+        for how in self.WAYS:
+            with self.subTest(**how):
+                files = ["A/note", "A/Photos", "B/note", "B/Photos/un"]
+                self.assertEqual(self.go(files, ["A/note", "A/Photos"], [yes, no], **how), ["B/note", "B/Photos"])
+                self.assertEqual(self.held("B/note", "B/Photos/un", "A/Photos"), ["A/note", "B/Photos/un", "A/Photos"])
+                files = ["A/note", "A/Photos/un", "B/note", "B/Photos"]
+                self.assertEqual(self.go(files, ["A/note", "A/Photos"], [yes, no], **how), ["B/note", "B/Photos"])
+                self.assertEqual(self.held("B/note", "B/Photos", "A/Photos/un"), ["A/note", "B/Photos", "A/Photos/un"])
+                # au fond d'un dossier fusionné
+                files = ["A/P/note", "A/Q/Photos", "B/P/note", "B/Q/Photos/un"]
+                asked = self.go(files, ["A/P", "A/Q"], [("merge", True), yes, no], **how)
+                self.assertEqual(asked, ["B/P", "B/P/note", "B/Q/Photos"])
+                self.assertEqual(self.held("B/Q/Photos/un", "A/Q/Photos"), ["B/Q/Photos/un", "A/Q/Photos"])
+
+    def test_namesakes(self):
+        """Homonymes choisis ensemble (résultats de recherche) : celui qu'on vient de poser n'était pas « déjà là »."""
+        yes, no = ("replace", True), ("skip", False)
+        for how in self.WAYS:
+            with self.subTest(**how):
+                files = ["A/note", "A/doc", "C/doc", "E/doc", "B/note"]
+                chosen = ["A/note", "A/doc", "C/doc", "E/doc"]
+                self.assertEqual(self.go(files, chosen, [yes, no, no], **how), ["B/note", "B/doc", "B/doc"])
+                self.assertEqual(self.held("B/doc", "C/doc", "E/doc"), ["A/doc", "C/doc", "E/doc"])
+                # redit pour ceux-là : ils ne sont pas demandés un par un
+                self.assertEqual(self.go(files, chosen, [yes, yes], **how), ["B/note", "B/doc"])
+                self.assertEqual(self.held("B/doc"), ["E/doc"])
+                # l'un est arrivé dans son dossier, l'autre vient avec le sien, versé dedans
+                files = ["A/note", "A/P/doc", "C/P/doc", "B/note"]
+                asked = self.go(files, ["A/note", "A/P", "C/P"], [yes, ("merge", True), no], **how)
+                self.assertEqual(asked, ["B/note", "B/P", "B/P/doc"])
+                self.assertEqual(self.held("B/P/doc", "C/P/doc"), ["A/P/doc", "C/P/doc"])
+
+    def test_nothing_to_lose(self):
+        """« Ignorer », « Garder les deux » : dit une fois, pour tous les fichiers, quoi qu'il y ait en face."""
+        files = ["A/note", "A/Photos", "A/doc", "C/doc", "B/note", "B/Photos/un"]
+        for how in self.WAYS:
+            with self.subTest(**how):
+                for choice in ("skip", "rename"):
+                    self.assertEqual(self.go(files, ["A/note", "A/Photos", "A/doc", "C/doc"], [(choice, True)], **how),
+                                     ["B/note"])
+                    self.assertEqual(set(tree(self.d).values()) - {""}, set(files), choice)
+
+    def test_undo(self):
+        """Tout remplacer, question après question : Ctrl+Z rend tout."""
+        files = ["A/note", "A/Photos", "A/doc", "C/doc", "B/note", "B/Photos/un"]
+        yes = ("replace", True)
+        for move in (True, False):
+            asked = self.go(files, ["A/note", "A/Photos", "A/doc", "C/doc"], [yes] * 3, move)
+            self.assertEqual(asked, ["B/note", "B/Photos", "B/doc"])
+            self.assertEqual(self.held("B/note", "B/Photos", "B/doc"), ["A/note", "A/Photos", "C/doc"])
+            self.w.undo()
+            self.assertEqual((tree(self.d), SAID), ({f: f for f in files}, []))
+
+
+class ExtractionTest(_Quiet):
+    """Extraire avec « Remplacer » : l'ancien était supprimé pour de bon, et Ctrl+Z défaisait l'opération d'avant."""
+
+    def zip(self, *files) -> str:
+        """Une archive dont chaque fichier contient « zip » et son chemin."""
+        self.d = tempfile.mkdtemp(dir=self.d)
+        for f in files:
+            write(f"{self.d}/s/{f}", "zip " + f)
+        tops = sorted({f.split("/")[0] for f in files})
+        subprocess.run(["7z", "a", "-bso0", "-bsp0", "../x.zip", *tops], cwd=f"{self.d}/s", check=True)
+        shutil.rmtree(f"{self.d}/s")
+        return f"{self.d}/x.zip"
+
+    def go(self, there: list, **options):
+        """Range l'archive dans B, où there est déjà."""
+        for f in there:
+            write(f"{self.d}/B/{f}", f)
+        self.w._extract_one(f"{self.d}/x.zip", archive.ExtractOptions(dest=f"{self.d}/B", **options))
+        return tree(f"{self.d}/B")
+
+    def test_replaced_ones_come_back(self):
+        yes = ("merge", "replace")
+        for mode, options, there in (("question", {"overwrite": "ask"}, ["doc", "P/doc", "P/à moi"]),
+                                     ("réglage", {"overwrite": "overwrite"}, ["doc", "P/doc", "P/à moi"]),
+                                     ("choisis", {"overwrite": "overwrite", "files": ["doc", "P/neuf"]},
+                                      ["doc", "à moi"]),
+                                     ("un seul élément", {"overwrite": "overwrite", "subfolder": "smart"},
+                                      ["doc", "P/doc"]),
+                                     ("renommés", {"overwrite": "rename_existing"}, ["doc", "P/doc"])):
+            for trash in (True, False):
+                with self.subTest(mode, trash=trash):
+                    self.zip(*(["doc"] if mode == "un seul élément" else ["doc", "P/doc", "P/neuf"]))
+                    self.w = Host()
+                    self.w._ask_conflict = lambda c: (yes[not (c.src_is_dir and c.dst_is_dir)], True)
+                    with mock.patch.object(fileops, "_retire", fileops._retire if trash else lambda _place: False):
+                        got = self.go(there, **{"subfolder": "never", **options})
+                    self.assertEqual((got["doc"], SAID), ("zip doc", []))
+                    self.assertEqual({d for d in got.values() if not d.startswith("zip")},
+                                     {f for f in there if "à moi" in f or mode == "renommés" or
+                                      mode == "un seul élément" and f != "doc"})
+                    self.assertEqual(self.w.undo_label(self.w.undo_stack[-1]), tr("Annuler l'extraction"))
+                    if trash or mode == "renommés":
+                        self.w.undo()
+                        self.assertEqual((tree(f"{self.d}/B"), SAID), ({f: f for f in there}, []))
+                        self.assertEqual(self.w.redo_stack, [], "un remplacement ne se rejoue pas")
+
+    def test_undo_and_redo(self):
+        """Rien à remplacer : ce qui a été posé part à la corbeille (le dossier créé, entier) et en revient. L'opération
+        d'avant n'est pas touchée."""
+        for options, made in (({"subfolder": "always"}, "x"), ({"subfolder": "smart"}, "x"), ({"files": ["P"]}, "P"),
+                              ({"subfolder": "never"}, "")):
+            with self.subTest(options):
+                self.zip("doc", "P/doc")
+                self.w = Host()
+                write(f"{self.d}/A/avant", "avant")
+                os.mkdir(f"{self.d}/B")
+                self.w.run_transfer([f"{self.d}/A/avant"], f"{self.d}/B", move=True)
+                self.w._ask_conflict = lambda _c: ("merge", True)
+                got = self.go(["P/autre"] if not made else [], **{"overwrite": "ask", **options})
+                before = {"avant": "avant", **({} if made else {"P/autre": "P/autre"})}
+                self.assertEqual(len(got), len(before) + (1 if made == "P" else 2))
+                self.w.undo()
+                self.assertEqual((tree(f"{self.d}/B"), SAID), (before, []))
+                self.assertEqual(self.w.undo_label(self.w.redo_stack[-1], redo=True), tr("Rétablir l'extraction"))
+                self.w.redo()
+                self.assertEqual((tree(f"{self.d}/B"), SAID), (got, []))
+                self.w.undo()
+                self.w.undo()
+                self.assertEqual(read(f"{self.d}/A/avant"), "avant")
+
+    def test_stopped_or_refused_midway(self):
+        """« Annuler » à la deuxième question, ou deuxième élément refusé par le disque : le premier s'annule."""
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                self.zip("doc", "note")
+                self.w, asked = Host(), []
+
+                def ask(c):
+                    asked.append(c.dst)
+                    return ("cancel" if len(asked) == 2 and not refused else "replace"), False
+                self.w._ask_conflict = ask
+
+                def rename_new(src, dst, _real=fileops._rename_new):
+                    if refused and len(asked) == 2 and dst == asked[1]:
+                        raise PermissionError(13, "Permission non accordée", src)
+                    return _real(src, dst)
+                with mock.patch.object(fileops, "_rename_new", rename_new):
+                    got = self.go(["doc", "note"], overwrite="ask", subfolder="never")
+                first, second = (os.path.basename(p) for p in asked)
+                self.assertEqual(got, {first: "zip " + first, second: second})
+                self.w.undo()
+                self.assertEqual(tree(f"{self.d}/B"), {"doc": "doc", "note": "note"})
+
+    def test_place_taken_at_the_last_moment(self):
+        """Quelqu'un pose un fichier pendant que l'ancien part à la corbeille : il est montré à son tour."""
+        def retire(place, _real=fileops._retire):
+            done = _real(place)
+            if not os.path.exists(f"{self.d}/témoin"):
+                write(f"{self.d}/témoin", "")
+                write(str(place), "précieux")
+            return done
+        self.zip("doc")
+        self.w = Host()
+        asked = answers(self.w, "replace", "rename")
+        with mock.patch.object(fileops, "_retire", retire):
+            got = self.go(["doc"], overwrite="ask", subfolder="never")
+        self.assertEqual(([there for _new, there, _again in asked], SAID), (["doc", "précieux"], []))
+        self.assertEqual(sorted(got.values()), ["précieux", "zip doc"])
+        self.w.undo()
+        self.assertEqual(sorted(tree(f"{self.d}/B").values()), ["doc", "précieux"])
+
+
+class StoppedTest(_Quiet):
+    """« Annuler » pendant un Ctrl+Z ou un Ctrl+Maj+Z, partout où l'opération peut s'arrêter : appuyer encore finit le
+    travail. Avant la 2.9.18 l'entrée disparaissait : photos remplacées par une copie, toutes à la corbeille, les
+    anciennes comme les nouvelles, et la touche suivante défaisait l'opération d'AVANT."""
+    NAMES = ("un", "deux", "P/trois", "P/quatre", "P/Q/cinq")
+
+    def transfer(self, dest, move):
+        self.w.run_transfer([f"{self.d}/A/{n}" for n in ("un", "deux", "P")], f"{self.d}/{dest}", move=move)
+
+    def throw(self):
+        paths = [f"{self.d}/A/{n}" for n in ("un", "deux", "P")]
+        self.w._trash_paths(paths, self.w._as_shown(paths))
+
+    def group(self):
+        self.w.pane = SimpleNamespace(mode="fs", current_dir=lambda: f"{self.d}/A")
+        self.w._sel = lambda: [SimpleNamespace(path=f"{self.d}/A/{n}", name=n, is_dir=n == "P")
+                               for n in ("un", "deux", "P")]
+        self.w.ask_name = lambda _title, _name, _ok, make, *_a, **_k: make("Groupe")
+        self.w.new_folder_with_selection()
+
+    def extract(self, mode, dest="B"):
+        self.w._extract_one(self.archive, archive.ExtractOptions(dest=f"{self.d}/{dest}", overwrite=mode,
+                                                                 subfolder="never"))
+
+    def start(self, act):
+        """Une opération (renommer), puis celle-ci. Rend l'arbre d'avant et d'après."""
+        self.d, self.w = tempfile.mkdtemp(dir=self.top), Host()
+        self.w._select_in_folder = lambda *_a: None
+        self.w._ask_conflict = lambda c, **_k: ("merge" if c.src_is_dir and c.dst_is_dir else "replace", True)
+        for n in self.NAMES:
+            write(f"{self.d}/A/{n}", "A " + n)
+            write(f"{self.d}/B/{n}", "B " + n)
+        os.mkdir(f"{self.d}/E")
+        write(f"{self.d}/rapport", "")
+        self.w._push_undo(("rename", f"{self.d}/rapport", fileops.placed(fileops.rename(f"{self.d}/rapport", "final"))))
+        before = tree(self.d)
+        act()
+        return before, tree(self.d)
+
+    def finish(self, key, stack, size) -> int:
+        """Appuie jusqu'à ce que cette pile soit revenue à size ; renvoie combien de fois."""
+        for n in range(1, 5):
+            if len(stack) <= size:
+                return n - 1
+            key()
+        return n
+
+    def test_every_stop(self):
+        self.top = self.d
+        write(f"{self.top}/s/un", "zip")
+        write(f"{self.top}/s/P/trois", "zip")
+        write(f"{self.top}/s/P/neuf", "zip")
+        self.archive = f"{self.top}/x.zip"
+        subprocess.run(["7z", "a", "-bso0", "-bsp0", "../x.zip", "un", "P"], cwd=f"{self.top}/s", check=True)
+        for name, act, redoes in (("copier, remplacer", lambda: self.transfer("B", False), False),
+                                  ("copier", lambda: self.transfer("E", False), True),
+                                  ("déplacer, remplacer", lambda: self.transfer("B", True), False),
+                                  ("déplacer", lambda: self.transfer("E", True), True),
+                                  ("jeter", self.throw, True), ("regrouper", self.group, True),
+                                  ("extraire, remplacer", lambda: self.extract("overwrite"), False),
+                                  ("extraire, renommer", lambda: self.extract("rename_existing"), False),
+                                  ("extraire", lambda: self.extract("rename", "E"), True)):
+            for at_redo in (False, True)[:1 + redoes]:
+                for stop in range(1, 30):
+                    with self.subTest(name, rétablir=at_redo, arrêt=stop):
+                        SAID.clear()
+                        before, after = self.start(act)
+                        undo, redo = (self.w.undo, self.w.undo_stack), (self.w.redo, self.w.redo_stack)
+                        if at_redo:
+                            undo[0]()
+                        key, stack = redo if at_redo else undo
+                        size = len(stack) - 1
+                        with stopped_at(stop):
+                            key()
+                        stopped = cases.LOG[-1][1] == "cancelled"
+                        more = self.finish(key, stack, size)
+                        self.assertEqual((tree(self.d), SAID), (after if at_redo else before, []))
+                        self.assertLessEqual(more, stopped)
+                        self.finish(*(undo if at_redo else redo), 1 if at_redo else 0)
+                        self.assertEqual((tree(self.d), SAID), (after if redoes and not at_redo else before, []))
+                        self.assertEqual([e[0] for e in self.w.undo_stack][:1], ["rename"], "l'opération d'avant")
+                    if not stopped:
+                        break
+                self.assertGreater(stop, 2, name)
+
+
 class Marathon:
     """Opérations au hasard, conflits compris, pendant que quelqu'un d'autre (une deuxième fenêtre, un autre programme)
     remplace, emporte ou enregistre ce que les questions montrent. Chaque document a un contenu à lui. À chaque pas :
     aucun ne disparaît (l'arbre et les corbeilles), aucun de ceux que ce quelqu'un vient de poser ne part ni n'est copié
-    sans avoir été montré, rien ne reste de caché ; et sans lui, Ctrl+Z rend l'arbre d'avant, Ctrl+Maj+Z celui d'après."""
+    sans avoir été montré, rien ne reste de caché ; et sans lui, Ctrl+Z rend l'arbre d'avant, Ctrl+Maj+Z celui d'après —
+    « Annuler » en route compris, dans l'opération, dans Ctrl+Z, dans Ctrl+Maj+Z.
+    trash=False : comme sur un partage réseau, ce qu'on remplace est perdu — la question l'a donc montré, ou « Appliquer à
+    tous » portait sur des conflits pareils."""
 
-    def __init__(self, seed: int, top: str, disk: str = ""):
-        self.rnd, self.top, self.seed, self.n = random.Random(seed), top, seed, 0
+    def __init__(self, seed: int, top: str, disk: str = "", trash: bool = True):
+        self.rnd, self.top, self.seed, self.n, self.trash = random.Random(seed), top, seed, 0, trash
         self.roots = [top] + ([disk] if disk else [])
         self.trashes = [f"{cases.HOME}/.local/share/Trash/files",
                         *(f"{r}/.Trash-{os.getuid()}/files" for r in self.roots)]
-        self.w, self.other = Window(), Window()
+        self.w, self.other = Host(), Window()
         self.w._ask_conflict = self.ask
         self.other._ask_conflict = lambda _c: ("skip", False)
         self.w._offer_delete = lambda _left: None
         self.known: set = set()          # tous les documents, sauf ceux qu'on a détruits exprès
         self.fixed: dict = {}            # document -> (où quelqu'un d'autre l'a posé, en combien d'exemplaires)
         self.log: list = []
+        self.before: dict = {}           # l'arbre avant l'opération, et où elle va
+        self.dest = ""
+        self.given: list = []            # ce qu'elle range (`contents`)
+        self.gone: set = set()           # ce qu'elle a le droit de détruire
         self.chosen: list = []
         self.busy = False
         self.fill()
@@ -431,6 +740,9 @@ class Marathon:
     def fill(self):
         """Ce qui manque : au départ, tout ; plus tard, ce que les opérations ont fini par vider."""
         for root in self.roots:
+            for folder in "ABCDE":
+                if os.path.isfile(f"{root}/{folder}"):              # quelqu'un y a mis un document
+                    os.rename(f"{root}/{folder}", f"{root}/ailleurs/{folder}{self.n}")
             for folder in "ABC":
                 for name in ("doc", "note", "P/doc", "P/Q/note", "P/Q/doc"):
                     self.new_if_free(f"{root}/{folder}/{name}")
@@ -527,10 +839,31 @@ class Marathon:
         both = c.src_is_dir and c.dst_is_dir
         choice = self.rnd.choices(["merge" if both else "replace", "rename", "skip", "cancel"], [8, 1, 1, 0.3])[0]
         DONE["reposées" if c.again else "questions"] += 1
-        self.log.append(f"      {self.short(c.src)} sur {self.short(c.dst)} ? {choice}" + " (reposée)" * bool(c.again))
+        for_all = not self.busy and self.rnd.random() < 0.25
+        self.log.append(f"      {self.short(c.src)} sur {self.short(c.dst)} ? {choice}" + " (reposée)" * bool(c.again) +
+                        " pour tous" * for_all)
+        shown = self.docs(c.dst)
+        ours = any(self.before.get(p) != d for d, places in shown.items() for p in places)       # posé par l'opération
         if self.busy and self.rnd.random() < 0.7:
             self.someone(c)
-        return choice, not self.busy and self.rnd.random() < 0.15
+            if c.again == 2:
+                shown = self.docs(c.dst)                # il change sans arrêt, c'est dit : la réponse vaut quand même
+        if choice == "replace" and not self.trash:
+            self.gone |= {d for d in shown if d not in self.fixed}
+            if for_all:
+                self.gone |= self.alike(c.src_is_dir, c.dst_is_dir, ours)
+        return choice, for_all
+
+    def alike(self, src_is_dir: bool, dst_is_dir: bool, ours: bool = False) -> set:
+        """Ce que remplacent les conflits de ce genre : des éléments qui étaient là avant l'opération ou (ours) un élément
+        choisi qu'elle vient de poser, quand un autre porte le même nom."""
+        out: set = set()
+        for rel, is_dir, path in self.given:
+            twins = [p for r, d, p in self.given if r == rel and d == dst_is_dir and p != path]
+            for place in twins if ours else [f"{self.dest}/{rel}"]:
+                if is_dir == src_is_dir and dst_is_dir != (place in self.before):
+                    out |= {d for p, d in self.before.items() if p == place or p.startswith(place + "/")}
+        return out
 
     def short(self, path: str) -> str:
         for i, root in enumerate(self.roots):
@@ -544,7 +877,7 @@ class Marathon:
         if len(self.paths()) < 20:
             self.fill()
         rnd, paths = self.rnd, self.paths()
-        kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract"], [10, 3, 1, 5, 2, 1, 1])[0]
+        kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract"], [10, 3, 1, 5, 2, 1, 3])[0]
         self.busy, self.fixed = rnd.random() < 0.6, {}
         dest = rnd.choice(self.paths(folders=True))
         kinds: dict = {}
@@ -552,22 +885,56 @@ class Marathon:
                        if not self.tangled(p, dest)
                        and kinds.setdefault(os.path.basename(p), os.path.isdir(p)) == os.path.isdir(p)]
         before, stack = self.everything(), len(self.w.undo_stack)
+        self.before, self.dest, self.gone, self.given = before, dest, set(), self.contents(self.chosen)
         held = {doc: os.stat(path).st_ino for path, doc in self.everything(trash=True).items()}
         self.log = [kind if kind in ("undo", "redo") else
                     f"{kind} {[self.short(p) for p in self.chosen]} -> {self.short(dest)}"]
         SAID.clear()
         DONE[kind] += 1
-        getattr(self, "do_" + kind)(dest)
+        with mock.patch.object(fileops, "_retire", fileops._retire if self.trash else lambda _place: False), \
+                self.maybe_stopped(kind):
+            getattr(self, "do_" + kind)(dest)
         problem = self.check()
         self.renumber(held)
-        if not problem and kind in ("move", "copy") and not self.busy and len(self.w.undo_stack) > stack:
-            after = self.everything()
-            self.w.undo()
+        # sans corbeille, Ctrl+Z ne rend pas ce qu'on a remplacé
+        if not problem and kind in ("move", "copy", "extract") and not (self.busy or self.gone) and \
+                len(self.w.undo_stack) > stack:
+            after, plain = self.everything(), not any(self.w.undo_stack[-1][2:])     # un remplacement ne se rejoue pas
+            self.press(self.w.undo, self.w.undo_stack, len(self.w.undo_stack) - 1)
             problem = self.check() or self.differs(before, "Ctrl+Z")
-            if not problem and self.w.redo_stack and rnd.random() < 0.7:
-                self.w.redo()
+            if not problem and plain and self.w.redo_stack and rnd.random() < 0.7:
+                self.press(self.w.redo, self.w.redo_stack, 0)
                 problem = self.check() or self.differs(after, "Ctrl+Maj+Z")
         return problem and problem + "\n   " + "\n   ".join(self.log) + f"\n   dit : {SAID}"
+
+    @contextlib.contextmanager
+    def maybe_stopped(self, what: str):
+        """« Annuler », une fois sur cinq, n'importe où."""
+        stop = 0 if self.busy or self.rnd.random() < 0.8 else self.rnd.randint(1, 12)
+        cases.LOG.clear()
+        with stopped_at(stop):
+            yield
+        if stop and any(e[:2] == ("job", "cancelled") for e in cases.LOG):
+            self.log.append(f"      ({what} : « Annuler » au point {stop})")
+            DONE["arrêtées"] += 1
+
+    def press(self, key, stack: list, size: int):
+        """Ctrl+Z ou Ctrl+Maj+Z, et encore si on l'a arrêté en route."""
+        with self.maybe_stopped(key.__name__):
+            key()
+        for _n in range(3):
+            if len(stack) > size:
+                key()
+
+    @staticmethod
+    def contents(paths: list) -> list:
+        """(place sous le dossier d'arrivée, dossier ?, chemin) de ces éléments et de tout ce qu'ils contiennent."""
+        out = [(os.path.basename(p), os.path.isdir(p), p) for p in paths]
+        for p in paths:
+            for folder, dirs, files in os.walk(p):
+                rel = os.path.relpath(folder, os.path.dirname(p))
+                out += [(f"{rel}/{n}", n in dirs, f"{folder}/{n}") for n in dirs + files]
+        return out
 
     @staticmethod
     def tangled(path: str, dest: str) -> bool:
@@ -606,18 +973,18 @@ class Marathon:
         self.known -= {d for d in shown if d not in self.fixed}
 
     def do_extract(self, dest):
-        source = tempfile.mkdtemp(dir=cases.BASE)
-        inside = [self.new(f"{source}/{name}") for name in ("doc", "P/doc")]
-        subprocess.run(["7z", "a", "-bso0", "-bsp0", "x.zip", "doc", "P"], cwd=source, check=True)
-
-        def ask(c):
-            shown = self.docs(c.dst)
-            choice, _for_all = self.ask(c)
-            if choice == "replace":                     # l'existant est supprimé : c'est ce que dit cette question
-                self.known -= {d for d in shown if d not in self.fixed}
-            return choice, False
-        extract(f"{source}/x.zip", dest, ask)
-        self.known -= set(inside) - self.docs(*self.roots).keys()
+        source, rnd = tempfile.mkdtemp(dir=cases.BASE), self.rnd
+        inside = [self.new(f"{source}/{name}") for name in rnd.choice([("doc", "P/doc"), ("doc", "P"), ("P/doc", "P/Q")])]
+        self.given = self.contents([f"{source}/{n}" for n in os.listdir(source)])
+        subprocess.run(["7z", "a", "-bso0", "-bsp0", "x.zip", *os.listdir(source)], cwd=source, check=True)
+        mode = "ask" if self.busy else rnd.choice(["ask", "ask", "overwrite", "rename", "skip", "rename_existing"])
+        o = archive.ExtractOptions(dest=dest, overwrite=mode, subfolder=rnd.choice(["never", "never", "always", "smart"]),
+                                   files=rnd.choice([[], [], [], ["P"]]))
+        self.log[0] += f" {mode} {o.subfolder} {o.files}"
+        if mode == "overwrite" and not self.trash:       # sans question : jamais tout un dossier à cause d'un fichier
+            self.gone = self.alike(False, False) | self.alike(True, False)
+        self.w._extract_one(f"{source}/x.zip", o)
+        self.known -= set(inside) - self.docs(*self.roots, *self.trashes).keys()
 
     def question(self, act):
         if self.busy:
@@ -628,8 +995,9 @@ class Marathon:
     def check(self) -> str:
         held = self.docs(*self.roots, *self.trashes)
         lost = self.known - held.keys()
-        if lost:
-            return f"perdu : {sorted(lost)}"
+        self.known -= lost & self.gone
+        if lost - self.gone:
+            return f"perdu : {sorted(lost - self.gone)}"
         for doc, (place, count) in self.fixed.items():
             if doc in self.known and (place not in held[doc] or len(held[doc]) > count):
                 return f"touché sans avoir été montré : {doc}, posé en {self.short(place)} ({count} en tout), est en " \
@@ -649,9 +1017,9 @@ class MarathonTest(_Quiet):
 
     def test_marathon(self):
         disk = f"{self.d}/disque"
-        for at, where in enumerate(("", disk if real_disk(self, disk) else "")):
+        for at, where in enumerate(("", disk if real_disk(self, disk) else "", "")):
             top = tempfile.mkdtemp(dir=self.d)
-            world = Marathon(self.SEED + at, top, where)
+            world = Marathon(self.SEED + at, top, where, trash=at < 2)
             for i in range(self.STEPS):
                 problem = world.step()
                 self.assertFalse(problem, f"graine {self.SEED + at}, pas {i} : {problem}")
@@ -666,7 +1034,8 @@ if __name__ == "__main__":
     with contextlib.suppress(KeyboardInterrupt):
         while time.monotonic() < end and bad < 4:
             spot = f"{test.d}/disque{seed}" if "--disque" in sys.argv else ""
-            world = Marathon(seed, tempfile.mkdtemp(dir=test.d), spot if spot and real_disk(test, spot) else "")
+            world = Marathon(seed, tempfile.mkdtemp(dir=test.d), spot if spot and real_disk(test, spot) else "",
+                             "--sans-corbeille" not in sys.argv)
             for _i in range(200):
                 steps += 1
                 if problem := world.step():

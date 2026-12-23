@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from gi.repository import Gio, GLib  # noqa: E402
 
-from odysseus.backend import gioops  # noqa: E402
-from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.backend import fileops, gioops  # noqa: E402
+from odysseus.backend.engine import Cancelled, Job  # noqa: E402
 
 
 def uri(path):
@@ -61,6 +61,48 @@ class GioTransferTest(unittest.TestCase):
             self.go([f"{self.d}/A/Dossier", f"{self.d}/A/Dossier/Alias/document"][::order], f"{self.d}/B", True)
             self.assertEqual((os.path.lexists(src), sorted(os.listdir(f"{self.d}/B"))), (False, ["Dossier", "document"]))
             shutil.rmtree(f"{self.d}/A"), shutil.rmtree(f"{self.d}/B")
+
+    def test_undo_stopped_midway(self):
+        """« Annuler » n'importe où dans un Ctrl+Z ou un Ctrl+Maj+Z : ce qui reste est noté, et suffit pour finir."""
+        def run(pairs, back, stop=0):
+            seen = 0
+
+            def check(job, _real=Job.check_cancel):
+                nonlocal seen
+                seen += 1
+                if seen == stop:
+                    job.cancel()
+                _real(job)
+            job, res = Job("", None), fileops.Result("move")
+            with mock.patch.object(Job, "check_cancel", check):
+                try:
+                    gioops.replay(job, res, pairs, back)
+                except Cancelled:
+                    pass
+            fileops.mark_places(res)                    # comme l'application
+            self.assertEqual(res.errors, [])
+            return res, job.cancelled
+        for name in ("un", "deux", "P/trois"):
+            self.file(f"A/{name}")
+        os.mkdir(f"{self.d}/B")
+        here = tree(f"{self.d}/A")
+        res = self.go([f"{self.d}/A/{n}" for n in ("un", "deux", "P")], f"{self.d}/B", True)
+        fileops.mark_places(res)
+        moves = res.new_moves
+        self.assertEqual((tree(f"{self.d}/A"), tree(f"{self.d}/B")), ([], here))
+        stops = 0
+        for back, full, empty in ((True, "A", "B"), (False, "B", "A")):
+            stopped, stop = True, 0
+            while stopped:
+                stop += 1
+                part, stopped = run(moves, back, stop)
+                self.assertEqual(sorted(map(str, part.new_moves + part.left)), sorted(map(str, moves)), stop)
+                rest, _ = run(part.left, back)
+                self.assertEqual((tree(f"{self.d}/{full}"), tree(f"{self.d}/{empty}"), rest.left), (here, [], []), stop)
+                run(moves, not back)
+                stops += stopped
+            run(moves, back)
+        self.assertGreater(stops, 6)
 
     def test_folder_into_itself_refused(self):
         """Avant : copié dans son sous-dossier, puis « l'original » supprimé — donc tout, copie comprise."""

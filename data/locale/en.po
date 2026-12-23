@@ -6182,3 +6182,15 @@ msgstr "The destination does not support symbolic links; everything else was ext
 
 msgid "L'un des deux a changé depuis la question précédente."
 msgstr "One of the two has changed since the previous question."
+
+msgid "Remplacer le dossier « {0} » ?"
+msgstr "Replace folder “{0}”?"
+
+msgid "Le remplacement va effacer tous les fichiers dans ce dossier."
+msgstr "Replacing it will remove all files in the folder."
+
+msgid "Annuler l'extraction"
+msgstr "Undo Extract"
+
+msgid "Rétablir l'extraction"
+msgstr "Redo Extract"

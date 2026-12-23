@@ -78,6 +78,8 @@ class Result:
     replaced: list = field(default_factory=list)
     back: bool = False                               # annulation : new_moves est défait, pas fait
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
+    # arrêtée en route par « Annuler », ce qu'il lui restait à faire : chemins, (ancien, nouveau), (place, URI trash:///)
+    left: list = field(default_factory=list)
 
 
 class Place(str):
@@ -902,7 +904,7 @@ class _Copier:
         self.done = 0
         self.done_files = 0
         self.move = move
-        self.sticky: dict = {}       # décision « pour tous » par type de conflit
+        self.sticky: dict = {}       # décision « pour tous » par type de conflit (voir decide)
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
@@ -957,8 +959,12 @@ class _Copier:
         - un autre a pris le nom du premier, ou il est parti : OSError, il est laissé ;
         - un de leurs dossiers n'est plus le même : tout s'arrête, là où l'on en est."""
         kind, for_all = "dir" if (c.src_is_dir and c.dst_is_dir) else "file", False
+        # « Remplacer » pour tous ne vaut que pour des conflits pareils à celui qu'on a vu. Donné pour deux fichiers : ni
+        # pour tout un dossier, ni pour un élément choisi que cette opération vient d'y poser (homonymes)
+        alike = c.src_is_dir, c.dst_is_dir, any(p in self.made for p in _ancestors(c.dst))
         if not answer or answer[1] is None:
-            answer = (self.sticky[kind], None, None) if kind in self.sticky else ()
+            choice = self.sticky.get(alike) or self.sticky.get(kind)
+            answer = (choice, None, None) if choice else ()
         if not answer:
             homes: dict = {}
             me, there = _seen(c.src, homes), _seen(c.dst, homes, c.again)
@@ -982,7 +988,7 @@ class _Copier:
                 raise Cancelled() from None
         changed = _moved_on(there) if choice in ("replace", "merge") else 0
         if for_all and not changed:
-            self.sticky[kind] = choice
+            self.sticky[alike if choice == "replace" else kind] = choice
         if choice != "skip":
             check_ours(me)
             os.lstat(me)
@@ -2208,6 +2214,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
             res.errors.append((src, e.strerror or str(e)))
             return
         folder_prefs.moved(src, dst)
+        copier.made[dst] = src
         res.moved.append((src, dst))
         res.created.append(dst)
         direct.append((src, placed(dst, copier.homes)))
@@ -2478,10 +2485,11 @@ def trash(job: Job, paths: list[str]) -> Result:
     paths = top_sources(paths)
     since = _trash_stamp()
     homes: dict = {}
+    done = 0
     try:
-        for i, p in enumerate(paths):
+        for p in paths:
             job.check_cancel()
-            job.progress(i / max(len(paths), 1), tr("Mise à la corbeille de « {0} »").format(os.path.basename(p)))
+            job.progress(done / len(paths), tr("Mise à la corbeille de « {0} »").format(os.path.basename(p)))
             try:
                 place = placed(str(p), homes)   # lui, tel qu'il est maintenant, et le dossier où le remettre
                 Gio.File.new_for_path(p).trash(None)
@@ -2492,7 +2500,9 @@ def trash(job: Job, paths: list[str]) -> Result:
                     res.no_trash.append(p)      # tmpfs, montage système… : l'interface propose de supprimer
                 else:
                     res.errors.append((p, e.message))
+            done += 1
     finally:
+        res.left = paths[done:]
         res.trash_uris = {p: u for p, u in zip(res.trashed, trashed_uris(job, res.trashed, since)) if u}
         job.partial = res
     if not res.no_trash:
@@ -2580,55 +2590,93 @@ def empty_trash(job: Job) -> int:
     return n
 
 
-def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False, *,
-                       expected: Optional[dict[str, str]] = None, settle: bool = True) -> Result:
-    """Remet des éléments de la corbeille à leur emplacement d'origine. expected (annulation) : URI -> l'élément que
-    l'opération avait jeté ; c'est lui, et dans le dossier qu'il a quitté (`check_home`), ou rien."""
-    res = Result("restore")
+def look_in_trash(uris) -> dict:
+    """{URI trash:/// : ses informations} de ceux qui y sont encore. À lire en une fois, avant d'en sortir un seul : GVfs
+    relit toute la corbeille à la première question qui suit un changement (3000 fichiers un par un : 40 s)."""
+    out = {}
     for uri in uris:
-        job.check_cancel()
-        f = Gio.File.new_for_uri(uri)
-        try:
-            info = f.query_info(_TRASHED, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
-            orig = trash_orig_path(info)
-            if expected is not None:
-                place = expected[uri]
-                # Après suppression définitive, GVfs peut réattribuer trash:///nom à un homonyme.
-                sure = _same_trashed(info, place)
-                if sure is False or sure is None and orig not in _trash_names(place):
+        with contextlib.suppress(GLib.Error):
+            out[uri] = Gio.File.new_for_uri(uri).query_info(_TRASHED + ",standard::target-uri",
+                                                            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    return out
+
+
+def _leave_trash(uri: str, info: Gio.FileInfo, target: str):
+    """Sort un élément de la corbeille vers target, sans rien écraser. Directement sur le disque : par GVfs, ses réglages
+    (couleur, emblèmes, tri d'un dossier et de ses sous-dossiers) y restaient."""
+    real = Gio.File.new_for_uri(info.get_attribute_string("standard::target-uri") or uri).get_path() or ""
+    folder, name = os.path.split(real)
+    note = os.path.join(os.path.dirname(folder), "info", name + ".trashinfo")
+    ours = os.path.basename(folder) == "files" and os.path.isfile(note)
+    if ours and fsinfo.trust(real) == "firm" and os.lstat(real).st_ino != info.get_attribute_uint64("unix::inode"):
+        raise OSError(0, tr("n'est plus dans la corbeille"))                  # un autre, jeté depuis, a ce nom
+    try:
+        if not ours:
+            raise OSError(errno.ENOENT, os.strerror(errno.ENOENT))
+        _rename_new(real, target)
+        os.remove(note)
+    except FileExistsError:
+        raise
+    except OSError:                          # autre disque, corbeille en lecture seule : GVfs sait faire, ou dit pourquoi
+        if not os.path.lexists(target):
+            Gio.File.new_for_uri(uri).move(Gio.File.new_for_path(target), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,
+                                           None, None, None)
+    if real:
+        folder_prefs.moved(real, target)
+
+
+def restore_from_trash(job: Job, uris: list[str], partial_ok: bool = False, *, expected: Optional[dict[str, str]] = None,
+                       settle: bool = True, infos: Optional[dict] = None) -> Result:
+    """Remet des éléments de la corbeille à leur emplacement d'origine. expected (annulation) : URI -> l'élément que
+    l'opération avait jeté ; c'est lui, et dans le dossier qu'il a quitté (`check_home`), ou rien. infos : voir
+    `look_in_trash`."""
+    res = job.partial = Result("restore")
+    infos = look_in_trash(uris) if infos is None else infos
+    res.left = [(expected[u] if expected else u, u) for u in reversed(uris)]
+    try:
+        while res.left:
+            job.check_cancel()
+            place, uri = res.left.pop()
+            try:
+                info = infos.get(uri)
+                if info is None:
                     raise OSError(0, tr("n'est plus dans la corbeille"))
-                orig = str(place)
-                remake_home(place)
-            if not orig:
-                raise GLib.Error(tr("Emplacement d'origine inconnu"))
-            target = orig
-            if os.path.lexists(target):
-                target = os.path.join(os.path.dirname(orig),
-                                      unique_name(os.path.dirname(orig), os.path.basename(orig)))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            f.move(Gio.File.new_for_path(target), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, None, None, None)
-            res.created.append(placed(target))
-        except (GLib.Error, OSError) as e:
-            res.errors.append((uri if expected is None else expected[uri],
-                               getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)))
-    if settle:
-        trashwatch.settle()
+                orig = trash_orig_path(info)
+                if expected is not None:
+                    # Après suppression définitive, GVfs peut réattribuer trash:///nom à un homonyme.
+                    sure = _same_trashed(info, place)
+                    if sure is False or sure is None and orig not in _trash_names(place):
+                        raise OSError(0, tr("n'est plus dans la corbeille"))
+                    orig = str(place)
+                    remake_home(place)
+                if not orig:
+                    raise GLib.Error(tr("Emplacement d'origine inconnu"))
+                target = orig
+                if os.path.lexists(target):
+                    target = os.path.join(os.path.dirname(orig),
+                                          unique_name(os.path.dirname(orig), os.path.basename(orig)))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                _leave_trash(uri, info, target)
+                res.created.append(placed(target))
+            except (GLib.Error, OSError) as e:
+                res.errors.append((place, getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)))
+    finally:
+        res.left.reverse()
+        if settle:
+            trashwatch.settle()
+            folder_prefs.settle()
     if not partial_ok:
         _raise_partial(res)
     return res
 
 
-def restore_trashed_uris(job: Job, uris: dict, partial_ok: bool = False, settle: bool = True) -> Result:
+def restore_trashed_uris(job: Job, uris: dict, partial_ok: bool = False, **more) -> Result:
     """Annulation : remet ces éléments précis de la corbeille ({chemin d'origine : URI trash:///}) ;
     disparus entre-temps (corbeille vidée, supprimés depuis la page Corbeille), ou jamais vus (None) → une erreur
     claire au lieu de « 0 élément restauré ». settle=False : l'appelant s'en charge après le dernier."""
-    there, gone = [], []
-    for orig, u in uris.items():
-        (there if u and Gio.File.new_for_uri(u).query_exists(None) else gone).append(orig)
-    expected = {uris[o]: o for o in there}
-    res = restore_from_trash(job, list(expected), partial_ok=True, expected=expected, settle=settle)
-    for orig in gone:
-        res.errors.append((orig, tr("n'est plus dans la corbeille")))
+    expected = {u: o for o, u in uris.items() if u}
+    res = restore_from_trash(job, list(expected), partial_ok=True, expected=expected, **more)
+    res.errors += [(o, tr("n'est plus dans la corbeille")) for o, u in uris.items() if not u]
     if not partial_ok:
         _raise_partial(res)
     return res
