@@ -1662,8 +1662,8 @@ class FileActions:
                             raise fileops._foreign()
                     infos = fileops.look_in_trash(chosen)
                     left = fileops.expunge(j, [(infos.get(u), Gio.File.new_for_uri(u)) for u in chosen], check)
-                    res.errors = [(f.get_uri(), fileops.why(e)) for f, e in left]
-                    res.created = [u for u in chosen if u not in dict(res.errors)]
+                    left = {f.get_uri(): fileops.why(e) for f, e in left}
+                    res.errors, res.created = list(left.items()), [u for u in chosen if u not in left]
                     return res
                 self._run(tr("Suppression définitive"), work, on_done=lambda j: p.refresh())
             alert(self, _delete_question([r.name for r in sel]),

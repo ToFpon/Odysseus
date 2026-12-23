@@ -185,6 +185,8 @@ def _ident(path: str, follow: bool = False) -> tuple:
 
 
 _dated: dict = {}        # st_dev -> faux sur overlay (session d'essai) : un dossier y change de date dès qu'on y touche
+
+
 def _born(path: str, follow: bool) -> int:
     """Date de création de l'inode, en ns ; 0 si le support ne la tient pas."""
     btime = 0x800

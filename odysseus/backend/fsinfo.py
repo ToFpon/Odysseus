@@ -272,6 +272,8 @@ def walk(top: str, topdown: bool = True, onerror: Optional[Callable] = None):
         if found is not None:                      # topdown=False : tout son contenu est passé
             yield folder, *found
             continue
+        if folder != top and os.path.islink(folder):      # échangé contre un raccourci depuis : os.walk s'en garde aussi
+            continue
         found = dirs, files = [], []
         try:
             with os.scandir(folder) as entries:

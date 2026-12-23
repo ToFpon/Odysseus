@@ -120,6 +120,13 @@ class ScannerTest(unittest.TestCase):
             seen.append(root)
             dirs[:] = [n for n in dirs if n != "un"]                     # retiré : pas parcouru
         self.assertEqual(len(seen), 3)
+        seen = []
+        for root, _dirs, _files in fsinfo.walk(self.d):
+            seen.append(root)
+            if root == self.d:                          # échangé contre un raccourci juste avant d'y entrer
+                os.rename(os.path.join(self.d, "zeta"), os.path.join(self.d, "ailleurs"))
+                os.symlink("ailleurs", os.path.join(self.d, "zeta"))
+        self.assertEqual(sorted(seen), [self.d, os.path.join(self.d, "Alpha")])
         errors = []
         self.assertEqual(list(fsinfo.walk(os.path.join(self.d, "absent"), onerror=errors.append)), [])
         self.assertIsInstance(errors[0], FileNotFoundError)
