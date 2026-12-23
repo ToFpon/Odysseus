@@ -312,7 +312,7 @@ class PathBar(Gtk.Box):
                 low = prefix.casefold()
                 names = [e.name for e in os.scandir(folder or "/")
                          if e.name.casefold().startswith(low) and (prefix.startswith(".") or not e.name.startswith("."))
-                         and e.is_dir()]
+                         and fsinfo.shows_folder(e)]
             except OSError:
                 names = []
             names.sort(key=scanner.collate_key)
@@ -369,13 +369,12 @@ class PathBar(Gtk.Box):
 
         def subdirs(where):
             try:
-                return sorted(e.name for e in os.scandir(where) if e.is_dir() and e.name.startswith(prefix)
-                              and (prefix.startswith(".") or not e.name.startswith(".")))
+                return sorted(e.name for e in os.scandir(where) if e.name.startswith(prefix)
+                              and (prefix.startswith(".") or not e.name.startswith(".")) and fsinfo.shows_folder(e))
             except OSError:
                 return []
         # disque réseau : 0,3 s au plus (serveur mort : la lecture bloquerait la saisie)
-        where = folder or "/"
-        names = fsinfo.bounded(subdirs, where, default=[]) if fsinfo.is_network(where) else subdirs(where)
+        names = fsinfo.bounded(subdirs, folder or "/", default=[])
         if not names:
             return
         common = os.path.commonprefix(names)

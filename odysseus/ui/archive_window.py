@@ -17,7 +17,7 @@ from typing import Optional
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from ..backend import archive, scanner
+from ..backend import archive, fsinfo, scanner
 from ..backend.engine import PasswordRequired, human_size
 from ..i18n import ntr, tr
 from ..settings import session_passwords, settings
@@ -148,7 +148,7 @@ class FolderPanel(Gtk.Box):
 
     def _on_entry(self, entry):
         path = os.path.expanduser(entry.get_text().strip())
-        if os.path.isdir(path):
+        if fsinfo.is_folder(path):
             self.navigate(path)
         else:
             entry.set_text(shown(self.path))

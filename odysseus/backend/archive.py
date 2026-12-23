@@ -379,8 +379,8 @@ class CreateOptions:
 def total_size(paths: list[str]) -> int:
     total = 0
     for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
-            for root, _dirs, files in os.walk(p):
+        if fsinfo.is_real_folder(p):
+            for root, _dirs, files in fsinfo.walk(p):
                 for f in files:
                     try:
                         total += os.lstat(os.path.join(root, f)).st_size
@@ -980,9 +980,9 @@ def _restore_absolute_links(out_dir: str, names) -> None:
     for name in names:
         top = os.path.join(out_dir, name)
         todo = [top] if os.path.islink(top) else []
-        if os.path.isdir(top) and not os.path.islink(top):
-            for root, dirs, files in os.walk(top):
-                todo += [os.path.join(root, n) for n in dirs + files if os.path.islink(os.path.join(root, n))]
+        if fsinfo.is_real_folder(top):
+            for root, _dirs, files in fsinfo.walk(top):
+                todo += [os.path.join(root, n) for n in files if os.path.islink(os.path.join(root, n))]
         for link in todo:
             try:
                 target = os.readlink(link)
@@ -1092,7 +1092,7 @@ def _extract_into(job: Job, archive: str, det, o: ExtractOptions, dest: str):
         # « 7z e » recrée aussi les dossiers, vides : sans arborescence, il ne reste que les fichiers
         for name in set(os.listdir(dest)) - before:
             path = os.path.join(dest, name)
-            if os.path.isdir(path) and not os.path.islink(path):
+            if fsinfo.is_real_folder(path):
                 try:
                     os.rmdir(path)
                 except OSError:
@@ -1139,7 +1139,7 @@ def _extract_raw(job: Job, archive: str, det, o: ExtractOptions, dest: str):
 
 
 def _remove(path: str):
-    if os.path.isdir(path) and not os.path.islink(path):
+    if fsinfo.is_real_folder(path):
         shutil.rmtree(path, ignore_errors=True)
     else:
         try:
@@ -1203,7 +1203,7 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
     # le rangement est celui d'une copie : mêmes questions, l'ancien à la corbeille, de quoi tout annuler
     from .fileops import _Copier, folder_prefs, trail, trashed_uris
     copier = job.extract_copier = _Copier(job, o.ask or _both, 0, 0, False)
-    copier.windows = fsinfo.is_windows_like(os.path.realpath(o.dest or os.path.dirname(os.path.abspath(archive))))
+    copier.windows = fsinfo.is_windows_like((o.dest or os.path.dirname(os.path.abspath(archive))) + "/")
     try:
         return _extract(job, archive, o, originals)
     finally:
@@ -1290,7 +1290,7 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
                 return _posed(job, src, final)
             except FileExistsError:
                 again = 0                # arrivé à l'instant (autre extraction) : traité comme existant
-        src_dir, dst_dir = (os.path.isdir(p) and not os.path.islink(p) for p in (src, final))
+        src_dir, dst_dir = (fsinfo.is_real_folder(p) for p in (src, final))
         choice = "rename" if _protected(final) else o.overwrite
         if choice == "ask":
             job.check_cancel()
@@ -1657,7 +1657,7 @@ def sweep_drag_caches(max_age: float = 12 * 3600):
         try:
             # aussi les fichiers ouverts depuis une archive (double-clic) : rien ne les retirait, et
             # /tmp est en mémoire sous Debian 13 ; contenu déchiffré des archives à mot de passe
-            if n.startswith((DRAG_PREFIX, "odysseus-view-")) and os.path.isdir(p) and not os.path.islink(p) \
+            if n.startswith((DRAG_PREFIX, "odysseus-view-")) and fsinfo.is_real_folder(p) \
                     and os.stat(p).st_uid == os.getuid() and now - os.path.getmtime(p) > max_age:
                 shutil.rmtree(p, ignore_errors=True)
         except OSError:

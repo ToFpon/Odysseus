@@ -306,7 +306,7 @@ def ask_text(parent: Gtk.Widget, heading: str, label: str, initial: str,
 def _start_in(dlg: Gtk.FileDialog, folder: str):
     if "://" in folder:
         dlg.set_initial_folder(Gio.File.new_for_uri(folder))
-    elif folder and os.path.isdir(folder):
+    elif folder and fsinfo.bounded(os.path.isdir, folder, default=False):
         dlg.set_initial_folder(Gio.File.new_for_path(folder))
 
 

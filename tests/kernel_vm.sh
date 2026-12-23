@@ -8,6 +8,7 @@
 #   tests/kernel_vm.sh start             une minute ; stop pour finir
 #   tests/kernel_vm.sh test cifs question_cases.ToolTest question_cases.QuestionTest
 #   tests/kernel_vm.sh marathon vfat 1000 60 [--seul] [--pertes] [--sans-corbeille] [--coupures]     graine, secondes
+#       [--collegue : l'autre programme est sur un autre PC] [--lien : par un raccourci]
 #   tests/kernel_vm.sh run '. /partage/support.sh; support exfat cle; ls -la /mnt/cle' [secondes]
 #   SIMPLE=1 devant test ou marathon : en simple utilisateur, comme sur un vrai bureau, au lieu de root
 #   LIEN=1 devant test : le support est atteint par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos)

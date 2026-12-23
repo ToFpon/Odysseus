@@ -897,8 +897,7 @@ class FileActions:
             return          # Récents, Favoris, Ce PC, Réseau, admin:/// de la barre de chemin : rien à y déposer
         network = fsinfo.is_network(dest) or any(fsinfo.is_network(p) for p in paths)
         # partage mort : jamais d'appel système bloquant sur le fil principal (glisser vers un NAS éteint)
-        if "://" not in dest and not (fsinfo.bounded(os.path.isdir, dest, default=False) if network
-                                      else os.path.isdir(dest)):
+        if "://" not in dest and not fsinfo.bounded(os.path.isdir, dest, default=False):
             return
         paths = [p for p in paths if p != dest and not _is_in(p, dest) or action == "link"]
         if not paths:
@@ -962,11 +961,10 @@ class FileActions:
 
     @staticmethod
     def _describe_item(path: str) -> str:
-        try:
-            s = os.lstat(path)
-        except OSError:
+        s = fsinfo.bounded(os.lstat, path)
+        if s is None:
             return ""
-        size = tr("dossier") if os.path.isdir(path) else human_size(s.st_size)
+        size = tr("dossier") if fsinfo.bounded(os.path.isdir, path, default=False) else human_size(s.st_size)
         return f"{size} · {full_date(s.st_mtime)}"
 
     def _conflict_dialog(self, c: fileops.Conflict, reply, parent=None):

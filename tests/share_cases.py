@@ -54,6 +54,7 @@ def windows_zip(path: str, files: dict) -> str:
 
 class OnShare:
     kind = ""
+    linked = bool(os.environ.get("LIEN"))        # le dossier du partage est atteint par un raccourci du dossier personnel
 
     @classmethod
     def setUpClass(cls):
@@ -71,7 +72,7 @@ class OnShare:
         self.here = tempfile.mkdtemp(dir=BASE)
         self.there = os.path.join(self.share.root, self._testMethodName)       # ce qui est vraiment sur le serveur
         self.far = os.path.join(self.share.path, self._testMethodName)         # le même dossier, vu par GVfs
-        if os.environ.get("LIEN"):                                             # … par un raccourci du dossier personnel
+        if self.linked:
             link = f"{tempfile.mkdtemp(dir=BASE)}/raccourci"
             os.symlink(self.far, link)
             self.far = link
@@ -226,7 +227,7 @@ class AnswersLate(OnShare):
 
 
 class FtpTest(AnswersLate, unittest.TestCase):
-    kind = "ftp"
+    kind, linked = "ftp", True
 
 
 @unittest.skipUnless(os.path.exists(fake_share.SFTP_SERVER) and os.path.exists(fake_share.GVFSD + "-sftp"),

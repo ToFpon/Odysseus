@@ -826,7 +826,8 @@ GVfs peut réattribuer une URI après suppression définitive : l'élément jet�
 intermittent d'un test), sinon (FAT, FUSE) à `trash::orig-path` (`test_undo_trash_uri_reused_in_another_folder`,
 `test_undo_trash_inode_given_to_another`).
 Jeté à travers un lien vers un autre disque (~/Vidéos → /mnt/data/Vidéos), GVfs note son VRAI chemin : les deux sont
-cherchés (`_trash_names`) — avant, Ctrl+Z ne rendait rien, sans le dire (`test_trash_through_a_link_to_another_disk`,
+cherchés (`_trash_names` ; un homonyme rendu ailleurs que là d'où il a été jeté : `Place.last` dit sous quel nom le
+chercher) — avant, Ctrl+Z ne rendait rien, sans le dire (`test_trash_through_a_link_to_another_disk`,
 vrai ext4 monté, sauté sans root). Il revient dans SON dossier (`remake_home`, 0700 compris).
 Bug de GVfs 1.54 : sans surveillance de trash:/// (pas de dock), un élément sorti de la corbeille puis rejeté sous le même
 nom y reste invisible → `trashwatch.settle()` après chaque sortie ou suppression (`test_trash_and_undo_again_and_again`).
@@ -1079,8 +1080,14 @@ sont parcourus par leur chemin FUSE —, davfs, rclone…). Espace libre (barre 
 Ce PC) : `common.space_later` (fil, une lecture en attente par chemin), pour tous les disques. Sondes
 indispensables sur le fil principal (ouvrir un chemin, dossier disparu, tri / colonnes du dossier,
 complétion Tab) : `fsinfo.bounded(fn, chemin, default=…)`, 0,3 s au plus, puis le montage est tenu pour
-muet tant que le fil n'est pas revenu (réponse immédiate). Sans réponse, le dossier s'ouvre quand même :
-la lecture (fil) affiche le chargement puis « Accès impossible ». Ignorés sur le réseau : vérification
+muet tant que le fil n'est pas revenu (réponse immédiate) ; un disque d'ici est interrogé directement : inutile de
+demander `is_network` avant. Sans réponse, le dossier s'ouvre quand même :
+la lecture (fil) affiche le chargement puis « Accès impossible ».
+UN RACCOURCI vers ce NAS (« ~/Vidéos ») retenait la lecture de tout le dossier d'ici où il se trouve, « ~ » le plus souvent, et la
+recherche, la copie de ce dossier (2.9.19 et avant ; Nautilus aussi). `rec_for_path` attend sa cible 2 s au plus (0,3 s sur le fil
+principal), puis le montre comme un dossier (un film, si son nom le dit), pas comme un lien cassé. JAMAIS `os.walk`,
+`entry.is_dir()`, ni `isdir(x) and not islink(x)`, qui suivent chaque lien : `fsinfo.walk`, `shows_folder`, `is_real_folder`
+(`test_shortcut_to_a_silent_share`, `test_walk`, `partage_gele`). Ignorés sur le réseau : vérification
 au clic (`_check_location`), cadenas (`_parent_writable`), existence des signets. Surveillance posée
 après la lecture réussie (`DirModel._monitor_after_load`). Travaux paresseux sur le réseau : `net_pool`
 (`workers.pool_for`), lectures réseau sans `scan_slot` (un serveur mort garderait le tour : chaque lecture
@@ -1097,10 +1104,10 @@ Avec `emit("show-processes", …, [], …)`, PyGObject 3.48.2 et 3.50.0 signalen
 en GIArgument (pas une récursion). Avec un GArray natif de GPid, les PID arrivent bien. Le test doit aussi
 relever les diagnostics sans domaine (`: CRITICAL **`), en plus des `Gtk-CRITICAL`.
 Testé : `partage_gele` d'ui_smoke (image FAT montée par fusefat, processus gelé par SIGSTOP, caches vidés,
-déclarée réseau ; garde-fou qui dégèle à 8 s). Restent hors de notre main : Propriétés / opérations
-lancées sur le partage mort (gestes explicites), et le moniteur de volumes de GIO lui-même.
+déclarée réseau ; garde-fou qui dégèle à 14 s). Restent hors de notre main : les opérations lancées sur le partage mort
+(gestes explicites ; Propriétés, elles, s'ouvrent), et le moniteur de volumes de GIO lui-même.
 Écritures du tri / des colonnes d'un dossier (`folder_sort.save`, `folder_columns.save` / `clear`) : sur un partage
-réseau, métadonnées GVfs écrites par `_io` (`fsinfo.bounded`, comme les lectures) ; sans réponse, le choix va au
+réseau, métadonnées GVfs écrites par `fsinfo.bounded`, comme les lectures ; sans réponse, le choix va au
 fichier de repli (sort.json / columns.json). Avant : fenêtre figée tant que le serveur gelé ne répondait pas
 (issue ToFpon/Odysseus#83, testé dans `partage_gele`).
 

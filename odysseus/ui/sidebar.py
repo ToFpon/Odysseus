@@ -756,7 +756,7 @@ class Sidebar(Gtk.Box):
         added = 0
         try:
             for p in paths:
-                if os.path.isdir(p) and bookmarks.toggle(p, add_only=True):
+                if fsinfo.is_folder(p) and bookmarks.toggle(p, add_only=True):
                     added += 1
         except OSError as e:
             alert(self, tr("Enregistrement impossible"), str(e))

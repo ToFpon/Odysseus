@@ -11,6 +11,7 @@ import ctypes
 import os
 import re
 import select
+import stat
 import threading
 import time
 from typing import Callable, Optional
@@ -213,16 +214,21 @@ _stalled: dict[str, threading.Thread] = {}     # point de montage → fil resté
 
 
 def bounded(fn: Callable, path: str, *args, timeout: float = 0.3, default=None):
-    """fn(path, *args) dans un fil, attendu au plus `timeout` secondes : sinon `default` (le fil reste
-    bloqué dans le noyau tant que le serveur ne répond pas, sans retenir l'appelant). Tant que ce fil
-    n'est pas revenu, le montage est tenu pour muet : les appels suivants dessus rendent `default`
-    sans attendre (ouvrir un dossier en enchaînait quatre, 1,2 s figées)."""
+    """fn(path, *args) ; `default` en cas d'erreur. Sur un partage réseau, même au bout d'un raccourci : dans un fil,
+    attendu au plus `timeout` secondes, sinon `default` (le fil reste bloqué dans le noyau tant que le serveur ne répond
+    pas, sans retenir l'appelant). Tant que ce fil n'est pas revenu, le montage est tenu pour muet : les appels suivants
+    dessus rendent `default` sans attendre (ouvrir un dossier en enchaînait quatre, 1,2 s figées)."""
+    if "://" not in path and not is_network(path):
+        try:
+            return fn(path, *args)
+        except OSError:
+            return default
     point = mount_point(path if "://" in path else path + "/")
     stuck = _stalled.get(point)
     if stuck is not None:
         if stuck.is_alive():
             return default
-        del _stalled[point]
+        _stalled.pop(point, None)
     box = []
 
     def run():
@@ -238,6 +244,48 @@ def bounded(fn: Callable, path: str, *args, timeout: float = 0.3, default=None):
     if t.is_alive():
         _stalled[point] = t
     return default
+
+
+def is_folder(path: str) -> bool:
+    """os.path.isdir, sans attendre un NAS éteint : muet, il est supposé présent, la lecture (dans un fil) le dira."""
+    return bounded(os.path.isdir, path, default=True)
+
+
+def shows_folder(entry: os.DirEntry) -> bool:
+    """entry.is_dir(), de même : un seul raccourci vers un NAS éteint retenait la lecture de tout le dossier."""
+    return entry.is_dir(follow_symlinks=False) or entry.is_symlink() and is_folder(entry.path)
+
+
+def is_real_folder(path: str) -> bool:
+    """Un dossier, pas un raccourci vers un dossier ; où mène celui-ci n'est pas demandé."""
+    with contextlib.suppress(OSError):
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    return False
+
+
+def walk(top: str, topdown: bool = True, onerror: Optional[Callable] = None):
+    """os.walk, où un raccourci est toujours un fichier. os.walk demande à chacun s'il mène à un dossier : la recherche,
+    la copie n'en finissaient plus dès qu'un seul menait à un NAS éteint."""
+    todo: list = [(top, None)]
+    while todo:
+        folder, found = todo.pop()
+        if found is not None:                      # topdown=False : tout son contenu est passé
+            yield folder, *found
+            continue
+        found = dirs, files = [], []
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    (dirs if e.is_dir(follow_symlinks=False) else files).append(e.name)
+        except OSError as e:
+            if onerror is not None:
+                onerror(e)
+            continue
+        if topdown:
+            yield folder, dirs, files              # comme os.walk : ce qu'on retire de dirs n'est pas parcouru
+        else:
+            todo.append((folder, found))
+        todo += [(os.path.join(folder, name), None) for name in reversed(dirs)]
 
 
 GVFS_DEVICES = ("mtp:", "gphoto2:", "afc:")     # téléphones (MTP), appareils photo (PTP), iPhone

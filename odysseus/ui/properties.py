@@ -174,12 +174,9 @@ class PropertiesDialog(DialogWindow):
         self.connect("map", lambda *_: GLib.idle_add(lambda: (name.select_region(0, 0), False)[1]))
         self.summary = Gtk.Label(label=tr("Calcul…"), wrap=True, justify=Gtk.Justification.CENTER)
         hero.append(self.summary)
-        try:
-            v = os.statvfs(paths[0])
+        if (v := fsinfo.bounded(os.statvfs, paths[0])) is not None:
             hero.append(Gtk.Label(label=tr("{0} libre").format(human_size(v.f_bavail * v.f_frsize)),
                                   css_classes=["caption"]))
-        except OSError:
-            pass
         hero_g.add(hero)
         page.add(hero_g)
 
@@ -208,17 +205,12 @@ class PropertiesDialog(DialogWindow):
 
         # --- dates
         if one:
-            try:
-                s = os.stat(one.path)
-            except OSError:
-                try:
-                    s = os.lstat(one.path)       # lien cassé : les dates du lien, comme Nautilus
-                except OSError:
-                    s = None
+            # lien cassé : les dates du lien, comme Nautilus
+            s = fsinfo.bounded(os.stat, one.path) or fsinfo.bounded(os.lstat, one.path)
             if s is not None:
                 g = Adw.PreferencesGroup()
                 g.add(info_row(tr("Dernière modification"), long_date(s.st_mtime)))
-                created = self._created(one.path)
+                created = fsinfo.bounded(self._created, one.path)
                 if created:
                     g.add(info_row(tr("Date de création"), long_date(created)))
                 if not one.is_dir:
@@ -387,9 +379,8 @@ class PropertiesDialog(DialogWindow):
     # ------------------------------------------------------------------
     # Permissions : ligne de résumé, réglages sur une page à part
     def _permissions_row(self, page, rec):
-        try:
-            s = os.lstat(rec.path)
-        except OSError:
+        s = fsinfo.bounded(os.lstat, rec.path)
+        if s is None:
             return
         g = Adw.PreferencesGroup()
         row = Adw.ActionRow(title=tr("Permissions"), activatable=True)
@@ -676,7 +667,7 @@ class PropertiesDialog(DialogWindow):
     # ------------------------------------------------------------------
     # Icône personnalisée d'un dossier (Nautilus : « Définir une icône personnalisée »)
     def _show_icon(self, rec):
-        meta = folder_colors.read(rec.path)
+        meta = fsinfo.bounded(folder_colors.read, rec.path, default={})
         if rec.extra:
             rec.extra.pop("meta", None)
         if meta:

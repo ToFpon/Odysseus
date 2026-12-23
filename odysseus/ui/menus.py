@@ -8,7 +8,7 @@ from typing import Optional
 from gi.repository import Gio, GLib
 
 from .. import features
-from ..backend import archive, folder_colors, formats, media, playlist, starred
+from ..backend import archive, folder_colors, formats, fsinfo, media, playlist, starred
 from ..i18n import ntr, tr
 from ..settings import settings
 from .common import shown
@@ -378,12 +378,13 @@ def new_document_menu() -> Gio.Menu:
     sub.append(tr("Document vide"), "win.new-empty-file")
     tdir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_TEMPLATES)
     templates = Gio.Menu()
-    if tdir and os.path.isdir(tdir) and os.path.realpath(tdir) != os.path.realpath(os.path.expanduser("~")):
-        try:
-            names = sorted(e.name for e in os.scandir(tdir) if e.is_file() and not e.name.startswith("."))
-        except OSError:
-            names = []
-        for name in names[:40]:
+
+    def names(folder):
+        if os.path.realpath(folder) == os.path.realpath(os.path.expanduser("~")):
+            return []
+        return sorted(e.name for e in os.scandir(folder) if e.is_file() and not e.name.startswith("."))
+    if tdir:
+        for name in fsinfo.bounded(names, tdir, default=[])[:40]:
             item = Gio.MenuItem.new(os.path.splitext(name)[0], None)
             item.set_action_and_target_value("win.new-from-template",
                                              GLib.Variant.new_string(os.path.join(tdir, name)))

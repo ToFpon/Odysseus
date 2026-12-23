@@ -100,12 +100,12 @@ HASH_FILE_EXT = {"MD5": "md5", "SHA-1": "sha1", "SHA-224": "sha224", "SHA-256": 
 def iter_files(paths: Iterable[str]) -> list[str]:
     out = []
     for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
-            for root, dirs, files in os.walk(p):
+        if fsinfo.is_real_folder(p):
+            for root, dirs, files in fsinfo.walk(p):
                 dirs.sort()
                 for f in sorted(files):
                     fp = os.path.join(root, f)
-                    if os.path.isfile(fp) and not os.path.islink(fp):
+                    if not os.path.islink(fp) and os.path.isfile(fp):
                         out.append(fp)
         elif os.path.isfile(p):
             out.append(p)
@@ -335,8 +335,8 @@ def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool =
         _rename_and_remove(f)
     # dossiers (du plus profond au moins profond)
     for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
-            for root, dirs, _ in os.walk(p, topdown=False):
+        if fsinfo.is_real_folder(p):
+            for root, dirs, _ in fsinfo.walk(p, topdown=False):
                 for d in dirs:
                     _rename_and_remove(os.path.join(root, d), is_dir=True)
             _rename_and_remove(p, is_dir=True)

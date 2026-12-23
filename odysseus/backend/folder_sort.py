@@ -89,25 +89,15 @@ def _write_gvfs(path: str, by: str, reverse: bool) -> bool:
         return False
 
 
-def _io(fn, place: str, *args, default=None):
-    """Lecture / écriture des métadonnées GVfs : bornée à 0,3 s sur un partage réseau (appelée depuis le fil
-    principal ; un serveur gelé y bloquait la fenêtre). Sans réponse : `default`, le choix va au fichier de repli."""
-    if fsinfo.is_network(place):
-        return fsinfo.bounded(fn, place, *args, default=default)
-    return fn(place, *args)
-
-
 def get(place: str) -> Optional[tuple[str, bool]]:
     """Tri enregistré pour cet emplacement (clé, inverse), ou None : tri par défaut."""
     if place in _session:
         return _session[place]
     if not _local(place):
         return None
-    if fsinfo.is_network(place):
-        # lu à l'ouverture du dossier, sur le fil principal : 0,3 s au plus (serveur mort : bloquerait)
-        by, rev = fsinfo.bounded(_read_gvfs, place, default=(None, None))
-    else:
-        by, rev = _read_gvfs(place)
+    # à l'ouverture du dossier, sur le fil principal : un serveur mort y bloquait la fenêtre. Écriture sans réponse : le
+    # choix va au fichier de repli
+    by, rev = fsinfo.bounded(_read_gvfs, place, default=(None, None))
     reversed_now = rev == "true"
     own = _fb().get(place)
     # Les anciens sort.json ne mémorisaient que la colonne de Nautilus.
@@ -125,11 +115,11 @@ def save(place: str, key: str, reverse: bool):
         _session[place] = (key, reverse)
     else:
         fb = _fb()
-        if key in TO_NAUTILUS and _io(_write_gvfs, place, TO_NAUTILUS[key], reverse, default=False):
+        if key in TO_NAUTILUS and fsinfo.bounded(_write_gvfs, place, TO_NAUTILUS[key], reverse, default=False):
             if fb.pop(place, None) is not None:
                 _fb_save()
         else:
-            by, rev = _io(_read_gvfs, place, default=(None, None))
+            by, rev = fsinfo.bounded(_read_gvfs, place, default=(None, None))
             fb[place] = {"key": key, "reverse": reverse, "base": by, "base_reverse": rev == "true"}
             _fb_save()
     for cb in list(listeners):

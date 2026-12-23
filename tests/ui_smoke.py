@@ -108,6 +108,17 @@ def pump(seconds=0.4):
     return Wait(seconds)
 
 
+def pretend(folder, kind):
+    """`folder` passe pour un support de ce type (table des montages imitée). Rend la fonction qui y met fin."""
+    from odysseus.backend import fsinfo
+    real = fsinfo.mounts
+    fsinfo.mounts = lambda: [(folder, kind)] + real()
+
+    def back():
+        fsinfo.mounts = real
+    return back
+
+
 def wait_jobs(timeout=20):
     return Wait(timeout, until=lambda: not manager.running)
 
@@ -548,14 +559,11 @@ def telephone_mtp(win):
     """Téléphone en MTP (Pixel 7 d'un utilisateur : fenêtre figée en entrant dans DCIM) : l'appareil ne traite
     qu'une demande à la fois. Ni surveillance (posée depuis le fil principal, elle attendait derrière le
     comptage de DCIM/Camera) ni comptage des sous-dossiers. Imité : un dossier déclaré « téléphone »."""
-    from odysseus.backend import fsinfo
-    phone = os.path.join(TMP, "telephone-mtp")
+    phone = os.path.join(TMP, "gvfs", "mtp:host=Pixel")
     os.makedirs(os.path.join(phone, "DCIM", "Camera"), exist_ok=True)
     for i in range(3):
         open(os.path.join(phone, "DCIM", "Camera", f"PXL_{i}.jpg"), "w").close()
-    saved = fsinfo.is_gvfs_device, fsinfo.is_network
-    fsinfo.is_gvfs_device = lambda path: bool(path) and path.startswith(phone)
-    fsinfo.is_network = lambda path: bool(path) and (path.startswith(phone) or saved[1](path))
+    back = pretend(os.path.dirname(phone), "fuse.gvfsd-fuse")
     p = win.pane
     try:
         p.open(os.path.join(phone, "DCIM"))
@@ -574,7 +582,7 @@ def telephone_mtp(win):
         check(any(r.name == "fichier 1.txt" for r in p.model.all),
               "copie vers le téléphone : le dossier est relu (pas de surveillance pour la voir)")
     finally:
-        fsinfo.is_gvfs_device, fsinfo.is_network = saved
+        back()
     p.open(D)
     yield Wait(5, until=lambda: not p.model.loading)
     yield pump(0.3)
@@ -586,15 +594,12 @@ def telephone_occupe(win):
     """Un téléphone ne répond à rien tant qu'un envoi n'est pas fini (GVfs garde son verrou). « Renommer » l'interrogeait
     depuis le fil principal, une fois par lettre tapée : fenêtre figée jusqu'à la fin. Imité : un dossier « téléphone »
     dont les appels système attendent `free` ; ceux du fil principal sont notés — il ne doit y en avoir aucun."""
-    from odysseus.backend import fsinfo
-    phone = os.path.join(TMP, "telephone-occupe")
+    phone = os.path.join(TMP, "gvfs", "mtp:host=Occupé")
     os.makedirs(phone)
     for n in ("a.jpg", "b.jpg", "c.jpg", "d.jpg"):
         with open(os.path.join(phone, n), "w") as f:
             f.write(n)
-    saved = fsinfo.is_gvfs_device, fsinfo.is_network
-    fsinfo.is_gvfs_device = lambda path: bool(path) and path.startswith(phone)
-    fsinfo.is_network = lambda path: bool(path) and (path.startswith(phone) or saved[1](path))
+    back = pretend(os.path.dirname(phone), "fuse.gvfsd-fuse")
     free, asked, real, box = threading.Event(), [], {}, {}
     free.set()
 
@@ -718,7 +723,7 @@ def telephone_occupe(win):
         free.set()
         for name, fn in real.items():
             setattr(os, name, fn)
-        fsinfo.is_gvfs_device, fsinfo.is_network = saved
+        back()
     p.open(D)
     yield Wait(5, until=lambda: not p.model.loading)
 
@@ -730,12 +735,10 @@ def nas_releve(win):
     partage et GVfs n'a pas de surveillance pour smb : après nos opérations, les dossiers réseau de toutes les
     fenêtres sont relus. Imité : un dossier déclaré « réseau », sa surveillance retirée. Et le glisser vers un
     smb://… ouvert par son URI était refusé au survol (rien ne se passait)."""
-    from odysseus.backend import fsinfo
     nas = os.path.join(TMP, "nas-photos")
     os.makedirs(nas, exist_ok=True)
     open(os.path.join(nas, "deja.jpg"), "w").close()
-    saved = fsinfo.is_network
-    fsinfo.is_network = lambda path: bool(path) and (path.startswith(nas) or saved(path))
+    back = pretend(nas, "cifs")
     app = win.get_application()
     w2 = app._new_window(nas)
     p2 = w2.pane
@@ -766,7 +769,7 @@ def nas_releve(win):
             p2.mode, p2.location = saved_mode, saved_loc
             del p2.current_dir
     finally:
-        fsinfo.is_network = saved
+        back()
         w2.close()
     yield pump(0.3)
 
@@ -776,10 +779,11 @@ def partage_gele(win):
     """Partage réseau qui ne répond plus (NAS éteint, Wi-Fi coupé) : Nautilus se fige. Imité par une
     vraie image FAT montée avec fusefat, processus FUSE gelé (SIGSTOP) : tout appel système sur ses
     chemins bloque, comme sur un cifs / GVfs mort. Déclarée « réseau » pour le test. Chaque geste doit
-    rendre la main tout de suite ; un garde-fou dégèle au bout de 8 s pour ne pas bloquer le test."""
+    rendre la main tout de suite ; un garde-fou dégèle au bout de 14 s pour ne pas bloquer le test."""
     import signal
     from odysseus.backend import folder_columns, folder_sort, fsinfo
-    from odysseus.ui import icons
+    from odysseus.ui import icons, menus
+    from odysseus.ui.properties import PropertiesDialog
     if not (shutil.which("mkfs.vfat") and shutil.which("fusefat") and shutil.which("fusermount")):
         log.append("partage gelé : fusefat indisponible, sauté")
         return
@@ -789,8 +793,11 @@ def partage_gele(win):
     subprocess.run(["mkfs.vfat", img], check=True, capture_output=True)
     proc = subprocess.Popen(["fusefat", "-f", "-o", "rw+", img, nas],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    link = os.path.join(TMP, "raccourci vers le NAS")
+    house = tempfile.mkdtemp(dir=TMP)              # un dossier d'ici, avec un raccourci vers le NAS
+    link = os.path.join(house, "NAS")
     os.symlink(nas, link)
+    with open(os.path.join(house, "note.txt"), "w") as fh:
+        fh.write("d'ici")
     yield Wait(5, until=lambda: os.path.ismount(nas))
     if not os.path.ismount(nas):
         proc.kill()
@@ -811,7 +818,7 @@ def partage_gele(win):
     check(any(r.name == "vacances.jpg" for r in p.model.all), "partage lu avant la panne")
     subprocess.run(["sh", "-c", "sync; echo 2 > /proc/sys/vm/drop_caches"], capture_output=True)  # « froid » jamais vu
     os.kill(proc.pid, signal.SIGSTOP)
-    guard = threading.Timer(8, lambda: os.kill(proc.pid, signal.SIGCONT))
+    guard = threading.Timer(14, lambda: os.kill(proc.pid, signal.SIGCONT))
     guard.start()
     gestures = []
 
@@ -851,6 +858,42 @@ def partage_gele(win):
         timed("dossier local à côté", lambda: p.open(D))
         yield Wait(3, until=lambda: not p.model.loading)
         check(not p.model.loading, "dossier local lu pendant que le partage est gelé (pas de verrou retenu)")
+        # le dossier où se trouve le raccourci, « ~ » le plus souvent : y suivre chaque lien n'en finissait pas
+        timed("dossier où se trouve le raccourci", lambda: p.open(house))
+        yield Wait(3, until=lambda: not p.model.loading)
+        rec = next((r for r in p.model.all if r.path == link), None)
+        check(not p.model.loading and len(p.model.all) == 2 and rec.is_dir and not rec.is_broken_link,
+              "dossier avec un raccourci vers le partage gelé : lu, le raccourci y est un dossier")
+        beats = [time.monotonic()]
+        beat = GLib.timeout_add(50, lambda: bool(beats.append(time.monotonic()) or True))
+        os.rename(link, link + " 2")                                   # vu par la surveillance du dossier
+        yield Wait(2, until=lambda: any(r.path == link + " 2" for r in p.model.all))
+        p.select_names(["NAS 2"])
+        yield pump(0.5)
+        win.activate_action("win.preview", None)
+        yield pump(0.5)
+        timed("menu du raccourci", lambda: menus.context_menu(win, p, True))
+        win.activate_action("win.preview", None)
+        yield pump(0.2)
+        GLib.source_remove(beat)
+        gestures.append(("raccourci renommé, choisi, aperçu", max(b - a for a, b in zip(beats, beats[1:]))))
+        os.rename(link + " 2", link)
+        timed("chemin complété par Tab",
+              lambda: (win.pathbar.entry.set_text(os.path.join(house, "N")), win.pathbar._complete()))
+        check(win.pathbar.entry.get_text() == link + "/", "Tab : le raccourci est proposé comme un dossier")
+        shown_ = []
+        timed("propriétés du raccourci", lambda: shown_.append(PropertiesDialog(win, [link])))
+        yield pump(0.2)
+        shown_[0].close()
+        # chercher dans ce dossier, le copier : le raccourci n'est suivi nulle part
+        p.start_search("note", True)
+        yield Wait(3, until=lambda: p.model.all)
+        check([r.name for r in p.model.all] == ["note.txt"], "recherche dans ce dossier : aboutit")
+        twin = tempfile.mkdtemp(dir=TMP)
+        win.run_transfer([house], twin)
+        yield Wait(3, until=lambda: not manager.running)
+        check(not manager.running and os.path.islink(os.path.join(twin, os.path.basename(house), "NAS")),
+              "ce dossier copié, raccourci compris")
 
         class FakeMount:                  # le partage vu par GIO : on note la demande de démontage
             asked = []

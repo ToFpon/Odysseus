@@ -334,6 +334,14 @@ class UndoAuditTest(unittest.TestCase):
                     self.assertEqual(read(f"{disk}/Vidéos/film"), "nouveau")
                     w.undo()
                     self.assertEqual((read(f"{disk}/Vidéos/film"), read(f"{self.d}/film")), ("ancien", "nouveau"))
+                    # deux homonymes ensemble : le premier arrivé, remplacé par le second, revient aussi de la corbeille
+                    write(f"{disk}/Vidéos/Série/film", "série")
+                    os.makedirs(f"{disk}/Vidéos/Rangé", exist_ok=True)
+                    w.run_transfer([f"{where}/Série/film", f"{self.d}/film"], f"{where}/Rangé", move=True)
+                    self.assertEqual(read(f"{disk}/Vidéos/Rangé/film"), "nouveau")
+                    w.undo()
+                    self.assertEqual((read(f"{disk}/Vidéos/Série/film"), read(f"{self.d}/film")), ("série", "nouveau"))
+                    shutil.rmtree(f"{disk}/Vidéos")
 
     def test_folder_of_a_live_session(self):
         """Session d'essai, poste figé (overlay) : à sa première modification, un dossier y change de date de création.

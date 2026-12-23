@@ -2091,6 +2091,7 @@ class Marathon:
         self.sources: set = set()
         self.gone: set = set()           # ce qu'elle a le droit de détruire
         self.said: list = []             # où l'on a dit « pour tous » ; redit, il vaudrait pour ce qui arrive ensuite
+        self.all: list = []              # et « Remplacer », à quel genre de conflits
         self.chosen: list = []
         self.busy = False
         self.fill()
@@ -2232,8 +2233,11 @@ class Marathon:
                 shown = self.docs(c.dst)                # il change sans arrêt, c'est dit : la réponse vaut quand même
         if choice == "replace" and not self.trash:
             self.gone |= {d for d in shown if d not in self.fixed} | there
-            if for_all:
-                self.gone |= self.alike(*kind)
+            self.all += [kind] * for_all
+        if self.like:                                   # dossier choisi, échangé contre un autre : versé à sa place
+            self.given += self.contents(self.chosen)
+        for kind in self.all:
+            self.gone |= self.alike(*kind)
         return choice, for_all
 
     def alike(self, src_is_dir: bool, dst_is_dir: bool, ours: bool = False, tree=None) -> set:
@@ -2261,7 +2265,7 @@ class Marathon:
         rnd, paths = self.rnd, self.paths()
         kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract", "compress", "replace", "chmod"],
                            [10, 3, 1, 5, 2, 1, 3, 3, 3, 2])[0]
-        self.busy, self.said, self.fixed = rnd.random() < 0.6, [], {}
+        self.busy, self.said, self.all, self.fixed = rnd.random() < 0.6, [], [], {}
         dest = rnd.choice(self.paths(folders=True))
         kinds: dict = {}
         self.chosen = [p for p in rnd.sample(paths, min(len(paths), rnd.choice([1, 1, 2, 3])))

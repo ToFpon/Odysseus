@@ -115,14 +115,15 @@ def test(kind: str, where: str, names: list) -> int:
 
 def marathon(kind: str, seed: int, seconds: float, *options):
     import question_cases as q
-    root = SERVED.get(kind, "")
+    root, spot, link = SERVED.get(kind, ""), "", ""       # spot : /mnt/m12 ; link : le raccourci par où l'on y entre
     plain_write, plain_check, someone = q.write, q.Marathon.check, q.Marathon.someone
 
     def there(path: str) -> str:                 # sans passer par le réseau : le noyau se souvient de ce qu'il a lu
-        return served(kind, path)
+        return served(kind, spot + path[len(link):] if link and f"{path}/".startswith(link + "/") else path)
 
     def back(path: str) -> str:
-        return "/mnt" + path[len(root):] if root and path.startswith(root) else path
+        path = "/mnt" + path[len(root):] if root and path.startswith(root) else path
+        return link + path[len(spot):] if link and f"{path}/".startswith(spot + "/") else path
 
     def docs(_self, *tops) -> dict:
         out: dict = {}
@@ -142,12 +143,12 @@ def marathon(kind: str, seed: int, seconds: float, *options):
         return out
 
     def rights(path: str) -> str:                                     # une clé, un NAS Windows n'en gardent pas
-        kept = "--droits" in options and (kind == "nfs" or not path.startswith("/mnt/"))
+        kept = "--droits" in options and (kind == "nfs" or not path.startswith((spot, link or spot)))
         return oct(os.stat(path).st_mode) if kept else ""
 
     def write(path: str, data: str):
         """En lecture seule sur un NAS Windows, même root n'y écrit pas ; serveur coupé : l'essai, lui, insiste."""
-        if not root or not path.startswith("/mnt/"):
+        if there(path) == path:
             return plain_write(path, data)
         for _i in range(60):
             with contextlib.suppress(OSError):
@@ -235,7 +236,9 @@ def marathon(kind: str, seed: int, seconds: float, *options):
     end, steps, bad = time.monotonic() + seconds, 0, 0
     while time.monotonic() < end and bad < 4:
         as_root(f"support {kind} m{seed}")
-        world = q.Marathon(seed, tempfile.mkdtemp(dir=case.d), f"/mnt/m{seed}", "--sans-corbeille" not in options)
+        spot = f"/mnt/m{seed}"
+        link = q.shortcut(spot) if "--lien" in options else ""
+        world = q.Marathon(seed, tempfile.mkdtemp(dir=case.d), link or spot, "--sans-corbeille" not in options)
         world.plain |= "--coupures" in options                        # un refus est permis, s'il est dit
         problem = ""
         for n in range(200):
