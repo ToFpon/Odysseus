@@ -31,7 +31,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import batchrename, fileops, folder_colors, folder_columns, folder_prefs, folder_sort  # noqa: E402
-from odysseus.backend import trashwatch  # noqa: E402
+from odysseus.backend import fsinfo, trashwatch  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 from odysseus.ui import actions_files as af  # noqa: E402
@@ -311,23 +311,29 @@ class UndoAuditTest(unittest.TestCase):
 
     def test_trash_through_a_link_to_another_disk(self):
         """~/Vidéos -> autre disque : la corbeille note le VRAI chemin des éléments jetés à travers ce lien. Annuler une
-        mise à la corbeille, ou un « Remplacer », ne les retrouvait pas : rien ne revenait, sans rien dire."""
+        mise à la corbeille, ou un « Remplacer », ne les retrouvait pas : rien ne revenait, sans rien dire. Une clé, un
+        NAS (kind) aussi, où rien d'autre que ce chemin ne les fait reconnaître ; et par un lien rangé sur ce disque."""
         disk = f"{self.d}/Disque"
         if not gvfs() or not real_disk(self, disk):
             self.skipTest("corbeille GVfs (dbus-run-session) et disque monté (root)")
-        w = Win()
-        write(f"{disk}/Vidéos/film", "ancien")
-        write(f"{self.d}/film", "nouveau")
-        os.symlink(f"{disk}/Vidéos", f"{self.d}/Vidéos")
-        w._trash_paths([f"{self.d}/Vidéos/film"])
-        self.assertEqual(os.listdir(f"{disk}/Vidéos"), [])
-        w.undo()
-        self.assertEqual(read(f"{disk}/Vidéos/film"), "ancien")
-        w.answer = "replace"
-        w.run_transfer([f"{self.d}/film"], f"{self.d}/Vidéos", move=True)
-        self.assertEqual(read(f"{disk}/Vidéos/film"), "nouveau")
-        w.undo()
-        self.assertEqual((read(f"{disk}/Vidéos/film"), read(f"{self.d}/film")), ("ancien", "nouveau"))
+        real = fsinfo.mounts
+        for where in f"{self.d}/Vidéos", f"{disk}/raccourci":
+            os.symlink(f"{disk}/Vidéos", where)
+            for kind in None, "cifs", "vfat":
+                mounts = lambda kind=kind: [(disk, kind)] * bool(kind) + real()          # noqa: E731
+                with self.subTest(where, kind=kind), mock.patch.object(fsinfo, "mounts", mounts):
+                    w = Win()
+                    write(f"{disk}/Vidéos/film", "ancien")
+                    write(f"{self.d}/film", "nouveau")
+                    w._trash_paths([f"{where}/film"])
+                    self.assertEqual(os.listdir(f"{disk}/Vidéos"), [])
+                    w.undo()
+                    self.assertEqual(read(f"{disk}/Vidéos/film"), "ancien")
+                    w.answer = "replace"
+                    w.run_transfer([f"{self.d}/film"], where, move=True)
+                    self.assertEqual(read(f"{disk}/Vidéos/film"), "nouveau")
+                    w.undo()
+                    self.assertEqual((read(f"{disk}/Vidéos/film"), read(f"{self.d}/film")), ("ancien", "nouveau"))
 
     def test_folder_of_a_live_session(self):
         """Session d'essai, poste figé (overlay) : à sa première modification, un dossier y change de date de création.

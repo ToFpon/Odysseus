@@ -423,7 +423,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     if write_hash:
         check_free(base + ".sha256")
 
-    firm = fsinfo.trust(out_dir) == "firm"
+    firm = fsinfo.trust(base) == "firm"
 
     def signature(st):
         return (st.st_size, st.st_mtime_ns) + ((st.st_dev, st.st_ino, st.st_ctime_ns) if firm else ())

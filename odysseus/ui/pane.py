@@ -71,7 +71,7 @@ def _same_fs(src: str, dest: str) -> bool:
     if "://" in src or "://" in dest:
         return src.split("/", 3)[:3] == dest.split("/", 3)[:3]     # même compte Google Drive
     if fsinfo.is_network(src) or fsinfo.is_network(dest):
-        return fsinfo.volume_key(src) == fsinfo.volume_key(dest)
+        return fsinfo.volume_key(src) == fsinfo.volume_key(dest + "/")
     return os.lstat(src).st_dev == os.stat(dest).st_dev
 
 class Pane(Gtk.Box):
@@ -605,9 +605,9 @@ class Pane(Gtk.Box):
         loc = os.path.abspath(loc)
         if loc.startswith("//"):
             loc = loc[1:]                   # abspath garde « // » (« //serveur/partage ») : dirname y tournait sans fin
-        if fsinfo.is_gio_only(loc):
+        if fsinfo.is_gio_only(loc + "/"):
             # Google Drive / OneDrive : parcourus par GIO (vrais noms), jamais par le chemin FUSE
-            uri = Gio.File.new_for_path(loc).get_uri()
+            uri = fsinfo.by_uri(loc + "/")
             if fsinfo.is_gio_only_uri(uri):
                 self._open_uri(uri, push, select)
                 return True

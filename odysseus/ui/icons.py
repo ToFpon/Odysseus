@@ -187,21 +187,15 @@ def thumbnails_wanted(rec: Rec) -> bool:
     policy = settings["thumbnails"]
     if policy == "never":
         return False
-    if policy == "local" and (_is_remote(rec.path) or fsinfo.is_network(rec.path)):
+    if policy == "local" and _is_remote(rec.path):
         return False
     return thumbnails.can_thumbnail(rec.content_type, rec.path)
 
 
-_remote_cache: dict = {}
-
-
 def _is_remote(path: str) -> bool:
-    folder = os.path.dirname(path)
-    r = _remote_cache.get(folder)
-    if r is None:
-        r = folder.startswith(("/run/user/", "/media/")) and "gvfs" in folder
-        _remote_cache[folder] = r
-    return r
+    """Sur un partage réseau, d'après le chemin écrit : par un raccourci du dossier personnel (« ~/Images » → NAS), les
+    miniatures restent."""
+    return any(kind in fsinfo.NETWORK and path.startswith(point + "/") for point, kind in fsinfo.mounts())
 
 
 def texture(key: tuple) -> Optional[Gdk.Texture]:

@@ -315,7 +315,7 @@ def refuse_drive(parent: Gtk.Widget, files: list) -> bool:
     n'a que des identifiants : une archive ne gardait que « 1AbC… » comme noms, originaux supprimés ensuite. Et y écrire
     ne signale AUCUNE erreur quand le service refuse (espace plein) : fichiers vides là-bas, extraction « réussie »,
     archive supprimée. Seul `gioops.transfer` y écrit, et vérifie."""
-    uri = next((u for f in files if fsinfo.is_gio_only_uri(u := fsinfo.location(f) or "")), "")
+    uri = next((u for f in files if fsinfo.is_gio_only_uri(u := fsinfo.by_uri((f.get_path() or f.get_uri()) + "/"))), "")
     if not uri:
         return False
     service = "OneDrive" if uri.startswith("onedrive:") else "Google Drive"

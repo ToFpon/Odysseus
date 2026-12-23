@@ -116,27 +116,14 @@ def places(desktop: bool = True, trash: bool = True) -> list[tuple[str, str, str
     return out
 
 
-def _network_target(p: str) -> bool:
-    """Dossier sur un partage réseau, ou lien (« ~/Musique » → NAS) qui y mène : lu sans le suivre."""
-    if fsinfo.is_network(p):
-        return True
-    try:
-        if os.path.islink(p):                   # lstat du lien, sur le disque local
-            target = os.path.join(os.path.dirname(p), os.readlink(p))
-            return fsinfo.is_network(os.path.abspath(target))
-    except OSError:
-        pass
-    return False
-
-
 def _local_isdir(p: str) -> bool:
     """Dossier utilisateur (Musique, Vidéos…) : sur un partage réseau, montré sans vérification — un NAS
     éteint figeait sinon la fenêtre à l'ouverture (isdir sur le fil principal ; audit de novembre 2026)."""
-    return True if _network_target(p) else os.path.isdir(p)
+    return True if fsinfo.is_network(p) else os.path.isdir(p)
 
 
 def _local_realpath(p: str) -> str:
-    return p if _network_target(p) else os.path.realpath(p)
+    return p if fsinfo.is_network(p) else os.path.realpath(p)
 
 
 def _gvfs(scheme: str) -> bool:
@@ -365,7 +352,7 @@ class Sidebar(Gtk.Box):
             p = b.path
             # signet vers un disque réseau : montré sans vérification (serveur mort : stat et realpath
             # bloquaient le démarrage et chaque relecture des signets)
-            if p is not None and not _network_target(p) and (not os.path.exists(p) or os.path.realpath(p) in shown):
+            if p is not None and not fsinfo.is_network(p) and (not os.path.exists(p) or os.path.realpath(p) in shown):
                 continue
             icon = "folder-symbolic" if p else "folder-remote-symbolic"
             self.bm_list.append(SidebarRow(icon, b.title, p or b.uri, kind="bookmark",

@@ -285,7 +285,7 @@ class ToolActions:
             name = name.replace("/", "_").strip()
             if not playlist.is_playlist(name):
                 name += ".m3u"
-            if fsinfo.is_windows_like(dest):
+            if fsinfo.is_windows_like(dest + "/"):
                 name = fsinfo.safe_name(name)
             target = os.path.join(dest, name)
 

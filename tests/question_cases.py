@@ -114,13 +114,25 @@ def opened(*paths):
 def taken_for(kind: str, where: str):
     """Odysseus croit que where est un support d'un autre genre : « cifs », un NAS monté par fstab ; « vfat », une clé.
     Rien n'y est sûr que la taille et la date. (Les vrais ont été essayés dans une machine virtuelle : voir CLAUDE.md.)"""
-    mounts = fsinfo.mounts
+    mounts, where = fsinfo.mounts, os.path.realpath(where)
     with mock.patch.object(fsinfo, "mounts", lambda: [(where, kind)] + mounts()), \
             mock.patch.object(fileops, "_exchange", lambda _a, _b: False):
         yield
 
 
+def shortcut(folder: str) -> str:
+    """Un raccourci du dossier personnel vers ce dossier, comme « ~/Vidéos » vers un NAS."""
+    link = f"{tempfile.mkdtemp(dir=cases.HOME)}/Vidéos"
+    os.symlink(folder, link)
+    return link
+
+
 REMEMBERED: dict = {}                    # chemin -> ce que le noyau en garde en mémoire ; None : rien de ce nom
+SHORTCUTS: dict = {}                     # raccourci d'ici -> dossier du NAS où il mène (`ShortcutTest`)
+
+
+def on_nas(path: str) -> str:
+    return next((to + path[len(link):] for link, to in SHORTCUTS.items() if f"{path}/".startswith(link + "/")), path)
 
 
 @contextlib.contextmanager
@@ -137,14 +149,14 @@ def remembering(where: str):
 
     def from_memory(real):
         def look(path, *args, **more):
-            held = REMEMBERED.get(path, 0) if isinstance(path, str) else 0
+            held = REMEMBERED.get(on_nas(path), 0) if isinstance(path, str) else 0
             if held is None:
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
             return held or real(path, *args, **more)
         return look
     REMEMBERED.clear()
     with taken_for("nfs4", where), mock.patch.object(fsinfo, "full_stat", full_stat, create=True), \
-            mock.patch.object(fileops, "_rename2", lambda a, b, how: not b.startswith(where) and rename(a, b, how)), \
+            mock.patch.object(fileops, "_rename2", lambda a, b, how: where not in on_nas(b) and rename(a, b, how)), \
             mock.patch.object(os, "lstat", from_memory(looks[0])), mock.patch.object(os, "stat", from_memory(looks[1])):
         yield
 
@@ -153,7 +165,7 @@ def remembering(where: str):
 def colleague(path: str):
     """Ce qu'un collègue fait à path depuis un autre PC. Rend ce chemin, vu de chez lui."""
     held = {}
-    for p in path, os.path.dirname(path):
+    for p in on_nas(path), os.path.dirname(on_nas(path)):
         held[p] = None
         with contextlib.suppress(FileNotFoundError):
             held[p] = os.lstat(p)
@@ -1321,6 +1333,16 @@ class ColleagueTest(_Quiet):
                 self.assertEqual(read(left), "nas un" if how == "retiré" else "collègue")
 
 
+class ShortcutTest(ColleagueTest):
+    """Les mêmes, quand on entre dans le NAS par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos). Odysseus s'y croyait sur
+    un disque ordinaire : rien n'était redemandé au serveur, rien n'y était traité comme sur un NAS."""
+
+    def fresh(self, *files) -> Host:
+        w, link = super().fresh(*files), shortcut(self.nas)
+        SHORTCUTS[link], self.nas = self.nas, link
+        return w
+
+
 class ExtractionTest(_Quiet):
     """Extraire avec « Remplacer » : l'ancien était supprimé pour de bon, et Ctrl+Z défaisait l'opération d'avant."""
 
@@ -1562,7 +1584,8 @@ class ToolTest(_Quiet):
                     after = self.compress("note", "doc", delete_after=True)
                 self.assertEqual(after.keys() - before.keys(), {"x.zip"})
                 for info, f in fileops.trash_items(None):
-                    if (fileops.trash_orig_path(info) or "").startswith(f"{self.d}/" + "doc" * (how == "un seul")):
+                    if (fileops.trash_orig_path(info) or "").startswith(tuple(
+                            f"{d}/" + "doc" * (how == "un seul") for d in (self.d, os.path.realpath(self.d)))):
                         f.delete(None)
                 self.w.undo()
                 if how == "un seul":
@@ -2411,13 +2434,15 @@ class MarathonTest(_Quiet):
     SEED, STEPS = 2917, 150
 
     def test_marathon(self):
-        for at, (second, trash, plain, like) in enumerate((
-                (False, True, False, ""), (True, True, False, ""), (False, False, False, ""), (False, True, True, ""),
-                (True, False, True, ""), (True, True, False, "cifs"), (True, False, False, "cifs"),
-                (False, True, False, "vfat"))):
+        for at, (second, trash, plain, like, link) in enumerate((
+                (False, True, False, "", False), (True, True, False, "", False), (False, False, False, "", False),
+                (False, True, True, "", False), (True, False, True, "", False), (True, True, False, "cifs", True),
+                (True, False, False, "cifs", False), (False, True, False, "vfat", True))):
             disk, top = f"{self.d}/disque{at}", tempfile.mkdtemp(dir=self.d)
             disk = disk if second and real_disk(self, disk) else ""
             with no_privilege() if plain else taken_for(like, disk or top) if like else contextlib.nullcontext():
+                if link:
+                    top, disk = (top, shortcut(disk)) if disk else (shortcut(top), "")
                 world = Marathon(self.SEED + at, top, disk, trash, plain, like)
                 for i in range(self.STEPS):
                     problem = world.step()
@@ -2438,6 +2463,8 @@ if __name__ == "__main__":
             spot = spot if spot and real_disk(test, spot) else ""
             top = tempfile.mkdtemp(dir=test.d)
             with no_privilege() if plain else taken_for(like, spot or top) if like else contextlib.nullcontext():
+                if "--lien" in sys.argv:             # le dernier disque, atteint par un raccourci
+                    top, spot = (top, shortcut(spot)) if spot else (shortcut(top), "")
                 world = Marathon(seed, top, spot, "--sans-corbeille" not in sys.argv, plain, like)
                 for _i in range(200):
                     steps += 1

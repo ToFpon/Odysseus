@@ -222,7 +222,7 @@ def _home(path: str, homes: Optional[dict]) -> Optional[Place]:
         if folder in homes:
             continue
         home = None
-        if _trust(folder) != "network":
+        if _trust(folder + "/") != "network":
             try:
                 home = folder_place(folder)
                 home.home = homes.get(os.path.dirname(folder)) if folder != "/" else None
@@ -774,7 +774,7 @@ def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellab
     """Relit la copie en la comparant à l'original. Renvoie son nouveau sceau : son état, ou OTHER si elle n'est plus
     l'original, à l'octet près, ou vient d'être enregistrée. None : impossible à dire (illisible, plus le temps)."""
     state = look(False)
-    origin, copy = (Gio.File.new_for_path(f) if isinstance(f, str) else f for f in (origin, copy))
+    origin, copy = (_gio(f) if isinstance(f, str) else f for f in (origin, copy))
     try:
         source = gio_state(origin.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancel))
         if state[0] != "fichier" or source[0] != "fichier":
@@ -1166,9 +1166,9 @@ class _Copier:
             if folder not in self.lists:
                 self.lists[folder] = Listing()
                 self.lists[folder] = Listing({info.get_name(): gio_state(info) for info in
-                                              children(Gio.File.new_for_path(folder), self.answer)})
+                                              children(_gio(folder + "/"), self.answer)})
             state = self.lists[folder][name]
-            return ask_state(Gio.File.new_for_path(c.dst)) if fresh else state
+            return ask_state(_gio(c.dst)) if fresh else state
         except GLib.Error as e:
             if _io_code(e) not in GONE:
                 self.lost = e
@@ -1356,7 +1356,7 @@ class _Copier:
 
     def send(self, src: str, dst: str, overwrite: bool = False):
         """Envoi d'un fichier par GIO : contrairement au chemin FUSE, il attend la réponse du serveur et la donne."""
-        fsrc, fdst = Gio.File.new_for_path(src), Gio.File.new_for_path(dst)
+        fsrc, fdst = _gio(src), _gio(dst)
         base, size = self.done, os.lstat(src).st_size
         self.job.check_cancel()
 
@@ -1669,7 +1669,7 @@ class _Copier:
         self.job.progress(0.0, tr("Retrait de la copie entamée…"))
         self.lists.clear()
         self.answer = VERIFY_S
-        items = [(Gio.File.new_for_path(c.dst), None if c.src_state is None else p) for p, c in mine.items()
+        items = [(_gio(c.dst), None if c.src_state is None else p) for p, c in mine.items()
                  if c.folder is None and not c.over]
 
         def same(p, cancel):
@@ -1705,7 +1705,7 @@ def _tmp_name(folder: str, tag: str, lent: bool = False) -> str:
     """Nom temporaire court et unique dans folder. Il reprenait le nom du fichier : avec un nom
     de 250 octets, il dépassait la limite de 255 (ENAMETOOLONG). lent : prêté un instant à un élément de l'utilisateur ;
     sans point devant sur un partage Windows, où Samba noterait « caché » sur l'élément, même rendu à son vrai nom."""
-    dot = "" if lent and fsinfo.is_samba(os.path.abspath(folder)) else "."
+    dot = "" if lent and fsinfo.is_samba(folder + "/") else "."
     while True:
         p = os.path.join(folder, f"{dot}odysseus-{tag}-{os.getpid()}-{secrets.token_hex(4)}")
         if not os.path.lexists(p):
@@ -1773,12 +1773,18 @@ def _exchange(a: str, b: str) -> bool:
     return _rename2(a, b, _RENAME_EXCHANGE)
 
 
+def _gio(path: str) -> Gio.File:
+    """path (« path/ » : un dossier), pour GIO : il ne reconnaît un partage de GVfs qu'à son vrai chemin, pas par un
+    raccourci — il y passait par le chemin FUSE, où un envoi refusé passe sous silence."""
+    return Gio.File.new_for_path(fsinfo.place(path)[0])
+
+
 def _symlink(target: str, dst: str):
     """os.symlink ; par GIO sur un partage de GVfs : par le chemin FUSE, SFTP crée le lien, puis répond par une erreur."""
     if not fsinfo.is_gvfs(dst):
         return os.symlink(target, dst)
     try:
-        Gio.File.new_for_path(dst).make_symbolic_link(target, None)
+        _gio(dst).make_symbolic_link(target, None)
     except GLib.Error as e:
         if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
             raise FileExistsError(errno.EEXIST, e.message, dst) from None
@@ -1795,7 +1801,8 @@ def _rename_on_device(src: str, dst: str):
         if new != dst and os.path.lexists(new):          # dst : déjà vérifié (chaque question lui fait relire le dossier)
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), new)
         try:
-            return Gio.File.new_for_path(path).set_display_name(name, None).get_path() or new
+            _gio(path).set_display_name(name, None)
+            return new
         except GLib.Error as e:
             raise OSError(errno.EIO, e.message) from None
     if os.path.lexists(dst):
@@ -1831,6 +1838,7 @@ def _second_name(src: str, dst: str) -> bool:
     try:
         os.link(src, dst, follow_symlinks=False)
     except FileExistsError:
+        fsinfo.ask_server(dst)                        # la question le montrera : le noyau, lui, croit ce nom libre
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst) from None
     except (OSError, NotImplementedError):
         return False
@@ -2213,9 +2221,9 @@ def trashed_uris(job: Job, origs: list, since: str = "") -> list:
 
 def _trash_names(place: str) -> tuple:
     """Chemins d'origine que la corbeille peut donner à cet élément : celui d'où il a été jeté et, sur un autre disque
-    atteint par un lien (~/Vidéos -> /mnt/data/Vidéos), son vrai chemin."""
+    ou un NAS atteints par un lien (~/Vidéos -> /mnt/data/Vidéos), son vrai chemin."""
     home, last = getattr(place, "home", None), getattr(place, "last", "") or str(place)
-    return (last, os.path.join(home.real, os.path.basename(place))) if home is not None else (last,)
+    return last, os.path.join(home.real, os.path.basename(place)) if home is not None else _real_location(last)
 
 
 _TRASHED = ("trash::orig-path,unix::inode,time::created,time::created-usec,"
@@ -2613,7 +2621,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         raise ToolError(e.strerror or str(e))
     direct = []                    # déplacements par simple renommage : (ancien, nouveau)
     copier = _Copier(job, ask, 0, 0, move)
-    copier.gio_device = fsinfo.copies_by_gio(dest_dir) or ours and fsinfo.is_gvfs(here)
+    copier.gio_device = fsinfo.copies_by_gio(here) or ours and fsinfo.is_gvfs(here)
     homes: dict = {}
     origins = {s: vacant(s, homes) for s in sources} if move else {}
 
@@ -2687,12 +2695,11 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
               copier: "_Copier"):
     # Déplacements sur le même disque : simples renommages, sans mesure préalable.
     to_copy = []
-    kind = fsinfo.fs_type(os.path.realpath(dest_dir))     # clé atteinte par un lien symbolique
-    copier.windows, copier.fat = kind in fsinfo.WINDOWS_LIKE, kind in fsinfo.FAT
-    copier.nocase = fsinfo.is_samba(os.path.realpath(dest_dir))
-    copier.modes = None if not move or fsinfo.keeps_rights(os.path.realpath(dest_dir)) else {}
-    copier.late = fsinfo.answers_late(os.path.realpath(dest_dir))
-    copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(os.path.realpath(dest_dir))
+    there = dest_dir + "/"                                # clé, NAS atteints par un raccourci
+    copier.windows, copier.fat = fsinfo.is_windows_like(there), fsinfo.is_fat(there)
+    copier.nocase, copier.late = fsinfo.is_samba(there), fsinfo.answers_late(there)
+    copier.modes = None if not move or fsinfo.keeps_rights(there) else {}
+    copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(there)
     copier.waiting = sources
 
     def ours(src: str) -> bool:

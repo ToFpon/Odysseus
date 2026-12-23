@@ -104,7 +104,7 @@ def valid_name(name: str, folder: Gio.File) -> str:
     if name in ("", ".", ".."):
         name = "_"
     path = folder.get_path()
-    return fsinfo.safe_name(name) if path and fsinfo.is_fat(path) else name
+    return fsinfo.safe_name(name) if path and fsinfo.is_windows_like(path + "/") else name
 
 
 def child_named(folder: Gio.File, name: str) -> Gio.File:

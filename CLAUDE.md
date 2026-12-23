@@ -186,13 +186,14 @@ première lecture. OneDrive (`fake_onedrive.py`) : un VRAI gvfsd-onedrive devant
 (`drive_cases`, `ODYSSEUS_CLOUD=onedrive`), même étape d'ui_smoke avec cette variable.
 Partages réseau (`tests/fake_share.py`, sans root ni paquet de plus) : de VRAIS gvfsd-dav / gvfsd-ftp et leur chemin FUSE devant un
 petit serveur WebDAV ou FTP d'ici, qui refuse les envois (`room`) ou les fait attendre (`slow`). `test_shares` (cas dans
-`share_cases.py`) ; le même fichier imite un téléphone, un fichier de NAS ouvert sur un autre PC et des inodes oubliés dans un
-dossier ordinaire. SFTP (`Sftp`) : le VRAI gvfsd-sftp sans serveur SSH — « ssh » est un script du test, qui lance le sftp-server
+`share_cases.py`, `LIEN=1` : par un raccourci) ; le même fichier imite un téléphone, un fichier de NAS ouvert sur un autre PC et
+des inodes oubliés dans un dossier ordinaire. SFTP (`Sftp`) : le VRAI gvfsd-sftp sans serveur SSH — « ssh » est un script du test, qui lance le sftp-server
 d'OpenSSH derrière `relay` ; `refuse(2, 3)` refuse les 2e et 3e renommages (sauté si openssh-sftp-server manque).
 Vrai noyau (`tests/kernel_vm.sh`, qui dit tout en tête ; `on_support.py`) : celui d'Ubuntu 24.04 dans QEMU, prêt en 20 s, avec un
 vrai Samba et un vrai NFS montés comme par fstab, et de vraies clés FAT, exFAT, NTFS — le bac à sable n'a aucun de ces modules.
 `test cifs question_cases.ToolTest`, `marathon vfat 1000 60 --seul`, et SIMPLE=1 devant : en simple utilisateur, comme chez tout le
-monde (root passe outre la lecture seule et peut tout étiqueter). À sortir pour tout ce qui touche un NAS monté ou une clé : treize
+monde (root passe outre la lecture seule et peut tout étiqueter) ; LIEN=1 : par un raccourci ; `--pertes --collegue` : l'autre
+programme est sur un autre PC, avec sa propre vue du NAS. À sortir pour tout ce qui touche un NAS monté ou une clé : treize
 défauts de la 2.9.19 n'étaient visibles que là. Doivent passer : ToolTest, ExtractionTest, ColleagueTest (cifs, nfs : le collègue a
 sa connexion à lui, /autre, ou le dossier du serveur), marathon `--seul` et `--pertes`. Échecs connus :
 QuestionTest (un fichier échangé contre un autre ne se reconnaît pas), AllTest (homonymes : « (2) » sans question), RefusedTest
@@ -385,7 +386,7 @@ Marathon (`MarathonTest`) : copier, déplacer, extraire, compresser, jeter, supp
 « Annuler » en route compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions
 ouvertes, avec et sans second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on
 l'ait demandé. À la main :
-`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple]`. La 2.9.16 y
+`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple] [--lien]`. La 2.9.16 y
 tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre les droits, 7-Zip compris) : les dossiers en
 lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question
@@ -735,6 +736,9 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   `fsinfo.ask_server` (statx FORCE_SYNC) avant TOUT contrôle « est-ce encore lui ? », « ce nom est-il libre ? » : `_state`,
   `Original.read`, `_later`, `Backups.stamp`, `_source_state`, `_rename_new`. Un nouveau contrôle doit y passer aussi. Pas
   `_look` : l'état d'une source est celui du fichier OUVERT (fstat), que le serveur vient de donner.
+  En NFS, un dossier est désigné par un NUMÉRO, qu'il garde quand on le range ailleurs : le collègue déplaçait « E », et
+  « Remplacer » vidait « E/P » à sa nouvelle place. `ask_server` redemande donc tous les dossiers du chemin, de la racine du
+  NAS vers le bas, une fois par rafale (0,1 s) ; SMB, lui, désigne tout par son chemin. Trouvé par `marathon nfs … --collegue`.
   NFS ne sait pas renommer « sans écraser » : notre copie cachée prend son nom par un lien dur, que le serveur refuse s'il est
   pris (`_second_name`) ; un fichier arrivé sous ce nom pendant la copie était écrasé sans un mot.
   Coût, compté sur le banc (/proc/fs/cifs/Stats, /proc/self/mountstats) : une requête de plus par fichier déplacé, aucune pour
@@ -742,6 +746,16 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   « Remplacer » pour tous : un document qu'on dépose garde sa date d'origine, et Samba donne cette date-là pour le changement
   aussi → `_around` relève le dossier au moment de la question (`test_old_version_put_back`).
   Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien.
+  sshfs : vingt secondes de mémoire, que seule l'ouverture du fichier renouvelle (`test_sshfs_is_asked_again`, vrai sshfs).
+- PAR UN RACCOURCI (« ~/Vidéos » → /mnt/nas/Vidéos, courant chez qui a un NAS) : seul comptait le chemin ÉCRIT ; un NAS, une
+  clé, un partage de GVfs y passaient pour un disque ordinaire, sans aucune des précautions ci-dessus (2.9.19 et avant), et un
+  NAS éteint figeait la fenêtre. `fsinfo.place` suit les raccourcis tant qu'on est ici, s'arrête à la porte du réseau (rien ne
+  lui est demandé) et le retient une seconde ; `fs_type`, `trust`, `is_samba`, `is_gvfs`… en viennent tous. « chemin » =
+  l'élément (un raccourci est ici) ; « chemin/ » = où il mène : TOUJOURS la barre pour un dossier affiché ou de destination.
+  `is_network` suit toujours. GIO ne reconnaît un partage de GVfs qu'à son vrai chemin (`_gio`), et la corbeille d'un NAS note
+  le vrai chemin (`_trash_names`). Miniatures « de cet ordinateur seulement » : d'après le chemin écrit, exprès (elles restent par
+  un raccourci ; Nautilus les retire). `ShortcutTest`, `test_through_a_shortcut`, `LIEN=1` devant `kernel_vm.sh test`,
+  `partage_gele` d'ui_smoke.
 - Archive avec un lien (NAS, errno 5) ou un nom interdit (clé, `_there`) : le reste sort, avant rien n'était extrait.
 - Support plein (`test_full`) : la vraie raison, pas « Broken pipe » (`_compress`, `_run_decompress_into`) ; l'échec d'un fichier
   ressort en retard au syncfs du lot → `settle` le relance une fois, les originaux bien arrivés partent ; déplacement dont aucun

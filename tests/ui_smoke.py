@@ -789,6 +789,8 @@ def partage_gele(win):
     subprocess.run(["mkfs.vfat", img], check=True, capture_output=True)
     proc = subprocess.Popen(["fusefat", "-f", "-o", "rw+", img, nas],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    link = os.path.join(TMP, "raccourci vers le NAS")
+    os.symlink(nas, link)
     yield Wait(5, until=lambda: os.path.ismount(nas))
     if not os.path.ismount(nas):
         proc.kill()
@@ -841,6 +843,11 @@ def partage_gele(win):
         yield pump(0.5)
         timed("retour au dossier gelé", lambda: p.open(os.path.join(nas, "froid")))
         yield pump(0.3)
+        timed("ouvert par un raccourci", lambda: p.open(os.path.join(link, "froid")))
+        yield pump(0.3)
+        timed("clic dans ce panneau", p._check_location)
+        timed("glisser au-dessus du raccourci",
+              lambda: p._decide_action(None, os.path.join(link, "docs"), [os.path.join(D, "fichier 1.txt")]))
         timed("dossier local à côté", lambda: p.open(D))
         yield Wait(3, until=lambda: not p.model.loading)
         check(not p.model.loading, "dossier local lu pendant que le partage est gelé (pas de verrou retenu)")
@@ -4791,6 +4798,19 @@ def google_drive(win):
         menu = menus.context_menu(win, right, False)
         check(all(_menu_has(menu, "win." + t) for t in ("new-folder", "paste", "properties-folder")),
               "menu du fond : Nouveau dossier, Coller, Propriétés")
+        # raccourci d'ici vers ce dossier de Drive : le déplacer n'emporte rien de là-bas, y déposer et y entrer, si
+        link, away = os.path.join(here, "Raccourci"), os.path.join(here, "Photos", "Raccourci")
+        os.symlink(Gio.File.new_for_uri(right.location).get_path(), link)
+        before = DRIVE.tree(folder)
+        win.drop_files([link], os.path.dirname(away), "move")
+        yield Wait(10, until=lambda: settled() and os.path.islink(away))
+        check(os.path.islink(away) and DRIVE.tree(folder) == before, "raccourci vers Drive déplacé : lui seul")
+        win.drop_files([os.path.join(here, "déposé.txt")], away, "copy")
+        yield Wait(10, until=lambda: settled() and "déposé.txt" in DRIVE.tree(folder))
+        check(DRIVE.tree(folder) == {**before, "déposé.txt": "déposé.txt".encode()}, "déposer dessus : arrivé sur Drive")
+        left.open(away)
+        yield Wait(10, until=lambda: settled() and "déposé.txt" in shown_in(left))
+        check(left.location == right.location, f"y entrer : le dossier de Drive ({left.location!r})")
         yield pump(0.2)
         check(win.lookup_action("properties").get_enabled(), "Alt+Entrée sans sélection : les propriétés du dossier")
         # propriétés sans chemin local (avant : rien)

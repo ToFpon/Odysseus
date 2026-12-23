@@ -393,9 +393,10 @@ GVFS_ATTRS = ("standard::name,standard::type,standard::size,standard::is-hidden,
 def gvfs_uri(path: str) -> Optional[str]:
     """URI GIO d'un dossier vu par le chemin FUSE de GVfs (/run/user/UID/gvfs/smb-share:…), sinon None.
     À appeler dans un fil : GIO demande au démon GVfs à quel montage le chemin appartient."""
-    if fsinfo.fs_type(path) != "fuse.gvfsd-fuse":
+    where, _point, kind = fsinfo.place(path + "/")
+    if kind != "fuse.gvfsd-fuse":
         return None
-    uri = Gio.File.new_for_path(path).get_uri()
+    uri = Gio.File.new_for_path(where).get_uri()
     return None if uri.startswith("file:") else uri
 
 

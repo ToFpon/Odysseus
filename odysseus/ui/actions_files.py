@@ -219,12 +219,12 @@ def launches_directly(rec) -> bool:
     """Double-clic : programme binaire exécutable (ELF, AppImage), lancé directement comme dans Nautilus 46
     (retour d'un utilisateur). Programme sans extension : type lu dans le contenu (4 Ko), seulement sur un
     disque local — aucun appel système sur un chemin réseau depuis le fil principal."""
-    if not can_run(rec) or fsinfo.is_network(rec.path):
+    if not can_run(rec):
         return False
     ctype = rec.content_type
     if _is_binary_type(ctype):
         return True
-    if not Gio.content_type_is_unknown(ctype):
+    if not Gio.content_type_is_unknown(ctype) or fsinfo.is_network(rec.path):
         return False                    # script texte, document… : l'application par défaut
     try:
         with open(rec.path, "rb") as fh:
@@ -909,7 +909,7 @@ class FileActions:
             return
         if action == "auto" and network:
             # sous gvfsd-fuse, téléphone et NAS ont le même st_dev : « même disque » = même partage (sans stat)
-            key = fsinfo.volume_key(dest)
+            key = fsinfo.volume_key(dest + "/")
             action = "move" if all(fsinfo.volume_key(p) == key for p in paths) else "copy"
         elif action == "auto":
             try:
@@ -1222,7 +1222,9 @@ class FileActions:
     def run_transfer(self, paths: list[str], dest: str, move: bool = False):
         """Copie ou déplace vers dest : chemins ou URI. Dès qu'il y a une URI (Google Drive, admin://…), par GIO :
         jamais d'écrasement, « (copie) » en cas de doublon."""
-        paths, dest = [fsinfo.by_uri(p) for p in paths], fsinfo.by_uri(dest)
+        paths = [fsinfo.by_uri(p) for p in paths]
+        if fsinfo.is_gio_only(dest + "/"):
+            dest = fsinfo.by_uri(dest + "/")
         n = len(paths)
         title = (ntr("Déplacement de {0} élément", "Déplacement de {0} éléments", n) if move else
                  ntr("Copie de {0} élément", "Copie de {0} éléments", n)).format(n)
@@ -1449,7 +1451,7 @@ class FileActions:
                     continue
                 if p.mode == "fs" and not fsinfo.is_network(p.location):
                     continue
-                if p.mode == "fs" and p.model._monitor is not None and "/gvfs/" not in p.location:
+                if p.mode == "fs" and p.model._monitor is not None and not fsinfo.is_gvfs(p.location + "/"):
                     continue        # cifs / nfs / sshfs du noyau : inotify voit nos propres opérations
                 if p.mode not in ("fs", "remote"):
                     continue

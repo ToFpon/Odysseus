@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
@@ -42,15 +43,24 @@ def as_root(script: str):
 SERVED = {"cifs": "/srv/nas", "nfs": "/srv/nfs"}
 
 
+def straight(path: str) -> str:
+    """Sans le raccourci par lequel on y est entré. Un chemin de NAS reste tel quel : le noyau n'est pas interrogé."""
+    if path.startswith("/mnt/") or not path.startswith("/"):
+        return path
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+
+
 def served(kind: str, path: str) -> str:
     """Le même fichier d'un NAS, du côté du serveur."""
-    return SERVED[kind] + path[4:] if kind in SERVED and path.startswith("/mnt/") else path
+    there = straight(path)
+    return SERVED[kind] + there[4:] if kind in SERVED and there.startswith("/mnt/") else path
 
 
 def from_afar(kind: str, path: str) -> str:
     """Le même fichier, vu d'un autre PC (NFS : du serveur). SMB : un fichier que nous venons de lire reste ouvert encore
     une seconde, et le noyau répond pour lui. NFS : voir `fsinfo.ask_server`."""
-    return f"/autre{path[4:]}" if kind == "cifs" and path.startswith("/mnt/") else served(kind, path)
+    there = straight(path)
+    return f"/autre{there[4:]}" if kind == "cifs" and there.startswith("/mnt/") else served(kind, path)
 
 
 def test(kind: str, where: str, names: list) -> int:
@@ -59,6 +69,11 @@ def test(kind: str, where: str, names: list) -> int:
     module = importlib.import_module(names[0].split(".")[0])         # les deux modules : jamais dans le même processus
     base = module._Quiet if hasattr(module, "_Quiet") else module.UndoAuditTest
     set_up, write, read, seen, tree = base.setUp, module.write, Original.read, set(), getattr(module, "tree", None)
+    tops = (where,)
+    if os.environ.get("LIEN"):                   # atteint par un raccourci, comme « ~/Vidéos » → /mnt/nas/Vidéos
+        where = f"{tempfile.mkdtemp()}/raccourci"
+        os.symlink(tops[0], where)
+        tops += (where,)
 
     def there(self):
         set_up(self)
@@ -71,13 +86,13 @@ def test(kind: str, where: str, names: list) -> int:
     def settled(path, *args, **more):
         again = os.path.lexists(path)
         write(path, *args, **more)
-        if path.startswith(where):
-            seen.add(path)
+        if path.startswith(tops):
+            seen.add(os.path.realpath(path))
             settle(path, 0 if again else 10)
 
     def first_seen(path, *args, **more):                              # images et PDF que l'essai fabrique lui-même
         real = os.path.realpath(path)
-        if path.startswith(where) and real not in seen and os.path.exists(real):
+        if path.startswith(tops) and real not in seen and os.path.exists(real):
             seen.add(real)
             settle(real)
         return read(path, *args, **more)
@@ -156,18 +171,34 @@ def marathon(kind: str, seed: int, seconds: float, *options):
         finally:
             self.chosen = chosen
 
+    def afar(func):
+        return lambda *args, **kw: func(*(from_afar(kind, a) if isinstance(a, str) else a for a in args), **kw)
+
+    def rename(_self, src, dst):
+        with q.opened(src, dst):
+            os.rename(src, dst)
+
     def colleague(self, c=None):
-        """Les mêmes gestes, faits par un autre PC ; un déplacement par une autre fenêtre d'Odysseus reste d'ici."""
+        """Les mêmes gestes, faits par un autre PC, qui a sa propre vue du NAS."""
         time.sleep(1.3 if kind == "cifs" else 0.15)
-        rename, plain = os.rename, q.write
-        os.rename = lambda a, b: rename(from_afar(kind, a), from_afar(kind, b))
-        q.write = lambda path, data: plain_write(from_afar(kind, path), data)
-        try:
+        with contextlib.ExitStack() as stack:
+            for owner, names in ((os, "rename listdir stat access chmod open"), (os.path, "isfile isdir exists lexists")):
+                for n in names.split():
+                    stack.enter_context(mock.patch.object(owner, n, afar(getattr(owner, n))))
+            stack.enter_context(mock.patch.object(q, "write", afar(plain_write)))
+            stack.enter_context(mock.patch.object(q.Marathon, "move", rename))
             only_files(self, c) if "--pertes" in options else someone(self, c)
-        finally:
-            os.rename, q.write = rename, plain
+
+    def refresh(self):
+        """L'arbitre regarde d'ici : que le noyau redemande au serveur ce qu'il croit savoir."""
+        time.sleep(1.3 if kind == "cifs" else 0)
+        for folder, dirs, files in os.walk(there(self.roots[-1])):
+            for path in (folder, *(os.path.join(folder, n) for n in dirs + files)):
+                q.fsinfo.full_stat(back(path), q.fsinfo.FORCE_SYNC | q.fsinfo.NOFOLLOW, q.fsinfo.BASIC)
 
     def check(self) -> str:
+        if "--collegue" in options and self.busy:
+            refresh(self)
         said = plain_check(self)
         known = {"--pertes": "touché sans", "--coupures": "resté caché"}
         return "" if any(o in options and said.startswith(known[o]) for o in known) else said or hidden(self.roots[-1])

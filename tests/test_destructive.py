@@ -1232,6 +1232,73 @@ class FsInfoTest(unittest.TestCase):
         self.assertEqual(pts, sorted(pts, key=len, reverse=True))
         self.assertEqual(fsinfo.fs_type("/proc/self"), "proc")
 
+    def test_through_a_shortcut(self):
+        """« ~/Vidéos » mène au NAS, « ~/Clé » à une clé : les fichiers qu'on y voit y sont. Rien n'est demandé au NAS (il
+        bloquerait, éteint), et le raccourci lui-même est ici."""
+        d, readlink = tempfile.mkdtemp(), os.readlink
+        self.addCleanup(shutil.rmtree, d)
+        for folder in "nas/Vidéos/Été", "clé", "x":
+            os.makedirs(f"{d}/{folder}")
+        for name, target in (("Vidéos", f"{d}/nas/Vidéos"), ("x/relatif", "../Vidéos/Été"), ("Clé", "clé"),
+                             ("boucle", "boucle2"), ("boucle2", "boucle"), ("nas/dehors", d)):
+            os.symlink(target, f"{d}/{name}")
+        gvfs = f"{d}/gvfs"
+        os.symlink(f"{gvfs}/smb-share:server=nas,share=photos", f"{d}/Photos")
+        os.symlink(f"{gvfs}/google-drive:host=x", f"{d}/Drive")
+        mounts = [(f"{d}/nas", "nfs4"), (f"{d}/clé", "vfat"), (gvfs, "fuse.gvfsd-fuse"), ("/", "ext4")]
+
+        def local(path, **more):
+            self.assertFalse(path.startswith((f"{d}/nas", gvfs)), path)
+            return readlink(path, **more)
+        with mock.patch.object(fsinfo, "mounts", return_value=mounts), mock.patch.object(os, "readlink", local):
+            for path in "Vidéos/a", "Vidéos/", "x/relatif/a/b", "nas/a", "nas/dehors/x":
+                self.assertEqual((fsinfo.trust(f"{d}/{path}"), fsinfo.mount_point(f"{d}/{path}")),
+                                 ("network", f"{d}/nas"), path)
+            for path in "Vidéos", "x/relatif", "Photos":              # le raccourci : ici ; où il mène : sur le réseau
+                self.assertEqual((fsinfo.trust(f"{d}/{path}"), fsinfo.is_network(f"{d}/{path}")), ("firm", True), path)
+            for path in "boucle", "boucle/x", "absent/x", "x", "":
+                self.assertEqual((fsinfo.trust(f"{d}/{path}"), fsinfo.is_network(f"{d}/{path}")), ("firm", False), path)
+            self.assertEqual([fsinfo.is_fat(f"{d}/Clé/a"), fsinfo.is_fat(f"{d}/Clé")], [True, False])
+            self.assertEqual([fsinfo.is_samba(f"{d}/Photos/a"), fsinfo.answers_late(f"{d}/Photos/a")], [True, False])
+            self.assertEqual(fsinfo.volume_key(f"{d}/Photos/"), f"{gvfs}/smb-share:server=nas,share=photos")
+            # le raccourci vers Drive, déplacé, n'emporte pas ce qui est là-bas
+            self.assertEqual([n for n in ("Drive", "Drive/", "Drive/x", "Photos/") if fsinfo.is_gio_only(f"{d}/{n}")],
+                             ["Drive/", "Drive/x"])
+            self.assertEqual(fsinfo.by_uri(f"{d}/Drive"), f"{d}/Drive")
+
+    @unittest.skipUnless(shutil.which("sshfs") and os.path.exists("/usr/lib/openssh/sftp-server"), "sshfs")
+    def test_sshfs_is_asked_again(self):
+        """Dossier distant monté par sshfs : il garde ses réponses vingt secondes ; ce qu'un collègue y enregistre
+        entre-temps se voit quand même."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for folder in "serveur", "ici":
+            os.mkdir(f"{d}/{folder}")
+        write(f"{d}/ssh", "#!/bin/sh\nexec /usr/lib/openssh/sftp-server\n")
+        os.chmod(f"{d}/ssh", 0o755)
+        mounted = subprocess.run(["sshfs", "-o", f"ssh_command={d}/ssh", f"moi@serveur:{d}/serveur", f"{d}/ici"],
+                                 capture_output=True, timeout=20)
+        if mounted.returncode:
+            self.skipTest("montage sshfs impossible")
+        self.addCleanup(subprocess.run, ["fusermount", "-uz", f"{d}/ici"])
+        doc = f"{d}/ici/doc"
+        write(f"{d}/serveur/doc", "avant")
+        before = fileops._state(doc, fsinfo.trust(doc))
+        write(f"{d}/serveur/doc", "enregistré depuis")
+        self.assertEqual(os.lstat(doc).st_size, before[1])                 # voilà ce qu'il répond de lui-même
+        self.assertNotEqual(fileops._state(doc, fsinfo.trust(doc)), before)
+
+    def test_every_folder_is_asked_again(self):
+        """En NFS, un dossier rangé ailleurs par un collègue garde son numéro : tous ceux du chemin sont redemandés, de
+        haut en bas, sinon l'on vide l'ancien « E » à sa nouvelle place, au lieu du nouveau (vu sur un vrai NFS)."""
+        for kind, folders in ("nfs4", ["/mnt/nas/", "/mnt/nas/U", "/mnt/nas/U/E"]), ("cifs", []), ("ext4", None):
+            with mock.patch.object(fsinfo, "mounts", return_value=[("/mnt/nas", kind), ("/", "ext4")]), \
+                    mock.patch.object(fsinfo, "_asked", ("", 0.0)), mock.patch.object(fsinfo, "full_stat") as stat:
+                for name in "P", "Q":                      # une fois par rafale
+                    fsinfo.ask_server(f"/mnt/nas/U/E/{name}")
+                want = [] if folders is None else [*folders, "/mnt/nas/U/E/P", "/mnt/nas/U/E/Q"]
+                self.assertEqual([c.args[0] for c in stat.call_args_list], want, kind)
+
 
 class AuditFileopsTest(unittest.TestCase):
     """Trouvailles de l'audit (novembre 2026)."""
@@ -1488,7 +1555,7 @@ class SlowDeviceCopyTest(unittest.TestCase):
     def test_webdav_paths_copy_by_gio(self):
         """Nextcloud / Murena (comptes en ligne de GNOME, montés en dav:) : copie par GIO comme les téléphones.
         Banc wsgidav + gvfsd-fuse à 30 ms : 20 petits fichiers en 19 s par FUSE, 3,7 s par GIO."""
-        self._patch("fs_type", lambda p: "fuse.gvfsd-fuse" if p == "/run/user/1000/gvfs" else "ext4")
+        self._patch("mounts", lambda: [("/run/user/1000/gvfs", "fuse.gvfsd-fuse"), ("/", "ext4")])
         base = "/run/user/1000/gvfs/"
         for share, gio, device in (("dav:host=cloud.example,ssl=true,user=tof,prefix=%2Fremote.php", True, False),
                                    ("davs:host=cloud.example", True, False), ("mtp:host=Pixel", True, True),

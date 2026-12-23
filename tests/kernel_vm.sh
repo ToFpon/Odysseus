@@ -10,6 +10,7 @@
 #   tests/kernel_vm.sh marathon vfat 1000 60 [--seul] [--pertes] [--sans-corbeille] [--coupures]     graine, secondes
 #   tests/kernel_vm.sh run '. /partage/support.sh; support exfat cle; ls -la /mnt/cle' [secondes]
 #   SIMPLE=1 devant test ou marathon : en simple utilisateur, comme sur un vrai bureau, au lieu de root
+#   LIEN=1 devant test : le support est atteint par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos)
 #
 # Un NAS, une clé ne reconnaissent un fichier qu'à sa taille et à sa date : QuestionTest, AllTest et UndoAuditTest y
 # ont des échecs connus (CLAUDE.md, « Vrai noyau »). ToolTest et ExtractionTest doivent passer. SupportTest imite ces
@@ -149,7 +150,7 @@ here() {         # une copie neuve à chaque fois : la machine garde en mémoire
   local c; c=$(mktemp -d "$BANC/code-XXXX"); cp -r "$HERE"/../{odysseus,data,tests} "$c"; echo "$c"
 }
 
-as=". /partage/support.sh; export SIMPLE=$SIMPLE"
+as=". /partage/support.sh; export SIMPLE=$SIMPLE LIEN=$LIEN"
 player() {       # la commande qui joue les essais de ce code, tel délai au plus
   local py="timeout $2 dbus-run-session -- python3.12 -u -W ignore"
   [ "$SIMPLE" ] && echo "simple $1 $py on_support.py" || echo "$py $1/tests/on_support.py"
