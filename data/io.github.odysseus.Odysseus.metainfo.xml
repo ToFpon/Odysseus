@@ -96,6 +96,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.9.19" date="2026-12-23">
+      <description>
+        <ul>
+          <li>Replacing text in files (F8), annotating an image and changing permissions: Ctrl+Z now undoes that very operation, not the one before it</li>
+          <li>“Replace” on a folder the trash refuses (read-only, full disk): it stays, and you are told. Before, it was deleted for good</li>
+          <li>Closing Odysseus with an unsaved drawing in Annotate now asks first, instead of losing it</li>
+          <li>A file modified in a shared folder keeps its group and access rights, so others can still open it</li>
+          <li>A folder copied from a CD or an ISO image is no longer read-only</li>
+          <li>Emptying the trash is instant, even with thousands of files</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.9.18" date="2026-12-23">
       <description>
         <ul>

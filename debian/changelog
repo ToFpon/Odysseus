@@ -1,3 +1,21 @@
+odysseus (2.9.19~noble1) noble; urgency=medium
+
+  * Remplacer du texte dans des fichiers (F8), annoter une image,
+    changer des permissions : Ctrl+Z annule bien cette opération-là, et
+    non celle d'avant.
+  * « Remplacer » un dossier que la corbeille refuse (en lecture seule,
+    disque plein) : il reste, et c'est dit. Avant, il était supprimé
+    pour de bon.
+  * Fermer Odysseus avec un dessin pas encore enregistré dans Annoter
+    pose la question, au lieu de le perdre.
+  * Un fichier modifié dans un dossier partagé garde son groupe et ses
+    droits : les autres y ont toujours accès.
+  * Un dossier copié d'un CD ou d'une image ISO n'arrive plus en lecture
+    seule.
+  * Vider la corbeille est immédiat, même avec des milliers de fichiers.
+
+ -- Tof <nourpon@gmail.com>  Wed, 23 Dec 2026 11:34:24 +0000
+
 odysseus (2.9.18~noble1) noble; urgency=medium
 
   * « Remplacer » avec « Appliquer à tous » ne vaut plus que pour des
