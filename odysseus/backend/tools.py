@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from . import fsinfo
-from .engine import Cancelled, Job, Original, ToolError, human_size, sevenzip_path
+from .engine import Cancelled, Job, Original, ToolError, human_size, settle_date, sevenzip_path
 from .fileops import place_new, pose, top_sources, work_dir, work_name
 from ..i18n import tr
 
@@ -479,6 +479,8 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                         signatures.append(signature(st))
                 if here:
                     pose(work, name, job.part(start / (size or 1), written / (size or 1)))
+                if not firm:
+                    settle_date(name)
                     st = os.lstat(name)
                     created[-1], signatures[i - 1:] = (name, st.st_dev, st.st_ino), [signature(st)]
                 parts.append(name)

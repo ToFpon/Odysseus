@@ -227,8 +227,8 @@ class DiskTest(unittest.TestCase):
         photo, = self.make("photo.jpg")
         tmp_name = br.fileops._tmp_name
 
-        def concurrent(folder, tag):
-            tmp = tmp_name(folder, tag)
+        def concurrent(*args, **options):
+            tmp = tmp_name(*args, **options)
             self.make("Photo.jpg")  # après le contrôle initial
             return tmp
 

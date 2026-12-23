@@ -203,12 +203,22 @@ def answers_late(path: str) -> bool:
     return is_gvfs(path) and not _gvfs_share(path, ("smb-share:", "sftp:"))
 
 
+def is_samba(path: str) -> bool:
+    """Partage Windows (SMB), monté par le noyau (fstab) ou vu par GVfs."""
+    return fs_type(path) in ("cifs", "smb3") or _gvfs_share(path, ("smb-share:",))
+
+
+def keeps_rights(path: str) -> bool:
+    """Les droits des fichiers y sont-ils gardés ? Clé (FAT, exFAT, NTFS), NAS Windows, partage de GVfs : tous pareils."""
+    return not (is_windows_like(path) or is_samba(path) or is_gvfs(path))
+
+
 def removes_first(path: str) -> bool:
     """Partage où « remplacer » se fait en DEUX temps : la bibliothèque de Samba (SMB), GVfs lui-même (SFTP, AFP) y
     suppriment l'ancien fichier, puis renomment le nouveau ; le noyau aussi (NAS monté par fstab, cifs_rename2), dès que
     le serveur refuse. Connexion coupée entre les deux, fichier ouvert sur un autre PC : le renommage échoue, et
     l'ancien est perdu. Ailleurs (WebDAV, FTP, NFS, disque), c'est d'un bloc."""
-    return fs_type(path) in ("cifs", "smb3") or _gvfs_share(path, ("smb-share:", "sftp:", "afp-volume:"))
+    return is_samba(path) or _gvfs_share(path, ("sftp:", "afp-volume:"))
 
 
 def is_gvfs_device(path: str) -> bool:

@@ -43,6 +43,15 @@ class Original:
             raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
 
 
+def settle_date(path: str) -> None:
+    """Fichier qu'on vient d'écrire et qu'on contrôlera ensuite. NAS monté par fstab : sa date est d'abord celle de ce PC
+    puis, dans la seconde, celle du serveur — « Modifié depuis », à tort. Posée par nous, elle ne bouge plus."""
+    if fsinfo.trust(path) != "firm" and not fsinfo.is_gvfs(path):
+        with contextlib.suppress(OSError):
+            s = os.stat(path)
+            os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
+
+
 def _read_umask() -> int:
     m = os.umask(0o022)
     os.umask(m)

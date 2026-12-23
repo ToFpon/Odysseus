@@ -407,9 +407,16 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                     raise OSError(17, tr("« {0} » existe déjà").format(os.path.basename(new)))
                 left = fileops.vacant(str(old), homes)
                 # jamais par-dessus un élément arrivé entre-temps
-                fileops.move_new(here, str(new), job.part(i / len(items), 1 / len(items)))
+                step, back_as = job.part(i / len(items), 1 / len(items)), getattr(old, "back", None)
+                way = fileops.move_new(here, str(new), step, back_as)
                 del todo[id(pair)]
+                with contextlib.suppress(OSError):      # dossier créé là-bas, resté : un lien n'avait pas pu l'y suivre
+                    folder = os.path.dirname(here)
+                    while folder in (back_as or ()):
+                        os.rmdir(folder)
+                        folder = os.path.dirname(folder)
                 now = fileops.placed(str(new), homes)
+                now.back = way
                 res.created.append(now)
                 res.moved.append((str(old), now))
                 if back:
@@ -1225,15 +1232,15 @@ class FileActions:
         if name:
             title += " → " + name
         # seulement ce qui a été créé / déplacé : dans un dossier fusionné, pas ce qu'il contenait déjà
-        # un déplacement ne s'annule jamais comme une copie (corbeille) : ses fichiers n'existent plus
-        # qu'à la destination
+        # un déplacement ne s'annule pas comme une copie (corbeille) : ses fichiers n'existent plus
+        # qu'à la destination ; sauf si aucun original n'a pu partir (dossier en lecture seule, support plein)
         # 3e élément : éléments remplacés (à la corbeille), remis à leur place par l'annulation
         def undo(r):
-            made = r.new_moves if move else r.new_items
-            return ("move" if move else "copy", list(made), list(r.replaced)) if made or r.replaced else None
+            moved = move and bool(r.new_moves or not r.new_items)
+            made = r.new_moves if moved else r.new_items
+            return ("move" if moved else "copy", list(made), list(r.replaced)) if made or r.replaced else None
         if "://" in dest or any("://" in p for p in paths):
-            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move),
-                      undo=lambda r: undo(r) or (("copy", list(r.new_items)) if r.new_items else None))
+            self._run(title, lambda j: gioops.transfer(j, paths, dest, move=move), undo=undo)
             return
         self._run(title, lambda j: fileops.transfer(j, paths, dest, self._ask_conflict, move=move), dest,
                   undo=undo)
@@ -1598,9 +1605,9 @@ class FileActions:
     def _as_shown(paths: list, look: Optional[Callable] = None) -> Callable[[], list]:
         """Une question s'ouvre sur ces éléments : de quoi ne toucher ensuite qu'à EUX (`fileops.only_ours`). Elle peut
         rester ouverte longtemps ; un autre fichier, qui a pris ce nom entre-temps, était supprimé pour de bon. Relevé
-        dans un fil (100 000 éléments choisis : 2 s), sans appel système sur un partage réseau."""
+        dans un fil (100 000 éléments choisis : 2 s ; un NAS peut ne plus répondre)."""
         seen, homes = [], {}
-        look = look or (lambda p: fileops.placed(p, homes))
+        look = look or (lambda p: fileops.shown(p, homes))
         thread = threading.Thread(target=lambda: seen.extend(look(p) for p in paths), daemon=True)
         thread.start()
         return lambda: thread.join() or seen

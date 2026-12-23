@@ -7,6 +7,7 @@ import glob
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ from typing import Callable, Optional
 
 from . import formats, fsinfo
 from ..i18n import ntr, tr
-from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
+from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay, settle_date,
                      normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
 SEVENZ_PROGRESS = ["-bsp1", "-bso0", "-bse1", "-y"]
@@ -241,6 +242,22 @@ def _compress_cmd(stream: str, level: Optional[int]) -> list[str]:
     return argv
 
 
+def _compress(job: Job, src, comp: subprocess.Popen, total: int):
+    """Envoie src au compresseur. S'il s'arrête en route (disque plein), c'est lui qui dit pourquoi : « Broken pipe »
+    n'apprenait rien à personne."""
+    try:
+        relay(job, src, comp.stdin, total, label=tr("Compression") + " ")
+    except BrokenPipeError:
+        src.close()                              # tar, lui, s'arrête alors aussi
+    finally:
+        with contextlib.suppress(BrokenPipeError):
+            comp.stdin.close()
+    cerr = comp.stderr.read().decode("utf-8", "replace")
+    if comp.wait():
+        job.check_cancel()
+        raise ToolError("compression : " + cerr.strip()[-300:], cerr, comp.returncode)
+
+
 def _feed(job: Job, path: str, proc_stdin, weight, label, errors: list):
     try:
         total = os.path.getsize(path)
@@ -281,7 +298,8 @@ def _run_decompress_into(job: Job, archive: str, stream: str, consumer_argv: lis
     job.check_cancel()
     if errors:
         raise errors[0]
-    if dec.returncode != 0:
+    # 7-Zip s'est arrêté (disque plein) : sa raison, pas celle du décompresseur, qui n'a plus personne à qui parler
+    if dec.returncode and (code in (0, 1) or dec.returncode != -signal.SIGPIPE):
         raise ToolError(tr("Décompression impossible : ") + dec_err.decode("utf-8", "replace").strip()[-300:],
                         dec_err.decode("utf-8", "replace"), dec.returncode)
     # surrogateescape : un nom non UTF-8 garde ses octets (« caf\\xe9.txt » devenait « caf�.txt », introuvable
@@ -682,15 +700,9 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                                 env={**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": ""})
                 tar_errors = _drain(tar.stderr)
                 comp = job.popen(comp_argv, stdin=subprocess.PIPE, stdout=fout, stderr=subprocess.PIPE)
-                try:
-                    relay(making, tar.stdout, comp.stdin, int(total * 1.02) + 10240,
-                          label=tr("Compression") + " ")
-                finally:
-                    comp.stdin.close()
+                _compress(making, tar.stdout, comp, int(total * 1.02) + 10240)
                 terr = tar_errors()
                 tar.wait()
-                cerr = comp.stderr.read().decode("utf-8", "replace")
-                comp.wait()
             job.check_cancel()
             if tar.returncode not in (0, 1):
                 skipped = unreadable_from_tar(terr) if tar.returncode == 2 else None
@@ -698,8 +710,6 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                     raise ToolError("tar : " + terr.strip()[-300:], terr, tar.returncode)
                 # comme en 7z / zip : l'archive est gardée, les fichiers illisibles sont signalés
                 job.skipped_files = getattr(job, "skipped_files", []) + skipped
-            if comp.returncode != 0:
-                raise ToolError("compression : " + cerr.strip()[-300:], cerr, comp.returncode)
         else:  # flux d'un seul fichier
             src = sources[0]
             if not os.path.isfile(src) or len(sources) > 1:
@@ -707,15 +717,8 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             with open(tmp_out, "wb") as fout, open(src, "rb") as fin:
                 comp = job.popen(_compress_cmd(fmt.key, o.level), stdin=subprocess.PIPE,
                                  stdout=fout, stderr=subprocess.PIPE)
-                try:
-                    relay(making, fin, comp.stdin, total, label=tr("Compression") + " ")
-                finally:
-                    comp.stdin.close()
-                cerr = comp.stderr.read().decode("utf-8", "replace")
-                comp.wait()
+                _compress(making, fin, comp, total)
             job.check_cancel()
-            if comp.returncode != 0:
-                raise ToolError("compression : " + cerr.strip()[-300:], cerr, comp.returncode)
         if here and o.volume_size:
             from .tools import split_file, parse_size
             split_file(making, tmp_out, parse_size(o.volume_size), remove_original=True)
@@ -726,6 +729,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         _drop(tmp_out)
     if o.volume_size and not parts:
         from .tools import split_file, parse_size
+        settle_date(out)
         whole = Original.read(out)
         try:
             parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
@@ -799,6 +803,8 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
     if job.sources_kept_reason or getattr(job, "skipped_files", []):
         return                       # l'archive ne contient pas forcément tout : on ne supprime rien, et on le dit
     from . import fileops
+    for p in parts or [out]:
+        settle_date(p)
     outputs = {p: Original.read(p) for p in (parts or [out])}
     fileops.flush_to_disk(out)
     job.check_cancel()
@@ -932,9 +938,11 @@ def _unique_path(path: str) -> str:
 # « Dangerous link path » ou « Dangerous symbolic link path » (vu chez Tof : thème d'icônes FairyWren, liens de
 # dossiers « symbolic/apps -> ../apps » refusés par 7-Zip 23.01 alors qu'ils restent dans l'archive)
 _DANGEROUS_LINK = re.compile(r"ERROR:\s*Dangerous (?:symbolic )?link path was ignored : (.+?) : (.*)$")
-# un NAS de GVfs refuse les droits (sans conséquence : le fichier y est) et les liens, une clé FAT les liens
+# un NAS de GVfs refuse les droits (sans conséquence : le fichier y est) et les liens, une clé FAT les liens, comme un NAS
+# monté par fstab (errno 5, vrai noyau : une archive avec un seul lien ne s'y extrayait pas du tout)
 _NO_RIGHTS = re.compile(r"ERROR:\s*Cannot set file attribute : errno=(?:38|95) ")
-_NO_LINK = re.compile(r"ERROR:\s*Cannot create symbolic link : errno=(?:1|38|95) : .+? : .*/\.odysseus-[^/]+/(.+)$")
+_NO_LINK = re.compile(r"ERROR:\s*Cannot create symbolic link : errno=(?:1|5|38|95) : .+? : .*/\.odysseus-[^/]+/(.+)$")
+_OUR_FILE = re.compile(r"ERROR:.*?/\.odysseus-[^/]+/(.+)$", re.M)
 _SUB_ERRORS = re.compile(r"^Sub items Errors:\s*(\d+)")
 
 
@@ -1009,23 +1017,28 @@ def _restore_inner_links(dest: str, links: list) -> list:
     return left
 
 
-def _fits_here(archive: str, det, o: ExtractOptions, dest: str) -> bool:
+def _there(name: str) -> str:
+    """Chemin d'un élément une fois sur une clé : « 10:30/a?.txt » y devient « 10_30/a_.txt », comme pour toute copie."""
+    return "/".join(part and fsinfo.safe_name(part) for part in name.split("/"))
+
+
+def _fits_here(archive: str, det, o: ExtractOptions) -> bool:
     """La place de tout extraire sur cet ordinateur ? Un .tar.xz ne dit pas ce qu'il contient sans être lu en entier :
     quatre fois sa taille."""
-    from .fileops import work_dir
+    from .fileops import own_work_dir
     if det.kind in ("tar-stream", "stream"):
         size = 4 * sum(os.path.getsize(v) for v in volume_set(archive))
     else:
         size = sum(e.size or 0 for e in list_archive(archive, o.password or None).entries)
-    return size * 1.1 < shutil.disk_usage(work_dir(dest)).free
+    return size * 1.1 < shutil.disk_usage(own_work_dir()).free
 
 
 def _extract_then_send(job: Job, archive: str, det, o: ExtractOptions, dest: str):
     """Partage de GVfs (NAS, WebDAV…) : 7-Zip travaille ici, nos copies envoient le tout. Par leur chemin FUSE, droits et
     liens étaient refusés ou bloquaient tout, et un fichier que le serveur refusait (quota, taille limitée) manquait sans
-    un mot : « supprimer l'archive après » effaçait le seul exemplaire."""
-    from .fileops import discard, transfer, work_name
-    here = work_name(dest, "extrait")
+    un mot : « supprimer l'archive après » effaçait le seul exemplaire. Clé : nos copies y nettoient les noms."""
+    from .fileops import _tmp_name, discard, own_work_dir, transfer
+    here = _tmp_name(own_work_dir(), "extrait")
     os.mkdir(here, 0o700)
     try:
         step = job.part(0, 0.5)
@@ -1048,15 +1061,23 @@ def _both(_conflict):
 
 
 def _extract_into(job: Job, archive: str, det, o: ExtractOptions, dest: str):
+    """dest : un dossier caché, à nous."""
     real = os.path.realpath(dest)
     # pas la place ici (une sauvegarde de 200 Go) : directement sur le NAS, qui répond, lui, à chaque écriture
-    if fsinfo.is_gvfs(real) and (fsinfo.answers_late(real) or _fits_here(archive, det, o, dest)):
+    if fsinfo.is_gvfs(real) and (fsinfo.answers_late(real) or _fits_here(archive, det, o)):
         return _extract_then_send(job, archive, det, o, dest)
     before = set(os.listdir(dest)) if os.path.isdir(dest) else set()
     try:
         _extract_raw(job, archive, det, o, dest)
     except ToolError as e:
         links = skipped_links(e)
+        if links is None and fsinfo.is_windows_like(real) and _fits_here(archive, det, o) and \
+                any(_there(m[1]) != m[1] for m in _OUR_FILE.finditer(e.output)):
+            # un seul nom interdit sur cette clé (« 10:30 »), et rien n'y était extrait
+            from .fileops import discard
+            for name in os.listdir(dest):
+                discard(os.path.join(dest, name))
+            return _extract_then_send(job, archive, det, o, dest)
         if links is None:
             # la vraie raison, pas les droits que le partage refuse sans conséquence
             raise_for_7z("\n".join(l for l in e.output.splitlines() if not _NO_RIGHTS.search(l)), e.code)
@@ -1193,6 +1214,8 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
 
 def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Original]) -> str:
     det = formats.detect(archive)
+    if job.extract_copier.windows:
+        det = replace(det, base_name=_there(det.base_name), inner_name=_there(det.inner_name))
     if o.subfolder in ("smart", "always") and not o.files:
         dest = _extract_smart(job, archive, det, o, folder=o.subfolder == "always")
     else:
@@ -1307,8 +1330,10 @@ def _put_chosen(job: Job, o: ExtractOptions, tmp: str, dest: str):
     (« projet/doc.txt » → « doc.txt »), comme un glisser hors de l'archive. 7-Zip les recréait
     avec leur chemin, donc dans le dossier source « projet » s'il existait à côté de l'archive."""
     seen = set()                         # « a/n.txt » et « b/n.txt » choisis ensemble : le second ne remplace pas
-    for inner in o.files:
-        src, name = os.path.join(tmp, inner.strip("/")), os.path.basename(inner.rstrip("/"))
+    for inner in (path.strip("/") for path in o.files):
+        if job.extract_copier.windows and not os.path.lexists(os.path.join(tmp, inner)):
+            inner = _there(inner)
+        src, name = os.path.join(tmp, inner), os.path.basename(inner)
         if os.path.lexists(src):
             _put(job, replace(o, overwrite="rename") if name in seen else o, src, os.path.join(dest, name))
             seen.add(name)
