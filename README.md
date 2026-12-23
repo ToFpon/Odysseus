@@ -76,9 +76,11 @@ Huge folders open almost instantly: a folder of **100,000 files is displayed in 
 - Optional `org.freedesktop.FileManager1` service: “Show in folder” from Firefox, Thunderbird and other applications opens Odysseus, even when it is closed. Turned off, Nautilus gets these requests back, without restarting.
 
 #### Your files come first
-Every destructive operation is tested on throwaway trees, next to a “precious” folder that must never change, including real FAT USB keys and booby-trapped archives.
+Every destructive operation is tested on throwaway trees, next to a “precious” folder that must never change: on Samba and NFS shares and on FAT, exFAT and NTFS keys, with Ubuntu's own kernel; with booby-trapped archives; and while another program changes the same files.
 - **Replacing a file never loses it**: your old file stays put until the new one is completely copied. If something goes wrong halfway (disk full, USB key pulled out, power cut), you still have your old file — never half of one.
 - **A move only removes what was copied**: skipped, failed or cancelled items stay at the source, between disks too.
+- **A question stands for what it shows**: if the file changes while “Replace?” is open, you are asked again; “Apply to all” only covers items like the one shown.
+- **Shared NAS understood**: a file that someone saves from another PC while you copy, replace or delete is noticed, not overwritten. A NAS that is off or asleep does not freeze the window, even behind a symbolic link.
 - **USB keys understood**: FAT, exFAT, NTFS — forbidden characters cleaned, case clashes renamed, files over 4 GB refused before writing.
 - **Nothing is overwritten silently**: archives, PDF outputs, backups get “name (2)”.
 - **Trapped archives defused**: `../` paths, absolute paths and links pointing outside never escape the destination folder.
@@ -241,9 +243,11 @@ Les très gros dossiers s'ouvrent quasi instantanément : un dossier de **100 00
 - Service `org.freedesktop.FileManager1` facultatif : « Afficher dans le dossier » depuis Firefox, Thunderbird et les autres applications ouvre Odysseus, même fermé. Option coupée, Nautilus reprend ces demandes, sans redémarrage.
 
 #### Tes fichiers d'abord
-Chaque opération destructrice est testée sur des arborescences jetables, à côté d'un dossier « précieux » qui ne doit jamais changer, y compris sur de vraies clés FAT et des archives piégées.
+Chaque opération destructrice est testée sur des arborescences jetables, à côté d'un dossier « précieux » qui ne doit jamais changer : sur des partages Samba et NFS et des clés FAT, exFAT et NTFS, avec le noyau d'Ubuntu ; avec des archives piégées ; et pendant qu'un autre programme change les mêmes fichiers.
 - **Remplacer un fichier ne le fait jamais perdre** : l'ancien reste en place tant que le nouveau n'est pas entièrement copié. Si quelque chose tourne mal en cours de route (disque plein, clé USB arrachée, coupure de courant), tu as toujours ton ancien fichier — jamais un fichier à moitié copié.
 - **Un déplacement ne supprime que ce qui a été copié** : les éléments ignorés, en échec ou annulés restent à la source, entre deux disques aussi.
+- **Une question ne vaut que pour ce qu'elle montre** : si le fichier change pendant que « Remplacer ? » est ouverte, elle est posée de nouveau ; « Appliquer à tous » ne vaut que pour des éléments pareils à celui montré.
+- **NAS partagés compris** : un fichier que quelqu'un enregistre depuis un autre PC pendant que tu copies, remplaces ou supprimes est vu, pas écrasé. Un NAS éteint ou endormi ne fige pas la fenêtre, même derrière un raccourci.
 - **Clés USB comprises** : FAT, exFAT, NTFS — caractères interdits nettoyés, conflits de casse renommés, fichiers de plus de 4 Go refusés avant d'écrire.
 - **Rien n'est écrasé en silence** : archives, PDF produits, sauvegardes reçoivent « nom (2) ».
 - **Archives piégées désamorcées** : chemins `../`, chemins absolus et liens vers l'extérieur ne sortent jamais du dossier de destination.

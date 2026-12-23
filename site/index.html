@@ -342,7 +342,7 @@
   <div class="wrap"><div class="stats-in">
     <div class="stat"><div class="n">~1<span class="u">s</span></div><div class="l">to open a folder of 100,000 files</div></div>
     <div class="stat"><div class="n">20<span class="u">+</span></div><div class="l">Nautilus extensions built in</div></div>
-    <div class="stat"><div class="n">3<span class="u">×</span></div><div class="l">Languages — EN · FR · DE</div></div>
+    <div class="stat"><div class="n">5<span class="u">×</span></div><div class="l">Languages — EN · FR · DE · PT · BR</div></div>
     <div class="stat"><div class="n">0<span class="u">%</span></div><div class="l">Telemetry, ads, nonsense</div></div>
   </div></div>
 </section>
@@ -604,15 +604,17 @@
     <div class="sec-head">
       <div class="sec-tag">Your files come first</div>
       <h2>Tested to never lose a byte.</h2>
-      <p>Every destructive operation is tested on throwaway trees, next to a “precious” folder that must never change — including real FAT USB keys and booby-trapped archives.</p>
+      <p>Every destructive operation is tested on throwaway trees, next to a “precious” folder that must never change: on Samba and NFS shares and on FAT, exFAT and NTFS keys, with Ubuntu's own kernel; with booby-trapped archives; and while another program changes the same files.</p>
     </div>
     <div class="safe-grid">
       <div class="safe reveal"><div class="si">🔁</div><div><h4>Replacing never loses your file</h4><p>Your old file stays put until the new one is completely copied. Disk full, USB key pulled out, power cut halfway? You still have your old file — never half of one.</p></div></div>
       <div class="safe reveal"><div class="si">🚚</div><div><h4>Moves only remove what was copied</h4><p>Skipped, failed or cancelled items stay at the source, between disks too.</p></div></div>
+      <div class="safe reveal"><div class="si">💬</div><div><h4>A question stands for what it shows</h4><p>If the file changes while “Replace?” is open, you are asked again. “Apply to all” only covers items like the one shown.</p></div></div>
+      <div class="safe reveal"><div class="si">🗄️</div><div><h4>Shared NAS understood</h4><p>A file someone saves from another PC while you copy, replace or delete is noticed, not overwritten. A NAS that is off or asleep doesn't freeze the window.</p></div></div>
       <div class="safe reveal"><div class="si">💾</div><div><h4>USB keys understood</h4><p>FAT, exFAT, NTFS: forbidden characters cleaned, case clashes renamed, files over 4 GB refused before writing.</p></div></div>
       <div class="safe reveal"><div class="si">🛡️</div><div><h4>Nothing is overwritten silently</h4><p>Archives, PDF outputs, backups: an existing file is never replaced without asking — you get “name (2)”.</p></div></div>
       <div class="safe reveal"><div class="si">🧨</div><div><h4>Trapped archives defused</h4><p><code style="font-family:var(--mono);font-size:.85em">../</code> paths, absolute paths, links pointing outside: nothing escapes the destination folder.</p></div></div>
-      <div class="safe reveal"><div class="si">↩️</div><div><h4>Undo that doesn't bite</h4><p>Undo and redo never overwrite a file created in the meantime.</p></div></div>
+      <div class="safe reveal"><div class="si">↩️</div><div><h4>Undo that doesn't bite</h4><p>Undo and redo never overwrite a file created in the meantime. The tools can be undone too: archives, PDF, images, replaced text, annotations, permissions.</p></div></div>
     </div>
   </div>
 </section>
