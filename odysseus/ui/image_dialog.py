@@ -10,7 +10,7 @@ from gi.repository import Adw, GLib, Gtk
 from ..backend import images
 from ..i18n import ntr, tr
 from ..settings import settings
-from .common import choose_folder, combo_row, dialog_shell
+from .common import TO_TRASH, choose_folder, combo_row, dialog_shell
 
 ROTATIONS = [(90, lambda: tr("90° à droite")), (270, lambda: tr("90° à gauche")), (180, lambda: tr("180°")),
              (0, lambda: tr("Angle libre"))]
@@ -80,7 +80,8 @@ class ImageToolsDialog:
         self.quality.set_title(tr("Qualité JPEG / WebP"))
         self.quality.set_value(settings["image_quality"])
         out.add(self.quality)
-        self.replace = Adw.SwitchRow(title=tr("Remplacer les originaux"), active=settings["image_replace"])
+        self.replace = Adw.SwitchRow(title=tr("Remplacer les originaux"), subtitle=TO_TRASH,
+                                     active=settings["image_replace"])
         out.add(self.replace)
         self.suffix = Adw.EntryRow(title=tr("Ajouter au nom des nouvelles images"))
         # Traducteurs : suffixe ajouté au nom d'une image (« photo (redimensionnée).jpg ») ; accordé avec « image »
@@ -146,16 +147,8 @@ class ImageToolsDialog:
         self.dest_row.set_visible(not o.replace)
         changes = bool(o.resize or o.rotate or o.fmt)
         self.action.set_sensitive(changes)
-        if o.replace and any(images.output_format(p, o) != images.source_format(p) for p in self.paths):
-            self.note.set_text(tr("Les images changent de format : les originaux iront à la corbeille "
-                                  "une fois les nouvelles images enregistrées."))
-        elif o.replace:
-            self.note.set_text(tr("Chaque original est remplacé d'un coup, une fois la nouvelle image "
-                                  "complète : jamais d'image à moitié écrite."))
-        else:
-            example = images.output_name(self.paths[0], o)
-            self.note.set_text(tr("Exemple : {0}").format(example))
-        self.note.set_visible(changes)
+        self.note.set_text(tr("Exemple : {0}").format(images.output_name(self.paths[0], o)))
+        self.note.set_visible(changes and not o.replace)
 
     def _go(self, *_):
         o = self.options()
@@ -183,7 +176,8 @@ class ImageToolsDialog:
         n = len(paths)
         self.window._run(ntr("Traitement de {0} image", "Traitement de {0} images", n).format(n),
                          lambda j: images.process(j, paths, o, on_file=mark),
-                         undo=lambda r: ("create", list(r.new_items)) if r.new_items else None,
+                         undo=lambda r: (("edit" if o.replace else "create"), r.new_items, r.replaced, [], r.thrown)
+                         if r.new_items else None,
                          on_done=lambda _j: self.dialog.close())
 
     def present(self, parent):

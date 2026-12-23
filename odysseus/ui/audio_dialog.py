@@ -10,7 +10,7 @@ from ..backend import media
 from ..i18n import ntr, tr
 from ..settings import settings
 from .common import choose_folder, combo_row, dialog_shell, markup_safe
-from .jobs import finished_toast, manager
+from .jobs import finished_toast
 
 QUALITY_LABELS = [tr("Haute (320 kb/s)"), tr("Moyenne (192 kb/s)"), tr("Basse (128 kb/s)"),
                   tr("Copie sans réencodage")]
@@ -83,10 +83,9 @@ class VideoToAudioDialog:
             finished_toast(self.window, job, tr("{0} sur {1} fichiers convertis").format(n, len(videos)),
                            dest or os.path.dirname(videos[0]))
             self.dialog.close()
-        job = manager.submit(ntr("Extraction audio de {0} vidéo", "Extraction audio de {0} vidéos",
-                                 len(videos)).format(len(videos)),
+        self.window.run_tool("create", ntr("Extraction audio de {0} vidéo", "Extraction audio de {0} vidéos",
+                                           len(videos)).format(len(videos)),
                              lambda j: media.extract_audio(j, videos, fmt, quality, dest, on_file=mark), done)
-        self.window._watch_progress(job)
 
     def present(self, parent):
         self.dialog.present(parent)

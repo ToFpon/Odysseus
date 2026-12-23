@@ -101,7 +101,7 @@ def write(path, data):
 
 def read(path):
     try:
-        with open(path) as fh:
+        with open(path, errors="replace") as fh:
             return fh.read()
     except OSError:
         return None

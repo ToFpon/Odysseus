@@ -423,6 +423,8 @@ class FileOpsTest(unittest.TestCase):
         os.makedirs(os.path.join(self.d, "dst"))
 
     def tearDown(self):
+        from test_destructive import _purge_trash
+        _purge_trash(self.d)
         self.tmp.cleanup()
 
     def ask(self, answer, for_all=False):

@@ -183,14 +183,16 @@ def _tmp_near(dst: str, original: Optional[Original] = None) -> str:
 
 
 def _finish(job: Job, tmp: str, dst: str, original: Optional[Original] = None) -> str:
-    """Remplace uniquement l’original attendu. Pour une nouvelle sortie, renvoie le nom libre obtenu."""
+    """Remplace uniquement l’original attendu, qui part à la corbeille. Pour une nouvelle sortie, renvoie le nom libre
+    obtenu. Noté pour Ctrl+Z (`fileops.trail`)."""
     normal_mode(tmp, like=original.target if original else None)
     if original:
         # refusé si un autre logiciel a enregistré le PDF entre-temps, ou si le lien a changé de cible
-        fileops.swap_in(tmp, original, dst, job.part(job.fraction, 0))
-        return dst
+        return fileops.swap_out(tmp, original, dst, job.part(job.fraction, 0))
     job.check_cancel()
-    return fileops.place_new(tmp, dst, job.part(job.fraction, 0))
+    out = fileops.place_new(tmp, dst, job.part(job.fraction, 0))
+    fileops.trail(job).new_items.append(fileops.placed(out))
+    return out
 
 
 def _run(job: Job, argv: list[str], label: str = "", total_pages: int = 0, base=(0.0, 1.0)) -> str:

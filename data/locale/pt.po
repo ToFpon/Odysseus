@@ -1962,10 +1962,6 @@ msgstr "Pastas"
 msgid "Rien n'a été supprimé."
 msgstr "Nada foi excluído."
 
-#: odysseus/ui/actions_archives.py:128
-msgid "Ils n'ont pas été supprimés."
-msgstr "Eles não foram excluídos."
-
 #: odysseus/ui/actions_files.py:1987
 msgid "Terminé (code {0}). Appuyez sur Entrée pour fermer."
 msgstr "Concluído (código {0}). Pressione Enter para fechar."
@@ -2377,10 +2373,6 @@ msgstr "Movendo para a lixeira"
 #: odysseus/ui/actions_files.py:1859 odysseus/ui/actions_files.py:1710
 msgid "Restauration depuis la corbeille"
 msgstr "Restaurando da lixeira"
-
-#: odysseus/ui/actions_files.py:1880
-msgid "Annulation : mise à la corbeille"
-msgstr "Desfazendo: movendo para a lixeira"
 
 #: odysseus/ui/actions_tools.py:308
 msgid "Créer une liste de lecture"
@@ -4273,14 +4265,6 @@ msgstr "Acrescentar ao nome das novas imagens"
 msgid "À côté de chaque image"
 msgstr "Ao lado de cada imagem"
 
-#: odysseus/ui/image_dialog.py:149
-msgid ""
-"Les images changent de format : les originaux iront à la corbeille une fois "
-"les nouvelles images enregistrées."
-msgstr ""
-"As imagens mudam de formato: os originais irão para a lixeira depois que as "
-"novas imagens forem salvas."
-
 #: odysseus/ui/image_dialog.py:86
 msgid " (redimensionnée)"
 msgstr " (redimensionada)"
@@ -4288,14 +4272,6 @@ msgstr " (redimensionada)"
 #: odysseus/ui/image_dialog.py:86
 msgid " (pivotée)"
 msgstr " (girada)"
-
-#: odysseus/ui/image_dialog.py:152
-msgid ""
-"Chaque original est remplacé d'un coup, une fois la nouvelle image "
-"complète : jamais d'image à moitié écrite."
-msgstr ""
-"Cada original é substituído de uma só vez, depois que a nova imagem está "
-"completa: nunca há imagem gravada pela metade."
 
 #: odysseus/ui/image_dialog.py:183
 msgid "Traitement de {0} image"
@@ -6239,3 +6215,33 @@ msgstr "Desfazer a extração"
 
 msgid "Rétablir l'extraction"
 msgstr "Refazer a extração"
+
+msgid "Annulation de la dernière opération"
+msgstr "Desfazendo a última operação"
+
+msgid "Annuler la compression"
+msgstr "Desfazer a compressão"
+
+msgid "Rétablir la compression"
+msgstr "Refazer a compressão"
+
+msgid "Annuler la modification"
+msgstr "Desfazer a modificação"
+
+msgid "Rétablir la modification"
+msgstr "Refazer a modificação"
+
+msgid "Annuler la restauration depuis la corbeille"
+msgstr "Desfazer a restauração da lixeira"
+
+msgid "Rétablir la restauration depuis la corbeille"
+msgstr "Refazer a restauração da lixeira"
+
+msgid "Sa version d'avant n'existe plus : laissé tel quel"
+msgstr "A versão anterior não existe mais: mantido como está"
+
+msgid "Laissé en place : c'est peut-être la seule copie"
+msgstr "Mantido no lugar: talvez seja a única cópia"
+
+msgid "À la corbeille, si ce support en a une"
+msgstr "Para a lixeira, se este dispositivo tiver uma"

@@ -340,7 +340,7 @@ Avant (2.9.17) : dit pour deux fichiers, il emportait tout un DOSSIER du même n
 partage ou à l'extraction ; et de deux homonymes choisis ensemble (résultats de recherche), le second remplaçait le premier.
 La question sur un DOSSIER à remplacer le dit (« effacer tous les fichiers dans ce dossier », libellé de Nautilus). `AllTest`.
 Extraction : même `_Copier` (`job.extract_copier`), mêmes questions ; tout ce qui sort d'une archive est rangé par
-`archive._put`, un seul endroit : l'ancien part à la CORBEILLE (accord de Tof ; avant, supprimé), noté dans `job.extracted` →
+`archive._put`, un seul endroit : l'ancien part à la CORBEILLE (accord de Tof ; avant, supprimé), noté par `trail` (plus bas) →
 entrée « extract », « Annuler l'extraction » comme Nautilus (avant, Ctrl+Z défaisait l'opération d'AVANT). `ExtractionTest`.
 Corbeille, « Supprimer
 définitivement », support sans corbeille, lien cassé : `_as_shown` relève dans un fil ce que montre la question ; supprimer est
@@ -355,9 +355,10 @@ dossier d'où l'on n'a pas le droit de sortir, deux montages d'un même disque (
 qu'un autre élément choisi va remplacer passe d'abord ; Ctrl+Z remet le dossier, puis range l'élément dedans (`_replay_moves`,
 `here`). Dernier renommage refusé : l'ancien revient de la corbeille (`_give_back`). Vrais SFTP (`test_move_within_the_share`,
 renommages refusés à chaque rang) et Samba essayés.
-Marathon (`MarathonTest`) : copier, déplacer, extraire, jeter, supprimer, Ctrl+Z et Ctrl+Maj+Z au hasard, « Annuler » en route
-compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions ouvertes, avec et sans
-second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on l'ait demandé. À la main :
+Marathon (`MarathonTest`) : copier, déplacer, extraire, compresser, jeter, supprimer, Ctrl+Z et Ctrl+Maj+Z au hasard,
+« Annuler » en route compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions
+ouvertes, avec et sans second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on
+l'ait demandé. À la main :
 `dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille]`. La 2.9.16 y tombe tous
 les 12 pas. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : « Appliquer à tous » ne repose pas la question pour un élément en place enregistré depuis (il part à la corbeille) ;
@@ -367,6 +368,19 @@ date seulement, et les éléments choisis suivants n'y sont pas vérifiés ; fic
 d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur nom ; dossier
 versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais Ctrl+Z ne
 range pas tout.
+CTRL+Z APRÈS UN OUTIL (compresser, extraire, PDF, images, son, liste de lecture, « Restaurer » ; demande de Tof, décembre 2026 ;
+`ToolTest` de question_cases, `annuler_outils` d'ui_smoke). Avant, rien n'était noté : Ctrl+Z défaisait l'opération d'AVANT, sans
+un mot. RÈGLE : un outil qui écrit passe par `FileActions.run_tool` (ou `_run`), jamais par `manager.submit`, et note au fur et à
+mesure ce qu'il laisse dans `fileops.trail(job)`, commun à ses étapes (`Job.shared`) : `new_items` (posés), `replaced` (dont il a
+pris la place), `thrown` (originaux que l'on ne voulait plus : « supprimer après », conversion). Arrêté en route ou en échec, ce
+qui est fait s'annule aussi. `find_thrown` : leurs adresses dans la corbeille, en UNE lecture, à la fin.
+Ce qu'un outil remplace ou « supprime après » va donc à la CORBEILLE (`swap_out`, `throw`) ; support qui n'en a pas : supprimé
+comme avant, noté (place, None). `_undo_made` rend les originaux D'ABORD, le dernier parti en premier ; s'il en manque un
+(corbeille vidée, partage réseau, nom repris), ce qu'on en a tiré RESTE — peut-être leur seule copie —, et c'est dit. Document
+remplacé dont la version d'avant n'existe plus : laissé, et dit. Archive modifiée (ajout, renommage…) : l'ancienne n'est pas
+gardée (trop gros), Ctrl+Z le dit au lieu de défaire autre chose. Liste de lecture complétée : `keep.Backups`, genre « kept ».
+Pas de Rétablir après un remplacement (`final`, gardé quand Ctrl+Z est lui-même arrêté en route).
+Restent sans annulation : permissions, « Remplacer » de F8, Annoter.
 Annulation testée en annulant après N octets copiés (pas de délai fixe : la copie va trop vite).
 Dans `_Copier._replace`, vérifier aussi l’annulation après `copy_tree`, avant de toucher à la destination.
 Elle peut arriver pendant le dernier `copystat` du dossier. Oublier alors les entrées temporaires de
@@ -405,7 +419,7 @@ Après `flush_to_disk`, vérifier l’annulation, la liste et tous les originaux
 `_protected` seul ne détecte pas une modification sur place et ne protège pas le début de la série
 si le deuxième volume disparaît. Voir `BackendTest.test_extract_delete_rechecks_archive`.
 Compression avec suppression : `_delete_sources_after` relève les sorties avant la synchronisation
-et revérifie leur état et l’annulation avant de retirer les sources. Utiliser les chemins renvoyés par
+et revérifie leur état et l’annulation avant de mettre les sources à la corbeille. Utiliser les chemins renvoyés par
 `split_file` ou la série native 7-Zip depuis le .001, car le nom sans suffixe peut ne pas exister.
 Voir `AuditArchiveTest.test_compress_rechecks_output_before_deleting_sources`.
 Suppression sécurisée (`tools.secure_delete`) : ouvrir chaque fichier par `os.open(..., O_NOFOLLOW)`, jamais
@@ -506,10 +520,11 @@ Sorties qui n'écrasent jamais : `archive.free_output` (« nom (2) », premier v
 en 7z / zip, `update_mode="new"` par défaut, la mise à jour d'une archive existante reste un choix
 explicite du dialogue), fichier temporaire `_tmp_name` (jamais un « X.part » existant), Éclater PDF,
 Pages / filigrane (`pdf_dialogs._free_output`, au lancement). Compression + « supprimer après » :
-les fichiers illisibles (absents de l'archive) restent (`keep` dans `_remove_sources`).
+un fichier ou un dossier illisible (absent de l'archive) → RIEN ne part. Dossier illisible, élément disparu : 7-Zip le dit
+à part (« Scan WARNINGS », `unreadable_from_7z`) ; avant, il manquait à l'archive sans un mot.
 Inventorier les sources sans suivre les liens avant compression et comparer après synchronisation.
-Inventaire incomplet ou modifié → garder les originaux. Pendant le retrait, revérifier chaque entrée
-inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
+Inventaire incomplet ou modifié → garder les originaux. Support sans corbeille (`_remove_sources`) : pendant le retrait,
+revérifier chaque entrée inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
 fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
 
 Créer : deux sources de même nom (résultats de recherche) refusées — un tar en gardait deux entrées, une seule revenait à
@@ -555,7 +570,8 @@ seul fichier illisible faisait échouer toute l'archive. Les tests doivent donc 
 « Une archive par élément » : `create_each` transmet les avertissements des sous-tâches
 dans `job.archive_warnings`, avec le chemin réellement créé. Ne pas généraliser « Rien n’a été
 supprimé » à tout le lot. Garder les avertissements précédents si une archive échoue ou si le lot
-est annulé. Voir `AuditArchiveTest.test_create_each_*`.
+est annulé. Voir `AuditArchiveTest.test_create_each_*`. Les plus profonds d'abord : un dossier compressé puis retiré
+emportait l'élément choisi qu'il contient (résultats de recherche ; `test_folder_and_its_content`).
 
 Liens physiques et « Supprimer après » : le retrait d’un nom change `ctime` et `nlink` des autres.
 Dans `_remove_sources`, relever leur nouvel état par `fstat` sur le même descripteur si le nombre
@@ -1263,16 +1279,14 @@ fenêtre de recherche dans le contenu.
   combinables en une passe d'ImageMagick 6 : `convert`, `magick` si présent). Entrée avec sélecteur
   explicite (`[0]`, GIF animé → GIF : `[0-99999]` + coalesce) sinon « photo [1].jpg » est mal lu ;
   chemin absolu (un « x:y.png » relatif = format « x »). `-auto-orient` d'abord (photos de téléphone).
-  Sortie sous un nom caché puis `place_new` ; « remplacer » : même format → `os.replace` après fsync,
-  autre format → nouvelle image posée et mise sur disque, puis original à la corbeille.
+  Sortie sous un nom caché puis `place_new` ; « remplacer » : la nouvelle image complète et mise sur disque, l'original
+  part à la corbeille (même format : `fileops.swap_out` ; autre format : `throw`, une fois la nouvelle posée à côté).
   `keep._fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
   conserver l’original et passer à l’image suivante (`test_replace_fsync_error_preserves_original`).
   Vérifier l’annulation après synchronisation, juste avant le remplacement, la création ou la mise
   à la corbeille. Si la conversion est déjà en place, garder les deux fichiers. Nettoyer le temporaire
   et signaler l’interruption à `on_file` (`test_cancel_before_replace_or_trash`). Ctrl+Z après
-  interruption utilise `job.partial.new_items` pour les copies déjà créées, y compris la conversion
-  interrompue avant la mise à la corbeille. Exclure les remplacements terminés et les images réécrites
-  sur place, même dans un lot mixte (`test_cancel_batch_undo_only_copies`).
+  interruption rend tout, remplacements compris (`fileops.trail`, `test_cancel_batch_leaves_a_way_back`).
   « Remplacer l’original » — comme pour les PDF, relever la cible et ses métadonnées avant
   traitement (`engine.Original`). Revérifier le chemin demandé (lien compris) avant remplacement
   ou dépôt de la conversion, puis après synchronisation avant la corbeille. En cas de changement,

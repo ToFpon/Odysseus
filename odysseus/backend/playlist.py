@@ -124,7 +124,7 @@ def _write(path: str, text: str):
 def create(job: Job, tracks: list[str], dest: str) -> str:
     """Nouvelle liste dest (chemin complet, .m3u ou .m3u8) ; renvoie le chemin réellement posé
     (« nom (2).m3u » si le nom est pris)."""
-    from .fileops import place_new, work_name
+    from .fileops import place_new, placed, trail, work_name
     if not tracks:
         raise ToolError(tr("Aucun morceau de musique dans la sélection"))
     folder = os.path.dirname(dest)
@@ -134,6 +134,7 @@ def create(job: Job, tracks: list[str], dest: str) -> str:
         _write(tmp, body)
         job.check_cancel()
         final = place_new(tmp, dest)
+        trail(job).new_items.append(placed(final))
     finally:
         if os.path.lexists(tmp):
             os.unlink(tmp)

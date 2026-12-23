@@ -36,6 +36,9 @@ class QuestionProcessTest(unittest.TestCase):
     def test_stopped(self):
         self.run_cases("StoppedTest")
 
+    def test_tools(self):
+        self.run_cases("ToolTest")
+
     def test_marathon(self):
         self.run_cases("MarathonTest")
 

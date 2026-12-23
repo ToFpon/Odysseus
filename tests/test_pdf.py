@@ -58,6 +58,8 @@ class PdfTest(unittest.TestCase):
         self.b = self.make("b.pdf", 4, landscape=True)
 
     def tearDown(self):
+        from test_destructive import _purge_trash
+        _purge_trash(self.d)
         self.tmp.cleanup()
 
     def make(self, name, n, landscape=False):

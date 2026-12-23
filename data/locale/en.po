@@ -1924,10 +1924,6 @@ msgstr "Folders"
 msgid "Rien n'a été supprimé."
 msgstr "Nothing was deleted."
 
-#: odysseus/ui/actions_archives.py:128
-msgid "Ils n'ont pas été supprimés."
-msgstr "They were not deleted."
-
 #: odysseus/ui/actions_files.py:1621
 msgid "Terminé (code {0}). Appuyez sur Entrée pour fermer."
 msgstr "Finished (code {0}). Press Enter to close."
@@ -2341,10 +2337,6 @@ msgid "{0} erreur"
 msgid_plural "{0} erreurs"
 msgstr[0] "{0} error"
 msgstr[1] "{0} errors"
-
-#: odysseus/ui/actions_files.py:1511
-msgid "Annulation : mise à la corbeille"
-msgstr "Undo: moving to the trash"
 
 #: odysseus/ui/actions_tools.py:306
 msgid "Créer une liste de lecture"
@@ -4228,14 +4220,6 @@ msgstr "Append to the name of the new images"
 msgid "À côté de chaque image"
 msgstr "Next to each image"
 
-#: odysseus/ui/image_dialog.py:149
-msgid ""
-"Les images changent de format : les originaux iront à la corbeille une fois "
-"les nouvelles images enregistrées."
-msgstr ""
-"The images change format: the originals will be moved to the trash once the "
-"new images are saved."
-
 #: odysseus/ui/image_dialog.py:86
 msgid " (redimensionnée)"
 msgstr " (resized)"
@@ -4243,14 +4227,6 @@ msgstr " (resized)"
 #: odysseus/ui/image_dialog.py:86
 msgid " (pivotée)"
 msgstr " (rotated)"
-
-#: odysseus/ui/image_dialog.py:152
-msgid ""
-"Chaque original est remplacé d'un coup, une fois la nouvelle image "
-"complète : jamais d'image à moitié écrite."
-msgstr ""
-"Each original is replaced in one step, once the new image is complete: never "
-"a half-written image."
 
 #: odysseus/ui/image_dialog.py:183
 msgid "Traitement de {0} image"
@@ -6194,3 +6170,33 @@ msgstr "Undo Extract"
 
 msgid "Rétablir l'extraction"
 msgstr "Redo Extract"
+
+msgid "Annulation de la dernière opération"
+msgstr "Undoing the last operation"
+
+msgid "Annuler la compression"
+msgstr "Undo Compress"
+
+msgid "Rétablir la compression"
+msgstr "Redo Compress"
+
+msgid "Annuler la modification"
+msgstr "Undo Change"
+
+msgid "Rétablir la modification"
+msgstr "Redo Change"
+
+msgid "Annuler la restauration depuis la corbeille"
+msgstr "Undo Restore From Trash"
+
+msgid "Rétablir la restauration depuis la corbeille"
+msgstr "Redo Restore From Trash"
+
+msgid "Sa version d'avant n'existe plus : laissé tel quel"
+msgstr "Its previous version no longer exists: left as is"
+
+msgid "Laissé en place : c'est peut-être la seule copie"
+msgstr "Left in place: it may be the only copy"
+
+msgid "À la corbeille, si ce support en a une"
+msgstr "To the trash, if this drive has one"

@@ -21,14 +21,17 @@ def run(func):
 
 
 def no_trash(case):
-    """Comme sur un support sans corbeille : ce qu'on remplace est supprimé. Avec elle : question_cases.ExtractionTest."""
-    patch = mock.patch.object(fileops, "_retire", lambda _place: False)
-    patch.start()
-    case.addCleanup(patch.stop)
+    """Comme sur un support sans corbeille : ce qu'on remplace, les originaux dont on ne veut plus sont supprimés, et la
+    vraie corbeille n'est pas remplie par les essais. Avec elle : question_cases (ExtractionTest, ToolTest)."""
+    for name, new in (("_retire", lambda _place: False), ("throw", lambda _job, paths: list(paths))):
+        patch = mock.patch.object(fileops, name, new)
+        patch.start()
+        case.addCleanup(patch.stop)
 
 
 class BackendTest(unittest.TestCase):
     def setUp(self):
+        no_trash(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
         self.src = os.path.join(self.root, "projet")
@@ -563,15 +566,16 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(job.state, "done", job.error)
 
     def test_delete_after_keeps_unreadable_files(self):
-        """« Supprimer les fichiers après compression » : un fichier illisible, absent de l'archive,
-        reste sur le disque (en tar.* il était supprimé)."""
+        """« Supprimer les originaux après compression » : un fichier, un dossier illisibles manquent à l'archive, rien
+        ne part, et c'est dit (en tar.*, supprimés avec les autres ; en 7z et zip, le dossier manquait sans un mot)."""
         import subprocess as sp
         if not shutil.which("setpriv") or os.getuid() != 0:
             self.skipTest("setpriv / root requis pour rendre un fichier illisible")
         code = ("import sys; sys.path.insert(0, %r)\n"
                 "from odysseus.backend import archive\nfrom odysseus.backend.engine import Job\n"
                 "j = Job('x', lambda j: None)\n"
-                "archive.create(j, [%r], %r, archive.CreateOptions(fmt=%r, delete_after=True))\n")
+                "archive.create(j, [%r], %r, archive.CreateOptions(fmt=%r, delete_after=True))\n"
+                "print(j.sources_kept, len(j.skipped_files))\n")
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for fmt in ("tar.gz", "zip", "7z"):
             with self.subTest(fmt=fmt):
@@ -581,12 +585,14 @@ class BackendTest(unittest.TestCase):
                     with open(os.path.join(src, n), "w") as f:
                         f.write("x")
                 os.chmod(os.path.join(src, "sous", "secret.txt"), 0)
+                os.mkdir(os.path.join(src, "fermé"), 0)
                 out = src + "." + fmt
                 r = sp.run(["setpriv", "--bounding-set", "-dac_override,-dac_read_search,-fowner", sys.executable,
                             "-c", code % (root, src, out, fmt)], capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stderr[-500:])
-                self.assertTrue(os.path.exists(os.path.join(src, "sous", "secret.txt")), "fichier illisible supprimé")
-                self.assertFalse(os.path.exists(os.path.join(src, "lu.txt")), "fichier archivé non supprimé")
+                self.assertEqual((r.returncode, r.stdout.split()), (0, ["True", "2"]), r.stderr[-500:])
+                self.assertTrue(os.path.exists(out))
+                self.assertEqual((sorted(os.listdir(src)), sorted(os.listdir(os.path.join(src, "sous")))),
+                                 (["fermé", "lu.txt", "sous"], ["lu2.txt", "secret.txt"]))
 
     def test_extract_into_existing_folder_and_selected_items(self):
         """« Extraire dans un dossier » : un dossier neuf, jamais celui du même nom qui existe ; éléments
@@ -800,6 +806,7 @@ class CreateSafetyTest(unittest.TestCase):
     """« Supprimer après » : jamais un original que l'archive ne rendrait pas ; annulation sans restes."""
 
     def setUp(self):
+        no_trash(self)
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
 
@@ -911,6 +918,7 @@ class AuditArchiveTest(unittest.TestCase):
     d'être dans l'archive, l'archive elle-même n'est jamais remplacée, les noms sont exacts."""
 
     def setUp(self):
+        no_trash(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
         self.src = os.path.join(self.root, "proj")

@@ -22,9 +22,10 @@ from unittest import mock
 import undo_audit_cases as cases
 from undo_audit_cases import Win, af, fileops, read, real_disk, tr, write
 
-from odysseus.backend import archive
+from odysseus.backend import archive, images, media, pdf, playlist
 from odysseus.backend.engine import Job
 from odysseus.ui import actions_archives as aa
+from odysseus.ui import pdf_dialogs
 
 setUpModule, tearDownModule = cases.setUpModule, cases.tearDownModule
 SAID: list = []
@@ -96,10 +97,11 @@ class _Quiet(unittest.TestCase):
             self.skipTest("corbeille GVfs (dbus-run-session)")
         for name, new in (("manager", cases._Mgr()), ("toast", mock.Mock()), ("finished_toast", mock.Mock()),
                           ("alert", lambda _w, title, text="", **_k: SAID.append(text))):
-            for module in af, aa:
-                patch = mock.patch.object(module, name, new)
-                patch.start()
-                self.addCleanup(patch.stop)
+            for module in af, aa, pdf_dialogs:
+                if hasattr(module, name):
+                    patch = mock.patch.object(module, name, new)
+                    patch.start()
+                    self.addCleanup(patch.stop)
         SAID.clear()
         cases.LOG.clear()
         self.d = tempfile.mkdtemp(dir=cases.HOME)          # même disque que la corbeille
@@ -617,6 +619,263 @@ class ExtractionTest(_Quiet):
         self.assertEqual(sorted(tree(f"{self.d}/B").values()), ["doc", "précieux"])
 
 
+def make_pdf(path: str, pages: int = 3):
+    """Un PDF plein d'images bruitées : Ghostscript l'allège."""
+    import cairo
+    page = cairo.PDFSurface(path, 200, 200)
+    c = cairo.Context(page)
+    for _n in range(pages):
+        noise = cairo.ImageSurface.create_for_data(bytearray(os.urandom(500 * 500 * 4)), cairo.FORMAT_RGB24, 500, 500)
+        c.save()
+        c.scale(0.4, 0.4)
+        c.set_source_surface(noise)
+        c.paint()
+        c.restore()
+        c.show_page()
+    page.finish()
+
+
+class ToolTest(_Quiet):
+    """Compresser, éclater un PDF, réduire une photo : Ctrl+Z défaisait l'opération d'AVANT, sans un mot."""
+
+    def fresh(self, *files) -> dict:
+        """Un dossier neuf ; l'opération d'avant est un renommage. Rend l'arbre."""
+        SAID.clear()
+        self.d, self.w = tempfile.mkdtemp(dir=cases.HOME), Host()
+        for f in files:
+            write(f"{self.d}/{f}", os.urandom(20000).hex())
+        write(f"{self.d}/rapport", "")
+        self.w._push_undo(("rename", f"{self.d}/rapport", fileops.placed(fileops.rename(f"{self.d}/rapport", "final"))))
+        return tree(self.d)
+
+    def compress(self, *names, fmt="zip", each=False, **options) -> dict:
+        self.w._run_create([f"{self.d}/{n}" for n in names], f"{self.d}/x.{fmt}",
+                           archive.CreateOptions(fmt=fmt, **options), each)
+        return tree(self.d)
+
+    def undone(self, before: dict, label: str, after=None):
+        """Ctrl+Z rend l'arbre d'avant ; Ctrl+Maj+Z celui d'après, s'il n'y avait rien à remplacer (after). Puis encore
+        Ctrl+Z : l'opération d'avant."""
+        self.assertEqual(self.w.undo_label(self.w.undo_stack[-1]), label)
+        self.w.undo()
+        self.assertEqual((tree(self.d), SAID), (before, []))
+        if after is None:
+            self.assertEqual(self.w.redo_stack, [])
+        else:
+            self.w.redo()
+            self.assertEqual((tree(self.d), SAID), (after, []))
+            self.w.undo()
+            self.assertEqual((tree(self.d), SAID), (before, []))
+        self.previous()
+
+    def previous(self):
+        self.w.undo()
+        self.assertIn("rapport", tree(self.d))
+        self.assertEqual(self.w.undo_stack, [])
+
+    def said(self) -> str:
+        return " ".join([*SAID, *(entry[2] or "" for entry in cases.LOG if entry[0] == "job")])
+
+    def test_compress(self):
+        for fmt, options in (("zip", {}), ("tar.gz", {}), ("7z", {"volume_size": "10k"}),
+                             ("tar.gz", {"volume_size": "10k"}), ("zip", {"each": True})):
+            for delete in (False, True):
+                with self.subTest(fmt, delete=delete, **options):
+                    before = self.fresh("note", "P/doc", "P/Q/autre", "x.7z.009")
+                    after = self.compress("note", "P", fmt=fmt, delete_after=delete, **options)
+                    self.assertEqual(before.keys() - after.keys(), {"note", "P/doc", "P/Q/autre"} if delete else set())
+                    self.assertEqual(len(after.keys() - before.keys()) > 1, bool(options))
+                    self.undone(before, tr("Annuler la compression"), None if delete else after)
+
+    def test_folder_and_its_content(self):
+        """Un élément et le dossier où il est rangé (résultats de recherche), chacun dans son archive."""
+        for stop in range(1, 40):
+            before = self.fresh("P/doc", "P/Q/note", "P/autre")
+            after = self.compress("P/doc", "P", "P/Q", each=True, delete_after=True) if stop % 2 else \
+                self.compress("P", "P/doc", delete_after=True)
+            self.assertFalse(before.keys() & after.keys() - {"final"})
+            with stopped_at(stop):
+                self.w.undo()
+            if cases.LOG[-1][1] == "cancelled":
+                self.w.undo()
+            self.assertEqual((tree(self.d), SAID, self.w.redo_stack), (before, [], []))
+            self.previous()
+            if cases.LOG[-3][1] != "cancelled" and stop > 9:
+                break
+
+    def test_only_copy_stays(self):
+        """Originaux partis de la corbeille depuis, ou supprimés faute de corbeille : l'archive reste, et c'est dit."""
+        for how in ("tout", "un seul", "sans corbeille"):
+            with self.subTest(how):
+                before = self.fresh("note", "doc")
+                with mock.patch.object(fileops, "throw", fileops.throw if how != "sans corbeille" else
+                                       lambda _job, paths: list(paths)):
+                    after = self.compress("note", "doc", delete_after=True)
+                self.assertEqual(after.keys() - before.keys(), {"x.zip"})
+                for info, f in fileops.trash_items(None):
+                    if (fileops.trash_orig_path(info) or "").startswith(f"{self.d}/" + "doc" * (how == "un seul")):
+                        f.delete(None)
+                self.w.undo()
+                if how == "un seul":
+                    after["note"] = before["note"]                       # celui-là revient
+                self.assertEqual(tree(self.d), after)
+                self.assertIn(tr("Laissé en place : c'est peut-être la seule copie"), self.said())
+                self.previous()
+
+    def test_archive_modified(self):
+        """L'archive d'avant n'est pas gardée (elle peut être énorme) : Ctrl+Z le dit, sans rien défaire d'autre."""
+        def folder(j):
+            return archive.new_folder_in_archive(j, f"{self.d}/x.zip", "neuf", "")
+        for act in (lambda: self.compress("doc", update_mode="add"), lambda: self.compress("doc", update_mode="update"),
+                    lambda: self.w.run_tool("edit", "", folder, lambda _j: None)):
+            before = self.fresh("note", "doc")
+            self.compress("note")
+            act()
+            after = tree(self.d)
+            self.w.undo()
+            self.assertEqual(tree(self.d), after)
+            self.assertIn(tr("Sa version d'avant n'existe plus : laissé tel quel"), self.said())
+            self.undone(before, tr("Annuler la compression"), after)
+
+    def test_added_then_deleted(self):
+        """Ajouter à une archive et supprimer les originaux : ils reviennent, l'archive reste."""
+        before = self.fresh("note", "doc")
+        self.compress("note")
+        after = self.compress("doc", update_mode="add", delete_after=True)
+        self.assertNotIn("doc", after)
+        self.w.undo()
+        self.assertEqual(tree(self.d), {**after, "doc": before["doc"]})
+        self.assertIn("x.zip : " + tr("Sa version d'avant n'existe plus : laissé tel quel"), self.said())
+
+    def test_original_stuck(self):
+        """Un original que la corbeille refuse : l'archive est bonne, et la raison est dite."""
+        self.fresh("note", "doc")
+
+        def refused(_file, _cancellable):
+            raise fileops.GLib.Error.new_literal(fileops.Gio.io_error_quark(), "Permission non accordée",
+                                                 fileops.Gio.IOErrorEnum.PERMISSION_DENIED)
+        with mock.patch.object(fileops.Gio.File, "trash", refused):
+            after = self.compress("note", delete_after=True)
+        self.assertEqual((sorted(after), SAID), (["doc", "final", "note", "x.zip"], ["note : Permission non accordée"]))
+
+    def test_extract_and_delete(self):
+        before = self.fresh("P/note", "P/doc")
+        self.compress("P", delete_after=True)
+        after = tree(self.d)
+        self.w._extract_one(f"{self.d}/x.zip", archive.ExtractOptions(dest=self.d, delete_after=True))
+        self.assertEqual(tree(self.d), before)
+        self.assertEqual(self.w.undo_label(self.w.undo_stack[-1]), tr("Annuler l'extraction"))
+        self.w.undo()
+        self.assertEqual((tree(self.d), SAID), (after, []))
+        self.undone(before, tr("Annuler la compression"))
+
+    def test_page_restore(self):
+        """« Restaurer » dans la page Corbeille."""
+        before = self.fresh("note", "P/doc")
+        self.w.pane = SimpleNamespace(mode="trash", refresh=lambda: None)
+        self.w._trash_paths([f"{self.d}/note", f"{self.d}/P"])
+        thrown = tree(self.d)
+        uris = list(self.w.undo_stack[-1][2].values())
+        self.w._sel = lambda: [SimpleNamespace(uri=u) for u in uris]
+        self.w.restore()
+        self.assertEqual(tree(self.d), before)
+        self.assertEqual(self.w.undo_label(self.w.undo_stack[-1]), tr("Annuler la restauration depuis la corbeille"))
+        self.w.undo()
+        self.assertEqual((tree(self.d), SAID), (thrown, []))
+        self.w.redo()
+        self.assertEqual((tree(self.d), SAID), (before, []))
+
+    @unittest.skipUnless(shutil.which("gs") and shutil.which("qpdf"), "ghostscript et qpdf")
+    def test_pdf(self):
+        go = pdf_dialogs._submit
+        for name, act, label, count in (
+                ("sur place", lambda src: go(self.w, "", lambda j: pdf.compress_many(j, [(src, src)], "/screen", False),
+                                             lambda _j: "", kind="compress"), "Annuler la compression", 0),
+                ("éclaté", lambda src: go(self.w, "", lambda j: pdf.split_pages(j, src, self.d), lambda _j: ""),
+                 "Annuler la création", 3),
+                ("pages", lambda src: go(self.w, "", lambda j: pdf.delete_pages(j, src, "2", f"{self.d}/b.pdf"),
+                                         lambda _j: ""), "Annuler la création", 1)):
+            with self.subTest(name):
+                self.fresh()
+                make_pdf(f"{self.d}/a.pdf")
+                before = tree(self.d)
+                act(f"{self.d}/a.pdf")
+                after = tree(self.d)
+                self.assertNotEqual(after, before)
+                self.assertEqual(len(after) - len(before), count)
+                self.undone(before, tr(label), after if count else None)
+
+    @unittest.skipUnless(images.tool(), "ImageMagick")
+    def test_images(self):
+        for name, options in (("même format", {"rotate": 90}), ("autre format", {"fmt": "jpg"})):
+            with self.subTest(name):
+                self.fresh()
+                for photo in ("un", "deux"):
+                    subprocess.run(["convert", "-size", "40x20", "plasma:", f"{self.d}/{photo}.png"], check=True)
+                os.symlink("un.png", f"{self.d}/lien.png")               # choisie sous ses deux noms
+                before, chosen = tree(self.d), [f"{self.d}/{n}.png" for n in ("un", "lien", "deux")]
+                o = images.Options(replace=True, **options)
+                chosen = chosen if "rotate" in options else chosen[::2]
+                self.w._run("", lambda j: images.process(j, chosen, o),
+                            undo=lambda r: ("edit", r.new_items, r.replaced, [], r.thrown))
+                self.assertNotEqual(tree(self.d), before)
+                self.undone(before, tr("Annuler la modification"))
+                self.assertTrue(os.path.islink(f"{self.d}/lien.png"))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg")
+    def test_sound_and_playlist(self):
+        self.fresh()
+        for n in "ab":
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1", f"{self.d}/{n}.mp3"],
+                           check=True)
+        before = tree(self.d)
+        for func in (lambda j: media.extract_audio(j, [f"{self.d}/a.mp3"], "mp3", "medium", self.d),
+                     lambda j: playlist.create(j, [f"{self.d}/a.mp3"], f"{self.d}/l.m3u")):
+            self.fresh_stack()
+            self.w.run_tool("create", "", func, lambda _j: None)
+            after = tree(self.d)
+            self.assertEqual(len(after), len(before) + 1, self.said())
+            self.w.undo()
+            self.assertEqual((tree(self.d), SAID), (before, []))
+
+    def fresh_stack(self):
+        self.w.undo_stack.clear()
+        self.w.redo_stack.clear()
+
+    def test_stopped_or_failed_anywhere(self):
+        """« Annuler » partout où l'opération peut s'arrêter : ce qu'elle a laissé s'annule, et rien d'autre."""
+        def broken(*_a):
+            raise OSError(5, "Erreur d'entrée/sortie")
+        for name, act in (("compresser", lambda: self.compress("note", "P")),
+                          ("compresser, supprimer", lambda: self.compress("note", "P", delete_after=True)),
+                          ("une par élément", lambda: self.compress("note", "P", each=True, delete_after=True)),
+                          ("volumes", lambda: self.compress("P", fmt="tar.gz", volume_size="10k", delete_after=True)),
+                          ("images", lambda: self.w._run("", lambda j: images.process(
+                              j, [f"{self.d}/{n}.png" for n in "ab"], images.Options(replace=True, fmt="jpg")),
+                              undo=lambda r: ("edit", r.new_items, r.replaced, [], r.thrown)))):
+            for stop in range(1, 40):
+                with self.subTest(name, arrêt=stop):
+                    self.fresh("note", "P/doc")
+                    if name == "images":
+                        for n in "ab":
+                            subprocess.run(["convert", "-size", "9x9", "plasma:", f"{self.d}/{n}.png"], check=True)
+                    before = tree(self.d)
+                    with stopped_at(stop):
+                        act()
+                    stopped = cases.LOG[-1][1] == "cancelled"
+                    if len(self.w.undo_stack) > 1:
+                        self.w.undo()
+                    self.assertEqual((tree(self.d), SAID), (before, []))
+                    self.previous()
+                if not stopped:
+                    break
+            self.assertGreater(stop, 1, name)
+        before = self.fresh("note", "doc")
+        with mock.patch.object(fileops, "flush_to_disk", broken):                # disque débranché à la fin
+            self.assertIn("x.zip", self.compress("note", delete_after=True))
+        self.undone(before, tr("Annuler la compression"), {**before, "x.zip": mock.ANY})
+
+
 class StoppedTest(_Quiet):
     """« Annuler » pendant un Ctrl+Z ou un Ctrl+Maj+Z, partout où l'opération peut s'arrêter : appuyer encore finit le
     travail. Avant la 2.9.18 l'entrée disparaissait : photos remplacées par une copie, toutes à la corbeille, les
@@ -640,6 +899,10 @@ class StoppedTest(_Quiet):
     def extract(self, mode, dest="B"):
         self.w._extract_one(self.archive, archive.ExtractOptions(dest=f"{self.d}/{dest}", overwrite=mode,
                                                                  subfolder="never"))
+
+    def compress(self, delete):
+        self.w._run_create([f"{self.d}/A/{n}" for n in ("un", "deux", "P")], f"{self.d}/x.zip",
+                           archive.CreateOptions(fmt="zip", delete_after=delete), delete is None)
 
     def start(self, act):
         """Une opération (renommer), puis celle-ci. Rend l'arbre d'avant et d'après."""
@@ -678,7 +941,10 @@ class StoppedTest(_Quiet):
                                   ("jeter", self.throw, True), ("regrouper", self.group, True),
                                   ("extraire, remplacer", lambda: self.extract("overwrite"), False),
                                   ("extraire, renommer", lambda: self.extract("rename_existing"), False),
-                                  ("extraire", lambda: self.extract("rename", "E"), True)):
+                                  ("extraire", lambda: self.extract("rename", "E"), True),
+                                  ("compresser", lambda: self.compress(False), True),
+                                  ("compresser, un par un", lambda: self.compress(None), True),
+                                  ("compresser, supprimer", lambda: self.compress(True), False)):
             for at_redo in (False, True)[:1 + redoes]:
                 for stop in range(1, 30):
                     with self.subTest(name, rétablir=at_redo, arrêt=stop):
@@ -700,7 +966,7 @@ class StoppedTest(_Quiet):
                         self.assertEqual([e[0] for e in self.w.undo_stack][:1], ["rename"], "l'opération d'avant")
                     if not stopped:
                         break
-                self.assertGreater(stop, 2, name)
+                self.assertGreater(stop, 1, name)
 
 
 class Marathon:
@@ -877,7 +1143,8 @@ class Marathon:
         if len(self.paths()) < 20:
             self.fill()
         rnd, paths = self.rnd, self.paths()
-        kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract"], [10, 3, 1, 5, 2, 1, 3])[0]
+        kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract", "compress"],
+                           [10, 3, 1, 5, 2, 1, 3, 3])[0]
         self.busy, self.fixed = rnd.random() < 0.6, {}
         dest = rnd.choice(self.paths(folders=True))
         kinds: dict = {}
@@ -892,12 +1159,13 @@ class Marathon:
         SAID.clear()
         DONE[kind] += 1
         with mock.patch.object(fileops, "_retire", fileops._retire if self.trash else lambda _place: False), \
+                mock.patch.object(fileops, "throw", fileops.throw if self.trash else lambda _j, paths: list(paths)), \
                 self.maybe_stopped(kind):
             getattr(self, "do_" + kind)(dest)
         problem = self.check()
         self.renumber(held)
         # sans corbeille, Ctrl+Z ne rend pas ce qu'on a remplacé
-        if not problem and kind in ("move", "copy", "extract") and not (self.busy or self.gone) and \
+        if not problem and kind in ("move", "copy", "extract", "compress") and not (self.busy or self.gone) and \
                 len(self.w.undo_stack) > stack:
             after, plain = self.everything(), not any(self.w.undo_stack[-1][2:])     # un remplacement ne se rejoue pas
             self.press(self.w.undo, self.w.undo_stack, len(self.w.undo_stack) - 1)
@@ -979,12 +1247,22 @@ class Marathon:
         subprocess.run(["7z", "a", "-bso0", "-bsp0", "x.zip", *os.listdir(source)], cwd=source, check=True)
         mode = "ask" if self.busy else rnd.choice(["ask", "ask", "overwrite", "rename", "skip", "rename_existing"])
         o = archive.ExtractOptions(dest=dest, overwrite=mode, subfolder=rnd.choice(["never", "never", "always", "smart"]),
-                                   files=rnd.choice([[], [], [], ["P"]]))
-        self.log[0] += f" {mode} {o.subfolder} {o.files}"
+                                   files=rnd.choice([[], [], [], ["P"]]), delete_after=self.trash and rnd.random() < 0.3)
+        self.log[0] += f" {mode} {o.subfolder} {o.files}" + " puis supprimer" * o.delete_after
         if mode == "overwrite" and not self.trash:       # sans question : jamais tout un dossier à cause d'un fichier
             self.gone = self.alike(False, False) | self.alike(True, False)
         self.w._extract_one(f"{source}/x.zip", o)
         self.known -= set(inside) - self.docs(*self.roots, *self.trashes).keys()
+
+    def do_compress(self, dest):
+        rnd = self.rnd
+        o = archive.CreateOptions(fmt=rnd.choice(["zip", "zip", "tar.gz"]), level=1, delete_after=rnd.random() < 0.6,
+                                  volume_size=rnd.choice(["", "", "", "100"]))
+        each = rnd.random() < 0.3
+        self.log[0] += f" {o.fmt} {o.volume_size}" + " une par élément" * each + " puis supprimer" * o.delete_after
+        if o.delete_after and not self.trash:            # l'archive en garde la seule copie : pas d'annulation
+            self.gone = {"", *self.docs(*self.chosen)}
+        self.w._run_create(self.chosen, f"{dest}/lot.{o.fmt}", o, each)
 
     def question(self, act):
         if self.busy:

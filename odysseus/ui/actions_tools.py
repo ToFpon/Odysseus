@@ -254,7 +254,6 @@ class ToolActions:
         if not sel:
             return
         path = sel[0].path
-        from .jobs import finished_toast, manager
 
         def done(job):
             if job.state != "done":
@@ -311,18 +310,19 @@ class ToolActions:
                     toast(self, tr("Liste de lecture créée : {0}").format(os.path.basename(job.result)))
                 else:
                     finished_toast(self, job, "")
-            manager.submit(tr("Liste de lecture {0}").format(name), work, done)
+            self.run_tool("create", tr("Liste de lecture {0}").format(name), work, done, watch=False)
         ask_text(self, tr("Créer une liste de lecture"), tr("Nom de la liste"), initial, go, tr("Créer"))
 
     def playlist_add(self, target: str = ""):
         """Ajoute la sélection à la fin d'une liste existante (par défaut la dernière utilisée)."""
         if not features.enabled("playlists"):
             return
-        from ..backend import playlist
+        from ..backend import keep, playlist
         sources = self._playlist_sources()
         target = target or settings["last_playlist"]
         if not sources or not target:
             return
+        kept = []
 
         def work(job):
             if not os.path.isfile(target):
@@ -330,9 +330,16 @@ class ToolActions:
             tracks = playlist.collect(sources, job)
             if not tracks:
                 raise ToolError(tr("Aucun morceau de musique dans la sélection"))
-            return playlist.append(job, target, tracks)
+            backups = keep.Backups("liste")
+            before = backups.keep(target)
+            res = playlist.append(job, target, tracks)
+            if res[0] and before:
+                kept.append((target, before, backups.keep(target), keep.Backups.stamp(target)))
+            return res
 
         def done(job):
+            if kept:
+                self._push_undo(("kept", kept))
             if job.state == "done":
                 settings["last_playlist"] = target
                 added, already = job.result
@@ -343,7 +350,7 @@ class ToolActions:
                 toast(self, msg)
             else:
                 finished_toast(self, job, "")
-        manager.submit(tr("Liste de lecture {0}").format(os.path.basename(target)), work, done)
+        self.run_tool("edit", tr("Liste de lecture {0}").format(os.path.basename(target)), work, done, watch=False)
 
     def playlist_add_other(self):
         """Choisir la liste (.m3u / .m3u8) à compléter."""

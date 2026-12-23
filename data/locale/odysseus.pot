@@ -71,23 +71,27 @@ msgstr ""
 msgid "Quitter"
 msgstr ""
 
-#: odysseus/backend/archive.py:777
+#: odysseus/backend/archive.py:776
 msgid "Des exclusions ou des options 7-Zip étaient actives : l'archive ne contient peut-être pas tout, les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:780
+#: odysseus/backend/archive.py:779
 msgid "« Rafraîchir » ne met à jour que les fichiers déjà présents dans l'archive : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:783
+#: odysseus/backend/archive.py:782
 msgid "Entre un fichier et sa version dans l'archive, cette mise à jour garde le plus récent : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:1362
+#: odysseus/backend/archive.py:806
+msgid "Impossible de confirmer que les sources sont inchangées. Les originaux sont conservés."
+msgstr ""
+
+#: odysseus/backend/archive.py:1356
 msgid "Flux valide"
 msgstr ""
 
-#: odysseus/backend/archive.py:1579 odysseus/ui/actions_files.py:1853 odysseus/ui/actions_files.py:1370 odysseus/ui/actions_files.py:2033
+#: odysseus/backend/archive.py:1575 odysseus/ui/actions_files.py:1886 odysseus/ui/actions_files.py:1398 odysseus/ui/actions_files.py:2066
 msgid "Renommage"
 msgstr ""
 
@@ -100,43 +104,39 @@ msgstr ""
 msgid "Lecture"
 msgstr ""
 
-#: odysseus/backend/archive.py:323 odysseus/backend/archive.py:1485
+#: odysseus/backend/archive.py:323 odysseus/backend/archive.py:1481
 msgid "Mot de passe requis"
 msgstr ""
 
-#: odysseus/backend/archive.py:637
+#: odysseus/backend/archive.py:624
 msgid "Aucun fichier à compresser"
 msgstr ""
 
-#: odysseus/backend/archive.py:789
+#: odysseus/backend/archive.py:788
 msgid "L'archive a été enregistrée dans un dossier compressé : les originaux sont conservés."
 msgstr ""
 
-#: odysseus/backend/archive.py:819
-msgid "Impossible de confirmer que les sources sont inchangées. Les originaux sont conservés."
-msgstr ""
-
-#: odysseus/backend/archive.py:1364 odysseus/backend/archive.py:1358 odysseus/backend/archive.py:1361
+#: odysseus/backend/archive.py:1358 odysseus/backend/archive.py:1352 odysseus/backend/archive.py:1355
 msgid "Test"
 msgstr ""
 
-#: odysseus/backend/archive.py:1488 odysseus/backend/archive.py:1513 odysseus/backend/archive.py:1527
+#: odysseus/backend/archive.py:1484 odysseus/backend/archive.py:1509 odysseus/backend/archive.py:1523
 msgid "Ajout"
 msgstr ""
 
-#: odysseus/backend/archive.py:1495
+#: odysseus/backend/archive.py:1491
 msgid "Ce format ne peut pas être modifié ; convertissez-le d'abord (7Z, ZIP, TAR, WIM)"
 msgstr ""
 
-#: odysseus/backend/archive.py:1542 odysseus/backend/archive.py:1577
+#: odysseus/backend/archive.py:1538 odysseus/backend/archive.py:1573
 msgid "Ce format ne peut pas être modifié"
 msgstr ""
 
-#: odysseus/backend/archive.py:1548 odysseus/backend/archive.py:1571
+#: odysseus/backend/archive.py:1544 odysseus/backend/archive.py:1567
 msgid "Suppression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1588 odysseus/ui/actions_archives.py:450 odysseus/ui/actions_archives.py:450 odysseus/ui/actions_files.py:1428
+#: odysseus/backend/archive.py:1584 odysseus/ui/actions_archives.py:443 odysseus/ui/actions_archives.py:443 odysseus/ui/actions_files.py:1456
 msgid "Nouveau dossier"
 msgstr ""
 
@@ -148,11 +148,11 @@ msgstr ""
 msgid "Module auto-extractible (7zCon.sfx) introuvable"
 msgstr ""
 
-#: odysseus/backend/archive.py:1098 odysseus/backend/archive.py:1122 odysseus/backend/archive.py:1112 odysseus/ui/dialogs.py:336
+#: odysseus/backend/archive.py:1091 odysseus/backend/archive.py:1115 odysseus/backend/archive.py:1105 odysseus/ui/dialogs.py:336
 msgid "Extraction"
 msgstr ""
 
-#: odysseus/backend/archive.py:1600
+#: odysseus/backend/archive.py:1597
 msgid "L'archive est vide"
 msgstr ""
 
@@ -160,33 +160,33 @@ msgstr ""
 msgid "Le programme « {prog} » est nécessaire pour ce format"
 msgstr ""
 
-#: odysseus/backend/archive.py:642 odysseus/backend/archive.py:1501
+#: odysseus/backend/archive.py:629 odysseus/backend/archive.py:1497
 msgid "Plusieurs éléments portent le même nom : {0}"
 msgstr ""
 
-#: odysseus/backend/archive.py:664 odysseus/backend/archive.py:666 odysseus/backend/archive.py:692 odysseus/backend/archive.py:716
+#: odysseus/backend/archive.py:654 odysseus/backend/archive.py:656 odysseus/backend/archive.py:687 odysseus/backend/archive.py:711
 msgid "Compression"
 msgstr ""
 
-#: odysseus/backend/archive.py:1240 odysseus/backend/engine.py:42 odysseus/backend/fileops.py:2031 odysseus/backend/fileops.py:1838
+#: odysseus/backend/archive.py:1233 odysseus/backend/engine.py:42 odysseus/backend/fileops.py:2101 odysseus/backend/fileops.py:1908
 msgid "Modifié depuis : laissé tel quel"
 msgstr ""
 
-#: odysseus/backend/archive.py:1556
+#: odysseus/backend/archive.py:1552
 msgid "Non supprimé de l'archive : {0}"
 msgstr ""
 
-#: odysseus/backend/archive.py:711
+#: odysseus/backend/archive.py:706
 msgid "Le format {0} ne compresse qu'un seul fichier ; utilisez TAR.* pour un dossier"
 msgstr ""
 
-#: odysseus/backend/archive.py:1535 odysseus/ui/actions_archives.py:30 odysseus/ui/actions_archives.py:150
+#: odysseus/backend/archive.py:1531 odysseus/ui/actions_archives.py:30 odysseus/ui/actions_archives.py:148
 msgid "{0} fichier n'a pas pu être lu"
 msgid_plural "{0} fichiers n'ont pas pu être lus"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/batchrename.py:179 odysseus/backend/fileops.py:486
+#: odysseus/backend/batchrename.py:179 odysseus/backend/fileops.py:495
 msgid "Le nom ne peut pas être vide"
 msgstr ""
 
@@ -202,7 +202,7 @@ msgstr ""
 msgid "« .. » n'est pas un nom valide."
 msgstr ""
 
-#: odysseus/backend/batchrename.py:187 odysseus/backend/fileops.py:492
+#: odysseus/backend/batchrename.py:187 odysseus/backend/fileops.py:501
 msgid "Le nom est trop long"
 msgstr ""
 
@@ -250,11 +250,11 @@ msgstr ""
 msgid "« {0} » créerait un conflit avec un fichier existant."
 msgstr ""
 
-#: odysseus/backend/batchrename.py:284 odysseus/backend/fileops.py:2700 odysseus/backend/fileops.py:2711 odysseus/backend/fileops.py:2754
+#: odysseus/backend/batchrename.py:284 odysseus/backend/fileops.py:2776 odysseus/backend/fileops.py:2787 odysseus/backend/fileops.py:2830
 msgid "« {0} » existe déjà"
 msgstr ""
 
-#: odysseus/backend/batchrename.py:295 odysseus/backend/fileops.py:2736
+#: odysseus/backend/batchrename.py:295 odysseus/backend/fileops.py:2812
 msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
 msgstr ""
 
@@ -262,55 +262,55 @@ msgstr ""
 msgid "En attente"
 msgstr ""
 
-#: odysseus/backend/engine.py:372
+#: odysseus/backend/engine.py:373
 msgid "o"
 msgstr ""
 
-#: odysseus/backend/engine.py:372
+#: odysseus/backend/engine.py:373
 msgid "Ko"
 msgstr ""
 
-#: odysseus/backend/engine.py:372
+#: odysseus/backend/engine.py:373
 msgid "Mo"
 msgstr ""
 
-#: odysseus/backend/engine.py:372
+#: odysseus/backend/engine.py:373
 msgid "Go"
 msgstr ""
 
-#: odysseus/backend/engine.py:372
+#: odysseus/backend/engine.py:373
 msgid "To"
 msgstr ""
 
-#: odysseus/backend/engine.py:223
+#: odysseus/backend/engine.py:224
 msgid "Démarrage…"
 msgstr ""
 
-#: odysseus/backend/engine.py:230 odysseus/backend/folder_colors.py:33
+#: odysseus/backend/engine.py:231 odysseus/backend/folder_colors.py:33
 msgid "Terminé"
 msgstr ""
 
-#: odysseus/backend/engine.py:316
+#: odysseus/backend/engine.py:317
 msgid "Mot de passe manquant ou incorrect"
 msgstr ""
 
-#: odysseus/backend/engine.py:233 odysseus/ui/checksum_window.py:137
+#: odysseus/backend/engine.py:234 odysseus/ui/checksum_window.py:137
 msgid "Annulé"
 msgstr ""
 
-#: odysseus/backend/engine.py:318
+#: odysseus/backend/engine.py:319
 msgid "7-Zip n'a pas le décodeur RAR (retiré du paquet 7zip d'Ubuntu et de Debian pour des raisons de licence). Installez-le avec :"
 msgstr ""
 
-#: odysseus/backend/engine.py:237
+#: odysseus/backend/engine.py:238
 msgid "Mot de passe requis ou incorrect"
 msgstr ""
 
-#: odysseus/backend/engine.py:244 odysseus/backend/engine.py:251 odysseus/backend/engine.py:255
+#: odysseus/backend/engine.py:245 odysseus/backend/engine.py:252 odysseus/backend/engine.py:256
 msgid "Échec : "
 msgstr ""
 
-#: odysseus/backend/engine.py:336 odysseus/backend/pdf.py:216 odysseus/backend/search.py:197
+#: odysseus/backend/engine.py:337 odysseus/backend/pdf.py:218 odysseus/backend/search.py:197
 msgid "code {0}"
 msgstr ""
 
@@ -608,228 +608,228 @@ msgstr ""
 msgid "Ambiophonique"
 msgstr ""
 
-#: odysseus/backend/fileops.py:321
+#: odysseus/backend/fileops.py:330
 msgid "Le dossier « {0} » n'est plus le même : laissé en place"
 msgstr ""
 
-#: odysseus/backend/fileops.py:330
+#: odysseus/backend/fileops.py:339
 msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
 msgstr ""
 
-#: odysseus/backend/fileops.py:488
+#: odysseus/backend/fileops.py:497
 msgid "Le nom ne peut pas contenir « / »"
 msgstr ""
 
-#: odysseus/backend/fileops.py:783
+#: odysseus/backend/fileops.py:792
 msgid "Le support ne répond plus"
 msgstr ""
 
-#: odysseus/backend/fileops.py:323
+#: odysseus/backend/fileops.py:332
 msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
 msgstr ""
 
-#: odysseus/backend/fileops.py:325
+#: odysseus/backend/fileops.py:334
 msgid "Le lien symbolique « {0} » n'existe plus : laissé en place"
 msgstr ""
 
-#: odysseus/backend/fileops.py:945 odysseus/ui/actions_files.py:1939 odysseus/ui/actions_files.py:1984
+#: odysseus/backend/fileops.py:954 odysseus/ui/actions_files.py:1972 odysseus/ui/actions_files.py:2017
 msgid "Déplacement"
 msgstr ""
 
-#: odysseus/backend/fileops.py:945
+#: odysseus/backend/fileops.py:954
 msgid "Copie"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1509 odysseus/backend/gioops.py:503
+#: odysseus/backend/fileops.py:1518 odysseus/backend/gioops.py:503
 msgid "Retrait de la copie entamée…"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2586
+#: odysseus/backend/fileops.py:2656
 msgid "Vidage de la corbeille…"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2612 odysseus/backend/fileops.py:2679 odysseus/backend/fileops.py:2643 odysseus/backend/fileops.py:2649
+#: odysseus/backend/fileops.py:2688 odysseus/backend/fileops.py:2755 odysseus/backend/fileops.py:2719 odysseus/backend/fileops.py:2725
 msgid "n'est plus dans la corbeille"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2815 odysseus/ui/actions_files.py:817
+#: odysseus/backend/fileops.py:2891 odysseus/ui/actions_files.py:823
 msgid "{0} élément copié"
 msgid_plural "{0} éléments copiés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:474 odysseus/backend/gioops.py:128
+#: odysseus/backend/fileops.py:483 odysseus/backend/gioops.py:128
 msgid " (copie)"
 msgstr ""
 
-#: odysseus/backend/fileops.py:490
+#: odysseus/backend/fileops.py:499
 msgid "« {0} » n'est pas un nom valide"
 msgstr ""
 
-#: odysseus/backend/fileops.py:946
+#: odysseus/backend/fileops.py:955
 msgid "{verb} de « {name} » — {done} sur {total}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1056 odysseus/backend/gioops.py:510
+#: odysseus/backend/fileops.py:1065 odysseus/backend/gioops.py:510
 msgid "Vérification des copies…"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1110
+#: odysseus/backend/fileops.py:1119
 msgid "plus de 4 Go : trop gros pour une clé FAT32 (exFAT ou NTFS le permettent)"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2777
+#: odysseus/backend/fileops.py:2853
 msgid "Lien vers {0}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2791
+#: odysseus/backend/fileops.py:2867
 msgid "{0} élément mis à la corbeille"
 msgid_plural "{0} éléments mis à la corbeille"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2793
+#: odysseus/backend/fileops.py:2869
 msgid "{0} élément supprimé"
 msgid_plural "{0} éléments supprimés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2795
+#: odysseus/backend/fileops.py:2871
 msgid "{0} élément déplacé"
 msgid_plural "{0} éléments déplacés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2797
+#: odysseus/backend/fileops.py:2873
 msgid "{0} élément restauré"
 msgid_plural "{0} éléments restaurés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2800
+#: odysseus/backend/fileops.py:2876
 msgid "Permissions de {0} élément changées"
 msgid_plural "Permissions de {0} éléments changées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2803
+#: odysseus/backend/fileops.py:2879
 msgid "Métadonnées de {0} photo modifiées"
 msgid_plural "Métadonnées de {0} photos modifiées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2806
+#: odysseus/backend/fileops.py:2882
 msgid "Étiquettes de {0} fichier modifiées"
 msgid_plural "Étiquettes de {0} fichiers modifiées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2809
+#: odysseus/backend/fileops.py:2885
 msgid "{0} image enregistrée"
 msgid_plural "{0} images enregistrées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2812
+#: odysseus/backend/fileops.py:2888
 msgid "{0} élément renommé"
 msgid_plural "{0} éléments renommés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:2814
+#: odysseus/backend/fileops.py:2890
 msgid "{0} lien créé"
 msgid_plural "{0} liens créés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:949
+#: odysseus/backend/fileops.py:958
 msgid " · fichier {0} sur {1}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1521
+#: odysseus/backend/fileops.py:1530
 msgid "L'ancien élément ne peut pas revenir : copie laissée à destination"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1526
+#: odysseus/backend/fileops.py:1535
 msgid "L'ancien élément reste à la corbeille : sa place est prise"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1856 odysseus/backend/fileops.py:2046 odysseus/backend/fileops.py:2033 odysseus/backend/gioops.py:334
+#: odysseus/backend/fileops.py:1926 odysseus/backend/fileops.py:2116 odysseus/backend/fileops.py:2103 odysseus/backend/gioops.py:334
 msgid "Sa copie a changé ou disparu : original gardé"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2289
+#: odysseus/backend/fileops.py:2359
 msgid "Le dossier de destination n'existe pas : {0}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:474 odysseus/backend/gioops.py:128
+#: odysseus/backend/fileops.py:483 odysseus/backend/gioops.py:128
 msgid " (copie {0})"
 msgstr ""
 
-#: odysseus/backend/fileops.py:823
+#: odysseus/backend/fileops.py:832
 msgid "Copie différente de l'original : laissée à destination"
 msgstr ""
 
-#: odysseus/backend/fileops.py:824
+#: odysseus/backend/fileops.py:833
 msgid "Copie impossible à vérifier : laissée à destination"
 msgstr ""
 
 #. l'ancien = le fichier ou le dossier qu'on voulait remplacer ; {0} = l'erreur
-#: odysseus/backend/fileops.py:1989
+#: odysseus/backend/fileops.py:2059
 msgid "{0}. L'ancien est gardé dans le même dossier, sous le nom caché « {1} »"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2293 odysseus/backend/gioops.py:463
+#: odysseus/backend/fileops.py:2363 odysseus/backend/gioops.py:463
 msgid "Impossible de copier « {0} » dans lui-même"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2492
+#: odysseus/backend/fileops.py:2562
 msgid "Mise à la corbeille de « {0} »"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2653
+#: odysseus/backend/fileops.py:2729
 msgid "Emplacement d'origine inconnu"
 msgstr ""
 
-#: odysseus/backend/fileops.py:525
+#: odysseus/backend/fileops.py:534
 msgid "Préparation… {0} fichiers, {1}"
 msgstr ""
 
 #. « {0} : copie laissée à destination » : {0} est une erreur du système
-#: odysseus/backend/fileops.py:830
+#: odysseus/backend/fileops.py:839
 msgid "{0} : copie laissée à destination"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1174
+#: odysseus/backend/fileops.py:1183
 msgid "copie incomplète (taille différente de l'original)"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1780
+#: odysseus/backend/fileops.py:1789
 msgid "{0}. Le fichier modifié est gardé ici : {1}"
 msgstr ""
 
 #. « {0} : original gardé » : {0} est une erreur du système
-#: odysseus/backend/fileops.py:2077 odysseus/backend/gioops.py:345 odysseus/backend/gioops.py:515
+#: odysseus/backend/fileops.py:2147 odysseus/backend/gioops.py:345 odysseus/backend/gioops.py:515
 msgid "{0} : original gardé"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1275
+#: odysseus/backend/fileops.py:1284
 msgid "les liens symboliques ne peuvent pas être copiés sur ce support"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1309
+#: odysseus/backend/fileops.py:1318
 msgid "Fichier spécial ignoré"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2531
+#: odysseus/backend/fileops.py:2601
 msgid "Suppression… {0} sur {1}"
 msgstr ""
 
-#: odysseus/backend/folder_colors.py:23 odysseus/ui/pdf_dialogs.py:261
+#: odysseus/backend/folder_colors.py:23 odysseus/ui/pdf_dialogs.py:259
 msgid "Noir"
 msgstr ""
 
-#: odysseus/backend/folder_colors.py:23 odysseus/ui/pdf_dialogs.py:260
+#: odysseus/backend/folder_colors.py:23 odysseus/ui/pdf_dialogs.py:258
 msgid "Bleu"
 msgstr ""
 
@@ -845,7 +845,7 @@ msgstr ""
 msgid "Vert"
 msgstr ""
 
-#: odysseus/backend/folder_colors.py:24 odysseus/ui/pdf_dialogs.py:260
+#: odysseus/backend/folder_colors.py:24 odysseus/ui/pdf_dialogs.py:258
 msgid "Gris"
 msgstr ""
 
@@ -865,7 +865,7 @@ msgstr ""
 msgid "Pourpre"
 msgstr ""
 
-#: odysseus/backend/folder_colors.py:26 odysseus/ui/pdf_dialogs.py:260
+#: odysseus/backend/folder_colors.py:26 odysseus/ui/pdf_dialogs.py:258
 msgid "Rouge"
 msgstr ""
 
@@ -958,7 +958,7 @@ msgid "Image Windows, déduplication"
 msgstr ""
 
 #. précédé du nom de l'image et de « : »
-#: odysseus/backend/images.py:140
+#: odysseus/backend/images.py:139
 msgid "plusieurs pages ou images, seule la première serait gardée. L'original est laissé tel quel."
 msgstr ""
 
@@ -970,27 +970,27 @@ msgstr ""
 msgid "{0} ({1} sur {2})"
 msgstr ""
 
-#: odysseus/backend/images.py:218
+#: odysseus/backend/images.py:217
 msgid "ImageMagick a échoué"
 msgstr ""
 
-#: odysseus/backend/images.py:267 odysseus/ui/actions_files.py:1577
-msgid "Ce support n'a pas de corbeille."
-msgstr ""
-
-#: odysseus/backend/images.py:276
+#: odysseus/backend/images.py:265
 msgid "Aucune image n'a pu être traitée"
 msgstr ""
 
-#: odysseus/backend/images.py:221
+#: odysseus/backend/images.py:220
 msgid "Décodeur HEIC absent. Installez-le avec :\n{0}"
+msgstr ""
+
+#: odysseus/backend/images.py:244 odysseus/ui/actions_files.py:1605
+msgid "Ce support n'a pas de corbeille."
 msgstr ""
 
 #: odysseus/backend/keep.py:76 odysseus/backend/tags.py:465
 msgid "Ce fichier a plusieurs liens durs : le modifier les séparerait"
 msgstr ""
 
-#: odysseus/backend/media.py:231
+#: odysseus/backend/media.py:232
 msgid "Aucune piste audio n'a pu être extraite"
 msgstr ""
 
@@ -1014,7 +1014,7 @@ msgstr ""
 msgid "Par défaut"
 msgstr ""
 
-#: odysseus/backend/pdf.py:483
+#: odysseus/backend/pdf.py:485
 msgid "Dessin du filigrane…"
 msgstr ""
 
@@ -1022,51 +1022,51 @@ msgstr ""
 msgid "Le PDF produit est vide ou incomplet"
 msgstr ""
 
-#: odysseus/backend/pdf.py:239
+#: odysseus/backend/pdf.py:241
 msgid "Ghostscript est introuvable (sudo apt install ghostscript)"
 msgstr ""
 
-#: odysseus/backend/pdf.py:286
+#: odysseus/backend/pdf.py:288
 msgid "Aucun fichier à fusionner"
 msgstr ""
 
-#: odysseus/backend/pdf.py:458 odysseus/ui/menus.py:378
+#: odysseus/backend/pdf.py:460 odysseus/ui/menus.py:378
 msgid "Document vide"
 msgstr ""
 
-#: odysseus/backend/pdf.py:475
+#: odysseus/backend/pdf.py:477
 msgid "Indiquez un texte ou une image"
 msgstr ""
 
-#: odysseus/backend/pdf.py:533 odysseus/backend/pdf.py:578
+#: odysseus/backend/pdf.py:535 odysseus/backend/pdf.py:580
 msgid "Aucune page sélectionnée"
 msgstr ""
 
-#: odysseus/backend/pdf.py:543
+#: odysseus/backend/pdf.py:545
 msgid "Impossible de supprimer toutes les pages"
 msgstr ""
 
-#: odysseus/backend/pdf.py:511
+#: odysseus/backend/pdf.py:513
 msgid "Aplatissement"
 msgstr ""
 
-#: odysseus/backend/pdf.py:242
+#: odysseus/backend/pdf.py:244
 msgid "« {0} » n'est pas un PDF valide"
 msgstr ""
 
-#: odysseus/backend/pdf.py:490
+#: odysseus/backend/pdf.py:492
 msgid "Application sur {0} pages…"
 msgstr ""
 
-#: odysseus/backend/pdf.py:505
+#: odysseus/backend/pdf.py:507
 msgid "Installez qpdf pour appliquer un filigrane (sudo apt install qpdf)"
 msgstr ""
 
-#: odysseus/backend/pdf.py:509
+#: odysseus/backend/pdf.py:511
 msgid "L'aplatissement demande Ghostscript (sudo apt install ghostscript)"
 msgstr ""
 
-#: odysseus/backend/pdf.py:565 odysseus/backend/pdf.py:597
+#: odysseus/backend/pdf.py:567 odysseus/backend/pdf.py:599
 msgid "Installez qpdf (sudo apt install qpdf)"
 msgstr ""
 
@@ -1078,19 +1078,19 @@ msgstr ""
 msgid "Page {0} hors du document ({1} pages)"
 msgstr ""
 
-#: odysseus/backend/pdf.py:295
+#: odysseus/backend/pdf.py:297
 msgid "{0} : aucune page sélectionnée"
 msgstr ""
 
-#: odysseus/backend/pdf.py:304
+#: odysseus/backend/pdf.py:306
 msgid "Fusion de {0} fichiers…"
 msgstr ""
 
-#: odysseus/backend/pdf.py:323
+#: odysseus/backend/pdf.py:325
 msgid "Fusion"
 msgstr ""
 
-#: odysseus/backend/pdf.py:326
+#: odysseus/backend/pdf.py:328
 msgid "Installez qpdf pour fusionner des PDF (sudo apt install qpdf)"
 msgstr ""
 
@@ -1098,11 +1098,11 @@ msgstr ""
 msgid "« {0} » n'est pas un numéro de page"
 msgstr ""
 
-#: odysseus/backend/pdf.py:207
+#: odysseus/backend/pdf.py:209
 msgid "page {0} sur {1}"
 msgstr ""
 
-#: odysseus/backend/pdf.py:320
+#: odysseus/backend/pdf.py:322
 msgid "Le choix des pages demande qpdf ou pypdf (sudo apt install qpdf)"
 msgstr ""
 
@@ -1319,7 +1319,7 @@ msgstr ""
 msgid "Affichage"
 msgstr ""
 
-#: odysseus/features.py:37 odysseus/features.py:298 odysseus/ui/actions_archives.py:293 odysseus/ui/archive_dialogs.py:461
+#: odysseus/features.py:37 odysseus/features.py:298 odysseus/ui/actions_archives.py:283 odysseus/ui/archive_dialogs.py:461
 msgid "Fichiers"
 msgstr ""
 
@@ -1471,7 +1471,7 @@ msgstr ""
 msgid "Réduire la taille des PDF avec Ghostscript, comparaison avant / après"
 msgstr ""
 
-#: odysseus/features.py:101 odysseus/ui/pdf_dialogs.py:155
+#: odysseus/features.py:101 odysseus/ui/pdf_dialogs.py:153
 msgid "Fusionner des PDF"
 msgstr ""
 
@@ -1479,7 +1479,7 @@ msgstr ""
 msgid "Assembler plusieurs PDF dans l'ordre voulu, avec choix des pages"
 msgstr ""
 
-#: odysseus/features.py:105 odysseus/ui/pdf_dialogs.py:268
+#: odysseus/features.py:105 odysseus/ui/pdf_dialogs.py:266
 msgid "Filigrane PDF"
 msgstr ""
 
@@ -1487,7 +1487,7 @@ msgstr ""
 msgid "Texte ou image en filigrane, position, pages, aplatissement de sécurité"
 msgstr ""
 
-#: odysseus/features.py:109 odysseus/ui/pdf_dialogs.py:482
+#: odysseus/features.py:109 odysseus/ui/pdf_dialogs.py:480
 msgid "Pages PDF"
 msgstr ""
 
@@ -1503,7 +1503,7 @@ msgstr ""
 msgid "Extraire la piste audio des vidéos : MP3, M4A, OGG, OPUS, FLAC, WAV"
 msgstr ""
 
-#: odysseus/features.py:117 odysseus/ui/actions_tools.py:353
+#: odysseus/features.py:117 odysseus/ui/actions_tools.py:360
 msgid "Listes de lecture"
 msgstr ""
 
@@ -1567,7 +1567,7 @@ msgstr ""
 msgid "Redimensionner, pivoter et convertir des images (JPEG, PNG, WebP, HEIC…), plusieurs à la fois"
 msgstr ""
 
-#: odysseus/features.py:155 odysseus/ui/actions_files.py:1903 odysseus/ui/photo_meta_dialog.py:34
+#: odysseus/features.py:155 odysseus/ui/actions_files.py:1936 odysseus/ui/photo_meta_dialog.py:34
 msgid "Métadonnées des photos"
 msgstr ""
 
@@ -1687,486 +1687,494 @@ msgstr ""
 msgid "Recherche rapide dans le contenu des fichiers (sinon grep, plus lent)"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:394
+#: odysseus/ui/actions_archives.py:386
 msgid "Ajouter à l'archive ?"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:414 odysseus/ui/actions_archives.py:414 odysseus/ui/actions_files.py:1341 odysseus/ui/actions_files.py:1341
+#: odysseus/ui/actions_archives.py:406 odysseus/ui/actions_archives.py:406 odysseus/ui/actions_files.py:1369 odysseus/ui/actions_files.py:1369
 msgid "Renommer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:434
+#: odysseus/ui/actions_archives.py:426
 msgid "Supprimer de l'archive ?"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:450 odysseus/ui/actions_files.py:1429 odysseus/ui/actions_files.py:1481 odysseus/ui/actions_files.py:1509
+#: odysseus/ui/actions_archives.py:443 odysseus/ui/actions_files.py:1457 odysseus/ui/actions_files.py:1509 odysseus/ui/actions_files.py:1537
 msgid "Créer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:74 odysseus/ui/dialogs.py:455 odysseus/ui/jobs.py:216 odysseus/ui/menus.py:153
+#: odysseus/ui/actions_archives.py:72 odysseus/ui/dialogs.py:455 odysseus/ui/jobs.py:216 odysseus/ui/menus.py:153
 msgid "Ouvrir"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:118
+#: odysseus/ui/actions_archives.py:116
 msgid "Choisir les fichiers à compresser"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:330 odysseus/ui/archive_window.py:503
+#: odysseus/ui/actions_archives.py:320 odysseus/ui/archive_window.py:503
 msgid "Fichier volumineux : utilisez « Extraire »"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:360
+#: odysseus/ui/actions_archives.py:350
 msgid "Ajouter à l'archive"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:410
+#: odysseus/ui/actions_archives.py:402
 msgid "Renommage dans l'archive"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:447
+#: odysseus/ui/actions_archives.py:439
 msgid "Nouveau dossier dans l'archive"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:38 odysseus/ui/actions_archives.py:153
+#: odysseus/ui/actions_archives.py:38 odysseus/ui/actions_archives.py:151
 msgid "Rien n'a été supprimé."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:43 odysseus/ui/actions_archives.py:34 odysseus/ui/actions_archives.py:149 odysseus/ui/actions_archives.py:252
+#: odysseus/ui/actions_archives.py:41 odysseus/ui/actions_archives.py:34 odysseus/ui/actions_archives.py:147 odysseus/ui/actions_archives.py:242
 msgid "… et {0} autre"
 msgid_plural "… et {0} autres"
 msgstr[0] ""
 msgstr[1] ""
 
 #. {0} = nom d'une archive (féminin en français : « archive extraite »)
-#: odysseus/ui/actions_archives.py:65
+#: odysseus/ui/actions_archives.py:63
 msgid "{0} extraite"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:69
+#: odysseus/ui/actions_archives.py:67
 msgid "{0} archive extraite"
 msgid_plural "{0} archives extraites"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:128
+#: odysseus/ui/actions_archives.py:126
 msgid "Compression de {0} archives"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:131
+#: odysseus/ui/actions_archives.py:129
 msgid "Compression de {name}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:164
+#: odysseus/ui/actions_archives.py:160
 msgid "Avertissements de compression"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:236
+#: odysseus/ui/actions_archives.py:226
 msgid "L'archive n'a pas été supprimée"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:294 odysseus/ui/archive_window.py:113 odysseus/ui/archive_window.py:327 odysseus/ui/menus.py:53
-msgid "Taille"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:295
-msgid "Archive intègre ✔"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:299
-msgid "Test de {0}"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:318
-msgid "Lecture de {0}"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:348 odysseus/ui/archive_window.py:517
-msgid "Ouverture de {0}"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:356
-msgid "Archive ouverte depuis une autre archive : en lecture seule"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:357
-msgid "Ce format d'archive ne peut pas être modifié"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:407
-msgid "Élément renommé"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:435
-msgid "{0} sera retiré de {1}. Cette action est définitive."
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:40 odysseus/ui/actions_archives.py:154
-msgid "Ils n'ont pas été supprimés."
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:142
-msgid "Archives créées"
-msgstr ""
-
-#: odysseus/ui/actions_archives.py:265
+#: odysseus/ui/actions_archives.py:255
 msgid "Extraction de {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:270 odysseus/ui/actions_files.py:1020 odysseus/ui/jobs.py:220
+#: odysseus/ui/actions_archives.py:284 odysseus/ui/archive_window.py:113 odysseus/ui/archive_window.py:327 odysseus/ui/menus.py:53
+msgid "Taille"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:285
+msgid "Archive intègre ✔"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:289
+msgid "Test de {0}"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:308
+msgid "Lecture de {0}"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:338 odysseus/ui/archive_window.py:517
+msgid "Ouverture de {0}"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:346
+msgid "Archive ouverte depuis une autre archive : en lecture seule"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:347
+msgid "Ce format d'archive ne peut pas être modifié"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:399
+msgid "Élément renommé"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:427
+msgid "{0} sera retiré de {1}. Cette action est définitive."
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:140
+msgid "Archives créées"
+msgstr ""
+
+#: odysseus/ui/actions_archives.py:260 odysseus/ui/actions_files.py:1026 odysseus/ui/jobs.py:220
 msgid "{0} : annulé"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:367 odysseus/ui/actions_archives.py:380
+#: odysseus/ui/actions_archives.py:360
 msgid "Ajout dans {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:374
+#: odysseus/ui/actions_archives.py:367
 msgid "{0} élément ajouté"
 msgid_plural "{0} éléments ajoutés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:388
+#: odysseus/ui/actions_archives.py:380
 msgid "Remplacer {0} élément dans l'archive ?"
 msgid_plural "Remplacer {0} éléments dans l'archive ?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:390
+#: odysseus/ui/actions_archives.py:382
 msgid "L'archive contient déjà des éléments du même nom ; ils seront remplacés."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:395 odysseus/ui/actions_archives.py:437 odysseus/ui/actions_archives.py:391 odysseus/ui/actions_files.py:783
+#: odysseus/ui/actions_archives.py:387 odysseus/ui/actions_archives.py:429 odysseus/ui/actions_archives.py:383 odysseus/ui/actions_files.py:789
 msgid "Annuler"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:395 odysseus/ui/annotate.py:357 odysseus/ui/batch_rename.py:122
+#: odysseus/ui/actions_archives.py:387 odysseus/ui/annotate.py:357 odysseus/ui/batch_rename.py:122
 msgid "Ajouter"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:432
+#: odysseus/ui/actions_archives.py:424
 msgid "Suppression dans {0}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:437 odysseus/ui/actions_files.py:1578 odysseus/ui/actions_files.py:1617 odysseus/ui/actions_files.py:1637
+#: odysseus/ui/actions_archives.py:429 odysseus/ui/actions_files.py:1606 odysseus/ui/actions_files.py:1645 odysseus/ui/actions_files.py:1665
 msgid "Supprimer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:157
+#: odysseus/ui/actions_archives.py:153
 msgid "Originaux conservés"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:255
+#: odysseus/ui/actions_archives.py:245
 msgid "Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:294 odysseus/ui/preview.py:333 odysseus/ui/views.py:42
+#: odysseus/ui/actions_archives.py:284 odysseus/ui/preview.py:333 odysseus/ui/views.py:42
 msgid "Compressé"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:296
+#: odysseus/ui/actions_archives.py:286
 msgid "{0}\nAucune erreur détectée.\n\n{summary}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:391 odysseus/ui/actions_files.py:981 odysseus/ui/archive_dialogs.py:324 odysseus/ui/search_dialog.py:297
+#: odysseus/ui/actions_archives.py:383 odysseus/ui/actions_files.py:987 odysseus/ui/archive_dialogs.py:324 odysseus/ui/search_dialog.py:297
 msgid "Remplacer"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:429
+#: odysseus/ui/actions_archives.py:421
 msgid "{0} élément supprimé de l'archive"
 msgid_plural "{0} éléments supprimés de l'archive"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:449
+#: odysseus/ui/actions_archives.py:441
 msgid "Dossier créé"
 msgstr ""
 
 #. « {name} créée{size} » : {name} = nom de l'archive créée, {size} = « (12 Mo) » ou rien ; « créée » s'accorde avec « archive »
-#: odysseus/ui/actions_archives.py:141
+#: odysseus/ui/actions_archives.py:139
 msgid "{name} créée{size}"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:159 odysseus/ui/jobs.py:226
+#: odysseus/ui/actions_archives.py:155 odysseus/ui/jobs.py:226
 msgid "{0} a échoué"
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:239
+#: odysseus/ui/actions_archives.py:229
 msgid "{0} lien ignoré"
 msgid_plural "{0} liens ignorés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_archives.py:152
+#: odysseus/ui/actions_archives.py:150
 msgid "L'archive a été créée sans eux."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:246
+#: odysseus/ui/actions_archives.py:236
 msgid "Ces liens de l'archive pointaient hors du dossier d'extraction ; tout le reste a été extrait."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:248
+#: odysseus/ui/actions_archives.py:238
 msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
 msgstr ""
 
-#: odysseus/ui/actions_archives.py:293 odysseus/ui/archive_dialogs.py:462 odysseus/ui/preview.py:589 odysseus/ui/properties.py:607
+#: odysseus/ui/actions_archives.py:283 odysseus/ui/archive_dialogs.py:462 odysseus/ui/preview.py:589 odysseus/ui/properties.py:607
 msgid "Dossiers"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2310
+#: odysseus/ui/actions_files.py:2374
 msgid "Terminé (code {0}). Appuyez sur Entrée pour fermer."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:713
+#: odysseus/ui/actions_files.py:719
 msgid "Impossible d’utiliser ce lien car il ne pointe sur rien."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:955
+#: odysseus/ui/actions_files.py:961
 msgid "dossier"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:979 odysseus/ui/archive_dialogs.py:324
+#: odysseus/ui/actions_files.py:985 odysseus/ui/archive_dialogs.py:324
 msgid "Ignorer"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:980
+#: odysseus/ui/actions_files.py:986
 msgid "Garder les deux"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1489
+#: odysseus/ui/actions_files.py:1517
 msgid "Nouveau document.txt"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1509 odysseus/ui/actions_files.py:1493 odysseus/ui/actions_files.py:1494 odysseus/ui/menus.py:351
+#: odysseus/ui/actions_files.py:1537 odysseus/ui/actions_files.py:1521 odysseus/ui/actions_files.py:1522 odysseus/ui/menus.py:351
 msgid "Nouveau document"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1521
+#: odysseus/ui/actions_files.py:1549
 msgid "Création de liens"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1573
+#: odysseus/ui/actions_files.py:1601
 msgid "Impossible de déplacer le fichier vers la corbeille, voulez-vous le supprimer immédiatement ?"
 msgid_plural "Impossible de déplacer les fichiers vers la corbeille, voulez-vous les supprimer immédiatement ?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:1669
+#: odysseus/ui/actions_files.py:1698
 msgid "Vider tous les éléments de la corbeille ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1670
+#: odysseus/ui/actions_files.py:1699
 msgid "Tous les éléments de la corbeille seront définitivement supprimés."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1819 odysseus/ui/menus.py:35
+#: odysseus/ui/actions_files.py:1852 odysseus/ui/menus.py:35
 msgid "Annuler la dernière opération"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2229 odysseus/ui/search_dialog.py:353
+#: odysseus/ui/actions_files.py:2293 odysseus/ui/search_dialog.py:353
 msgid "Chemin copié"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2233
+#: odysseus/ui/actions_files.py:2297
 msgid "Emplacement copié"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2427
+#: odysseus/ui/actions_files.py:2491
 msgid "Supprimer définitivement « {name} » ?"
 msgid_plural "Supprimer définitivement les {n} éléments sélectionnés ?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:852
+#: odysseus/ui/actions_files.py:858
 msgid "Déplacer vers"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:852
+#: odysseus/ui/actions_files.py:858
 msgid "Copier vers"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:862
+#: odysseus/ui/actions_files.py:868
 msgid "L'autre panneau n'affiche pas un dossier"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:867
+#: odysseus/ui/actions_files.py:873
 msgid "Déplacer ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:971
+#: odysseus/ui/actions_files.py:977
 msgid "Le remplacement va effacer tous les fichiers dans ce dossier."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:976
+#: odysseus/ui/actions_files.py:982
 msgid "Appliquer à tous les conflits"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:981 odysseus/ui/pdf_dialogs.py:155
+#: odysseus/ui/actions_files.py:987 odysseus/ui/pdf_dialogs.py:153
 msgid "Fusionner"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1202 odysseus/ui/archive_window.py:113 odysseus/ui/archive_window.py:327 odysseus/ui/menus.py:53
+#: odysseus/ui/actions_files.py:1230 odysseus/ui/archive_window.py:113 odysseus/ui/archive_window.py:327 odysseus/ui/menus.py:53
 msgid "Nom"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1540
+#: odysseus/ui/actions_files.py:1568
 msgid "Mettre à la corbeille ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1616 odysseus/ui/actions_files.py:1636
+#: odysseus/ui/actions_files.py:1644 odysseus/ui/actions_files.py:1664
 msgid "Les éléments définitivement supprimés ne peuvent pas être restaurés"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1646
+#: odysseus/ui/actions_files.py:1674
 msgid "Restauration"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1711 odysseus/ui/properties.py:373
+#: odysseus/ui/actions_files.py:1740 odysseus/ui/properties.py:373
 msgid "Aucune application"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1711
+#: odysseus/ui/actions_files.py:1740
 msgid "Aucune application n'ouvre ce type de fichier."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1813 odysseus/ui/menus.py:35
+#: odysseus/ui/actions_files.py:1844 odysseus/ui/menus.py:35
 msgid "Rétablir"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1903 odysseus/ui/tag_dialog.py:95
-msgid "Étiquettes"
+#: odysseus/ui/actions_files.py:1937 odysseus/ui/actions_files.py:2267
+msgid "Annulation de la dernière opération"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2048
+#: odysseus/ui/actions_files.py:2081
 msgid "Une autre opération a été faite depuis : rien n'a été annulé"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2055
+#: odysseus/ui/actions_files.py:2088
 msgid "Rien à annuler"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2254 odysseus/ui/actions_files.py:2308
+#: odysseus/ui/actions_files.py:2318 odysseus/ui/actions_files.py:2372
 msgid "Aucun terminal trouvé"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2254 odysseus/ui/actions_files.py:2308
+#: odysseus/ui/actions_files.py:2318 odysseus/ui/actions_files.py:2372
 msgid "Indiquez votre terminal dans les préférences."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:624 odysseus/ui/pane.py:285
+#: odysseus/ui/actions_files.py:630 odysseus/ui/pane.py:285
 msgid "Impossible d'ouvrir"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:712
+#: odysseus/ui/actions_files.py:718
 msgid "Impossible d’utiliser ce lien car sa cible « {0} » n’existe pas."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:781
+#: odysseus/ui/actions_files.py:787
 msgid "« {0} » est démarqué"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:782
+#: odysseus/ui/actions_files.py:788
 msgid "{0} fichier démarqué"
 msgid_plural "{0} fichiers démarqués"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:829
+#: odysseus/ui/actions_files.py:835
 msgid "Rien à coller"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:833
+#: odysseus/ui/actions_files.py:839
 msgid "Les éléments sont déjà dans ce dossier"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:962
+#: odysseus/ui/actions_files.py:968
 msgid "Fusionner le dossier « {0} » ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:969
+#: odysseus/ui/actions_files.py:975
 msgid "Nouveau : {0}"
 msgstr ""
 
 #. des deux éléments du même nom que montre la question « Remplacer ? » (l'existant, le nouveau)
-#: odysseus/ui/actions_files.py:974
+#: odysseus/ui/actions_files.py:980
 msgid "L'un des deux a changé depuis la question précédente."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1169 odysseus/ui/actions_files.py:1458
+#: odysseus/ui/actions_files.py:1197 odysseus/ui/actions_files.py:1486
 msgid "Déplacement de {0} élément"
 msgid_plural "Déplacement de {0} éléments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:1170
+#: odysseus/ui/actions_files.py:1198
 msgid "Copie de {0} élément"
 msgid_plural "Copie de {0} éléments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:1566
+#: odysseus/ui/actions_files.py:1594
 msgid "Mise à la corbeille de {0} élément"
 msgid_plural "Mise à la corbeille de {0} éléments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:1614 odysseus/ui/actions_files.py:1630 odysseus/ui/actions_files.py:1581
+#: odysseus/ui/actions_files.py:1642 odysseus/ui/actions_files.py:1658 odysseus/ui/actions_files.py:1609
 msgid "Suppression définitive"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1652 odysseus/ui/pane.py:1151 odysseus/ui/sidebar.py:294
+#: odysseus/ui/actions_files.py:1681 odysseus/ui/pane.py:1151 odysseus/ui/sidebar.py:294
 msgid "La corbeille est vide"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1668 odysseus/ui/sidebar.py:567
+#: odysseus/ui/actions_files.py:1697 odysseus/ui/sidebar.py:567
 msgid "Vidage de la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1814
+#: odysseus/ui/actions_files.py:1845
 msgid "Annuler le renommage"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1814
+#: odysseus/ui/actions_files.py:1845
 msgid "Annuler le déplacement"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1815
+#: odysseus/ui/actions_files.py:1846
 msgid "Annuler la modification des étiquettes"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1816
+#: odysseus/ui/actions_files.py:1847
 msgid "Annuler la modification des métadonnées"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1817
+#: odysseus/ui/actions_files.py:1848
 msgid "Annuler la mise à la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1817
+#: odysseus/ui/actions_files.py:1848
 msgid "Annuler la copie"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1818
+#: odysseus/ui/actions_files.py:1849
 msgid "Annuler l'extraction"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1819
+#: odysseus/ui/actions_files.py:1849
+msgid "Annuler la compression"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:1850 odysseus/ui/actions_files.py:1850
+msgid "Annuler la modification"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:1851
+msgid "Annuler la restauration depuis la corbeille"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:1852
 msgid "Annuler la création"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2260 odysseus/ui/actions_files.py:2318
+#: odysseus/ui/actions_files.py:2324 odysseus/ui/actions_files.py:2382
 msgid "Impossible de lancer le terminal"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2275 odysseus/ui/actions_files.py:2281
+#: odysseus/ui/actions_files.py:2339 odysseus/ui/actions_files.py:2345
 msgid "Courriel impossible"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2275
+#: odysseus/ui/actions_files.py:2339
 msgid "Installez xdg-utils (sudo apt install xdg-utils)."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2332
+#: odysseus/ui/actions_files.py:2396
 msgid "Impossible de lancer Moly"
 msgstr ""
 
@@ -2174,175 +2182,195 @@ msgstr ""
 msgid "Contient encore un élément qui n'a pas pu revenir : laissé en place"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:716
+#: odysseus/ui/actions_files.py:722
 msgid "Le lien « {0} » est cassé. Voulez-vous le mettre à la corbeille ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:720 odysseus/ui/archive_window.py:242
+#: odysseus/ui/actions_files.py:726 odysseus/ui/archive_window.py:242
 msgid "Le lien « {0} » est cassé."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:816
+#: odysseus/ui/actions_files.py:822
 msgid "{0} élément coupé"
 msgid_plural "{0} éléments coupés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:868
+#: odysseus/ui/actions_files.py:874
 msgid "Déplacer {name} vers {dst} ?"
 msgid_plural "Déplacer {n} éléments vers {dst} ?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:963
+#: odysseus/ui/actions_files.py:969
 msgid "Remplacer le dossier « {0} » ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:964
+#: odysseus/ui/actions_files.py:970
 msgid "Remplacer « {0} » ?"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1095
+#: odysseus/ui/actions_files.py:1123
 msgid "{0} : certains éléments n'ont pas pu être traités"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1293
+#: odysseus/ui/actions_files.py:1321
 msgid "Utiliser le titre : « {0} »"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1330
+#: odysseus/ui/actions_files.py:1358
 msgid "Renommage impossible"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1424 odysseus/ui/actions_files.py:1505 odysseus/ui/actions_files.py:1455 odysseus/ui/archive_window.py:228
+#: odysseus/ui/actions_files.py:1452 odysseus/ui/actions_files.py:1533 odysseus/ui/actions_files.py:1483 odysseus/ui/archive_window.py:228
 msgid "Création impossible"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1667
+#: odysseus/ui/actions_files.py:1696
 msgid "Corbeille vidée"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1671 odysseus/ui/sidebar.py:575
+#: odysseus/ui/actions_files.py:1700 odysseus/ui/sidebar.py:575
 msgid "Vider la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1723
+#: odysseus/ui/actions_files.py:1752
 msgid "Ouverture impossible"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1808
+#: odysseus/ui/actions_files.py:1837
 msgid "Rétablir le renommage"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1808
+#: odysseus/ui/actions_files.py:1837
 msgid "Rétablir le déplacement"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1809
+#: odysseus/ui/actions_files.py:1838
 msgid "Rétablir la modification des étiquettes"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1810
+#: odysseus/ui/actions_files.py:1839
 msgid "Rétablir la modification des métadonnées"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1811
+#: odysseus/ui/actions_files.py:1840
 msgid "Rétablir la mise à la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1811
+#: odysseus/ui/actions_files.py:1840
 msgid "Rétablir la copie"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1812
+#: odysseus/ui/actions_files.py:1841
 msgid "Rétablir l'extraction"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1813
+#: odysseus/ui/actions_files.py:1841
+msgid "Rétablir la compression"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:1842 odysseus/ui/actions_files.py:1842
+msgid "Rétablir la modification"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:1843
+msgid "Rétablir la restauration depuis la corbeille"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:1844
 msgid "Rétablir la création"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1923
+#: odysseus/ui/actions_files.py:1956
 msgid "Rétablissement impossible"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2085 odysseus/ui/actions_tools.py:223
+#: odysseus/ui/actions_files.py:2118 odysseus/ui/actions_tools.py:223
 msgid "Annulation impossible"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2296
+#: odysseus/ui/actions_files.py:2227
+msgid "Sa version d'avant n'existe plus : laissé tel quel"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:2360
 msgid "{0} fichier envoyé vers {1}"
 msgid_plural "{0} fichiers envoyés vers {1}"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:704
+#: odysseus/ui/actions_files.py:710
 msgid "Impossible de lancer « {0} »"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:717 odysseus/ui/actions_files.py:1541 odysseus/ui/dialogs.py:399 odysseus/ui/menus.py:300
+#: odysseus/ui/actions_files.py:723 odysseus/ui/actions_files.py:1569 odysseus/ui/dialogs.py:399 odysseus/ui/menus.py:300
 msgid "Mettre à la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:870 odysseus/ui/column_chooser.py:75
+#: odysseus/ui/actions_files.py:876 odysseus/ui/column_chooser.py:75
 msgid "Déplacer"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:969
+#: odysseus/ui/actions_files.py:975
 msgid "Existant : {0}"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1721 odysseus/ui/dialogs.py:435
+#: odysseus/ui/actions_files.py:1750 odysseus/ui/dialogs.py:435
 msgid "Cette application ne sait pas ouvrir les fichiers distants."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1730
+#: odysseus/ui/actions_files.py:1759
 msgid "Accès administrateur refusé"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1872
+#: odysseus/ui/actions_files.py:1905
 msgid "Version gardée introuvable"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2084
+#: odysseus/ui/actions_files.py:1936 odysseus/ui/tag_dialog.py:95
+msgid "Étiquettes"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:2117
 msgid "Renommage annulé"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2103 odysseus/ui/actions_files.py:2143
+#: odysseus/ui/actions_files.py:2136 odysseus/ui/actions_files.py:2176
 msgid "Annulation du déplacement"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2347
+#: odysseus/ui/actions_files.py:2222
+msgid "Laissé en place : c'est peut-être la seule copie"
+msgstr ""
+
+#: odysseus/ui/actions_files.py:2411
 msgid "Impossible de lancer {0}"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:968
+#: odysseus/ui/actions_files.py:974
 msgid "Un élément du même nom existe déjà dans « {0} »."
 msgstr ""
 
-#: odysseus/ui/actions_files.py:1033
+#: odysseus/ui/actions_files.py:1039
 msgid "{0} erreur"
 msgid_plural "{0} erreurs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_files.py:1994
+#: odysseus/ui/actions_files.py:2027
 msgid "Mise à la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2165 odysseus/ui/actions_files.py:2013
+#: odysseus/ui/actions_files.py:2198 odysseus/ui/actions_files.py:2046
 msgid "Restauration depuis la corbeille"
 msgstr ""
 
-#: odysseus/ui/actions_files.py:2203
-msgid "Annulation : mise à la corbeille"
-msgstr ""
-
-#: odysseus/ui/actions_tools.py:315
+#: odysseus/ui/actions_tools.py:314
 msgid "Créer une liste de lecture"
 msgstr ""
 
-#: odysseus/ui/actions_tools.py:315
+#: odysseus/ui/actions_tools.py:314
 msgid "Nom de la liste"
 msgstr ""
 
@@ -2350,11 +2378,11 @@ msgstr ""
 msgid "Programme manquant"
 msgstr ""
 
-#: odysseus/ui/actions_tools.py:294 odysseus/ui/menus.py:240
+#: odysseus/ui/actions_tools.py:293 odysseus/ui/menus.py:240
 msgid "Liste de lecture"
 msgstr ""
 
-#: odysseus/ui/actions_tools.py:352
+#: odysseus/ui/actions_tools.py:359
 msgid "Ajouter à une liste de lecture"
 msgstr ""
 
@@ -2374,11 +2402,11 @@ msgid_plural "Métadonnées de {0} photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_tools.py:265
+#: odysseus/ui/actions_tools.py:264
 msgid "Vérification de {0}"
 msgstr ""
 
-#: odysseus/ui/actions_tools.py:346 odysseus/ui/actions_tools.py:314
+#: odysseus/ui/actions_tools.py:353 odysseus/ui/actions_tools.py:313
 msgid "Liste de lecture {0}"
 msgstr ""
 
@@ -2392,7 +2420,7 @@ msgid_plural "{0} fichiers ont été modifiés sans pouvoir être gardés pour C
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/actions_tools.py:339
+#: odysseus/ui/actions_tools.py:346
 msgid "{0} morceau ajouté à {1}"
 msgid_plural "{0} morceaux ajoutés à {1}"
 msgstr[0] ""
@@ -2406,11 +2434,11 @@ msgstr ""
 msgid "« {0} » n'est pas un PDF valide ou il est endommagé."
 msgstr ""
 
-#: odysseus/ui/actions_tools.py:311
+#: odysseus/ui/actions_tools.py:310
 msgid "Liste de lecture créée : {0}"
 msgstr ""
 
-#: odysseus/ui/actions_tools.py:342
+#: odysseus/ui/actions_tools.py:349
 msgid "{0} déjà dans la liste"
 msgid_plural "{0} déjà dans la liste"
 msgstr[0] ""
@@ -2444,7 +2472,7 @@ msgstr ""
 msgid "Pixelliser (masquer)"
 msgstr ""
 
-#: odysseus/ui/annotate.py:25 odysseus/ui/annotate.py:352 odysseus/ui/pdf_dialogs.py:282 odysseus/ui/pdf_dialogs.py:284
+#: odysseus/ui/annotate.py:25 odysseus/ui/annotate.py:352 odysseus/ui/pdf_dialogs.py:280 odysseus/ui/pdf_dialogs.py:282
 msgid "Texte"
 msgstr ""
 
@@ -2484,7 +2512,7 @@ msgstr ""
 msgid "Enregistrer sous… (Ctrl+Maj+S)"
 msgstr ""
 
-#: odysseus/ui/annotate.py:188 odysseus/ui/pdf_dialogs.py:302
+#: odysseus/ui/annotate.py:188 odysseus/ui/pdf_dialogs.py:300
 msgid "Couleur"
 msgstr ""
 
@@ -2700,7 +2728,7 @@ msgstr ""
 msgid "Nouvelle archive"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:89 odysseus/ui/pdf_dialogs.py:168 odysseus/ui/pdf_dialogs.py:504 odysseus/ui/pdf_dialogs.py:338
+#: odysseus/ui/archive_dialogs.py:89 odysseus/ui/pdf_dialogs.py:166 odysseus/ui/pdf_dialogs.py:502 odysseus/ui/pdf_dialogs.py:336
 msgid "Enregistrer sous"
 msgstr ""
 
@@ -2808,7 +2836,7 @@ msgstr ""
 msgid "AES-256 — conservez votre mot de passe en lieu sûr"
 msgstr ""
 
-#: odysseus/ui/archive_dialogs.py:112 odysseus/ui/common.py:246 odysseus/ui/pane.py:293
+#: odysseus/ui/archive_dialogs.py:112 odysseus/ui/common.py:251 odysseus/ui/pane.py:293
 msgid "Mot de passe"
 msgstr ""
 
@@ -2910,7 +2938,7 @@ msgid_plural "{0} éléments sélectionnés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/archive_dialogs.py:353 odysseus/ui/audio_dialog.py:34 odysseus/ui/audio_dialog.py:36 odysseus/ui/image_dialog.py:90
+#: odysseus/ui/archive_dialogs.py:353 odysseus/ui/audio_dialog.py:34 odysseus/ui/audio_dialog.py:36 odysseus/ui/image_dialog.py:91
 msgid "Dossier de destination"
 msgstr ""
 
@@ -2994,7 +3022,7 @@ msgid_plural "{0} éléments"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/archive_window.py:413 odysseus/ui/audio_dialog.py:42 odysseus/ui/pane.py:904 odysseus/ui/pdf_dialogs.py:50
+#: odysseus/ui/archive_window.py:413 odysseus/ui/audio_dialog.py:42 odysseus/ui/pane.py:904 odysseus/ui/pdf_dialogs.py:48
 msgid "{0} fichier"
 msgid_plural "{0} fichiers"
 msgstr[0] ""
@@ -3020,11 +3048,11 @@ msgstr ""
 msgid "Extraire l'audio"
 msgstr ""
 
-#: odysseus/ui/audio_dialog.py:30 odysseus/ui/pdf_dialogs.py:61
+#: odysseus/ui/audio_dialog.py:30 odysseus/ui/pdf_dialogs.py:59
 msgid "Qualité"
 msgstr ""
 
-#: odysseus/ui/audio_dialog.py:24 odysseus/ui/pdf_dialogs.py:58
+#: odysseus/ui/audio_dialog.py:24 odysseus/ui/pdf_dialogs.py:56
 msgid "Réglages"
 msgstr ""
 
@@ -3204,7 +3232,7 @@ msgstr ""
 msgid "Le fichier est intact"
 msgstr ""
 
-#: odysseus/ui/checksum_window.py:83 odysseus/ui/common.py:576 odysseus/ui/dialogs.py:363 odysseus/ui/jobs.py:158
+#: odysseus/ui/checksum_window.py:83 odysseus/ui/common.py:581 odysseus/ui/dialogs.py:363 odysseus/ui/jobs.py:158
 msgid "Copier"
 msgstr ""
 
@@ -3224,11 +3252,11 @@ msgstr ""
 msgid "Correspond ({0})"
 msgstr ""
 
-#: odysseus/ui/column_chooser.py:72 odysseus/ui/pdf_dialogs.py:127
+#: odysseus/ui/column_chooser.py:72 odysseus/ui/pdf_dialogs.py:125
 msgid "Déplacer vers le haut"
 msgstr ""
 
-#: odysseus/ui/column_chooser.py:73 odysseus/ui/pdf_dialogs.py:128
+#: odysseus/ui/column_chooser.py:73 odysseus/ui/pdf_dialogs.py:126
 msgid "Déplacer vers le bas"
 msgstr ""
 
@@ -3240,117 +3268,122 @@ msgstr ""
 msgid "N'appliquer qu'au dossier actuel"
 msgstr ""
 
-#: odysseus/ui/common.py:275
+#. où vont les fichiers remplacés ou supprimés par l'option ; support = disque, clé, partage réseau
+#: odysseus/ui/common.py:25
+msgid "À la corbeille, si ce support en a une"
+msgstr ""
+
+#: odysseus/ui/common.py:280
 msgid "Valider"
 msgstr ""
 
-#: odysseus/ui/common.py:567
+#: odysseus/ui/common.py:572
 msgid "Commande équivalente"
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "janv."
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "févr."
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "mars"
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "avril"
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "mai"
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "juin"
 msgstr ""
 
-#: odysseus/ui/common.py:619
+#: odysseus/ui/common.py:624
 msgid "juil."
 msgstr ""
 
-#: odysseus/ui/common.py:620
+#: odysseus/ui/common.py:625
 msgid "août"
 msgstr ""
 
-#: odysseus/ui/common.py:620
+#: odysseus/ui/common.py:625
 msgid "sept."
 msgstr ""
 
-#: odysseus/ui/common.py:620
+#: odysseus/ui/common.py:625
 msgid "oct."
 msgstr ""
 
-#: odysseus/ui/common.py:620
+#: odysseus/ui/common.py:625
 msgid "nov."
 msgstr ""
 
-#: odysseus/ui/common.py:620
+#: odysseus/ui/common.py:625
 msgid "déc."
 msgstr ""
 
-#: odysseus/ui/common.py:252 odysseus/ui/pane.py:288
+#: odysseus/ui/common.py:257 odysseus/ui/pane.py:288
 msgid "Archive protégée"
 msgstr ""
 
-#: odysseus/ui/common.py:254 odysseus/ui/pane.py:297
+#: odysseus/ui/common.py:259 odysseus/ui/pane.py:297
 msgid "Déverrouiller"
 msgstr ""
 
-#: odysseus/ui/common.py:611
+#: odysseus/ui/common.py:616
 msgid "Aucun élément"
 msgstr ""
 
-#: odysseus/ui/common.py:251
+#: odysseus/ui/common.py:256
 msgid "Le mot de passe est incorrect. Réessayez.\n"
 msgstr ""
 
-#: odysseus/ui/common.py:560
+#: odysseus/ui/common.py:565
 msgid "Parcourir…"
 msgstr ""
 
-#: odysseus/ui/common.py:570
+#: odysseus/ui/common.py:575
 msgid "Afficher la commande"
 msgstr ""
 
-#: odysseus/ui/common.py:570
+#: odysseus/ui/common.py:575
 msgid "Utile pour vos scripts"
 msgstr ""
 
-#: odysseus/ui/common.py:615
+#: odysseus/ui/common.py:620
 msgid "{name} et {n} autre"
 msgid_plural "{name} et {n} autres"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/common.py:633
+#: odysseus/ui/common.py:638
 msgid "{day} {month} {year}"
 msgstr ""
 
-#: odysseus/ui/common.py:316
+#: odysseus/ui/common.py:321
 msgid "Impossible directement sur {0}"
 msgstr ""
 
-#: odysseus/ui/common.py:317
+#: odysseus/ui/common.py:322
 msgid "Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat vers {0}."
 msgstr ""
 
-#: odysseus/ui/common.py:630
+#: odysseus/ui/common.py:635
 msgid "Aujourd'hui à {0}"
 msgstr ""
 
-#: odysseus/ui/common.py:632
+#: odysseus/ui/common.py:637
 msgid "Hier à {0}"
 msgstr ""
 
-#: odysseus/ui/common.py:577
+#: odysseus/ui/common.py:582
 msgid "Commande copiée"
 msgstr ""
 
@@ -3454,7 +3487,7 @@ msgstr ""
 msgid "Taille (plus gros d'abord)"
 msgstr ""
 
-#: odysseus/ui/dialogs.py:89 odysseus/ui/menus.py:53 odysseus/ui/pdf_dialogs.py:282 odysseus/ui/preview.py:309
+#: odysseus/ui/dialogs.py:89 odysseus/ui/menus.py:53 odysseus/ui/pdf_dialogs.py:280 odysseus/ui/preview.py:309
 msgid "Type"
 msgstr ""
 
@@ -4133,47 +4166,39 @@ msgstr ""
 msgid "Remplacer les originaux"
 msgstr ""
 
-#: odysseus/ui/image_dialog.py:85
+#: odysseus/ui/image_dialog.py:86
 msgid "Ajouter au nom des nouvelles images"
 msgstr ""
 
-#: odysseus/ui/image_dialog.py:90
+#: odysseus/ui/image_dialog.py:91
 msgid "À côté de chaque image"
 msgstr ""
 
-#: odysseus/ui/image_dialog.py:150
-msgid "Les images changent de format : les originaux iront à la corbeille une fois les nouvelles images enregistrées."
-msgstr ""
-
 #. suffixe ajouté au nom d'une image (« photo (redimensionnée).jpg ») ; accordé avec « image »
-#: odysseus/ui/image_dialog.py:87
+#: odysseus/ui/image_dialog.py:88
 msgid " (redimensionnée)"
 msgstr ""
 
 #. suffixe ajouté au nom d'une image (« photo (redimensionnée).jpg ») ; accordé avec « image »
-#: odysseus/ui/image_dialog.py:87
+#: odysseus/ui/image_dialog.py:88
 msgid " (pivotée)"
 msgstr ""
 
-#: odysseus/ui/image_dialog.py:153
-msgid "Chaque original est remplacé d'un coup, une fois la nouvelle image complète : jamais d'image à moitié écrite."
+#: odysseus/ui/image_dialog.py:150
+msgid "Exemple : {0}"
 msgstr ""
 
-#: odysseus/ui/image_dialog.py:184
+#: odysseus/ui/image_dialog.py:177
 msgid "Traitement de {0} image"
 msgid_plural "Traitement de {0} images"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/image_dialog.py:100
+#: odysseus/ui/image_dialog.py:101
 msgid "{0} image"
 msgid_plural "{0} images"
 msgstr[0] ""
 msgstr[1] ""
-
-#: odysseus/ui/image_dialog.py:157
-msgid "Exemple : {0}"
-msgstr ""
 
 #: odysseus/ui/jobs.py:150
 msgid "Commandes :\n"
@@ -4689,323 +4714,323 @@ msgstr ""
 msgid "Administrateur"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:258
+#: odysseus/ui/pdf_dialogs.py:256
 msgid "Centre"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:258
+#: odysseus/ui/pdf_dialogs.py:256
 msgid "Mosaïque (répété)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:258
+#: odysseus/ui/pdf_dialogs.py:256
 msgid "En haut à gauche"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:258
+#: odysseus/ui/pdf_dialogs.py:256
 msgid "En haut à droite"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:259
+#: odysseus/ui/pdf_dialogs.py:257
 msgid "En bas à gauche"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:259
+#: odysseus/ui/pdf_dialogs.py:257
 msgid "En bas à droite"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:259
+#: odysseus/ui/pdf_dialogs.py:257
 msgid "En haut"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:259
+#: odysseus/ui/pdf_dialogs.py:257
 msgid "En bas"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:19
+#: odysseus/ui/pdf_dialogs.py:20
 msgid "Documents PDF"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:472
+#: odysseus/ui/pdf_dialogs.py:470
 msgid "Extraire les pages choisies"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:472
+#: odysseus/ui/pdf_dialogs.py:470
 msgid "Supprimer les pages choisies"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:473
+#: odysseus/ui/pdf_dialogs.py:471
 msgid "Pivoter de 90° vers la droite"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:473
+#: odysseus/ui/pdf_dialogs.py:471
 msgid "Pivoter de 90° vers la gauche"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:474
+#: odysseus/ui/pdf_dialogs.py:472
 msgid "Pivoter de 180°"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:474
+#: odysseus/ui/pdf_dialogs.py:472
 msgid "Éclater en fichiers séparés"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:49
+#: odysseus/ui/pdf_dialogs.py:47
 msgid "Compresser le PDF"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:49
+#: odysseus/ui/pdf_dialogs.py:47
 msgid "Compresser"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:188
+#: odysseus/ui/pdf_dialogs.py:186
 msgid "Ajouter des PDF"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:268 odysseus/ui/pdf_dialogs.py:482 odysseus/ui/photo_meta_dialog.py:34
+#: odysseus/ui/pdf_dialogs.py:266 odysseus/ui/pdf_dialogs.py:480 odysseus/ui/photo_meta_dialog.py:34
 msgid "Appliquer"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:286
+#: odysseus/ui/pdf_dialogs.py:284
 msgid "Image (PNG, JPEG, SVG…)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:299 odysseus/ui/pdf_dialogs.py:384
+#: odysseus/ui/pdf_dialogs.py:297 odysseus/ui/pdf_dialogs.py:382
 msgid "Taille (points)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:313
+#: odysseus/ui/pdf_dialogs.py:311
 msgid "Opacité (%)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:317
+#: odysseus/ui/pdf_dialogs.py:315
 msgid "Angle (degrés)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:320
+#: odysseus/ui/pdf_dialogs.py:318
 msgid "Position"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:331
+#: odysseus/ui/pdf_dialogs.py:329
 msgid "Résolution de l'aplatissement (ppp)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:495
+#: odysseus/ui/pdf_dialogs.py:493
 msgid "Action"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:502
+#: odysseus/ui/pdf_dialogs.py:500
 msgid "Pages par fichier"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:63
+#: odysseus/ui/pdf_dialogs.py:61
 msgid "Convertir en niveaux de gris"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:63
+#: odysseus/ui/pdf_dialogs.py:61
 msgid "Encore plus léger"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:65
+#: odysseus/ui/pdf_dialogs.py:63
 msgid "Remplacer les fichiers d'origine"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:67 odysseus/ui/pdf_dialogs.py:342
+#: odysseus/ui/pdf_dialogs.py:65 odysseus/ui/pdf_dialogs.py:340
 msgid "Suffixe des fichiers produits"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:67
+#: odysseus/ui/pdf_dialogs.py:65
 msgid "-optimisé"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:95
+#: odysseus/ui/pdf_dialogs.py:93
 msgid "Compression terminée"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:124
+#: odysseus/ui/pdf_dialogs.py:122
 msgid "Pages à garder, ex. 1-3, 5, 8-"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:133
+#: odysseus/ui/pdf_dialogs.py:131
 msgid "Retirer"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:147
+#: odysseus/ui/pdf_dialogs.py:145
 msgid "aucune page"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:156
+#: odysseus/ui/pdf_dialogs.py:154
 msgid "Ordre des documents"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:157
+#: odysseus/ui/pdf_dialogs.py:155
 msgid "Glissez les lignes pour changer l'ordre. Indiquez les pages à garder de chaque fichier."
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:159
+#: odysseus/ui/pdf_dialogs.py:157
 msgid "Ajouter des PDF…"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:165 odysseus/ui/pdf_dialogs.py:336
+#: odysseus/ui/pdf_dialogs.py:163 odysseus/ui/pdf_dialogs.py:334
 msgid "Résultat"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:227
+#: odysseus/ui/pdf_dialogs.py:225
 msgid "Ajoutez au moins deux documents"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:281
+#: odysseus/ui/pdf_dialogs.py:279
 msgid "Filigrane"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:282
+#: odysseus/ui/pdf_dialogs.py:280
 msgid "Image"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:284
+#: odysseus/ui/pdf_dialogs.py:282
 msgid "CONFIDENTIEL"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:295
+#: odysseus/ui/pdf_dialogs.py:293
 msgid "Police"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:311
+#: odysseus/ui/pdf_dialogs.py:309
 msgid "Disposition"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:322
+#: odysseus/ui/pdf_dialogs.py:320
 msgid "Pages (vide = toutes, ex. 1, 3-5)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:326
+#: odysseus/ui/pdf_dialogs.py:324
 msgid "Sécurité"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:327
+#: odysseus/ui/pdf_dialogs.py:325
 msgid "Aplatir (pages converties en images)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:328
+#: odysseus/ui/pdf_dialogs.py:326
 msgid "Le filigrane ne peut plus être retiré ; texte non sélectionnable"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:384
+#: odysseus/ui/pdf_dialogs.py:382
 msgid "Largeur (% de la page)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:449 odysseus/ui/pdf_dialogs.py:338 odysseus/ui/pdf_dialogs.py:342
+#: odysseus/ui/pdf_dialogs.py:447 odysseus/ui/pdf_dialogs.py:336 odysseus/ui/pdf_dialogs.py:340
 msgid "-filigrane"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:494
+#: odysseus/ui/pdf_dialogs.py:492
 msgid "Opération"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:498
+#: odysseus/ui/pdf_dialogs.py:496
 msgid "Pages (ex. 1-3, 5, 8-)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:504
+#: odysseus/ui/pdf_dialogs.py:502
 msgid "-pages"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:564
+#: odysseus/ui/pdf_dialogs.py:562
 msgid "Choisissez des pages"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:96
+#: odysseus/ui/pdf_dialogs.py:94
 msgid "Compression de {0} PDF"
 msgid_plural "Compression de {0} PDF"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pdf_dialogs.py:168
+#: odysseus/ui/pdf_dialogs.py:166
 msgid "fusion.pdf"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:169 odysseus/ui/pdf_dialogs.py:505 odysseus/ui/pdf_dialogs.py:339
+#: odysseus/ui/pdf_dialogs.py:167 odysseus/ui/pdf_dialogs.py:503 odysseus/ui/pdf_dialogs.py:337
 msgid "Enregistrer le PDF"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:239
+#: odysseus/ui/pdf_dialogs.py:237
 msgid "Fusion de {0} PDF"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:287
+#: odysseus/ui/pdf_dialogs.py:285
 msgid "Choisir une image"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:302
+#: odysseus/ui/pdf_dialogs.py:300
 msgid "Personnalisée…"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:460
+#: odysseus/ui/pdf_dialogs.py:458
 msgid "Filigrane sur {0} PDF"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:485
+#: odysseus/ui/pdf_dialogs.py:483
 msgid "cliquez sur les vignettes pour choisir les pages"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:601
+#: odysseus/ui/pdf_dialogs.py:599
 msgid "Pages de {0}"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:123
+#: odysseus/ui/pdf_dialogs.py:121
 msgid "toutes ({0} p.)"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:229
+#: odysseus/ui/pdf_dialogs.py:227
 msgid "{0} page au total"
 msgid_plural "{0} pages au total"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pdf_dialogs.py:240 odysseus/ui/pdf_dialogs.py:602
+#: odysseus/ui/pdf_dialogs.py:238 odysseus/ui/pdf_dialogs.py:600
 msgid "{0} créé"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:461
+#: odysseus/ui/pdf_dialogs.py:459
 msgid "{0} PDF filigrané"
 msgid_plural "{0} PDF filigranés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pdf_dialogs.py:577
+#: odysseus/ui/pdf_dialogs.py:575
 msgid "{0} fichier sera créé"
 msgid_plural "{0} fichiers seront créés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pdf_dialogs.py:590
+#: odysseus/ui/pdf_dialogs.py:588
 msgid "Éclatement de {0}"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:444
+#: odysseus/ui/pdf_dialogs.py:442
 msgid "Pages invalides"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:574
+#: odysseus/ui/pdf_dialogs.py:572
 msgid "{0} page choisie"
 msgid_plural "{0} pages choisies"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pdf_dialogs.py:592
+#: odysseus/ui/pdf_dialogs.py:590
 msgid "{0} fichier créé"
 msgid_plural "{0} fichiers créés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/ui/pdf_dialogs.py:89
+#: odysseus/ui/pdf_dialogs.py:87
 msgid "{0} : déjà optimal, laissé tel quel ({1})"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:289 odysseus/ui/properties.py:656 odysseus/ui/tag_dialog.py:305
+#: odysseus/ui/pdf_dialogs.py:287 odysseus/ui/properties.py:656 odysseus/ui/tag_dialog.py:305
 msgid "Images"
 msgstr ""
 
-#: odysseus/ui/pdf_dialogs.py:484
+#: odysseus/ui/pdf_dialogs.py:482
 msgid "{0} page"
 msgid_plural "{0} pages"
 msgstr[0] ""
