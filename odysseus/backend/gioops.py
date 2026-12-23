@@ -129,8 +129,32 @@ def _variants(name: str):
         yield f"{stem}{suffix}{ext}"
 
 
-def unique_child(folder: Gio.File, name: str) -> Gio.File:
-    return next(child for n in _variants(name) if not _exists(child := child_named(folder, n)))
+def _onedrive(f: Gio.File) -> bool:
+    """Chez OneDrive, « Photo.jpg » et « photo.jpg » ne font qu'un : envoyer l'un REMPLACE l'autre, sans un mot, et GVfs
+    les croit différents. Il ne dit pas non plus si une suppression a été refusée (GVfs 1.54, libmsgraph 0.2)."""
+    return f.get_uri().startswith("onedrive:")
+
+
+def _taken(folder: Gio.File) -> Optional[set]:
+    """Les noms déjà pris dans ce dossier de OneDrive, sans leur casse. None ailleurs : chacun se demande (`_exists`)."""
+    return {info.get_name().casefold() for info in children(folder, ANSWER_S)} if _onedrive(folder) else None
+
+
+def unique_child(folder: Gio.File, name: str, taken: Optional[set] = None) -> Gio.File:
+    """« nom », « nom (copie) »… : le premier de libre. taken : `_taken(folder)`, où il est noté."""
+    if taken is None:
+        return next(child for n in _variants(name) if not _exists(child := child_named(folder, n)))
+    name = next(n for n in _variants(valid_name(name, folder)) if n.casefold() not in taken)
+    taken.add(name.casefold())
+    return child_named(folder, name)
+
+
+def _new_child(folder: Gio.File, name: str) -> Gio.File:
+    """L'élément à créer sous ce nom, pas un autre ; OneDrive : refusé s'il est pris, à la casse près."""
+    if valid_name(name, folder).casefold() in (_taken(folder) or ()):
+        raise GLib.Error.new_literal(Gio.io_error_quark(), tr("« {0} » existe déjà").format(name),
+                                     Gio.IOErrorEnum.EXISTS)
+    return child_named(folder, name)
 
 
 def _is_dir(f: Gio.File) -> bool:
@@ -348,6 +372,12 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
                 keep(child, rel, why(e))
                 continue
         gone.add(rel)
+    if _onedrive(src) and gone:                  # une seule demande, à la fin : voir `_check_gone`
+        still = _try_look(src)
+        for child, rel, _is_dir, _size_ in entries:
+            if rel in gone and _under(src, child) in still:
+                gone.discard(rel)
+                keep(child, rel, tr("OneDrive a refusé de le supprimer"))
     moved = []
     for child, rel, _is_dir, _size_ in entries:
         if rel not in gone or rel not in placed:
@@ -385,7 +415,7 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
 def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors: Optional[list],
                   prog: _Progress, placed: Optional[dict] = None) -> dict:
     """Renvoie ce qui a été posé : {chemin relatif : `_Placed`}."""
-    made = {(): dst}
+    made, names = {(): dst}, {}                   # names : OneDrive, dossier -> noms déjà donnés
     placed = {} if placed is None else placed
     trust = _trust(dst.get_path()) if dst.is_native() else ""
     for child, rel, is_dir, size in entries:
@@ -393,7 +423,8 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
         parent = made.get(rel[:-1]) if rel else None
         if rel and parent is None:
             continue                              # son dossier n'a pas pu être créé (erreur déjà notée)
-        target = child_named(parent, rel[-1]) if rel else dst
+        target = dst if not rel else unique_child(parent, rel[-1], names.setdefault(rel[:-1], set())) \
+            if _onedrive(dst) else child_named(parent, rel[-1])
         label = rel[-1] if rel else source_name(src)
         try:
             if is_dir:
@@ -474,7 +505,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
         sources = [s for s in sources if not any(up in going for up in _above(_where(gfile(s))))]
     if not move:
         return _copy_all(job, sources, folder, _Progress(job), res)
-    patience = Patience()
+    patience, taken = Patience(), _taken(folder)
     for i, s in enumerate(sources):
         job.check_cancel()
         src, prog = gfile(s), _Progress(job, (i, len(sources)))
@@ -483,7 +514,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
             info = src.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
             name = (info.get_attribute_string("standard::display-name") if not src.is_native() else None) \
                 or src.get_basename() or "?"
-            dst = unique_child(folder, title or name)
+            dst = unique_child(folder, title or name, taken)
             try:
                 # un simple renommage, ou rien : seul, GIO copie un fichier puis supprime l'original sans rien vérifier
                 # (la version enregistrée pendant l'envoi disparaissait), sans avancement et sans pouvoir être annulé
@@ -566,7 +597,7 @@ def replay(job: Job, res: Result, pairs: list, back: bool):
 def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, res: Result) -> Result:
     """Copie : tout est recensé d'abord (fichiers, octets), puis copié — la barre avance d'un bout à
     l'autre, même pour un seul dossier."""
-    planned = []
+    planned, taken = [], _taken(folder)
     for s in sources:
         job.check_cancel()
         src = gfile(s)
@@ -587,7 +618,7 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
             or src.get_basename() or "?"
         placed: dict = {}
         try:
-            _copy_entries(job, src, unique_child(folder, name), entries, missed, prog, placed)
+            _copy_entries(job, src, unique_child(folder, name, taken), entries, missed, prog, placed)
         except GLib.Error as e:
             res.errors.append((s, e.message))
         finally:                                  # arrêtée en route : ce qui est arrivé reste, et s'annule
@@ -599,12 +630,19 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
     return res
 
 
+def _check_gone(f: Gio.File):
+    """OneDrive refuse (fichier ouvert dans Word en ligne, trop de demandes à la fois), et GVfs répond « supprimé »."""
+    if _onedrive(f) and _exists(f):
+        raise GLib.Error.new_literal(Gio.io_error_quark(), tr("OneDrive a refusé de le supprimer"), Gio.IOErrorEnum.BUSY)
+
+
 def delete(job: Job, locations: list[str]) -> Result:
     res = Result("delete")
     for loc in locations:
         job.check_cancel()
         try:
             delete_tree(gfile(loc))
+            _check_gone(gfile(loc))
             res.created.append(loc)
         except GLib.Error as e:
             res.errors.append((loc, e.message))
@@ -614,17 +652,19 @@ def delete(job: Job, locations: list[str]) -> Result:
 def rename(location: str, new_name: str) -> str:
     """Renomme ; renvoie le nouvel emplacement. Lève GLib.Error."""
     f = gfile(location)
-    return place(f.set_display_name(new_name, None))
+    new = f.set_display_name(new_name, None)
+    # OneDrive : une adresse faite d'identifiants, que ses listes ne montrent jamais
+    return place(f.get_parent().get_child(new_name) if _onedrive(f) else new)
 
 
 def make_folder(folder: str, name: str) -> str:
-    f = child_named(gfile(folder), name)
+    f = _new_child(gfile(folder), name)
     f.make_directory(None)
     return place(_real(f))
 
 
 def make_file(folder: str, name: str, template: Optional[str] = None) -> str:
-    f = child_named(gfile(folder), name)
+    f = _new_child(gfile(folder), name)
     if template:
         gfile(template).copy(f, Gio.FileCopyFlags.NONE, None, None)
     elif fsinfo.is_gio_only_uri(f.get_uri()):

@@ -1,5 +1,6 @@
-"""Google Drive : le moteur (`gioops`) sur un vrai montage GVfs, devant un faux serveur (`fake_drive`). Lancé par
-test_drive.py dans un processus à part, avec son propre bus."""
+"""Google Drive et OneDrive : le moteur (`gioops`) sur un vrai montage GVfs, devant un faux serveur (`fake_drive`, ou
+`fake_onedrive` si ODYSSEUS_CLOUD vaut « onedrive »). Lancé par test_drive.py dans un processus à part, avec son propre
+bus."""
 
 import os
 import shutil
@@ -18,8 +19,10 @@ for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
     os.environ.pop(var, None)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fake_drive  # noqa: E402
+import fake_onedrive  # noqa: E402
 
-DRIVE = fake_drive.prepare(BASE)
+ONEDRIVE = os.environ.get("ODYSSEUS_CLOUD") == "onedrive"
+DRIVE = fake_drive.prepare(BASE, fake_onedrive.OneDrive if ONEDRIVE else fake_drive.Drive)
 GVFSD = subprocess.Popen([fake_drive.GVFSD], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 from gi.repository import Gio, GLib  # noqa: E402
@@ -27,6 +30,7 @@ from odysseus.backend import fileops, gioops, scanner  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 
 FOLDERS = {}
+google, onedrive = unittest.skipIf(ONEDRIVE, "Google Drive"), unittest.skipUnless(ONEDRIVE, "OneDrive")
 
 
 def setUpModule():
@@ -183,6 +187,7 @@ class DriveTest(unittest.TestCase):
         self.assertEqual((self.local(), DRIVE.tree(self.folder)), (files, {}), "la copie entamée est retirée")
 
     # -- de Drive vers ici
+    @google
     def test_same_titles(self):
         """Drive accepte plusieurs éléments du même titre côte à côte : aucun n'est oublié, ni pris pour l'autre."""
         top = DRIVE.add("Lot", self.folder)
@@ -213,6 +218,7 @@ class DriveTest(unittest.TestCase):
         self.assertEqual(self.there(), {"Lot/du téléphone.txt": b"seul exemplaire"})
         self.assertEqual([p for p, _m in res.errors], [DRIVE.uri(self.folder, top)])
 
+    @google
     def test_google_document(self):
         """Un document Google n'a pas de fichier à télécharger : il reste sur Drive, et le reste arrive."""
         top = DRIVE.add("Lot", self.folder)
@@ -249,7 +255,7 @@ class DriveTest(unittest.TestCase):
             with self.subTest(name):
                 before = self.local(), self.there()
                 if dest is None:
-                    dest = DRIVE.uri(self.folder, DRIVE.add("Tiroir", self.folder))
+                    dest = gioops.make_folder(self.uri, "Tiroir")
                     before = self.local(), self.there()
                 _job, res = self.go(sources, dest)
                 after = self.local(), self.there()
@@ -291,10 +297,50 @@ class DriveTest(unittest.TestCase):
         folder = gioops.make_folder(self.uri, "Dossier")
         self.assertEqual([doc, folder],
                          [DRIVE.uri(self.folder, DRIVE.find(n, self.folder)) for n in ("vide.txt", "Dossier")])
-        self.assertEqual(gioops.rename(doc, "plein.txt"), doc, "l'identifiant ne change pas")
+        self.assertEqual(gioops.rename(doc, "plein.txt"), DRIVE.uri(self.folder, DRIVE.find("plein.txt", self.folder)))
         self.assertEqual(DRIVE.tree(self.folder), {"plein.txt": b"", "Dossier": None})
         with self.assertRaises(GLib.Error):
             gioops.make_folder(self.uri, "Dossier")
+
+
+    # -- propre à OneDrive
+    @onedrive
+    def test_names_differing_by_case(self):
+        """« photo.jpg » et « Photo.jpg » n'y font qu'un : envoyer l'un remplaçait l'autre, sans un mot. Avant la 2.9.20,
+        copier, « Nouveau document »… et deux fichiers d'un même dossier."""
+        DRIVE.add("Photo.jpg", self.folder, b"ancienne")
+        files = {"photo.jpg": b"nouvelle", "Lot/a.txt": b"minuscule", "Lot/A.TXT": b"majuscule", "Lot/s/x": b"s",
+                 "Lot/S/x": b"S"}
+        sources = self.put(files)
+        for move in (False, True):
+            _job, res = self.go(sources, self.uri, move=move)
+            self.assertEqual((res.errors, DRIVE.replaced, self.local()), ([], [], {} if move else files))
+        self.assertEqual(sorted(self.there().values()), sorted([b"ancienne", *files.values(), *files.values()]))
+        res = self.replay(res.new_moves)
+        self.assertEqual((res.errors, sorted(self.local().values())), ([], sorted(files.values())))
+        for make in (gioops.make_file, gioops.make_folder):
+            with self.assertRaises(GLib.Error) as caught:
+                make(self.uri, "PHOTO.jpg")
+            self.assertTrue(caught.exception.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS))
+        with self.assertRaises(GLib.Error):
+            gioops.rename(DRIVE.uri(self.folder, DRIVE.find("photo (copie).jpg", self.folder)), "PHOTO.jpg")
+        self.assertEqual((DRIVE.replaced, self.there()["Photo.jpg"]), ([], b"ancienne"))
+
+    @onedrive
+    def test_refused_deletion(self):
+        """OneDrive refuse de supprimer (fichier ouvert dans Word en ligne) et GVfs répond « supprimé » : c'est dit."""
+        top, note = DRIVE.add("Lot", self.folder), DRIVE.add("note.txt", self.folder, b"note")
+        doc = DRIVE.add("a.docx", top, b"a")
+        DRIVE.add("b.txt", top, b"b")
+        DRIVE.locked.update((doc, note))
+        lot, note, doc = DRIVE.uri(self.folder, top), DRIVE.uri(self.folder, note), DRIVE.uri(self.folder, top, doc)
+        job = Job("essai", lambda j: gioops.delete(j, [note])).run_sync()
+        self.assertEqual(([p for p, _m in job.result.errors], job.result.created), ([note], []))
+        _job, res = self.go([note, lot], self.here)
+        self.assertEqual(self.local(), {"Lot/a.docx": b"a", "Lot/b.txt": b"b", "note.txt": b"note"})
+        self.assertEqual(self.there(), {"Lot/a.docx": b"a", "note.txt": b"note"})
+        self.assertEqual({p for p, _m in res.errors}, {note, lot, doc})
+        self.assertEqual([a for a, _b in res.new_moves], [lot + "/b.txt"])
 
 
 if __name__ == "__main__":

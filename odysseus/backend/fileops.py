@@ -211,10 +211,18 @@ def _born(path: str, follow: bool) -> int:
     return sec * 10**9 + ns
 
 
+_past = itertools.count(10**9 + 2 * secrets.randbelow(10**8), 2)
+
+
 def _look_again(folder: str):
-    """NAS monté par fstab : après un renommage « sans écraser », le noyau rend encore l'ancienne date du dossier. GVfs ne
-    se fie qu'à elle : l'élément sorti de la corbeille lui échappait et, jeté de nouveau, Ctrl+Z ne le trouvait plus."""
-    if fsinfo.trust(folder) != "firm":
+    """GVfs ne relit une corbeille que si la date de son dossier a changé. Clé FAT : elle y est tenue à 2 secondes près,
+    un second changement passait inaperçu (une date jamais vue, dans le passé, le lui signale). NAS monté par fstab :
+    après un renommage « sans écraser », le noyau rend encore l'ancienne. L'élément lui échappait : Ctrl+Z répondait
+    « n'est plus dans la corbeille »."""
+    if fsinfo.fs_type(folder) in fsinfo.FAT:
+        with contextlib.suppress(OSError):
+            os.utime(folder, (date := next(_past), date))
+    elif fsinfo.trust(folder) != "firm":
         force_sync, basic = 0x2000, 0x7ff
         _full_stat(folder, force_sync, basic)
 
@@ -983,6 +991,7 @@ class _Copier:
         self.done_files = 0
         self.move = move
         self.sticky: dict = {}       # décision « pour tous » par type de conflit (voir decide)
+        self.told: dict = {}         # « Remplacer » pour tous : date de la question ; 0, redit malgré un changement
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
@@ -1009,6 +1018,7 @@ class _Copier:
         self.made: dict = {}         # destination créée (chemin exact) -> sa source
         self.roots: list = []        # (source, destination) des créations dont le parent existait
         self.replaced: list = []     # éléments remplacés, mis à la corbeille (voir Result.replaced)
+        self.twins: list = []        # copies d'homonymes jetées aussi : rien à en remettre (_twin)
         self.since = _trash_stamp()
         self.settled = self.exposed = 0      # rangs dans copied : déjà réglé ; déjà copié à la dernière question
         self.waited = 0.0                    # durée des questions posées depuis le dernier règlement
@@ -1034,20 +1044,33 @@ class _Copier:
             status += f" · {human_size(speed)}/s"
         self.job.progress(self.done / self.total, status)
 
+    def _later(self, dst: str, told: int) -> bool:
+        """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous. Sur
+        un NAS, la date vient d'une autre horloge : à venir, elle ne dit rien."""
+        s = os.lstat(dst)
+        changed = s.st_ctime_ns if s.st_nlink == 1 and _trust(dst) == "firm" else 0
+        return told < max(s.st_mtime_ns, changed) < time.time_ns() + 2 * 10**9
+
     def decide(self, c: Conflict, answer: tuple = ()) -> tuple:
-        """Réponse à un conflit : (choix, l'élément, celui qui est déjà là) ; None, None : décision « pour tous ».
+        """Réponse à un conflit : (choix, l'élément, celui qui est déjà là) ; l'élément est None : décision « pour tous ».
         answer : réponse d'avant, qui n'a pas encore servi. Une question peut rester ouverte longtemps ; elle porte sur
         ces deux éléments-LÀ, pas sur ce qui portera leur nom à la réponse (autre opération, autre programme) :
         - celui qui est déjà là a changé : _Changed, elle est reposée ;
         - un autre a pris le nom du premier, ou il est parti : OSError, il est laissé ;
         - un de leurs dossiers n'est plus le même : tout s'arrête, là où l'on en est."""
-        kind, for_all = "dir" if (c.src_is_dir and c.dst_is_dir) else "file", False
+        kind, for_all, when = "dir" if (c.src_is_dir and c.dst_is_dir) else "file", False, time.time_ns()
         # « Remplacer » pour tous ne vaut que pour des conflits pareils à celui qu'on a vu. Donné pour deux fichiers : ni
         # pour tout un dossier, ni pour un élément choisi que cette opération vient d'y poser (homonymes)
         alike = c.src_is_dir, c.dst_is_dir, any(p in self.made for p in _ancestors(c.dst))
+        told = self.told.get(alike)
         if not answer or answer[1] is None:
-            choice = self.sticky.get(alike) or self.sticky.get(kind)
-            answer = (choice, None, None) if choice else ()
+            choice, there = self.sticky.get(alike) or self.sticky.get(kind), None
+            if choice == "replace" and told and not alike[2]:
+                if c.again or self._later(c.dst, told):
+                    choice, c.again = None, c.again or 2       # elle ne valait pas pour ce qui n'existait pas encore
+                else:
+                    there = _seen(c.dst, self.homes)
+            answer = (choice, None, there) if choice else ()
         if not answer:
             homes: dict = {}
             me, there = _seen(c.src, homes), _seen(c.dst, homes, c.again)
@@ -1061,7 +1084,7 @@ class _Copier:
         choice, me, there = answer
         if choice == "cancel":
             raise Cancelled()
-        if there is None:
+        if me is None:
             return answer
         for place in (there, me):
             try:
@@ -1071,7 +1094,10 @@ class _Copier:
                 raise Cancelled() from None
         changed = _moved_on(there) if choice in ("replace", "merge") else 0
         if for_all and not changed:
+            self.sticky.pop(alike, None)                       # la dernière réponse compte
             self.sticky[alike if choice == "replace" else kind] = choice
+            # redit : un programme y écrit sans arrêt, une autre copie arrive là aussi. Pas une question par fichier
+            self.told[alike] = 0 if c.again and told else when
         if choice != "skip":
             check_ours(me)
             os.lstat(me)
@@ -1484,7 +1510,7 @@ class _Copier:
     def _replace(self, src: str, dst: str, there: Optional[Place]) -> Optional[str]:
         """Remplacer sans risque : copie complète sous un nom temporaire, puis échange. Si la copie
         échoue ou est annulée, l'élément existant reste intact ; il n'est échangé que si c'est encore there, celui que
-        montrait la question (None : « pour tous ») — une copie peut durer."""
+        montrait la question, ou qui était là avant la copie (« pour tous ») : elle peut durer."""
         if self.gio_device and os.path.isfile(src) and not os.path.islink(src) and not os.path.isdir(dst):
             # téléphone / appareil photo : ni nom caché ni échange possibles, GIO remplace (comme Nautilus)
             try:
@@ -1554,7 +1580,7 @@ class _Copier:
             return False
         if keep:
             old.came = self.made.get(str(dst))
-            self.replaced.append(old)
+        (self.replaced if keep else self.twins).append(old)
         try:
             _rename_new(new, dst)
         except FileExistsError:
@@ -2091,12 +2117,16 @@ def _trash_stamp() -> str:
 def trashed_uris(job: Job, origs: list, since: str = "") -> list:
     """URI trash:/// de chacun de ces éléments qu'on vient de jeter, dans le même ordre (None : introuvable). Annuler
     remet CET élément-là, pas un homonyme jeté avant ou depuis une autre fenêtre : reconnu à son inode ; à défaut
-    (FAT, FUSE, NAS), venu de cet endroit depuis `since`, à sa taille et à sa date, sinon le dernier jeté."""
+    (FAT, FUSE, NAS), venu de cet endroit depuis `since`, à sa taille et à sa date, sinon le dernier jeté. Jamais le même
+    pour deux d'entre eux : « x », « x.2 »… « x.10 », dans l'ordre où ils y sont arrivés."""
     names: dict = {}
     for i, o in enumerate(origs):
         for name in set(_trash_names(o)):
             names.setdefault(name, []).append(i)
-    best: dict = {}
+    for mount in {fsinfo.mount_point(name) for name in names if fsinfo.fs_type(name) in fsinfo.FAT}:
+        for trash in trashwatch.mount_trash_dirs(mount):
+            _look_again(trash + "/files")
+    found = []
     for info, f in trash_items(job) if names else ():
         date = info.get_attribute_string("trash::deletion-date") or ""
         for i in names.get(trash_orig_path(info), ()):
@@ -2104,8 +2134,14 @@ def trashed_uris(job: Job, origs: list, since: str = "") -> list:
             if sure or sure is None and date >= since:
                 look = info.get_attribute_uint64("standard::size"), _micro(info, "time::modified")
                 same = sum(a == b for a, b in zip(look, getattr(origs[i], "look", None) or ()))
-                best[i] = max(best.get(i, ()), (bool(sure), same, date, f.get_uri()))
-    return [best[i][-1] if i in best else None for i in range(len(origs))]
+                uri = f.get_uri()
+                found.append((bool(sure), same, date, len(uri), uri, i))
+    out, taken = [None] * len(origs), set()
+    for *_how, uri, i in sorted(found, reverse=True):
+        if out[i] is None and uri not in taken:
+            out[i] = uri
+            taken.add(uri)
+    return out
 
 
 def _trash_names(place: str) -> tuple:
@@ -2561,7 +2597,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
             for _s, d in res.new_moves:
                 d.back = way
         if copier.replaced:
-            uris = trashed_uris(job, copier.replaced, copier.since)
+            uris = trashed_uris(job, copier.replaced + copier.twins, copier.since)
             # des homonymes déplacés ensemble au même endroit : posé, puis remplacé à son tour, le premier n'y est plus —
             # de la corbeille, il rentre directement chez lui
             came = {d.ident: s for s, d in res.new_moves if getattr(d, "ident", None) is not None}

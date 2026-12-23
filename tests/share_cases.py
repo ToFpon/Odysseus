@@ -89,6 +89,28 @@ class OnShare:
                 for root, _dirs, names in os.walk(self.there) for n in names}
 
 
+    def test_saved_by_someone_else(self):
+        """« Remplacer » pour tous, puis un collègue enregistre un des suivants : sans corbeille là-bas, sa version était
+        perdue. La question est reposée pour lui, et pour lui seul."""
+        if self.kind == "ftp":
+            self.skipTest("dates à la minute près")
+        names, asked = [f"{n}.txt" for n in range(6)], []
+        for name in names:
+            write(f"{self.here}/{name}", b"nouveau")
+            write(f"{self.there}/{name}", b"ancien")
+            os.utime(f"{self.there}/{name}", (10**9, 10**9))
+
+        def ask(c):
+            asked.append((os.path.basename(c.dst), bool(c.again)))
+            if len(asked) > 1:
+                return "skip", False
+            write(f"{self.there}/3.txt", b"celui du collegue")
+            os.utime(f"{self.there}/3.txt", (time.time() + 1,) * 2)        # dates à la seconde près
+            return "replace", True
+        self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/{n}" for n in names], self.far, ask))
+        self.assertEqual(asked, [("0.txt", False), ("3.txt", True)])
+        self.assertEqual(self.tree(), {n: 17 if n == "3.txt" else 7 for n in names})
+
     def test_undo_a_rewrite(self):
         """F8 (avec sa sauvegarde .bak) et Annoter là-bas : Ctrl+Z, Ctrl+Maj+Z, Ctrl+Z, même un peu plus tard. Dates et
         inodes y bougent tout seuls : un contrôle trop strict aurait répondu « Modifié depuis »."""

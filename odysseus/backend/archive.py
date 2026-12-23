@@ -1208,7 +1208,7 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
         _protect.ids = None
         done = trail(job)
         done.new_items += [place for _src, place in copier.roots]
-        done.replaced += zip(copier.replaced, trashed_uris(job, copier.replaced, copier.since))
+        done.replaced += zip(copier.replaced, trashed_uris(job, copier.replaced + copier.twins, copier.since))
         folder_prefs.settle()
 
 

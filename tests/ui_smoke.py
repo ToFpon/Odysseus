@@ -25,8 +25,10 @@ GVFSD = DRIVE = None
 if os.environ.get("ODYSSEUS_UI_GVFS") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
     sys.path.insert(0, os.path.join(ROOT, "tests"))
     import fake_drive
-    if not fake_drive.missing():
-        DRIVE = fake_drive.prepare(TMP)          # monté par l'étape google_drive
+    import fake_onedrive
+    if not fake_drive.missing():                 # monté par l'étape google_drive
+        DRIVE = fake_drive.prepare(TMP, fake_onedrive.OneDrive if os.environ.get("ODYSSEUS_CLOUD") == "onedrive" else
+                                   fake_drive.Drive)
     # corbeille GVfs (trash:///) sur le HOME jetable : gvfsd lancé ici, avec cet environnement
     # (lancé à part, il garde le vrai HOME et montre la vraie corbeille). Sous dbus-run-session.
     GVFSD = subprocess.Popen(["/usr/libexec/gvfsd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -4598,7 +4600,8 @@ def selecteur_colonnes(win):
 @step
 def google_drive(win):
     """Captures de Tof (2.9.13) : « L'autre panneau n'affiche pas un dossier » devant Google Drive ; « Déplacer
-    vers… » y envoyait la copie sans jamais retirer l'original ; et la moitié du menu n'y faisait rien, sans un mot."""
+    vers… » y envoyait la copie sans jamais retirer l'original ; et la moitié du menu n'y faisait rien, sans un mot.
+    ODYSSEUS_CLOUD=onedrive : la même chose devant OneDrive."""
     if DRIVE is None:
         print("- pas de faux Google Drive (ODYSSEUS_UI_GVFS=1 sous dbus-run-session, root) : test sauté")
         return
@@ -4752,6 +4755,8 @@ def google_drive(win):
         yield Wait(10, until=lambda: settled() and "Tiroir" not in shown_in(right))
         check(body.startswith("Tiroir\n") and "Tiroir" not in DRIVE.tree(folder),
               f"Ctrl+Z : pas de corbeille là-bas, la suppression est proposée ({body!r})")
+        names = sorted(r.name for r in right.model.items)
+        check(names == sorted(n for n in DRIVE.tree(folder) if "/" not in n), f"chaque élément une seule fois ({names})")
         # le menu ne propose que ce qui marche là-bas
         ws.set_active(right)
         tools = ("compress", "extract-here", "browse-archive", "make-link", "terminal-selected", "trash", "checksums",
@@ -4769,7 +4774,7 @@ def google_drive(win):
         yield pump(0.2)
         check(win.lookup_action("properties").get_enabled(), "Alt+Entrée sans sélection : les propriétés du dossier")
         # propriétés sans chemin local (avant : rien)
-        for name, want in (("seul.txt", {"seul.txt", "Boulot"}), ("", {"Boulot", "Mon Drive"})):
+        for name, want in (("seul.txt", {"seul.txt", "Boulot"}), ("", {"Boulot", DRIVE.home_ident or "Mon Drive"})):
             before = Gtk.Window.list_toplevels()
             if name:
                 right.select_names([name])
