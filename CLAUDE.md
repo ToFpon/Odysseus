@@ -298,7 +298,7 @@ choisi) : pris par son vrai chemin (`Leaving.cut`, `safe`), l'ordre n'importe pl
 son remplaçant est reparti (`_replay_moves.put_back`) : un élément sorti d'un dossier remplacé ensuite doit y retourner.
 Homonymes déplacés ensemble au même endroit (résultats de recherche) : le premier, posé puis remplacé à son tour, rentre
 de la corbeille directement chez lui ; copie d'un homonyme encore à la source (`_Copier._twin`) : rien à remettre. Élément
-choisi avec un homonyme du dossier où il est rangé, à destination : traité d'abord (`Leaving.inside`), sinon son chemin
+choisi avec un homonyme du dossier où il est rangé, à destination : traité d'abord (`Leaving.within`), sinon son chemin
 désignait déjà le contenu du nouveau dossier, qui partait à sa place. Voir `test_undo_replace_of_twins`.
 Signets, étoiles, réglages JSON d'un dossier retiré par une fusion : `folder_prefs.merge` (avant `follow`) les passe à la
 destination si elle n'en a pas et note sur la `Place` ce qui était à lui (`marks`) ; `unmerge` le lui rend — inverser les
@@ -314,6 +314,36 @@ Dossier source retiré par une fusion, vide compris : paire (`Place.folder`, des
 `_replay_moves` le recrée (0700, puis droits, ACL, dates) ou le retire de nouveau s'il est vide. Avant : privé 0700
 rendu en 0755, et la fusion d'un dossier vide sans entrée (Ctrl+Z défaisait l'opération d'avant).
 Voir `test_folder_selection`.
+Une RÉPONSE ne vaut que pour ce que la QUESTION montrait (rapport de Codex sur la 2.9.16, décembre 2026 ; `test_questions`, cas
+dans `question_cases.py`). « Remplacer ? » reste parfois ouverte des minutes : une autre opération, un autre programme emporte
+« ancien » et pose « précieux » sous ce nom → la réponse emportait « précieux ». `_Copier.decide` relève les deux éléments AVANT
+de demander (`_seen` : `Place` + contenu) et les contrôle APRÈS : celui qui est déjà là a changé (`_moved_on`) → `_Changed`, la
+question est reposée avec son nouvel état (`Conflict.again`, 4 fois au plus) ; un autre a pris le nom de l'élément choisi → laissé,
+et c'est dit ; un de leurs dossiers n'est plus le même → tout s'arrête (`stopped`). Les éléments choisis suivants sont relevés à la
+première question (`waiting` → `chosen`) et vérifiés à leur tour. Remplacer par copie : contrôlé encore juste avant l'échange.
+Enregistré depuis : reposée une seule fois pour ça (`again` = 2), sinon un fichier écrit sans arrêt la reposerait sans fin.
+Extraction (`archive._settle_asked`) : même `decide`, et là l'ancien est supprimé pour de bon. Corbeille, « Supprimer
+définitivement », support sans corbeille, lien cassé : `_as_shown` relève dans un fil ce que montre la question ; supprimer est
+STRICT (`only_ours(exact=True)`) : même seulement enregistré depuis, le fichier reste. Toute nouvelle question sur des fichiers
+passe par l'un ou l'autre. Ctrl+Z au clavier n'arrive pas pendant une question (GTK bloque toutes nos fenêtres : vraies touches),
+mais une opération déjà lancée ou un autre programme suffisent. `check_ours` : un nouvel inode n'est « le même, enregistré
+depuis » que s'il est né après la dernière fois où nous avons vu l'original (2 s de marge).
+REMPLACER EN DÉPLAÇANT (`_Copier.move_onto`) : le nouveau sort D'ABORD de chez lui, sous « nom (2) » à côté, et SEULEMENT ensuite
+l'ancien part à la corbeille ; refusé, rien n'a bougé. L'inverse vidait la destination, sans aucune concurrence et sans Ctrl+Z :
+dossier d'où l'on n'a pas le droit de sortir, deux montages d'un même disque (mergerfs, bind), « Film.mkv » rangé dans le dossier
+« Film.mkv » dont il prend la place (film et sous-titres sortis d'un cran : tout partait à la corbeille). Ce qui sort d'un dossier
+qu'un autre élément choisi va remplacer passe d'abord ; Ctrl+Z remet le dossier, puis range l'élément dedans (`_replay_moves`,
+`here`). Dernier renommage refusé : l'ancien revient de la corbeille (`_give_back`). Vrais SFTP (`test_move_within_the_share`,
+renommages refusés à chaque rang) et Samba essayés.
+Marathon (`MarathonTest`) : copier, déplacer, extraire, jeter, supprimer, Ctrl+Z et Ctrl+Maj+Z au hasard, pendant qu'un « autre
+programme » enregistre, échange ou emporte les fichiers des questions ouvertes, avec et sans second disque (ext4 monté, root) ;
+aucun contenu ne doit disparaître sans qu'on l'ait demandé. À la main : `dbus-run-session -- python3.12 tests/question_cases.py
+GRAINE SECONDES [--disque]`. La 2.9.16 y tombe tous les 12 pas.
+LIMITES : « Appliquer à tous » ne contrôle rien ; un dossier est reconnu, son contenu n'est pas surveillé ; clé, NAS : taille et
+date seulement, et les éléments choisis suivants n'y sont pas vérifiés ; fichier tout neuf posé là où un autre programme vient
+d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur nom ; dossier
+versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais Ctrl+Z ne
+range pas tout.
 Annulation testée en annulant après N octets copiés (pas de délai fixe : la copie va trop vite).
 Dans `_Copier._replace`, vérifier aussi l’annulation après `copy_tree`, avant de toucher à la destination.
 Elle peut arriver pendant le dernier `copystat` du dossier. Oublier alors les entrées temporaires de

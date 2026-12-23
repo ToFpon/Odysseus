@@ -6179,3 +6179,6 @@ msgstr "{0}. The modified file is kept here: {1}"
 
 msgid "La destination n'accepte pas les liens symboliques ; tout le reste a été extrait."
 msgstr "The destination does not support symbolic links; everything else was extracted."
+
+msgid "L'un des deux a changé depuis la question précédente."
+msgstr "One of the two has changed since the previous question."

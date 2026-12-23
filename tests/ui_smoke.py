@@ -4892,6 +4892,99 @@ def points_faibles_83(win):
 
 
 @step
+def question_reposee(win):
+    """Rapport de Codex sur la 2.9.16 : pendant que « Remplacer ? » ou « Supprimer définitivement ? » attend, un autre
+    fichier prend la place de celui qu'elle montre. Vraies boîtes ; et le film sorti de son dossier du même nom."""
+    top = tempfile.mkdtemp(dir=D, prefix="question ")
+    p = win.pane
+
+    def put(name, text):
+        os.makedirs(os.path.dirname(f"{top}/{name}"), exist_ok=True)
+        with open(f"{top}/{name}", "w") as fh:
+            fh.write(text)
+
+    def text(name):
+        try:
+            with open(f"{top}/{name}") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    def boxes():
+        return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Adw.MessageDialog) and w.get_visible()]
+
+    def ask(first="replace"):
+        """Attend la prochaine boîte et y répond ; renvoie son texte."""
+        yield Wait(5, until=boxes)
+        yield pump(0.3)
+        shown.append(boxes()[0].get_body() if boxes() else "")
+        if boxes():
+            meanwhile and meanwhile.pop()()
+            boxes()[0].response(first)
+        yield pump(0.3)
+    shown, meanwhile = [], []
+    changed = tr("L'un des deux a changé depuis la question précédente.")
+    for name, data in (("A/doc.txt", "source"), ("B/doc.txt", "ancien, 9 o"), ("D/doc.txt", "précieux, plus long")):
+        put(name, data)
+    p.open(f"{top}/B")
+    yield Wait(5, until=lambda: not p.model.loading)
+    meanwhile.append(lambda: (os.rename(f"{top}/B/doc.txt", f"{top}/parti"),
+                              os.rename(f"{top}/D/doc.txt", f"{top}/B/doc.txt")))
+    win.run_transfer([f"{top}/A/doc.txt"], f"{top}/B", move=True)
+    yield from ask()
+    check(text("B/doc.txt") == "précieux, plus long" and text("parti") == "ancien, 9 o",
+          "« Remplacer ? » : un autre fichier a pris la place, il n'est pas remplacé")
+    yield from ask()
+    yield wait_jobs()
+    yield pump(0.6)
+    check(len(shown) == 2 and changed not in shown[0] and changed in shown[1] and shown[0] != shown[1],
+          f"la question est reposée, avec ce qui est là maintenant ({shown})")
+    check(text("B/doc.txt") == "source" and [r.name for r in p.model.items] == ["doc.txt"],
+          f"répondue en connaissance de cause : remplacé, un seul élément affiché ({[r.name for r in p.model.items]})")
+    if os.environ.get("ODYSSEUS_UI_GVFS"):
+        win.undo()
+        yield wait_jobs()
+        yield pump(0.4)
+        check(text("A/doc.txt") == "source" and text("B/doc.txt") == "précieux, plus long", "Ctrl+Z : tout revient")
+    # suppression définitive
+    yield Wait(5, until=lambda: not p.model.loading and p.model.items)
+    p.model.select_names(["doc.txt"])
+    put("E/doc.txt", "un autre")
+    here = text("B/doc.txt")
+    meanwhile.append(lambda: (os.rename(f"{top}/B/doc.txt", f"{top}/parti2"),
+                              os.rename(f"{top}/E/doc.txt", f"{top}/B/doc.txt")))
+    win.delete()
+    yield from ask("delete")
+    yield wait_jobs()
+    yield pump(0.4)
+    check(text("B/doc.txt") == "un autre" and text("parti2") == here,
+          "« Supprimer définitivement ? » : un autre fichier a pris ce nom, il reste")
+    for w in boxes():                                   # l'alerte qui le dit
+        w.close()
+    # « Film.mkv/Film.mkv » et ses sous-titres, sortis d'un cran
+    for name in ("Film.mkv", "Film.srt"):
+        put(f"T/Film.mkv/{name}", name)
+    p.open(f"{top}/T")
+    yield Wait(5, until=lambda: not p.model.loading)
+    win.run_transfer([f"{top}/T/Film.mkv/Film.mkv", f"{top}/T/Film.mkv/Film.srt"], f"{top}/T", move=True)
+    yield from ask()
+    yield wait_jobs()
+    yield pump(0.6)
+    names = sorted(r.name for r in p.model.items)
+    check(names == ["Film.mkv", "Film.srt"] and text("T/Film.mkv") == "Film.mkv",
+          f"« Film.mkv » prend la place du dossier dont il sort, avec ses sous-titres ({names})")
+    if os.environ.get("ODYSSEUS_UI_GVFS"):
+        win.undo()
+        yield wait_jobs()
+        yield pump(0.4)
+        check(text("T/Film.mkv/Film.mkv") == "Film.mkv" and text("T/Film.mkv/Film.srt") == "Film.srt",
+              "Ctrl+Z : le dossier revient, avec ce qui en était sorti")
+    p.open(D)
+    yield Wait(5, until=lambda: not p.model.loading)
+    shutil.rmtree(top)
+
+
+@step
 def fermeture_sans_fuite(win):
     """Audit : un onglet ou une fenêtre fermés n'ont plus rien qui tourne derrière eux (recherche dans
     les sous-dossiers, moniteurs de volumes d'« Autres emplacements », relecture des disques toutes les

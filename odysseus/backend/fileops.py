@@ -40,6 +40,10 @@ class _Taken(Exception):
     en même temps, depuis une autre fenêtre…) : le conflit est alors posé, rien n'est écrasé."""
 
 
+class _Changed(_Taken):
+    """Un des deux éléments d'une question n'est plus ce qu'elle montrait : elle est reposée. (nom, `Conflict.again`)"""
+
+
 @dataclass
 class Conflict:
     src: str
@@ -47,6 +51,8 @@ class Conflict:
     src_is_dir: bool
     dst_is_dir: bool
     move: bool = False
+    again: int = 0                   # reposée : 1, l'élément n'est plus le même ; 2, il a été enregistré depuis
+    told: tuple = ()                 # ce que la question en montre : (taille et date de dst, de src)
 
 
 # Réponses possibles : "replace", "merge" (dossiers), "rename", "skip", "cancel".
@@ -90,6 +96,7 @@ class Place(str):
     title: str = ""                  # son nom, là où l'adresse ne le dit pas (URI de Google Drive ; voir gioops.spot)
     prefs: object = None             # réglages GVfs du dossier retiré (couleur, emblèmes, tri…), à lui rendre
     marks: Optional[dict] = None     # signet, étoile, réglages partis vers la destination (folder_prefs.merge)
+    state: Optional[tuple] = None    # montré par une question : son contenu d'alors (`_seen`)
 
 
 class Identity:
@@ -101,7 +108,7 @@ class Identity:
 
     def __init__(self, now: Optional[tuple]):
         self.now = now               # voir _ident ; None : ne peut plus être vérifiée
-        self.at = None               # où nous l'avons mis en dernier : (fiche du dossier, nom) ; None : corbeille
+        self.at = None               # où nous l'avons vu en dernier : (fiche du dossier, nom, quand) ; None : corbeille
         self.gone = False            # retiré par nous : plus rien n'est lui, même avec le même inode
         self.same = None             # fiche réunie à une autre (deux entrées, le même élément) : c'est elle qui vaut
 
@@ -219,7 +226,7 @@ def placed(path: str, homes: Optional[dict] = None) -> str:
     if out.home is not None and out.home.ident is not None:
         try:
             out.ident = _identity(path)
-            out.ident.at = (out.home.ident, os.path.basename(path.rstrip("/")))
+            out.ident.at = (out.home.ident, os.path.basename(path.rstrip("/")), time.time_ns())
         except OSError:
             pass
     return out
@@ -265,9 +272,10 @@ def _same_folder(home: Place) -> bool:
 
 def check_ours(path: str) -> None:
     """Refuse (OSError) si path désigne maintenant un autre élément que celui qu'on y avait mis. Un document
-    ENREGISTRÉ depuis a souvent un nouvel inode (écrit à côté puis renommé) : c'est toujours lui, sauf si son
-    dossier a été remplacé, si l'original est encore là, dans le même dossier, sous un autre nom (copie de
-    secours « ~ » mise à part), ou si nous l'avons NOUS-MÊMES mis ailleurs ou jeté depuis."""
+    ENREGISTRÉ depuis a souvent un nouvel inode (écrit à côté puis renommé) : c'est toujours lui, sauf si cet inode est
+    plus vieux que la dernière fois où nous avons vu l'original (un autre document, mis là depuis), si son dossier a été
+    remplacé, si l'original est encore là, dans le même dossier, sous un autre nom (copie de secours « ~ » mise à part),
+    ou si nous l'avons NOUS-MÊMES mis ailleurs ou jeté depuis."""
     ident, home = getattr(path, "ident", None), getattr(path, "home", None)
     try:
         if _still(path):
@@ -277,8 +285,9 @@ def check_ours(path: str) -> None:
         ident = ident.root()
         now, at = ident.now, ident.at
         folder, name = os.path.split(path)
-        if not ident.gone and st.S_IFMT(os.lstat(path).st_mode) == now[2] != st.S_IFDIR and at is not None and \
-                at[1] == name and at[0].root() is home.ident.root() and _same_folder(home):
+        _disk, _inode, kind, born = _ident(path)
+        if not ident.gone and kind == now[2] != st.S_IFDIR and at is not None and at[1] == name and \
+                at[0].root() is home.ident.root() and not 0 < born < at[2] - 2 * 10**9 and _same_folder(home):
             with os.scandir(folder) as it:
                 others = {e.name for e in it if e.inode() == now[1] and _ident(e.path) == now} - \
                     {name, name + "~", name + ".bak"}
@@ -335,11 +344,38 @@ def replaced(path: str) -> bool:
         return False
 
 
-def only_ours(paths: list, res: "Result") -> list:
-    """Les chemins qui désignent encore nos éléments ; les autres sont notés dans res.errors."""
+def _seen(path: str, homes: dict, again: int = 0) -> Place:
+    """path tel qu'une question le montre : cet élément-là, avec ce contenu — sauf si elle a déjà été reposée pour ça
+    (`Conflict.again`) : un fichier qu'un programme écrit sans arrêt la reposerait sans fin."""
+    out = placed(str(path), homes)
+    if again != 2 or out.ident is None:
+        with contextlib.suppress(OSError):
+            out.state = _state(path, _trust(path))
+    return out
+
+
+def _moved_on(seen: Place) -> int:
+    """0 : toujours ce que montrait la question ; 1 : un autre élément, ou plus rien ; 2 : lui, enregistré depuis. Clé,
+    partage réseau : seules sa taille et sa date le distinguent d'un autre."""
+    try:
+        if seen.ident is not None and not _still(seen):
+            return 1
+        if seen.ident is not None and seen.state is None or _state(seen, _trust(seen)) == seen.state:
+            return 0
+        return 1 if seen.ident is None else 2
+    except OSError:
+        return 1
+
+
+def only_ours(paths: list, res: "Result", exact: bool = False) -> list:
+    """Les chemins qui désignent encore nos éléments ; les autres sont notés dans res.errors. exact : pour supprimer pour
+    de bon — un document tout neuf ressemble à celui qu'un éditeur vient d'enregistrer (`check_ours`), donc ni l'un ni
+    l'autre."""
     out = []
     for p in paths:
         try:
+            if exact and replaced(p):
+                raise _foreign()
             check_ours(p)
             out.append(p)
         except OSError as e:
@@ -867,6 +903,9 @@ class _Copier:
         self.done_files = 0
         self.move = move
         self.sticky: dict = {}       # décision « pour tous » par type de conflit
+        self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
+        self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
+        self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
         self.errors: list = []
         self.started = time.monotonic()
         self._last = 0.0
@@ -882,7 +921,7 @@ class _Copier:
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
         self.late = False            # FTP… : par GIO aussi, mais sous un nom caché (voir fsinfo.answers_late)
         self._names: dict = {}       # FAT… : dossier -> {nom.casefold(): nom réel}, voir _existing()
-        self.made: set = set()       # destinations créées (chemins exacts)
+        self.made: dict = {}         # destination créée (chemin exact) -> sa source
         self.roots: list = []        # (source, destination) des créations dont le parent existait
         self.replaced: list = []     # éléments remplacés, mis à la corbeille (voir Result.replaced)
         self.since = _trash_stamp()
@@ -910,19 +949,47 @@ class _Copier:
             status += f" · {human_size(speed)}/s"
         self.job.progress(self.done / self.total, status)
 
-    def decide(self, c: Conflict) -> str:
-        kind = "dir" if (c.src_is_dir and c.dst_is_dir) else "file"
-        if kind in self.sticky:
-            return self.sticky[kind]
-        start = time.monotonic()
-        choice, for_all = self.ask(c)
-        self.waited += time.monotonic() - start
-        self.exposed = len(self.copied)
+    def decide(self, c: Conflict, answer: tuple = ()) -> tuple:
+        """Réponse à un conflit : (choix, l'élément, celui qui est déjà là) ; None, None : décision « pour tous ».
+        answer : réponse d'avant, qui n'a pas encore servi. Une question peut rester ouverte longtemps ; elle porte sur
+        ces deux éléments-LÀ, pas sur ce qui portera leur nom à la réponse (autre opération, autre programme) :
+        - celui qui est déjà là a changé : _Changed, elle est reposée ;
+        - un autre a pris le nom du premier, ou il est parti : OSError, il est laissé ;
+        - un de leurs dossiers n'est plus le même : tout s'arrête, là où l'on en est."""
+        kind, for_all = "dir" if (c.src_is_dir and c.dst_is_dir) else "file", False
+        if not answer or answer[1] is None:
+            answer = (self.sticky[kind], None, None) if kind in self.sticky else ()
+        if not answer:
+            homes: dict = {}
+            me, there = _seen(c.src, homes), _seen(c.dst, homes, c.again)
+            self.chosen.update((s, placed(str(s), homes)) for s in self.waiting)
+            self.waiting = []
+            start = time.monotonic()
+            choice, for_all = self.ask(c)
+            self.waited += time.monotonic() - start
+            self.exposed = len(self.copied)
+            answer = (choice, me, there)
+        choice, me, there = answer
         if choice == "cancel":
             raise Cancelled()
-        if for_all:
+        if there is None:
+            return answer
+        for place in (there, me):
+            try:
+                check_home(place)
+            except OSError as e:
+                self.stopped.append((os.path.dirname(place), e.strerror or str(e)))
+                raise Cancelled() from None
+        changed = _moved_on(there) if choice in ("replace", "merge") else 0
+        if for_all and not changed:
             self.sticky[kind] = choice
-        return choice
+        if choice != "skip":
+            check_ours(me)
+            os.lstat(me)
+            changed = changed or me.ident is None and _moved_on(me)
+            if changed:
+                raise _Changed(c.dst, changed)
+        return answer
 
     def _existing(self, dst: str) -> Optional[str]:
         """Nom réel de l'élément qui occupe déjà dst sur une destination FAT / exFAT / NTFS, sans tenir
@@ -1009,7 +1076,7 @@ class _Copier:
         # vient de B y retourne, même si le dossier d'arrivée est à nous
         if os.path.dirname(dst) not in self.made or (up is not None and up.folder is not None):
             self.roots.append((src, placed(dst, self.homes)))      # l'identité maintenant : une question peut suivre
-        self.made.add(dst)
+        self.made[dst] = src
 
     def _created(self, dst: str):
         self.created_here.add(dst.casefold())
@@ -1244,26 +1311,28 @@ class _Copier:
         except OSError as e:
             self.errors.append((src, e.strerror or str(e)))
 
-    def place(self, src: str, dst: str, nested: bool = False, known_free: bool = False) -> Optional[str]:
-        """Copie src vers dst en réglant un éventuel conflit ; renvoie le chemin final. Si le nom
-        est pris pendant la copie (création exclusive refusée), le conflit est posé à ce moment-là."""
-        for attempt in range(4):
+    def place(self, src: str, dst: str, nested: bool = False, known_free: bool = False,
+              answer: tuple = ()) -> Optional[str]:
+        """Copie src vers dst en réglant un éventuel conflit (answer : déjà réglé, voir `decide`) ; renvoie le chemin
+        final. Si le nom est pris pendant la copie (création exclusive refusée), le conflit est posé à ce moment-là."""
+        again = 0
+        for _attempt in range(4):
             try:
-                return self._place(src, dst, nested, known_free and attempt == 0)
-            except _Taken:
-                continue
+                return self._place(src, dst, nested, known_free, answer, again)
+            except _Taken as e:
+                known_free, answer, again = False, (), e.args[1] if isinstance(e, _Changed) else 0
         # toujours refusé alors que le nom paraît libre (clé FAT : même nom, autre casse) : signalé,
         # rien n'est écrasé ; pour un déplacement, la source reste
         self.errors.append((src, os.strerror(errno.EEXIST)))
         return None
 
-    def _place(self, src: str, dst: str, nested: bool, known_free: bool = False) -> Optional[str]:
+    def _place(self, src: str, dst: str, nested: bool, known_free: bool, answer: tuple, again: int) -> Optional[str]:
         src_is_dir = os.path.isdir(src) and not os.path.islink(src)
         exists = not known_free and os.path.lexists(dst)
         if self.windows:
             folder = os.path.dirname(dst)
             actual = self._existing(dst)
-            if actual is not None and dst.casefold() in self.created_here:
+            if actual is not None and dst.casefold() in self.created_here and not answer:
                 # « Photo.jpg » et « photo.jpg » (ou « a:b » et « a_b ») dans la même copie vers une
                 # clé FAT : c'est le même nom là-bas ; le second est renommé au lieu d'écraser le premier
                 dst = os.path.join(folder, self._free_name(folder, os.path.basename(dst), src_is_dir))
@@ -1275,7 +1344,11 @@ class _Copier:
             return None          # c'est le même élément (vu à travers un lien) : rien à faire
         if exists:
             dst_is_dir = os.path.isdir(dst) and not os.path.islink(dst)
-            choice = self.decide(Conflict(src, dst, src_is_dir, dst_is_dir, self.move))
+            try:
+                choice, _me, there = self.decide(Conflict(src, dst, src_is_dir, dst_is_dir, self.move, again), answer)
+            except OSError as e:
+                self.errors.append((src, e.strerror or str(e)))
+                return None
             if choice == "skip":
                 if not nested:
                     return None
@@ -1288,16 +1361,17 @@ class _Copier:
             elif choice == "merge" and src_is_dir and dst_is_dir:
                 pass
             else:   # replace
-                return self._replace(src, dst)
+                return self._replace(src, dst, there)
             if choice == "merge":
                 self.copy_tree(src, dst)
                 return dst
         self.copy_tree(src, dst, fresh=True)
         return dst
 
-    def _replace(self, src: str, dst: str) -> Optional[str]:
+    def _replace(self, src: str, dst: str, there: Optional[Place]) -> Optional[str]:
         """Remplacer sans risque : copie complète sous un nom temporaire, puis échange. Si la copie
-        échoue ou est annulée, l'élément existant reste intact."""
+        échoue ou est annulée, l'élément existant reste intact ; il n'est échangé que si c'est encore there, celui que
+        montrait la question (None : « pour tous ») — une copie peut durer."""
         if self.gio_device and os.path.isfile(src) and not os.path.islink(src) and not os.path.isdir(dst):
             # téléphone / appareil photo : ni nom caché ni échange possibles, GIO remplace (comme Nautilus)
             try:
@@ -1310,6 +1384,7 @@ class _Copier:
         before = len(self.errors)
         roots_before = len(self.roots)
         copied_before = len(self.copied)
+        done = self.done, self.done_files
         self.sync = True
         try:
             self.copy_tree(src, tmp)
@@ -1327,18 +1402,10 @@ class _Copier:
             self._forget(src, roots_before)
             return None
         try:
-            old, twin = placed(dst, self.homes), self._twin(dst)
-            thrown = _retire(old)
-            if thrown:
-                if twin is None:
-                    self.replaced.append(old)
-                try:
-                    _rename_new(tmp, dst)
-                except FileExistsError:
-                    # un autre programme a posé un élément à ce nom entre-temps : on n'y touche pas
-                    raise OSError(errno.EEXIST, tr("« {0} » existe déjà").format(os.path.basename(dst)))
-            else:
-                _swap_into(tmp, dst)
+            if there is not None and (changed := _moved_on(there)):
+                raise _Changed(dst, changed)
+            twin = self._twin(dst)
+            thrown = self.take_place(tmp, dst, keep=twin is None)
             _fsync_dir(os.path.dirname(dst))
             del self.roots[roots_before:]          # ce qui était sous le nom temporaire
             if twin is not None:
@@ -1353,12 +1420,64 @@ class _Copier:
             # FAT / NTFS : un second élément qui ne diffère que par la casse sera renommé, pas posé
             # par-dessus celui-ci (il écrasait A avec B, puis A était supprimé de la source)
             self._created(dst)
-        except OSError as e:
-            self.errors.append((dst, e.strerror or str(e)))
+        except (OSError, _Taken) as e:
             self._drop(tmp)
             self._forget(src, roots_before)
+            if isinstance(e, _Taken):
+                self.done, self.done_files = done
+                raise
+            self.errors.append((dst, e.strerror or str(e)))
             return None
         return dst
+
+    def take_place(self, new: str, dst: str, keep: bool = True) -> bool:
+        """new, complet et à côté, prend la place de dst, qui part à la corbeille (keep : pour que Ctrl+Z l'en sorte), et
+        en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé."""
+        old = placed(dst, self.homes)
+        if not _retire(old):
+            _swap_into(new, dst)
+            return False
+        if keep:
+            self.replaced.append(old)
+        try:
+            _rename_new(new, dst)
+        except FileExistsError:
+            raise _Taken(dst) from None          # posé à l'instant par un autre programme : on n'y touche pas
+        except OSError:
+            self.errors += self._give_back([old]) if keep else []
+            raise
+        return True
+
+    def _give_back(self, old: list) -> list:
+        """Sort de la corbeille ce que cette opération avait remplacé. Renvoie les erreurs : ceux-là y restent."""
+        job = Job(self.job.title, None)          # le nôtre est peut-être annulé, il s'arrêterait aussitôt
+        errors = restore_trashed_uris(job, dict(zip(old, trashed_uris(job, old, self.since))), partial_ok=True).errors
+        left = {str(p) for p, _message in errors}
+        self.replaced = [o for o in self.replaced if str(o) in left or not any(o is x for x in old)]
+        return errors
+
+    def move_onto(self, src: str, dst: str) -> str:
+        """Déplace src à la place de dst, par renommage. Il sort d'abord de chez lui, sous « nom (2) » : refusé (droits,
+        autre montage du même disque), rien n'a encore bougé à destination. L'ancien était jeté d'abord, et sa place
+        restait vide ; jeté AVEC l'élément, quand celui-ci était rangé dedans (dossier « Film.mkv » contenant
+        « Film.mkv », qu'on sort d'un cran). Arrêt brutal au milieu : tout est encore là, à la vue. Renvoie sa place."""
+        if fsinfo.is_gvfs_device(dst):
+            self.take_place(src, dst)            # téléphone : rien ne s'y renomme dans un même dossier
+            return dst
+        folder, name = os.path.split(dst)
+        beside = os.path.join(folder, self._free_name(folder, name, os.path.isdir(src) and not os.path.islink(src)))
+        _rename_new(src, beside)
+        try:
+            self.take_place(beside, dst)
+            return dst
+        except (OSError, _Taken) as e:
+            try:
+                _rename_new(beside, src)
+            except OSError:                      # plus de retour possible : il reste ici, « nom (2) »
+                if isinstance(e, OSError):
+                    self.errors.append((dst, e.strerror or str(e)))
+                return beside
+            raise
 
     def _drop(self, tmp: str):
         """Copie cachée abandonnée. Si elle résiste, elle est au moins signalée, et l'annulation reste une annulation."""
@@ -1369,10 +1488,10 @@ class _Copier:
             self.errors.append((tmp, e.strerror or str(e)))
 
     def _twin(self, dst: str) -> Optional[_Copied]:
-        """La copie, posée en dst par cette opération même, d'un homonyme encore à sa place : annuler n'a alors rien à
-        remettre."""
-        src = next((s for s, c in reversed(self.copied.items()) if c.dst == dst), None) if dst in self.made else None
-        return self.copied[src] if src is not None and os.path.lexists(src) else None
+        """La copie, posée en dst par cette opération même, d'un homonyme encore à sa place, ou jeté avec le dossier dont
+        il sortait : annuler n'a alors rien à remettre."""
+        src = self.made.get(dst)
+        return self.copied.get(src) if src is not None and (not self.move or os.path.lexists(src)) else None
 
     def withdraw(self, src: str):
         """Déplacement arrêté au milieu de src : l'original est encore entier, sa copie entamée ne sert plus à rien. Elle
@@ -1400,12 +1519,9 @@ class _Copier:
         old = {str(o): o for o in self.replaced if o in places}
         kept.extend((o, tr("L'ancien élément reste à la corbeille : sa place est prise"))
                     for o in old if os.path.lexists(o))
-        old = {o: place for o, place in old.items() if not os.path.lexists(o)}
+        old = [place for o, place in old.items() if not os.path.lexists(o)]
         if old:
-            self.replaced = [o for o in self.replaced if old.get(str(o)) is not o]
-            job = Job(self.job.title, None)      # le nôtre est annulé, il s'arrêterait aussitôt
-            uris = trashed_uris(job, list(old.values()), self.since)
-            kept += restore_trashed_uris(job, dict(zip(old.values(), uris)), partial_ok=True).errors
+            kept += self._give_back(old)
         self.copied = {p: c for p, c in self.copied.items() if p not in mine}
         self.roots = [r for r in self.roots if r[0] not in mine]
         self.errors = [e for e in self.errors if e[0] != src and not e[0].startswith(prefix)] + kept
@@ -1817,6 +1933,16 @@ def _same_trashed(info: Gio.FileInfo, place: str) -> Optional[bool]:
     return inode == ours and (not born or not seen or seen == born // 1000)
 
 
+def trashed_as(uri: str) -> Optional[tuple]:
+    """Ce qui distingue l'élément de la corbeille qui porte cette adresse : GVfs la redonne dès qu'il en est sorti."""
+    try:
+        info = Gio.File.new_for_uri(uri).query_info("trash::deletion-date," + _TRASHED,
+                                                    Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
+    except GLib.Error:
+        return None
+    return tuple(info.get_attribute_as_string(a) for a in ("trash::deletion-date", *_TRASHED.split(",")))
+
+
 def _swap_into(new: str, dst: str):
     """Met new à la place de dst. Fichier sur fichier : os.replace, atomique (sauf `fsinfo.removes_first`). Dossier :
     échange atomique si possible (le nom visé existe à tout instant), puis l'ancien, désormais sous le nom
@@ -2043,43 +2169,41 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
     """Déplacement par simple renommage. Le renommage n'écrase jamais (_rename_new) : si le nom est
     pris entre la vérification et le renommage (autre déplacement lancé en même temps), le conflit
     est posé à nouveau au lieu de remplacer en silence l'élément arrivé entre-temps."""
+    again = 0
     for _attempt in range(4):
-        if os.path.lexists(dst) and _same_item(dst, src):
-            return
+        answer: tuple = ()
         if os.path.lexists(dst):
+            if _same_item(dst, src):
+                return
             src_is_dir = os.path.isdir(src) and not os.path.islink(src)
             dst_is_dir = os.path.isdir(dst) and not os.path.islink(dst)
-            choice = copier.decide(Conflict(src, dst, src_is_dir, dst_is_dir, True))
-            if choice == "skip":
+            try:
+                answer = copier.decide(Conflict(src, dst, src_is_dir, dst_is_dir, True, again))
+            except _Changed as e:
+                again = e.args[1]
+                continue
+            except OSError as e:
+                res.errors.append((src, e.strerror or str(e)))
                 return
-            if choice == "rename":
-                dst = os.path.join(dest_dir, unique_name(dest_dir, name, src_is_dir))
-            elif choice == "merge" and src_is_dir and dst_is_dir:
-                to_copy.append((src, dst, True))
+            if answer[0] == "skip":
                 return
-            else:
-                try:
-                    old = placed(dst, copier.homes)
-                    if _retire(old):
-                        copier.replaced.append(old)
-                        _rename_new(src, dst)
-                    else:
-                        _swap_into(src, dst)
-                    folder_prefs.moved(src, dst)
-                    res.moved.append((src, dst))
-                    res.created.append(dst)
-                    direct.append((src, placed(dst, copier.homes)))
-                except OSError as e:
-                    res.errors.append((dst, e.strerror or str(e)))
+            if answer[0] == "rename":
+                dst, answer = os.path.join(dest_dir, unique_name(dest_dir, name, src_is_dir)), ()
+            elif answer[0] == "merge" and src_is_dir and dst_is_dir:
+                to_copy.append((src, dst, answer))
                 return
         try:
-            _rename_new(src, dst)
-        except FileExistsError:
+            if answer:
+                dst = copier.move_onto(src, dst)
+            else:
+                _rename_new(src, dst)
+        except (FileExistsError, _Taken):
+            again = 0
             continue                          # pris à l'instant : on repose la question
         except OSError as e:
             if e.errno == errno.EXDEV:
                 # même st_dev mais deux montages (bind, mergerfs) : copie puis suppression, comme GIO
-                to_copy.append((src, dst, False))
+                to_copy.append((src, dst, answer))
                 return
             res.errors.append((src, e.strerror or str(e)))
             return
@@ -2128,10 +2252,10 @@ class Leaving:
         seul chemin connu, pour continuer comme pour annuler."""
         return self.real(path) if self.cut(os.path.dirname(os.path.abspath(path))) else path
 
-    def inside(self, path: str, folder: str, names: set) -> bool:
-        """path est-il rangé dans un sous-dossier (chemin réel) de folder, dont le nom est un de ceux-là ?"""
+    def within(self, path: str, folder: str) -> str:
+        """Nom (casefold) du sous-dossier de folder, un chemin réel, où path est rangé ; "" s'il ne l'est pas."""
         up, loc = folder.rstrip("/") + "/", os.path.dirname(self.real(path))
-        return loc.startswith(up) and loc[len(up):].split("/", 1)[0].casefold() in names
+        return loc[len(up):].split("/", 1)[0].casefold() if loc.startswith(up) else ""
 
     def tops(self, paths: list, stays: Callable[[str], bool] = lambda loc: False) -> list:
         """Une fois chacun, sans ceux dont un dossier parent est choisi aussi (résultats de recherche) : ils partent
@@ -2161,10 +2285,13 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         if os.path.isdir(s) and not os.path.islink(s) and _is_inside(dest_dir, s):
             raise ToolError(tr("Impossible de copier « {0} » dans lui-même").format(os.path.basename(s)))
     here, going, asked = os.path.realpath(dest_dir), Leaving(sources), sources
-    names = {os.path.basename(p.rstrip("/")).casefold() for p in asked}
-    # rangés dans un dossier d'arrivée qu'un homonyme, choisi aussi, va peut-être remplacer : eux d'abord. Sinon ce
-    # chemin désignait déjà le contenu du nouveau dossier, qui partait à leur place
-    sources = sorted(asked, key=lambda p: not going.inside(p, here, names))
+    names = {p: os.path.basename(p.rstrip("/")).casefold() for p in asked}
+    within = {p: going.within(p, here) for p in asked}
+    # un élément choisi va peut-être remplacer un dossier d'arrivée d'où d'autres sortent : eux d'abord, et le dernier de
+    # tous s'il en sort aussi (« Film.mkv/Film.mkv », avec ses sous-titres). Sinon ils partaient à la corbeille avec ce
+    # dossier, ou leur chemin désignait déjà le contenu du nouveau, qui partait à leur place
+    left, taken = set(within.values()), set(names.values())
+    sources = sorted(asked, key=lambda p: (names[p] in left, within[p] not in taken))
     if move:
         if going.cut(os.path.abspath(dest_dir)):
             dest_dir = here              # déposé derrière un lien qui part aussi
@@ -2240,7 +2367,7 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
                     twins.add(id(home))
                 res.replaced.append((home, uri))
             res.new_moves = [(s, d) for s, d in res.new_moves if id(s) not in twins]
-        res.errors.extend(copier.errors)
+        res.errors.extend(copier.stopped + copier.errors)
         job.partial = res
     _raise_partial(res)
     return res
@@ -2254,6 +2381,16 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
     copier.windows, copier.fat = kind in fsinfo.WINDOWS_LIKE, kind in fsinfo.FAT
     copier.late = fsinfo.answers_late(os.path.realpath(dest_dir))
     copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(os.path.realpath(dest_dir))
+    copier.waiting = sources
+
+    def ours(src: str) -> bool:
+        """Est-ce encore l'élément choisi ? Une question sur un autre a pu rester ouverte longtemps."""
+        try:
+            check_ours(copier.chosen.get(src, src))
+            return True
+        except OSError as e:
+            res.errors.append((src, e.strerror or str(e)))
+            return False
     for src in sources:
         job.check_cancel()
         name = os.path.basename(src.rstrip("/"))
@@ -2263,6 +2400,8 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         if move:
             if os.path.dirname(_real_location(src)) == os.path.realpath(dest_dir):
                 continue                       # déjà là (éventuellement vu à travers un lien)
+            if not ours(src):
+                continue
             try:
                 same = os.lstat(src).st_dev == dest_dev
             except OSError as e:
@@ -2276,7 +2415,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                 # coller au même endroit : « nom (copie) », comme Nautilus
                 is_dir = os.path.isdir(src) and not os.path.islink(src)
                 dst = os.path.join(dest_dir, unique_name(dest_dir, name, is_dir, copy_word=True))
-        to_copy.append((src, dst, False))
+        to_copy.append((src, dst, ()))
 
     if to_copy:
         total, files = measure(job, [s for s, _d, _m in to_copy])
@@ -2300,14 +2439,12 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             for s_, _final in batch:
                 copier.errors.extend(_prune_moved(copier, s_))
         try:
-            for src, dst, merge in to_copy:
+            for src, dst, answer in to_copy:
                 job.check_cancel()
+                if not ours(src):
+                    continue
                 try:
-                    if merge:
-                        copier.copy_tree(src, dst)
-                        final = dst
-                    else:
-                        final = copier.place(src, dst)
+                    final = copier.place(src, dst, answer=answer or ())
                 except Cancelled:
                     if move:
                         copier.withdraw(src)
@@ -2364,8 +2501,9 @@ def trash(job: Job, paths: list[str]) -> Result:
 
 
 def delete(job: Job, paths: list[str]) -> Result:
+    """Suppression définitive. paths : ce que montrait la question (`Place`) ; ce qui a pris leur nom depuis reste."""
     res = Result("delete")
-    paths = top_sources(paths)
+    paths = top_sources(only_ours(paths, res, exact=True))
     total, files = measure(job, paths)
     done = 0
     homes: dict = {}
