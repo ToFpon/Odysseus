@@ -20,6 +20,11 @@ from ..i18n import ntr, tr  # noqa: E402
 from ..backend import fsinfo, scanner  # noqa: E402
 
 
+# sous-titre de « Supprimer les originaux après compression », « Remplacer les fichiers d'origine »…
+# Traducteurs : où vont les fichiers remplacés ou supprimés par l'option ; support = disque, clé, partage réseau
+TO_TRASH = tr("À la corbeille, si ce support en a une")
+
+
 def shown(text) -> str:
     """Texte affichable par GTK : un nom de fichier non UTF-8 arrive de Python avec des caractères
     de substitution (surrogateescape) que Gtk refuse (UnicodeEncodeError : ligne vide, titre figé).

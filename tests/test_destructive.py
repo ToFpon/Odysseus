@@ -777,9 +777,12 @@ class PowerLossOrderTest(unittest.TestCase):
         def flush(path):
             self.events.append("flush")
             real_flush(path)
-        p = mock.patch.object(fileops, "flush_to_disk", flush)
-        p.start()
-        self.addCleanup(p.stop)
+        # « supprimer après », sur un support sans corbeille
+        for name, new in (("flush_to_disk", flush),
+                          ("throw", lambda _job, paths: self.events.append("suppression") or list(paths))):
+            p = mock.patch.object(fileops, name, new)
+            p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -856,17 +859,12 @@ class PowerLossOrderTest(unittest.TestCase):
     def test_compress_delete_after_flushes_first(self):
         from odysseus.backend import archive
         src = os.path.join(self.d, "doc.txt")
-        write(src, "contenu")
-        real = archive._remove_sources
         for fmt in ("7z", "tar.gz"):
             self.events.clear()
-            if not os.path.exists(src):
-                write(src, "contenu")
-            with mock.patch.object(archive, "_remove_sources",
-                                   lambda *a, **k: (self.events.append("suppression source"), real(*a, **k))[1]):
-                run(lambda j: archive.create(j, [src], os.path.join(self.d, f"a.{fmt}"),
-                                             archive.CreateOptions(fmt=fmt, delete_after=True)))
-            self.assertEqual(self.events, ["flush", "suppression source"], fmt)
+            write(src, "contenu")
+            run(lambda j: archive.create(j, [src], os.path.join(self.d, f"a.{fmt}"),
+                                         archive.CreateOptions(fmt=fmt, delete_after=True)))
+            self.assertEqual(self.events, ["flush", "suppression"], fmt)
             self.assertFalse(os.path.exists(src))
 
     def test_extract_delete_archive_after_flushes_first(self):
@@ -875,16 +873,9 @@ class PowerLossOrderTest(unittest.TestCase):
         write(src, "contenu")
         arch = run(lambda j: archive.create(j, [src], os.path.join(self.d, "a.zip"),
                                             archive.CreateOptions(fmt="zip")))
-        real_remove = os.remove
-
-        def remove(p, *a, **k):
-            if os.fspath(p) == arch:
-                self.events.append("suppression archive")
-            return real_remove(p, *a, **k)
-        with mock.patch("os.remove", remove):
-            run(lambda j: archive.extract(j, arch, archive.ExtractOptions(
-                dest=os.path.join(self.d, "sortie"), delete_after=True)))
-        self.assertEqual(self.events, ["flush", "suppression archive"])
+        run(lambda j: archive.extract(j, arch, archive.ExtractOptions(
+            dest=os.path.join(self.d, "sortie"), delete_after=True)))
+        self.assertEqual(self.events, ["flush", "suppression"])
         self.assertFalse(os.path.exists(arch))
 
 

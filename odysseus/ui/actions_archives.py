@@ -21,7 +21,7 @@ from .jobs import finished_toast, manager
 PREVIEW_LIMIT = 512 * 1024 * 1024
 
 
-def _batch_warnings(warnings, delete_after):
+def _batch_warnings(warnings):
     """Un seul message pour le lot, avec le nom réellement attribué à chaque archive."""
     sections = []
     for path, skipped, kept, reason in warnings[:15]:
@@ -36,8 +36,6 @@ def _batch_warnings(warnings, delete_after):
             lines.append(reason)
         elif kept:
             lines.append(tr("Rien n'a été supprimé."))
-        elif delete_after and skipped:
-            lines.append(tr("Ils n'ont pas été supprimés."))
         sections.append("\n".join(lines))
     if len(warnings) > 15:
         sections.append(ntr("… et {0} autre", "… et {0} autres", len(warnings) - 15).format(len(warnings) - 15))
@@ -132,7 +130,7 @@ class ArchiveActions:
 
         def done(job):
             folder = os.path.dirname(out)
-            warnings = _batch_warnings(getattr(job, "archive_warnings", []), o.delete_after)
+            warnings = _batch_warnings(getattr(job, "archive_warnings", []))
             if job.state == "done":
                 # nom réellement créé : « projet (2).tar.gz » si l'archive existait déjà
                 made = job.result if (not each and isinstance(job.result, str)) else out
@@ -150,9 +148,7 @@ class ArchiveActions:
                     alert(self, ntr("{0} fichier n'a pas pu être lu", "{0} fichiers n'ont pas pu être lus",
                                     len(skipped)).format(len(skipped)),
                           tr("L'archive a été créée sans eux.")
-                          + ("\n" + (tr("Rien n'a été supprimé.") if getattr(job, "sources_kept", False)
-                                      else tr("Ils n'ont pas été supprimés.")) if o.delete_after else "")
-                          + "\n\n" + text)
+                          + ("\n" + tr("Rien n'a été supprimé.") if o.delete_after else "") + "\n\n" + text)
                 elif getattr(job, "sources_kept_reason", ""):
                     alert(self, tr("Originaux conservés"), job.sources_kept_reason)
             elif job.state == "failed" and warnings:
@@ -162,7 +158,7 @@ class ArchiveActions:
                 finished_toast(self, job, "")
             if warnings:
                 alert(self, tr("Avertissements de compression"), warnings)
-        self._watch_progress(manager.submit(title, func, done))
+        self.run_tool("compress", title, func, done)
 
     # -- extraction ------------------------------------------------------
     def extract_dialog(self):
@@ -219,12 +215,6 @@ class ArchiveActions:
             o.password = session_passwords.get(arch, "")
 
         def done(job):
-            # arrêtée ou en échec aussi : ce qui a déjà été posé s'annule (avant, Ctrl+Z défaisait l'opération d'AVANT)
-            r = getattr(job, "extracted", None)
-            if r is not None and (r.new_items or r.replaced or r.new_moves):
-                self._push_undo(("extract", r.new_items, r.replaced, r.new_moves))
-            self._refresh_devices()
-            self.sidebar.refresh_trash_count()
             if job.state == "done":
                 dest = job.result
                 if o.password and settings["remember_passwords"]:
@@ -262,8 +252,8 @@ class ArchiveActions:
                     o.password = pw
                     self._extract_one(arch, o)
                 self._handle_job_error(job, arch, retry)
-        self._watch_progress(manager.submit(tr("Extraction de {0}").format(os.path.basename(arch)),
-                                            lambda j: archive.extract(j, arch, o), done))
+        self.run_tool("extract", tr("Extraction de {0}").format(os.path.basename(arch)),
+                      lambda j: archive.extract(j, arch, o), done)
 
     def _handle_job_error(self, job, arch: str, retry):
         if job.state == "cancelled":
@@ -364,8 +354,11 @@ class ArchiveActions:
 
         def retry(pw2):                         # archive protégée, mot de passe pas encore donné (ou faux)
             pane.password = session_passwords[arch] = pw2
-            manager.submit(tr("Ajout dans {0}").format(os.path.basename(arch)),
-                           lambda j: archive.add_to_archive(j, arch, paths, inner, pw2), done)
+            submit(pw2)
+
+        def submit(pw):
+            self.run_tool("edit", tr("Ajout dans {0}").format(os.path.basename(arch)),
+                          lambda j: archive.add_to_archive(j, arch, paths, inner, pw), done, watch=False)
 
         def done(job):
             if job.needs_password:
@@ -377,8 +370,7 @@ class ArchiveActions:
 
         def go(r):
             if r in ("add", "replace"):
-                manager.submit(tr("Ajout dans {0}").format(os.path.basename(arch)),
-                               lambda j: archive.add_to_archive(j, arch, paths, inner, pw), done)
+                submit(pw)
         target = f"{describe_paths(paths)} → {os.path.basename(arch)}" + (f"/{inner}" if inner else "")
         # 7-Zip remplace sans prévenir une entrée du même nom dans l'archive : on demande d'abord
         taken = {r.name for r in pane.model.all}
@@ -407,8 +399,8 @@ class ArchiveActions:
                 finished_toast(self, job, tr("Élément renommé"))
                 if job.state == "done":
                     pane.refresh()
-            manager.submit(tr("Renommage dans l'archive"),
-                           lambda j: archive.rename_in_archive(j, arch, old, parent + new, pw), done)
+            self.run_tool("edit", tr("Renommage dans l'archive"),
+                          lambda j: archive.rename_in_archive(j, arch, old, parent + new, pw), done, watch=False)
         # 7-Zip accepte un nom déjà pris et crée un doublon dans l'archive : refusé dès la saisie
         taken = {r.name for r in pane.model.all}
         self.ask_name(tr("Renommer"), rec.name, tr("Renommer"), apply, current=rec.name, taken=taken)
@@ -429,8 +421,8 @@ class ArchiveActions:
                 finished_toast(self, job, ntr("{0} élément supprimé de l'archive", "{0} éléments supprimés de l'archive", len(paths)).format(len(paths)))
                 if job.state != "cancelled":
                     pane.refresh()          # en erreur aussi : l'archive affichée telle qu'elle est
-            manager.submit(tr("Suppression dans {0}").format(os.path.basename(arch)),
-                           lambda j: archive.delete_from_archive(j, arch, paths, pw), done)
+            self.run_tool("edit", tr("Suppression dans {0}").format(os.path.basename(arch)),
+                          lambda j: archive.delete_from_archive(j, arch, paths, pw), done, watch=False)
         alert(self, tr("Supprimer de l'archive ?"),
               tr("{0} sera retiré de {1}. Cette action est définitive.").format(describe_paths(paths),
                                                                                  os.path.basename(arch)),
@@ -444,7 +436,8 @@ class ArchiveActions:
 
         def make(name):
             inner = (pane.inner + "/" if pane.inner else "") + name
-            manager.submit(tr("Nouveau dossier dans l'archive"),
-                           lambda j: archive.new_folder_in_archive(j, arch, inner, pw),
-                           lambda j: (finished_toast(self, j, tr("Dossier créé")), j.state == "done" and pane.refresh()))
+            self.run_tool("edit", tr("Nouveau dossier dans l'archive"),
+                          lambda j: archive.new_folder_in_archive(j, arch, inner, pw),
+                          lambda j: (finished_toast(self, j, tr("Dossier créé")), j.state == "done" and pane.refresh()),
+                          watch=False)
         self.ask_name(tr("Nouveau dossier"), tr("Nouveau dossier"), tr("Créer"), make, select_stem=False)

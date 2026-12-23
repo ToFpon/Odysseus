@@ -170,7 +170,7 @@ def audio_output(video: str, ext: str, dest_dir: str = "") -> str:
 def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir: str = "",
                   on_file=None) -> list[tuple[str, bool]]:
     """Extrait la piste audio de chaque vidéo. on_file(index, ok) signale chaque fin de fichier."""
-    from .fileops import place_new, work_name
+    from .fileops import place_new, placed, trail, work_name
     codec = dict(AUDIO_FORMATS)[fmt]
     results = []
     total = len(videos)
@@ -213,6 +213,7 @@ def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir:
         if ok:
             try:
                 out = place_new(tmp, out, job.part(job.fraction, 0))
+                trail(job).new_items.append(placed(out))
             except OSError as e:
                 ok = False
                 tail.append(e.strerror or str(e))

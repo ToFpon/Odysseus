@@ -11,7 +11,7 @@ from ..backend import archive, formats, tools
 from ..backend.engine import human_size, sfx_module
 from ..settings import settings
 from ..i18n import decimal, ntr, tr
-from .common import (DialogWindow, choose_folder, choose_save, combo_row, command_group, describe_paths,
+from .common import (TO_TRASH, DialogWindow, choose_folder, choose_save, combo_row, command_group, describe_paths,
                      dialog_shell, path_row)
 
 LEVEL_LABELS = [tr("Stockage (aucune)"), tr("La plus rapide"), tr("Rapide"), tr("Normale"), tr("Maximale"), tr("Ultra")]
@@ -143,7 +143,7 @@ class CreateDialog:
         self.sfx_row = Adw.SwitchRow(title=tr("Auto-extractible"),
                                      subtitle=tr("Exécutable Linux qui s'extrait seul"))
         self.sfx_row.set_sensitive(bool(sfx_module()))
-        self.del_row = Adw.SwitchRow(title=tr("Supprimer les originaux après compression"))
+        self.del_row = Adw.SwitchRow(title=tr("Supprimer les originaux après compression"), subtitle=TO_TRASH)
         self.excl_row = Adw.EntryRow(title=tr("Exclure (motifs séparés par ;  ex. *.tmp;.git)"))
         self.extra_row = Adw.EntryRow(title=tr("Options 7-Zip supplémentaires"))
         for r in (self.solid_row, self.threads_row, self.dict_row, self.vol_row, self.vol_custom,
@@ -371,7 +371,7 @@ class ExtractDialog:
         self.open_row = Adw.SwitchRow(title=tr("Ouvrir le dossier une fois terminé"),
                                       active=settings["open_after_extract"])
         g2.add(self.open_row)
-        self.del_row = Adw.SwitchRow(title=tr("Supprimer l'archive après extraction"))
+        self.del_row = Adw.SwitchRow(title=tr("Supprimer l'archive après extraction"), subtitle=TO_TRASH)
         self.del_row.set_visible(not self.files)
         g2.add(self.del_row)
         page.add(g2)

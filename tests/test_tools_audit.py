@@ -38,6 +38,8 @@ class ToolsAuditTest(unittest.TestCase):
         self.d = tempfile.mkdtemp()
 
     def tearDown(self):
+        from test_destructive import _purge_trash
+        _purge_trash(self.d)
         shutil.rmtree(self.d, ignore_errors=True)
 
     @unittest.skipUnless(shutil.which("gs") and shutil.which("qpdf"), "ghostscript / qpdf")

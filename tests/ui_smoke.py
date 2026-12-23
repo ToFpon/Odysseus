@@ -5088,6 +5088,150 @@ def ctrl_z_impatient(win):
 
 
 @step
+def annuler_outils(win):
+    """Compresser, éclater un PDF, réduire une photo… par leurs vraies fenêtres, puis Ctrl+Z. Avant, il défaisait sans un
+    mot l'opération d'AVANT. Sans trash:/// (ODYSSEUS_UI_GVFS=1), ce qui est à la corbeille n'en revient pas."""
+    from odysseus.ui.archive_dialogs import UPDATE_VALUES, CreateDialog, ExtractDialog
+    from odysseus.ui.image_dialog import ImageToolsDialog
+    from odysseus.ui.pdf_dialogs import OPERATIONS, CompressDialog, PagesDialog
+    top, p = tempfile.mkdtemp(dir=D, prefix="outils "), win.pane
+
+    def at(*names):
+        return [os.path.join(top, n) for n in names]
+    os.mkdir(at("P")[0])
+    for n in ("note.txt", "P/doc.txt"):
+        with open(at(n)[0], "w") as f:
+            f.write(n)
+    page = cairo.PDFSurface(at("bruit.pdf")[0], 200, 200)           # des images bruitées : Ghostscript l'allège
+    c = cairo.Context(page)
+    c.scale(0.2, 0.2)
+    for _n in range(3):
+        noise = cairo.ImageSurface.create_for_data(bytearray(os.urandom(4000000)), cairo.FORMAT_RGB24, 1000, 1000)
+        c.set_source_surface(noise)
+        c.paint()
+        c.show_page()
+    page.finish()
+    shutil.copy(os.path.join(D, "image.png"), top)
+    p.open(top)
+    yield Wait(5, until=lambda: not p.model.loading)
+    size = len(win.undo_stack)
+
+    def tree():
+        return {n: os.path.getsize(at(n)[0]) for n in os.listdir(top) if n != "P"}
+
+    def said():
+        return " ".join(w.get_body() for w in Gtk.Window.list_toplevels() if isinstance(w, Adw.MessageDialog))
+
+    def compress(delete=False, update="new", names=("note.txt", "P")):
+        d = CreateDialog(win, at(*names), win._run_create)
+        d.fmt_row.set_selected([f.key for f in d.formats].index("zip"))
+        d.out_row.set_text(at("lot.zip")[0])
+        d.del_row.set_active(delete)
+        d.update_row.set_selected(UPDATE_VALUES.index(update))
+        return d
+
+    def split():
+        d = PagesDialog(win, at("bruit.pdf"))
+        d.op.set_selected([k for k, _l in OPERATIONS].index("split"))
+        return d
+
+    def lighter():
+        d = CompressDialog(win, at("bruit.pdf"))
+        d.level.set_selected(0)
+        d.replace.set_active(True)
+        return d
+
+    def photo(fmt=False):
+        d = ImageToolsDialog(win, at("image.png"), "convert" if fmt else "resize")
+        d.replace.set_active(True)
+        d.scale.set_value(50)
+        return d
+    gs = shutil.which("gs") and shutil.which("qpdf")
+    for name, dialog, label, new, back in (
+            ("compresser", compress, tr("Annuler la compression"), ["lot.zip"], False),
+            ("compresser et supprimer", lambda: compress(True), tr("Annuler la compression"), ["lot.zip"], True),
+            ("éclater un PDF", split, tr("Annuler la création"), [f"bruit-{n}.pdf" for n in "123"], False),
+            ("alléger un PDF sur place", lighter, tr("Annuler la compression"), [], True),
+            ("réduire une photo", photo, tr("Annuler la modification"), [], True),
+            ("convertir une photo", lambda: photo(True), tr("Annuler la modification"), ["image.jpg"], True)):
+        if back and GVFSD is None or "PDF" in name and not gs or "photo" in name and not shutil.which("convert"):
+            continue
+        before = tree()
+        d = dialog()
+        d.present(win)
+        yield pump(0.3)
+        d.action.emit("clicked")
+        yield wait_jobs(30)
+        yield pump(0.4)
+        after = tree()
+        shown = said()
+        _close_alerts()
+        check(after != before and sorted(after.keys() - before.keys()) == new and len(win.undo_stack) == size + 1
+              and win.undo_label(win.undo_stack[-1]) == label, f"{name} : « {label} » ({sorted(after)} {shown})")
+        win.activate_action("win.undo", None)
+        yield wait_jobs()
+        yield pump(0.4)
+        check(tree() == before and len(win.undo_stack) == size, f"{name} : Ctrl+Z défait ça, et rien d'autre ({tree()})")
+        yield Wait(3, until=lambda: {r.name for r in p.model.items} == {*before, "P"})
+        check({r.name for r in p.model.items} == {*before, "P"}, f"{name} : le dossier affiché suit")
+        if not back and GVFSD is not None:
+            win.activate_action("win.redo", None)
+            yield wait_jobs()
+            yield pump(0.4)
+            check(tree() == after, f"{name} : Ctrl+Maj+Z le refait ({tree()})")
+            win.activate_action("win.undo", None)
+            yield wait_jobs()
+            yield pump(0.3)
+    # archive ouverte : sa version d'avant n'est pas gardée, Ctrl+Z le dit sans toucher à l'opération d'avant
+    d = compress()
+    d.present(win)
+    yield pump(0.2)
+    d.action.emit("clicked")
+    yield wait_jobs()
+    yield pump(0.3)
+    p.open(at("lot.zip")[0])
+    yield Wait(5, until=lambda: p.mode == "archive" and not p.model.loading)
+    win.ask_name, asked = lambda _title, _name, _ok, make, *_a, **_k: make("neuf"), win.ask_name
+    try:
+        win.new_folder_in_archive(p)
+    finally:
+        del win.ask_name
+    check(win.ask_name == asked, "question remise")
+    yield wait_jobs()
+    yield Wait(5, until=lambda: "neuf" in [r.name for r in p.model.items])
+    check("neuf" in [r.name for r in p.model.items] and len(win.undo_stack) == size + 2, "dossier créé dans l'archive")
+    win.activate_action("win.undo", None)
+    yield wait_jobs()
+    yield pump(0.4)
+    check(tr("Sa version d'avant n'existe plus : laissé tel quel") in said() and "lot.zip" in tree()
+          and len(win.undo_stack) == size + 1, f"archive modifiée : Ctrl+Z le dit ({said()})")
+    _close_alerts()
+    if GVFSD is not None:                           # l'archive revient quand ce qu'on en a extrait part
+        p.open(top)
+        yield Wait(5, until=lambda: p.mode == "fs" and not p.model.loading)
+        os.rename(at("note.txt")[0], at("autre.txt")[0])
+        before = tree()
+        d = ExtractDialog(win, at("lot.zip"), win.run_extract)
+        d.del_row.set_active(True)
+        d.present(win)
+        yield pump(0.2)
+        d.action.emit("clicked")
+        yield wait_jobs()
+        yield pump(0.4)
+        check("lot.zip" not in tree(), f"extraire, supprimer l'archive ({tree()})")
+        win.activate_action("win.undo", None)
+        yield wait_jobs()
+        yield pump(0.4)
+        check(tree() == before, f"Ctrl+Z : l'archive revient, le reste part ({tree()} {said()})")
+        _close_alerts()
+    del win.undo_stack[size:]
+    win.redo_stack.clear()
+    p.open(D)
+    yield pump(0.4)
+    shutil.rmtree(top)
+
+
+@step
 def fermeture_sans_fuite(win):
     """Audit : un onglet ou une fenêtre fermés n'ont plus rien qui tourne derrière eux (recherche dans
     les sous-dossiers, moniteurs de volumes d'« Autres emplacements », relecture des disques toutes les
@@ -5273,6 +5417,15 @@ def liste_de_lecture(win):
     yield pump(0.3)
     lines = [l for l in open(m3u, encoding="utf-8").read().splitlines() if l and not l.startswith("#")]
     check(lines == ["01 - Un.mp3", "02 - Deux.mp3", "../B/01 - Trois.flac"], f"medley complété depuis B ({lines})")
+    full = open(m3u, encoding="utf-8").read()
+    got = [win.undo_label(win.undo_stack[-1])]
+    for key in (win.undo, win.redo, win.undo, win.undo):
+        key()
+        yield wait_jobs()
+        yield pump(0.2)
+        got.append(open(m3u, encoding="utf-8").read() if os.path.exists(m3u) else None)
+    check(got == [tr("Annuler la modification"), body, full, body, None],
+          "liste complétée : Ctrl+Z rend celle d'avant, Ctrl+Maj+Z la refait ; encore Ctrl+Z, la liste créée s'en va")
     p.model.select_names(["notes.txt"])
     yield pump(0.2)
     check(tr("Liste de lecture") not in _menu_labels(menus.context_menu(win, p, True)),

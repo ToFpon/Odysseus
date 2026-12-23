@@ -153,6 +153,7 @@ class Job:
     _thread: Optional[threading.Thread] = None
     partial: object = None          # résultat de ce qui a été fait avant une annulation (fileops.Result)
     closed: bool = False            # la fenêtre en a tiré les conséquences : piles, panneaux… (FileActions._run)
+    shared: dict = field(default_factory=dict)      # commun à ses étapes : ce qu'elle laisse (fileops.trail)
 
     # -- notifications ---------------------------------------------------
     def subscribe(self, cb: Callable[["Job"], None]):
@@ -203,7 +204,7 @@ class Job:
     def part(self, start: float, span: float, prefix: str = "") -> Job:
         """Étape de cette tâche (extraire, puis envoyer…) : même annulation, son avancement rapporté au nôtre."""
         step = Job(self.title, self.func)
-        for name in ("_cancel", "_on_cancel", "_procs", "commands", "log"):
+        for name in ("_cancel", "_on_cancel", "_procs", "commands", "log", "shared"):
             setattr(step, name, getattr(self, name))
         step.subscribe(lambda s: self.progress(start + span * s.fraction, prefix + s.status))
         return step

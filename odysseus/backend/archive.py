@@ -499,12 +499,12 @@ def _source_snapshot(job, sources):
     return states
 
 
-def _remove_sources(sources, keep, states):
-    """Ne retirer que les entrées inventoriées, jamais tout un dossier avec rmtree."""
+def _remove_sources(sources, states):
+    """Support sans corbeille. Ne retirer que les entrées inventoriées, jamais tout un dossier avec rmtree."""
     updated = {}
 
     def remove(path, name, fd=None):
-        if path in keep or path not in states:
+        if path not in states:
             return
         expected = states[path]
         key = expected[:2] if firm else path
@@ -537,25 +537,11 @@ def _remove_sources(sources, keep, states):
 
     for source in sources:
         path, firm = os.path.abspath(source), fsinfo.trust(source) == "firm"
-        if stat.S_ISDIR(states[path][2]):
+        if path in states and stat.S_ISDIR(states[path][2]):
             for root, dirs, files, fd in os.fwalk(path, topdown=False):
                 for name in files + dirs:
                     remove(os.path.join(root, name), name, fd)
         remove(path, path)
-
-
-def _skipped_paths(sources: list[str], skipped: list) -> Optional[frozenset]:
-    """Chemins absolus des fichiers sautés par tar (noms relatifs au parent de chaque source).
-    None si l'un d'eux ne se retrouve pas : on ne supprime alors rien."""
-    out = set()
-    parents = {os.path.dirname(os.path.abspath(s).rstrip("/")) for s in sources}
-    for name, _why in skipped:
-        cands = [name] if os.path.isabs(name) else [os.path.join(d, name) for d in parents]
-        hit = [c for c in cands if os.path.lexists(c)]
-        if not hit:
-            return None
-        out.update(os.path.normpath(c) for c in hit)
-    return frozenset(out)
 
 
 def free_output(out: str, volumes: bool = False) -> str:
@@ -583,11 +569,12 @@ _TAR_UNREADABLE = re.compile(r"^(?:\S*/)?tar: (.+?): Cannot (?:open|stat|read|re
 
 
 def unreadable_from_7z(text: str) -> list:
-    """Fichiers sautés par 7-Zip (« WARNINGS for files: … errno=13 … ») : [(chemin, raison)]."""
+    """Fichiers sautés par 7-Zip (« WARNINGS for files: … errno=13 … »), dossiers illisibles et éléments disparus
+    compris (« Scan WARNINGS for files and folders ») : [(chemin, raison)]."""
     out, inside = [], False
     for line in (text or "").splitlines():
         line = line.strip()
-        if line.startswith("WARNINGS for files"):
+        if line.startswith(("WARNINGS for files", "Scan WARNINGS for files")):
             inside = True
             continue
         if inside:
@@ -649,7 +636,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # tar.*, gz… ne savent pas mettre à jour ; en 7z / zip, « a » modifiait sans question
         # l'archive existante (une sauvegarde…) : on garde les deux, comme Nautilus
         out = free_output(out, volumes=bool(o.volume_size))
-    from .fileops import place_new, split_ext, work_dir, work_name
+    from .fileops import place_new, placed, split_ext, trail, work_dir, work_name
     folder = os.path.dirname(os.path.abspath(out))
     here, parts = work_dir(folder, big=True) != folder, None       # partage : tout est fait ici, puis envoyé
     making, sending = (job.part(0, 0.5), job.part(0.5, 0.5)) if here else (job, job)
@@ -659,8 +646,11 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # (« a » met à jour une archive existante). Volumes (.001…) : nommés par 7-Zip, à part.
         fresh = o.update_mode == "new" and (here or not o.volume_size)
         target = work_name(folder, "archive", big=True) + split_ext(out)[1] if fresh else out
+        update = not fresh and os.path.exists(target)       # mise à jour voulue d'une archive existante
+        # restes d'une autre série de volumes (« nom.005 ») : pas à nous
+        stale = set(glob.glob(glob.escape(out) + ".*")) if o.volume_size and not fresh else ()
         try:
-            if not fresh and os.path.exists(target):        # mise à jour voulue d'une archive existante
+            if update:
                 text = _edit(job, target, lambda real: build_7z_create(sources, real, o)[1:], tr("Compression"))
             else:
                 text = making.run_tool(build_7z_create(sources, target, o), label=tr("Compression"))
@@ -673,6 +663,11 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                 _drop(target)
         # 7-Zip saute un fichier illisible avec un simple avertissement (code 1) : on le dit
         job.skipped_files = getattr(job, "skipped_files", []) + unreadable_from_7z(text)
+        if parts is None and o.volume_size and fmt.volumes:       # nommés par 7-Zip : « nom.001 »… et pas « nom »
+            from .tools import find_volumes
+            parts = [p for p in find_volumes(out + ".001") if p not in stale]
+        if not update:
+            trail(job).new_items += [placed(p) for p in parts or [out]]
         _delete_sources_after(job, sources, o, out, states, parts)
         return out
 
@@ -734,10 +729,14 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         whole = Original.read(out)
         try:
             parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
-        except Cancelled:
-            if os.path.lexists(out) and Original.read(out) == whole:       # annuler : ni archive ni morceaux
-                os.remove(out)
+        except BaseException as e:
+            if os.path.lexists(out) and Original.read(out) == whole:
+                if isinstance(e, Cancelled):               # annuler : ni archive ni morceaux
+                    os.remove(out)
+                else:                                      # pas de place pour les morceaux : elle reste entière
+                    trail(job).new_items.append(placed(out))
             raise
+    trail(job).new_items += [placed(p) for p in parts or [out]]
     _delete_sources_after(job, sources, o, out, states, parts)
     return out
 
@@ -792,39 +791,32 @@ def _keep_sources_reason(sources: list[str], o: CreateOptions, out: str) -> str:
 
 def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str, states,
                           parts: Optional[list[str]] = None):
-    """« Supprimer après » : seulement une fois l'archive posée sous son vrai nom ET écrite sur le
-    disque (coupure de courant), et jamais les fichiers que l'outil n'a pas pu lire."""
+    """« Supprimer après » : seulement une fois l'archive posée sous son vrai nom ET écrite sur le disque (coupure de
+    courant), et si elle contient TOUT. Les originaux vont à la corbeille : Ctrl+Z les rend."""
     if not o.delete_after:
         return
-    reason = _keep_sources_reason(sources, o, out)
-    if reason:
-        # l'archive ne contient pas forcément tout : on ne supprime rien, et on le dit
-        job.sources_kept = True
-        job.sources_kept_reason = reason
-        return
-    from .fileops import flush_to_disk
-    # Le découpage interne fournit la liste exacte. Pour les volumes natifs de 7-Zip,
-    # le nom sans suffixe n'existe pas : relever la série à partir du .001.
-    if parts is None and o.volume_size and formats.FORMATS_BY_KEY[o.fmt].volumes:
-        from .tools import find_volumes
-        parts = find_volumes(out + ".001")
+    job.sources_kept, job.sources_kept_reason = True, _keep_sources_reason(sources, o, out)
+    if job.sources_kept_reason or getattr(job, "skipped_files", []):
+        return                       # l'archive ne contient pas forcément tout : on ne supprime rien, et on le dit
+    from . import fileops
     outputs = {p: Original.read(p) for p in (parts or [out])}
-    flush_to_disk(out)
-    skipped = getattr(job, "skipped_files", [])
-    keep = _skipped_paths(sources, skipped) if skipped else frozenset()
-    if keep is not None:          # un fichier sauté introuvable : on ne supprime rien
-        job.check_cancel()
-        if states is None or _source_snapshot(job, sources) != states:
-            job.sources_kept = True
-            job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
-                                         "Les originaux sont conservés.")
-            return
-        for path, original in outputs.items():
-            original.check(path)
-        job.check_cancel()
-        _remove_sources(sources, keep, states)
-    else:
-        job.sources_kept = True
+    fileops.flush_to_disk(out)
+    job.check_cancel()
+    if states is None or _source_snapshot(job, sources) != states:
+        job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
+                                     "Les originaux sont conservés.")
+        return
+    for path, original in outputs.items():
+        original.check(path)
+    try:
+        left = fileops.throw(job, [os.path.abspath(s) for s in sources])
+    except OSError as e:             # dossier protégé : l'archive est bonne, lui reste
+        job.sources_kept_reason = f"{os.path.basename(e.filename)} : {e.strerror}"
+        return
+    job.sources_kept = False
+    if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
+        fileops.trail(job).thrown += [(fileops.placed(s), None) for s in left]
+        _remove_sources(left, states)
 
 
 def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) -> list[str]:
@@ -832,7 +824,8 @@ def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) ->
     job.archive_warnings = []
     results = []
     n = len(sources)
-    for i, s in enumerate(sources):
+    # un élément, puis le dossier où il est rangé (résultats de recherche) : supprimé le premier, celui-ci l'emportait
+    for i, s in enumerate(sorted(sources, key=lambda s: -os.path.abspath(s).count("/"))):
         job.check_cancel()
         out = os.path.join(out_dir or os.path.dirname(os.path.abspath(s)),
                            os.path.basename(default_output([s], o.fmt, o.sfx)))
@@ -1185,16 +1178,16 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
             ids.add(fsinfo.identity(v, os.stat(v)))
     _protect.ids = ids
     # le rangement est celui d'une copie : mêmes questions, l'ancien à la corbeille, de quoi tout annuler
-    from .fileops import Result, _Copier, folder_prefs, trashed_uris
+    from .fileops import _Copier, folder_prefs, trail, trashed_uris
     copier = job.extract_copier = _Copier(job, o.ask or _both, 0, 0, False)
     copier.windows = fsinfo.is_windows_like(os.path.realpath(o.dest or os.path.dirname(os.path.abspath(archive))))
-    job.extracted = done = Result("extract")
     try:
         return _extract(job, archive, o, originals)
     finally:
         _protect.ids = None
-        done.new_items = [place for _src, place in copier.roots]
-        done.replaced = list(zip(copier.replaced, trashed_uris(job, copier.replaced, copier.since)))
+        done = trail(job)
+        done.new_items += [place for _src, place in copier.roots]
+        done.replaced += zip(copier.replaced, trashed_uris(job, copier.replaced, copier.since))
         folder_prefs.settle()
 
 
@@ -1232,7 +1225,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         if getattr(job, "extract_skipped", False) or getattr(job, "skipped_links", []):
             job.archive_kept = True     # éléments ignorés ou liens que l'on n'a pas pu recréer
         else:
-            from .fileops import flush_to_disk
+            from .fileops import flush_to_disk, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
             # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
             job.check_cancel()
@@ -1241,9 +1234,10 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
             for v, original in originals.items():
                 original.check(v)
             job.check_cancel()
-            for v in originals:
-                if _protected(v):        # toujours NOTRE archive (pas un élément extrait à sa place)
-                    os.remove(v)
+            # à la corbeille, d'où Ctrl+Z la sort ; toujours NOTRE archive (pas un élément extrait à sa place)
+            for v in throw(job, [v for v in originals if _protected(v)]):
+                trail(job).thrown.append((placed(v), None))          # partage réseau : supprimée
+                os.remove(v)
     return dest
 
 
@@ -1260,7 +1254,7 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
     part à la corbeille, comme pour une copie ; sans question, jamais tout un dossier à cause d'un fichier, et jamais
     l'archive elle-même. merge : sans question non plus, un dossier est versé dans celui du même nom. Un lien symbolique
     déjà là n'est jamais suivi, il est traité comme un fichier. Rend la place de src, None s'il est ignoré."""
-    from .fileops import Conflict, _Changed, _Taken, folder_prefs, placed, vacant
+    from .fileops import Conflict, _Changed, _Taken, folder_prefs, placed, trail, vacant
     copier, again, (folder, name) = job.extract_copier, 0, os.path.split(final)
     for _attempt in range(4):
         if copier.windows:
@@ -1294,7 +1288,7 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
             old, aside = vacant(final, copier.homes), os.path.join(folder, copier._free_name(folder, name, dst_dir))
             aside = _place(final, aside)
             folder_prefs.moved(final, aside)
-            job.extracted.new_moves.append((old, placed(aside, copier.homes)))       # Ctrl+Z lui rend son nom
+            trail(job).new_moves.append((old, placed(aside, copier.homes)))          # Ctrl+Z lui rend son nom
             copier._names.pop(folder, None)
             continue
         if choice == "rename" or choice == "overwrite" and dst_dir:
@@ -1426,7 +1420,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
       vraie archive restait telle quelle) ;
     - droits d'origine gardés, dès l'écriture (umask) : une archive privée devenait lisible par tous.
     command(chemin réel) rend les arguments ; un « -t » y est ajouté si le vrai nom n'a pas la même extension."""
-    from .fileops import _fsync_dir, _tmp_name, swap_in
+    from .fileops import _fsync_dir, _tmp_name, placed, swap_in, trail
     original = Original.read(archive)
     real, folder = original.target, os.path.dirname(original.target)
     mode = stat.S_IMODE(os.stat(real).st_mode)
@@ -1452,6 +1446,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
         with open(new, "rb") as fh:
             os.fsync(fh.fileno())
         swap_in(new, original, archive, job)
+        trail(job).replaced.append((placed(real), None))      # Ctrl+Z le dira : l'ancienne n'est pas gardée
         _fsync_dir(folder)
         return text
     finally:
@@ -1461,7 +1456,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
 def _on_copy(job: Job, archive: str, change: Callable[[Job, str], str]) -> str:
     """Modifie une copie de travail de l'archive (sa vraie cible, si c'est un lien), puis l'échange d'un coup avec elle :
     une coupure, un disque plein ou un serveur qui refuse laissent l'ancienne telle quelle."""
-    from .fileops import _fsync_dir, swap_in, work_copy
+    from .fileops import _fsync_dir, placed, swap_in, trail, work_copy
     original = Original.read(archive)
     tmp = work_copy(original.target, "archive", job.part(0, 0.3))
     try:
@@ -1469,6 +1464,7 @@ def _on_copy(job: Job, archive: str, change: Callable[[Job, str], str]) -> str:
         with open(tmp, "rb") as fh:
             os.fsync(fh.fileno())
         swap_in(tmp, original, archive, job.part(0.6, 0.4))
+        trail(job).replaced.append((placed(original.target), None))
         _fsync_dir(os.path.dirname(original.target))
         return text
     finally:
@@ -1593,8 +1589,9 @@ def convert(job: Job, archive: str, out: str, o: CreateOptions, password: str = 
     from .fileops import work_dir
     near = work_dir(os.path.dirname(os.path.abspath(out)))
     with tempfile.TemporaryDirectory(prefix=".odysseus-conv-", dir=near) as tmp:
-        extract(job.part(0, 0.5, "1/2 "), archive, ExtractOptions(dest=tmp, password=password, subfolder="never",
-                                                                  overwrite="overwrite"))
+        step = job.part(0, 0.5, "1/2 ")
+        step.shared = {}                     # rien à annuler là-dedans : ce dossier est à nous, et s'en va
+        extract(step, archive, ExtractOptions(dest=tmp, password=password, subfolder="never", overwrite="overwrite"))
         items = [os.path.join(tmp, n) for n in sorted(os.listdir(tmp))]
         if not items:
             raise ToolError(tr("L'archive est vide"))

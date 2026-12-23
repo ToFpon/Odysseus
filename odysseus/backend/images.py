@@ -2,9 +2,8 @@
 pivoter, convertir, en une seule passe d'ImageMagick par image.
 
 Jamais d'image à moitié écrite : la sortie est faite sous un nom caché dans le dossier de destination
-puis posée d'un coup (fileops.place_new, « nom (2) » si le nom est pris). « Remplacer l'original » :
-même format → échange atomique (os.replace, après fsync) ; autre format → la nouvelle image est posée,
-mise sur disque, puis l'original part à la corbeille (récupérable)."""
+puis posée d'un coup (fileops.place_new, « nom (2) » si le nom est pris). « Remplacer l'original » : une
+fois la nouvelle image complète et mise sur disque, il part à la corbeille, et Ctrl+Z l'en sort."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ import tempfile
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from gi.repository import GdkPixbuf, Gio, GLib
+from gi.repository import GdkPixbuf, GLib
 
 from .. import features
 from ..i18n import tr
@@ -170,11 +169,12 @@ def command(src: str, out: str, o: Options) -> list[str]:
 
 
 def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.Result:
-    """Traite chaque image. on_file(index, ok) signale chaque fin d'image."""
+    """Traite chaque image. on_file(index, ok) signale chaque fin d'image. « Remplacer » : les originaux vont à la
+    corbeille, d'où Ctrl+Z les sort (`fileops.trail`)."""
     if not tool():
         raise ToolError(tr("ImageMagick n'est pas installé"))
-    res = fileops.Result("image")
-    job.partial = res
+    res = job.partial = fileops.trail(job)
+    res.kind = "image"
     total = len(sources)
     for i, src in enumerate(sources):
         job.check_cancel()
@@ -182,7 +182,6 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
         requested = src
         ok = False
         safe = None
-        pending_copy = None
         tmp = None
         try:
             original = Original.read(requested) if o.replace else None
@@ -227,27 +226,23 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     os.chmod(tmp, os.stat(src).st_mode & 0o7777)
                 except OSError:
                     pass
-                fileops.swap_in(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu, d'un coup
-                fileops._fsync_dir(folder)
-                res.created.append(src)
+                final = fileops.swap_out(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu
+                res.created.append(src if final == requested else final)
             else:
                 if original:
                     original.check(requested)
                 job.check_cancel()
                 final = fileops.place_new(tmp, dst, job.part(i / total, 0))
                 res.created.append(final)
+                res.new_items.append(final)
                 if original:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
-                    pending_copy = final
                     fileops._fsync_dir(folder)
                     fileops.flush_to_disk(folder)
                     original.check(requested)
-                    job.check_cancel()
-                    pending_copy = None
-                    Gio.File.new_for_path(src).trash(None)
+                    if fileops.throw(job, [src]):
+                        raise OSError(0, tr("Ce support n'a pas de corbeille."))        # partage réseau : il reste à côté
                     res.trashed.append(src)
-                else:
-                    res.new_items.append(final)
             ok = True
         except (Cancelled, OSError, GLib.Error) as e:
             if tmp and os.path.lexists(tmp):
@@ -255,17 +250,11 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     os.remove(tmp)
                 except OSError:
                     pass
-            # Tant que la mise à la corbeille n’a pas commencé, Ctrl+Z peut retirer la copie.
-            if pending_copy is not None:
-                res.new_items.append(pending_copy)
             if job.cancelled:
                 if on_file:
                     on_file(i, False)
                 job.check_cancel()
-            why = getattr(e, "strerror", None) or getattr(e, "message", None) or str(e)
-            if isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
-                why = tr("Ce support n'a pas de corbeille.")        # partage réseau : l'original reste à côté
-            res.errors.append((src, why))
+            res.errors.append((src, fileops.why(e)))
         finally:
             if safe:
                 shutil.rmtree(safe, ignore_errors=True)

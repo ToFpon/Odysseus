@@ -36,8 +36,10 @@ class MultiPageTest(unittest.TestCase):
     PREMIÈRE page, le reste perdu sans annulation possible."""
 
     def setUp(self):
+        from test_destructive import _purge_trash
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
+        self.addCleanup(_purge_trash, self.d)
 
     def make(self, name, *args):
         path = os.path.join(self.d, name)
@@ -259,8 +261,8 @@ class ImagesTest(unittest.TestCase):
                 self.assertIsInstance(job.partial, fileops.Result)
                 self.assertEqual(job.partial.new_items, [dest] if stage == "flush_to_disk" else [])
 
-    def test_cancel_batch_undo_only_copies(self):
-        """Ctrl+Z peut retirer une copie, jamais une image qui remplace son original."""
+    def test_cancel_batch_leaves_a_way_back(self):
+        """Arrêté après la première image : elle est notée pour Ctrl+Z, avec l'original qu'elle remplace."""
         for fmt, replace in (("jpg", False), ("jpg", True), ("png", True)):
             with self.subTest(fmt=fmt, replace=replace):
                 stem = f"lot-{fmt}-{replace}"
@@ -275,7 +277,9 @@ class ImagesTest(unittest.TestCase):
                 out = os.path.join(self.d, stem + "." + fmt)
                 self.assertEqual(size(out)[:2], (200, 400))
                 self.assertIsInstance(job.partial, fileops.Result)
-                self.assertEqual(job.partial.new_items, [] if replace else [out])
+                self.assertEqual(job.partial.new_items, [out])
+                self.assertEqual((job.partial.replaced, job.partial.thrown),
+                                 (([], []) if not replace else ([first], []) if fmt == "png" else ([], [first])))
 
     def test_replace_fsync_error_preserves_original(self):
         """Échec du premier fsync après conversion : garder la source et poursuivre le lot."""
@@ -354,7 +358,7 @@ class ImagesTest(unittest.TestCase):
                 self.assertEqual(res.trashed, [following] if fmt == "jpg" else [])
                 dest = src.with_suffix(".jpg")
                 self.assertEqual(dest.exists(), late)
-                self.assertEqual(res.new_items, [str(dest)] if late else [])
+                self.assertEqual(res.new_items, [str(dest)] * late + [res.created[-1]])
                 self.assertEqual(size(res.created[-1])[:2], (100, 50))
                 self.assertEqual(self.leftovers(), [])
 

@@ -76,10 +76,19 @@ class Result:
     # « Remplacer » : l'élément remplacé part à la CORBEILLE (avant : supprimé pour de bon, et Ctrl+Z
     # retirait le nouveau sans rien remettre — destination vide). [(place où le remettre, URI trash:/// ou None)].
     replaced: list = field(default_factory=list)
+    # Outils (archives, PDF, images) : les originaux que l'utilisateur a voulu remplacer par ce qu'on en a tiré
+    # (« Supprimer après compression », conversion), à la corbeille eux aussi, notés pareil. Voir `throw`.
+    thrown: list = field(default_factory=list)
     back: bool = False                               # annulation : new_moves est défait, pas fait
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
     # arrêtée en route par « Annuler », ce qu'il lui restait à faire : chemins, (ancien, nouveau), (place, URI trash:///)
     left: list = field(default_factory=list)
+
+
+def trail(job: Job) -> Result:
+    """Ce qu'un outil (archive, PDF, son, image…) laisse sur le disque, ses étapes comprises (`Job.part`) : de quoi le
+    défaire par Ctrl+Z, même arrêté en route. new_items : posés ; replaced et thrown : à la corbeille."""
+    return job.shared.setdefault("trail", Result("tool"))
 
 
 class Place(str):
@@ -1786,6 +1795,67 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
         os.remove(tmp)
 
 
+def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
+    """`swap_in` quand le contenu de l'original serait perdu (PDF compressé, image réduite) : il part à la corbeille, et
+    Ctrl+Z l'en sort. Support sans corbeille (partage, téléphone) : remplacé pour de bon. Rend path, ou la place
+    obtenue à côté si un autre programme y a posé un fichier à cet instant."""
+    dst, done = original.target, trail(job)
+    if dst in done.new_items:                # choisi aussi par un lien : c'est déjà notre version, l'original est noté
+        swap_in(tmp, original, path, job)
+        done.new_items[done.new_items.index(dst)] = placed(dst)
+        return path
+    old = placed(dst)
+    if os.path.dirname(tmp) == WORK_DIR:
+        swap_in(tmp, original, path, job)
+        done.replaced.append((old, None))
+    else:
+        with open(tmp, "rb") as fh:
+            os.fsync(fh.fileno())            # l'ancien ne sera plus là pour le remplacer après une coupure
+        original.check(path)
+        job.check_cancel()
+        copier = _Copier(job, _refuse, 0, 0, False)
+        try:
+            if not copier.take_place(tmp, dst):
+                done.replaced.append((old, None))
+        except _Taken:
+            path = dst = place_new(tmp, dst)
+        finally:
+            done.replaced += copier.replaced     # refusé, et il n'a pas pu revenir : Ctrl+Z l'en sortira
+        _fsync_dir(os.path.dirname(dst))
+    done.new_items.append(placed(dst))
+    return path
+
+
+def throw(job: Job, paths: list) -> list:
+    """Originaux dont on a tiré autre chose (archive, conversion) et que l'utilisateur ne veut plus : à la corbeille, d'où
+    Ctrl+Z les sort. Rend ceux dont le support n'en a pas (partage réseau…) : à l'appelant de les supprimer, ou non."""
+    left, homes = [], {}
+    for path in top_sources(paths):
+        job.check_cancel()
+        place = placed(str(path), homes)
+        try:
+            Gio.File.new_for_path(path).trash(None)
+        except GLib.Error as e:
+            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
+                raise OSError(0, e.message, str(path)) from None
+            left.append(path)
+            continue
+        _thrown(place)
+        trail(job).thrown.append(place)
+    return left
+
+
+def find_thrown(job: Job):
+    """En fin d'opération, dans son fil : l'adresse de ce qu'elle a mis à la corbeille (`trail`), en une seule lecture."""
+    done = job.shared.get("trail")
+    if done is None:
+        return
+    places = [p for p in done.replaced + done.thrown if isinstance(p, str)]
+    uris = dict(zip(places, trashed_uris(job, places, time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(job.started)))))
+    for items in (done.replaced, done.thrown):
+        items[:] = [(p, uris[p]) if isinstance(p, str) else p for p in items]
+
+
 def place_new(tmp: str, dst: str, job: Optional[Job] = None) -> str:
     """Pose tmp (fichier ou dossier terminé) sous le nom dst sans jamais rien écraser : si le nom
     a été pris entre-temps (autre opération lancée en même temps), « nom (2) ». Renvoie le chemin
@@ -2599,6 +2669,12 @@ def look_in_trash(uris) -> dict:
             out[uri] = Gio.File.new_for_uri(uri).query_info(_TRASHED + ",standard::target-uri",
                                                             Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None)
     return out
+
+
+def still_thrown(items: list) -> list:
+    """Ceux de ces (place, URI trash:///) que la corbeille a toujours."""
+    infos = look_in_trash(uri for _place, uri in items if uri)
+    return [(place, uri) for place, uri in items if uri in infos and _same_trashed(infos[uri], place) is not False]
 
 
 def _leave_trash(uri: str, info: Gio.FileInfo, target: str):

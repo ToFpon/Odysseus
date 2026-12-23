@@ -13,8 +13,9 @@ from ..backend.fileops import unique_name
 from ..backend.engine import human_size
 from ..i18n import ntr, tr
 from ..settings import settings
-from .common import alert, choose_files, choose_folder, choose_save, combo_row, dialog_shell, markup_safe, path_row, shown
-from .jobs import finished_toast, manager
+from .common import (TO_TRASH, alert, choose_files, choose_folder, choose_save, combo_row, dialog_shell, markup_safe,
+                     path_row, shown)
+from .jobs import finished_toast
 
 PDF_FILTER = [(tr("Documents PDF"), ["*.pdf", "*.PDF"])]
 
@@ -27,15 +28,12 @@ def _thumb_async(path: str, px: int, page: int, callback):
     threading.Thread(target=work, daemon=True).start()
 
 
-def _submit(window, title, func, success, folder=None, on_done=None):
+def _submit(window, title, func, success, folder=None, on_done=None, kind="create"):
     def done(job):
         finished_toast(window, job, success(job) if job.state == "done" else "", folder)
         if on_done:
             on_done(job)
-    job = manager.submit(title, func, done)
-    if hasattr(window, "_watch_progress"):
-        window._watch_progress(job)
-    return job
+    return window.run_tool(kind, title, func, done)
 
 
 # ---------------------------------------------------------------------------
@@ -62,7 +60,7 @@ class CompressDialog:
         g.add(self.level)
         self.gray = Adw.SwitchRow(title=tr("Convertir en niveaux de gris"), subtitle=tr("Encore plus léger"))
         g.add(self.gray)
-        self.replace = Adw.SwitchRow(title=tr("Remplacer les fichiers d'origine"))
+        self.replace = Adw.SwitchRow(title=tr("Remplacer les fichiers d'origine"), subtitle=TO_TRASH)
         g.add(self.replace)
         self.suffix = Adw.EntryRow(title=tr("Suffixe des fichiers produits"), text=tr("-optimisé"))
         self.replace.bind_property("active", self.suffix, "sensitive",
@@ -94,7 +92,7 @@ class CompressDialog:
                                  f"(−{gain:.0f} %)")
             alert(win, tr("Compression terminée"), "\n".join(lines))
         _submit(win, ntr("Compression de {0} PDF", "Compression de {0} PDF", len(items)).format(len(items)),
-                lambda j: pdf.compress_many(j, items, level, gray), lambda j: "", on_done=done)
+                lambda j: pdf.compress_many(j, items, level, gray), lambda j: "", on_done=done, kind="compress")
 
     def present(self, parent):
         self.dialog.present(parent)

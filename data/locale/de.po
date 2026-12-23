@@ -1951,10 +1951,6 @@ msgstr "Ordner"
 msgid "Rien n'a été supprimé."
 msgstr "Es wurde nichts gelöscht."
 
-#: odysseus/ui/actions_archives.py:128
-msgid "Ils n'ont pas été supprimés."
-msgstr "Sie wurden nicht gelöscht."
-
 #: odysseus/ui/actions_files.py:1621
 msgid "Terminé (code {0}). Appuyez sur Entrée pour fermer."
 msgstr "Beendet (Code {0}). Eingabetaste drücken zum Schließen."
@@ -2379,10 +2375,6 @@ msgid "{0} erreur"
 msgid_plural "{0} erreurs"
 msgstr[0] "{0} Fehler"
 msgstr[1] "{0} Fehler"
-
-#: odysseus/ui/actions_files.py:1511
-msgid "Annulation : mise à la corbeille"
-msgstr "Rückgängig: in den Papierkorb verschieben"
 
 #: odysseus/ui/actions_tools.py:306
 msgid "Créer une liste de lecture"
@@ -4275,14 +4267,6 @@ msgstr "An den Namen der neuen Bilder anhängen"
 msgid "À côté de chaque image"
 msgstr "Neben jedem Bild"
 
-#: odysseus/ui/image_dialog.py:149
-msgid ""
-"Les images changent de format : les originaux iront à la corbeille une fois "
-"les nouvelles images enregistrées."
-msgstr ""
-"Die Bilder ändern ihr Format: Die Originale werden in den Papierkorb "
-"verschoben, sobald die neuen Bilder gespeichert sind."
-
 #: odysseus/ui/image_dialog.py:86
 msgid " (redimensionnée)"
 msgstr " (skaliert)"
@@ -4290,14 +4274,6 @@ msgstr " (skaliert)"
 #: odysseus/ui/image_dialog.py:86
 msgid " (pivotée)"
 msgstr " (gedreht)"
-
-#: odysseus/ui/image_dialog.py:152
-msgid ""
-"Chaque original est remplacé d'un coup, une fois la nouvelle image "
-"complète : jamais d'image à moitié écrite."
-msgstr ""
-"Jedes Original wird in einem Schritt ersetzt, sobald das neue Bild "
-"vollständig ist: nie ein halb geschriebenes Bild."
 
 #: odysseus/ui/image_dialog.py:183
 msgid "Traitement de {0} image"
@@ -6253,3 +6229,33 @@ msgstr "Entpacken rückgängig machen"
 
 msgid "Rétablir l'extraction"
 msgstr "Entpacken wiederholen"
+
+msgid "Annulation de la dernière opération"
+msgstr "Rückgängigmachen des letzten Vorgangs"
+
+msgid "Annuler la compression"
+msgstr "Komprimieren rückgängig machen"
+
+msgid "Rétablir la compression"
+msgstr "Komprimieren wiederholen"
+
+msgid "Annuler la modification"
+msgstr "Änderung rückgängig machen"
+
+msgid "Rétablir la modification"
+msgstr "Änderung wiederholen"
+
+msgid "Annuler la restauration depuis la corbeille"
+msgstr "Wiederherstellung aus dem Papierkorb rückgängig machen"
+
+msgid "Rétablir la restauration depuis la corbeille"
+msgstr "Wiederherstellung aus dem Papierkorb wiederholen"
+
+msgid "Sa version d'avant n'existe plus : laissé tel quel"
+msgstr "Die vorherige Version gibt es nicht mehr: unverändert gelassen"
+
+msgid "Laissé en place : c'est peut-être la seule copie"
+msgstr "Nicht entfernt: Es ist vielleicht die einzige Kopie"
+
+msgid "À la corbeille, si ce support en a une"
+msgstr "In den Papierkorb, falls dieser Datenträger einen hat"
