@@ -273,6 +273,7 @@ class Voyage {
     this.door = [-.1, 4.9, -7.9]; /* la trappe du cheval, avant même qu'il soit là */
     this.intro = still ? 1 : 0;
     this.hearth = 0; this.dazzle = 0;
+    this.words = new Float32Array(40).fill(9); this.pond = 0; /* où sont les textes : « calm » dans shaders.js ; hauteur de mer qu'ils couvrent en entier */
     this.dim = 0; this.dimAt = 0; this.calm = 0; this.calmAt = 0;
     this.beamRate = .62;
     this.feast = festive(new Date());
@@ -706,8 +707,14 @@ class Voyage {
     this.family(L);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
-    g.use(p.sea, { tWater: this.water, tNoise: this.noise, tMirror: this.mirror.tex, tShade: this.shadeMap.tex }, { uFan: this.fan, uShade: shade, uDark: [dark, 0, 0, 0] });
-    g.draw(this.sea);
+    const pond = Math.round(this.pond * H); /* jusqu'à cette hauteur, un texte couvre toute la largeur : la mer calme suffit */
+    gl.enable(gl.SCISSOR_TEST);
+    for (const [name, low, high] of [['pond', 0, pond], ['sea', pond, H]]) if (high > low) {
+      gl.scissor(0, low, W, high - low);
+      g.use(p[name], { tWater: this.water, tNoise: this.noise, tMirror: this.mirror.tex, tShade: this.shadeMap.tex }, { uFan: this.fan, uShade: shade, uDark: [dark, 0, 0, 0], uText: this.words });
+      g.draw(this.sea);
+    }
+    gl.disable(gl.SCISSOR_TEST);
     this.objects(list, boats, sparks, 0);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
     const five = this.here(5);
@@ -730,9 +737,16 @@ class Voyage {
     let src = this.flat;
     this.blur.forEach((t, i) => { g.into(t); g.use(p.down, { tSrc: src.tex }, { uStep: [1 / src.w, 1 / src.h, i ? 0 : L.cut, 0] }); g.full(); src = t; });
     for (let i = this.grow.length - 1; i >= 0; i--) { const t = this.grow[i]; g.into(t); g.use(p.up, { tSrc: src.tex, tAdd: this.blur[i].tex }, { uStep: [1 / src.w, 1 / src.h, .92, 0] }); g.full(); src = t; }
-    if (this.dim > .01) { levels(1000); gl.generateMipmap(gl.TEXTURE_2D); }
+    levels(1000); gl.generateMipmap(gl.TEXTURE_2D); /* les images réduites dont le flou se sert */
+    this.halo = src;
+    this.finish();
+  }
+
+  /* la dernière touche : couleurs, flou, ombre sous les textes. La seule à refaire quand le tableau est immobile et que la page défile */
+  finish() {
+    const g = this.g, L = this.L;
     g.into(null);
-    g.use(p.final, { tSrc: this.flat.tex, tGlow: src.tex, tNoise: this.noise }, { uLook: [L.expo, L.bloom * .16, L.vig, 0], uVeil: this.veil, uInside: [this.inside, this.tall * .3, 0, 0], uDim: [...V.mix(L.deep, [.004, .012, .035], .62).map(v => v * .55), this.dim * .78] });
+    g.use(this.p.final, { tSrc: this.flat.tex, tGlow: this.halo.tex, tHaze: this.grow[2].tex, tNoise: this.noise }, { uLook: [L.expo, L.bloom * .16, L.vig, this.tall > .5 ? .13 : .17], uVeil: this.veil, uInside: [this.inside, this.tall * .3, this.small ? 10 : 18, 0], uText: this.words, uDim: [...V.mix(L.deep, [.004, .012, .035], .62).map(v => v * .55), this.dim * .78] });
     g.full();
   }
 

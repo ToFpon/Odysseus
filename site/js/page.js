@@ -14,6 +14,7 @@
     const y = scrollY, h = innerHeight;
     spans = chapters.map(c => { const r = c.getBoundingClientRect(); return [r.top + y, Math.max(r.top + y, r.bottom + y - h)]; });
     spans[0][0] = 0;
+    fit();
   };
   const whereabouts = () => {
     const y = scrollY;
@@ -147,20 +148,51 @@
   };
 
   /* ---------- la constellation : chaque nom à côté de son étoile */
-  const kin = $$('.kin li').map(li => [li, +li.dataset.star]);
+  const crew = $('.kin'), kin = $$('.kin li').map(li => [li, +li.dataset.star]);
   for (const [li, i] of kin) {
     li.classList.toggle('west', [4, 5, 6, 8, 9].includes(i));
     for (const [event, star] of [['pointerenter', i], ['pointerleave', -1], ['focusin', i]]) li.addEventListener(event, () => { if (voyage) { voyage.pick = star; refresh(); } });
   }
   const label = () => {
     if (voyage.s < 11.3) return;
-    if (!roomy.matches) { for (const [li] of kin) li.style.transform = ''; return; }
+    if (!roomy.matches) { crew.style.opacity = ''; for (const [li] of kin) li.style.transform = ''; return; }
     const top = chapters[12].getBoundingClientRect().top;
+    crew.style.opacity = smooth(11.6, 11.85, voyage.s); /* les noms viennent avec les étoiles, une fois l'éblouissement passé */
     for (const [li, i] of kin) { const [x, y] = voyage.kinAt(i); li.style.transform = `translate(${x.toFixed(1)}px, ${(y - top).toFixed(1)}px)`; }
   };
 
+  /* ---------- de l'huile sur la mer : là où un texte passe, les vagues se calment et l'image s'assombrit (« calm » dans shaders.js) */
+  const words = $$('.afloat').map(e => ({ e, at: [0, 0, 0, 0], side: e.parentNode.className === 'lead' && ['left', 'right'].find(c => e.closest('.chapter').classList.contains(c)) }));
+  const fit = () => { /* un bloc est plus large que ses lignes : ce qui dépasse du texte */
+    const range = document.createRange();
+    for (const w of words) {
+      const r = w.e.getBoundingClientRect(), walk = document.createTreeWalker(w.e, NodeFilter.SHOW_TEXT), box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let t; (t = walk.nextNode());) {
+        range.selectNodeContents(t);
+        for (const q of range.getClientRects()) { box[0] = Math.min(box[0], q.left); box[1] = Math.min(box[1], q.top); box[2] = Math.max(box[2], q.right); box[3] = Math.max(box[3], q.bottom); }
+      }
+      w.at = [box[0] - r.left, box[1] - r.top, box[2] - r.left, box[3] - r.top];
+    }
+  };
+  const oil = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight, up = upright.matches, out = voyage.words.fill(9); /* l'image dépasse la fenêtre tant qu'un téléphone montre sa barre d'adresse */
+    let n = 0, pond = 0;
+    for (const { e, side, at: [x0, y0, x1, y1] } of words) {
+      const r = e.getBoundingClientRect(), a = (r.left + x0) / w, b = (r.left + x1) / w, top = 1 - (r.top + y0) / h, end = 1 - (r.top + y1) / h; /* de 0 à 1, vers le haut */
+      if (n === 40 || end > 1.2 || top < -.2 || !r.width || (e === crew && roomy.matches)) continue;
+      out.set(up ? [-1, end - 2 * smooth(.55, .25, end), 2, top, 1, .09] /* écran debout : calme jusqu'en bas, tant que le texte y est */
+        : side === 'left' ? [-1, end, lerp(b, a, .22), top, .07 + (b - a) * .22, .6] /* texte sur le côté : tout ce côté */
+        : side === 'right' ? [lerp(a, b, .1), end, 2, top, .15 + (b - a) * .1, .6]
+        : e.matches('footer') ? [-1, end, b, top, .08, .08]
+        : [-1, end, 2, top, 1, .16], n); /* sinon, toute une bande : comme sur une photo, c'est une distance qui devient floue */
+      if (up && out[n + 1] <= 0) pond = Math.max(pond, Math.min(top, 1));
+      n += 8;
+    }
+    voyage.pond = voyage.still ? 0 : pond; /* immobile, la mer n'est dessinée qu'une fois : en entier */
+  };
+
   /* ---------- une image de la page */
-  const deck = $$('.deck, .oaths, .manifest, .gallery, .figures'), ways = $('.ways'), bar = $('.bar');
+  const deck = $$('.deck, .oaths, .manifest, .gallery, .figures'), bar = $('.bar');
   const texts = $$('.lead > *, .points, .oaths, .manifest, .window, .tabs, .ways, .figures, footer');
   const read = () => {
     const h = innerHeight;
@@ -173,7 +205,7 @@
       const seen = (Math.min(r.bottom, h) - Math.max(r.top, 0)) / Math.min(h * .72, r.height);
       dim = Math.max(dim, clamp(seen * 1.25 - .2) * (d.classList.contains('figures') ? .55 : .8));
     }
-    if (upright.matches) { const r = ways.getBoundingClientRect(); if (r.bottom > 0) dim = Math.max(dim, .7 * smooth(h * .6, h * .3, r.top)); }
+    if (voyage) oil();
     bar.classList.toggle('over', texts.some(e => { const r = e.getBoundingClientRect(); return r.top < 78 && r.bottom > 4; }));
     return [at, dim];
   };
@@ -267,7 +299,7 @@
       asked = 0;
       if (voyage !== v) return;
       const [s, dim] = read(), k = Math.round(s);
-      if (!stale && k === shown && Math.abs(dim - v.dim) < .08) return;
+      if (!stale && k === shown && Math.abs(dim - v.dim) < .08) return v.finish(); /* seule l'ombre sous le texte a bougé */
       stale = false;
       if (shown >= 0 && k !== shown) {
         v.draw();
@@ -336,6 +368,7 @@
     slide();
     storm(!calmed);
     v.arrange(+$('[data-tabs=views] [aria-selected=true]').dataset.view);
+    read(); /* la première image a déjà sa zone calme */
     v.step(.001);
     v.draw();
     (calmly ? settle : sail)(v);

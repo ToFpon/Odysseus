@@ -221,23 +221,29 @@ void main() {
   vec3 v = cam.xyz - P; float l = length(v); v /= l;
   float t = cam.w, fine = l * misc.y / max(abs(v.y), .06);
   vec3 n, d1 = swell(q, fine, n);
+  float oil = calm(gl_FragCoord.xy / view.xy); /* de l'huile sur la mer : sous un texte, ni clapot ni paillettes */
   /* clapot à trois échelles, qui dérivent les unes sur les autres */
   vec2 k1 = texture(tWater, q * .017 + vec2(t * .0061, t * .0093)).xy - .5;
   vec2 k2 = texture(tWater, q.yx * .049 + vec2(-t * .013, t * .0107)).yx - .5;
   vec4 k3 = texture(tWater, q * .163 + vec2(t * .029, -t * .021));
-  vec2 k4 = (texture(tWater, q.yx * .57 + vec2(-t * .061, t * .047)).yx - .5) * ramp(60., 8., l);
-  float calm = texture(tNoise, q * .0045 + t * .0008).r; /* le vent souffle par plaques */
-  vec2 chop = (k1 * .42 + k2 * .46 + (k3.xy - .5) * .42 + k4 * .34) * scat.w * (.55 + .9 * calm);
+  vec2 k4 = vec2(0.); float wake = 0.;
+#ifndef POND
+  k4 = (texture(tWater, q.yx * .57 + vec2(-t * .061, t * .047)).yx - .5) * ramp(60., 8., l);
+#endif
+  float wind = texture(tNoise, q * .0045 + t * .0008).r; /* le vent souffle par plaques */
+  vec2 chop = (k1 * .42 + k2 * .46 + (k3.xy - .5) * .42 + k4 * .34) * scat.w * (.55 + .9 * wind) * (1. - .6 * oil);
+#ifndef POND
   /* sillage du bateau : deux moustaches et une traîne qui bouillonne */
   vec2 rel = q - ship.xy; float cs = cos(ship.z), sn = sin(ship.z);
   vec2 w = vec2(rel.x * cs - rel.y * sn, -(rel.x * sn + rel.y * cs)); /* x : travers, y : derrière */
-  float back = w.y, wake = 0.;
+  float back = w.y;
   if (ship.w > 0. && back > -6. && back < 110.) {
     float arm = abs(abs(w.x) - .55 - max(back, 0.) * .2), fade = exp(-max(back, 0.) * .032) * ramp(-5., 0., back);
     float churn = texture(tNoise, vec2(w.x * .16, w.y * .07 - t * .12)).b * .6 + texture(tNoise, vec2(w.x * .37, w.y * .2 - t * .31)).b * .5;
     wake = (exp(-arm * arm * (5. / (1. + back * .12))) * .7 + exp(-w.x * w.x * (1.6 / (1. + back * .05))) * .95) * fade * mix(ramp(.36, .78, churn), .34 + .5 * churn, ramp(18., 70., l)) * ship.w;
     chop += vec2(sign(w.x), 0.) * exp(-arm * arm * 1.4) * fade * .22 * ship.w;
   }
+#endif
   n.xz -= chop;
   vec3 N = normalize(n), sN = normalize(mix(N, vec3(0, 1, 0), ramp(60., 900., l) * .55));
   sN = normalize(sN + normalize(vec3(v.x, 0., v.z)) * .085 * scat.w * ramp(.55, .02, v.y)); /* de biais, on voit surtout la face tournée vers soi */
@@ -249,9 +255,14 @@ void main() {
   vec2 side = normalize(vec2(-v.z, v.x)), tilt = vec2(dot(sN.xz, side), dot(sN.xz, normalize(v.xz)));
   vec2 bend = vec2(-tilt.x * .16, tilt.y * .34) * min(1., 14. / l + .25), here = gl_FragCoord.xy / view.xy;
   vec4 obj = vec4(0.);
-  for (int i = 0; i < 4; i++) { /* un reflet s'étire vers soi, comme une lanterne sur l'eau */
-    vec4 s = texture(tMirror, here + bend * (1. + float(i) * .55) + vec2(0., (float(i) - 1.5) * .011 * scat.w));
-    obj += vec4(s.rgb * s.rgb, s.a) * .25;
+#ifdef POND
+  const int rays = 1;
+#else
+  const int rays = 4;
+#endif
+  for (int i = 0; i < rays; i++) { /* un reflet s'étire vers soi, comme une lanterne sur l'eau */
+    vec4 s = texture(tMirror, here + bend * (1. + float(i) * .55) + vec2(0., (float(i) - .5 * float(rays - 1)) * .011 * scat.w));
+    obj += vec4(s.rgb * s.rgb, s.a) / float(rays);
   }
   mirror = mirror * (1. - obj.a) + obj.rgb * 8.;
   /* dans l'eau : le fond, et la lumière prise dans les crêtes */
@@ -271,19 +282,24 @@ void main() {
   vec3 H = v + sun.xyz; float disc = sun.w * .6 / max(H.y, .03); H = normalize(H); /* un grand soleil fait un large chemin */
   vec2 slope = H.xz / max(H.y, .02) - N.xz / N.y; /* la pente qui manque pour renvoyer l'astre, et sa probabilité */
   float p = exp(-dot(slope, slope) / (2. * (mix(.016, .04, ramp(8., 420., l)) + disc * disc * .3))), far = ramp(30., 260., l);
-  float facet = texture(tWater, q * .41 + vec2(t * .05, -t * .037)).z * .6 + texture(tWater, q.yx * .93 + vec2(-t * .07, t * .06)).z * .4;
+  float facet = 0.;
+#ifndef POND
+  facet = texture(tWater, q * .41 + vec2(t * .05, -t * .037)).z * .6 + texture(tWater, q.yx * .93 + vec2(-t * .07, t * .06)).z * .4;
+#endif
   float glint = mix(ramp(.98 - p * .5, 1.06 - p * .5, facet) * 4. + p * p * .3, p * (.75 + spark), far); /* de près, des éclats ; au loin, une nappe */
-  c += (1. - shade) * (1. - obj.a) * sunC.rgb * (glint + pow(m, 34.) * .16 + pow(m, 9.) * .04) * ramp(-.12, .05, sun.y);
+  c += (1. - shade) * (1. - obj.a) * (1. - .92 * oil) * sunC.rgb * (glint + pow(m, 34.) * .16 + pow(m, 9.) * .04) * ramp(-.12, .05, sun.y);
   /* phare, éclair */
   float b = lit(P);
   c += vec3(1., .86, .58) * b * (.1 + .5 * pow(max(dot(R, normalize(vec3(beam.x, 9., beam.y) - P)), 0.), 6.) + .25 * spark);
   c += vec3(.6, .7, 1.) * misc.z * (.05 + .3 * F);
+#ifndef POND
   /* écume */
   vec2 fq = q + d1.xz * .4;
   float froth = texture(tNoise, fq * .043 + t * .004).b * .55 + texture(tNoise, fq.yx * .127 - t * .011).b * .45, lace = texture(tNoise, fq * .31 + t * .013).g;
-  float foam = ramp(1.02 - deep.w * .34, 1.3 - deep.w * .3, crest * .72 + froth * .52 + (calm - .5) * .5) * (.35 + .65 * ramp(.45, .8, lace)) * deep.w + wake;
+  float foam = ramp(1.02 - deep.w * .34, 1.3 - deep.w * .3, crest * .72 + froth * .52 + (wind - .5) * .5) * (.35 + .65 * ramp(.45, .8, lace)) * deep.w + wake;
   vec3 white = amb.rgb * 1.15 + sunC.rgb * max(sun.y, 0.) * .6 + sunC.rgb * .12 + vec3(1., .86, .58) * b * .5 + misc.z * .5;
   c = mix(c, white, clamp(foam, 0., .92));
+#endif
   o = vec4(enc(fogged(c, P)), 1.);
 }`];
 
@@ -473,7 +489,7 @@ void main() {
 }`];
 
 S.final = [FULL_VS, `
-in vec2 uv; out vec4 o; uniform sampler2D tSrc, tGlow, tNoise; uniform vec4 uLook, uVeil, uDim, uInside; /* exposition, halo, vignette ; ombre derrière le texte (gauche, droite, bas, haut) ; sa couleur, partout */
+in vec2 uv; out vec4 o; uniform sampler2D tSrc, tGlow, tHaze, tNoise; uniform vec4 uLook, uVeil, uDim, uInside; /* exposition, halo, vignette, clarté permise sous un texte ; ombre derrière le texte (gauche, droite, bas, haut) ; sa couleur, partout */
 /* courbe « neutre » de Khronos : garde les teintes, plie les hautes lumières */
 vec3 tone(vec3 c) {
   float x = min(c.r, min(c.g, c.b)), off = x < .08 ? x - 6.25 * x * x : .04; c -= off;
@@ -483,22 +499,39 @@ vec3 tone(vec3 c) {
 }
 void main() {
   vec3 c = dec(textureLod(tSrc, uv, 0.).rgb);
-  if (uDim.w > .01) { /* pendant qu'on lit, la mer passe à l'arrière-plan : elle devient floue */
-    vec2 full = vec2(textureSize(tSrc, 0)); float r = uDim.w * full.y * .036, lod = max(log2(r * .5), 0.);
+  float read = calm(uv), soft = max(uDim.w, read * .5);
+  if (soft > .01) { /* là où on lit, la mer passe à l'arrière-plan : elle devient floue */
+    vec2 full = vec2(textureSize(tSrc, 0)); float r = soft * full.y * .036, n = floor(mix(10., uInside.z, min(uDim.w * 4., 1.))), lod = max(log2(r * 3. / sqrt(n)), 0.);
     c = vec3(0.);
-    for (int i = 0; i < 18; i++) { float k = float(i) * 2.39996; c += dec(textureLod(tSrc, uv + sqrt((float(i) + .5) / 18.) * vec2(cos(k), sin(k)) * r / full, lod).rgb) / 18.; }
+    for (float i = 0.; i < n; i++) { float k = i * 2.39996; c += dec(textureLod(tSrc, uv + sqrt((i + .5) / n) * vec2(cos(k), sin(k)) * r / full, lod).rgb) / n; }
   }
-  c += dec(texture(tGlow, uv).rgb) * uLook.y;
+  c += mix(dec(texture(tGlow, uv).rgb), dec(texture(tHaze, uv).rgb) * 1.4, min(soft * 2., 1.)) * uLook.y; /* le halo aussi devient flou */
   vec2 q = uv - .5;
   c += vec3(1.7, 1.02, .42) * uInside.x * exp(-dot(q, q) * mix(16., .8, min(uInside.x, 1.))); /* on entre dans la lumière du dossier */
   c *= uLook.x * (1. - dot(q, q) * uLook.z);
   c = tone(c);
   float k = uVeil.x * ramp(.7, .02, uv.x) + uVeil.y * ramp(.36, .84, uv.x) + uVeil.z * ramp(.62, uInside.y, uv.y) + uVeil.w * ramp(.42, 1., uv.y);
   c = mix(c, uDim.rgb, clamp(max(k, uDim.w), 0., .92));
+  /* sous un texte, rien ne dépasse une certaine clarté : le sombre reste tel quel, le clair s'y range, les teintes ne bougent pas */
+  float L = max(dot(c, vec3(.2126, .7152, .0722)), 1e-4), low = uLook.w * .4, room = uLook.w - low;
+  c *= mix(1., (min(L, low) + room * (1. - exp(-max(L - low, 0.) / room))) / L, read);
   c = mix(c * 12.92, 1.055 * pow(max(c, .0031308), vec3(1. / 2.4)) - .055, step(.0031308, c));
   c += (texelFetch(tNoise, ivec2(gl_FragCoord.xy) & 255, 0).a - .5) / 160.;
   o = vec4(c, 1.);
 }`];
+
+/* là où un texte passe : 1 dessous, 0 un peu plus loin (page.js, « de l'huile sur la mer »).
+   Pour chacun, un rectangle, puis la largeur et la hauteur du fondu autour. */
+const CALM = `
+uniform vec4 uText[10];
+float calm(vec2 p) {
+  float k = 0.;
+  for (int i = 0; i < 10; i += 2) k = max(k, 1. - length(max(max(uText[i].xy - p, p - uText[i].zw), 0.) / uText[i + 1].xy));
+  return k * k * (3. - 2. * k);
+}
+`;
+for (const k of ['sea', 'final']) S[k][1] = CALM + S[k][1];
+S.pond = [S.sea[0], '#define POND\n' + S.sea[1]]; /* la même mer sous un texte, sans ce que le flou cacherait : bien plus vite dessinée */
 
 const SHADERS = Object.fromEntries(Object.entries(S).map(([k, [v, f]]) =>
   [k, ['water', 'noise', 'down', 'up', 'final'].includes(k) ? [v, RAMP + 'vec3 enc(vec3 c) { return sqrt(clamp(c, 0., 8.) / 8.); }\nvec3 dec(vec3 c) { return c * c * 8.; }\n' + f] : [COMMON + v, COMMON + f]]));

@@ -1144,6 +1144,19 @@ caractères (lintian).
   graphique simulée → cartes postales (`img/voyage/*.webp`, voile du texte en CSS). Sans JavaScript, tout reste lisible.
   Trop lent : la finesse baisse toute seule (`temper`), et remonte si l'on n'y gagne rien ; plus de 90 ms par image malgré tout
   (très vieille carte graphique) : tableaux immobiles. Fond de page flou : une image sur deux.
+- LISIBILITÉ (retours de deux utilisateurs : texte perdu dans les vagues au téléphone, lettres fines sur les lanternes, flou venu trop
+  tard). RÈGLE : tout texte posé à même la mer porte la classe `afloat` (dans un `.lead`, le bloc à l'intérieur). À chaque image,
+  `page.js` (`fit`, `oil`) donne à la 3D l'emprise de ses lignes, et le dessin en fait une zone calme (`calm`, shaders.js) : ni clapot
+  ni paillettes, flou tout de suite, clarté plafonnée (`uLook.w`). Écran debout : calme jusqu'en bas ; texte d'un côté : tout ce côté ;
+  sinon toute une bande (comme en photo, c'est une distance qui devient floue).
+  PIÈGES : une ombre en CSS faisait une tache sur le soleil et la voile (gardée sans 3D et sans JavaScript, où elle est la seule aide) ;
+  la zone se mesure sur le CANEVAS, pas sur la fenêtre : au téléphone il la dépasse tant que la barre d'adresse est là (50 px d'écart,
+  invisible en émulation). Au téléphone, la mer y est dessinée par une version légère (`S.pond`, `voyage.pond`) : une image va 10 %
+  plus vite qu'avant, flou compris (ordinateur : 11 % de travail en plus ; rendu logiciel, les deux versions dessinées à tour de rôle).
+  Tableaux immobiles : `finish()` refait la dernière touche seule quand le texte bouge. Chargement : une aube sombre (`--dawn`).
+  CONTRÔLE, après tout changement de texte ou de lumière (moins d'une minute au téléphone) : `node tools/site-shots.js contrast
+  390x844+99` (barre d'adresse comprise), puis `1440x900` : le contraste derrière chaque ligne, à toutes les hauteurs de défilement.
+  Avant : 15 % des lignes sous le seuil au téléphone, 22 % sur grand écran. Depuis : aucune, et deux textes à 4,3 et 4,4 pour 4,5.
 - Clin d'œil : du 18 décembre au 6 janvier, le voilier porte une guirlande (`festive`, `voyage.feast`), absente des images tirées.
 - Images tirées de la 3D : `node tools/site-shots.js cards|social|page …` (Playwright ; à refaire si un tableau change). Adresses d'essai :
   `?3d` force la 3D (rendu logiciel, ici), `?3d=live` animée si lent que ce soit, `?3d=still` les tableaux immobiles, `?3d&pose`

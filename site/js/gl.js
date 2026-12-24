@@ -130,6 +130,7 @@ class Stage {
       if (l === undefined) continue;
       if (typeof v === 'number') gl.uniform1f(l, v);
       else if (v.length === 16) gl.uniformMatrix4fv(l, false, v);
+      else if (v.length > 16) gl.uniform4fv(l, v);
       else gl['uniform' + v.length + 'fv'](l, v);
     }
   }

@@ -23,7 +23,8 @@
 html {
   font-size: clamp(100%, .55rem + .5vw, 150%); /* sur un très grand écran, tout grandit un peu */
   scroll-behavior: smooth;
-  background: #0b3f6d linear-gradient(#0d3a8c, #4a97dc 34%, #ffcd96 47.6%, #0f5a86 48%, #062c52) fixed;
+  --dawn: 48%; /* le temps que la 3D se prépare : l'aube, assez sombre pour qu'on y lise déjà */
+  background: #0b3f6d linear-gradient(#0d3a8c, #2b68ab calc(var(--dawn) * .7), #a4603c calc(var(--dawn) - .4%), #0b4a70 var(--dawn), #062c52) fixed;
 }
 
 body {
@@ -167,13 +168,23 @@ kbd {
 .route a:hover span, .route a:focus-visible span { opacity: 1; }
 .route svg { position: absolute; left: 50%; top: 0; width: 2.1rem; height: 2.1rem; margin: -1.2rem -1.05rem; pointer-events: none; filter: drop-shadow(0 .15rem .3rem rgba(4, 18, 42, .5)); }
 
+/* ---------- un texte posé à même la mer : l'image s'assombrit dessous. En 3D, c'est le dessin qui s'en charge (page.js, « de l'huile sur la mer ») */
+.afloat { position: relative; font-weight: 460; } /* un peu plus gras que sur du papier : des lettres fines s'y perdraient */
+html:is(.flat, :not(.js)) .afloat::before { content: ""; position: absolute; inset: -2.4rem -3rem; z-index: -1; border-radius: 3rem; background: rgba(4, 16, 40, .62); filter: blur(2.4rem); pointer-events: none; }
+@media (min-width: 721px) and (min-aspect-ratio: 1) { /* l'ombre s'arrête avec les lignes, sans mordre sur l'image */
+  html:is(.flat, :not(.js)) .left .lead > .afloat::before { right: 2.5rem; }
+  html:is(.flat, :not(.js)) #top .lead > .afloat::before { right: 7rem; }
+  html:is(.flat, :not(.js)) .right .lead > .afloat::before { left: -1rem; }
+}
+
 /* ---------- chapitres */
 .chapter { position: relative; padding: 0 var(--gutter); }
 .chapter + .chapter { margin-top: 62vh; }
 .lead { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1.35rem; min-height: 100vh; min-height: 100svh; max-width: min(35.5rem, 46vw); padding: 6rem 0 5rem; }
+.lead > .afloat { display: flex; flex-direction: column; align-items: inherit; gap: inherit; max-width: 100%; }
 .lead p { margin: 0; max-width: 33rem; font-size: 1.16rem; text-shadow: 0 0 1.1rem rgba(4, 18, 42, .5); }
 .lead .act { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.6rem; margin-top: .4rem; }
-.lead .fine, .fine { font-size: .96rem; opacity: .9; }
+.lead .fine, .fine { font-size: .98rem; }
 #top .lead { max-width: min(41rem, 46vw); }
 .right .lead { margin-left: auto; }
 .low .lead { justify-content: flex-end; align-items: center; max-width: 46rem; margin: 0 auto; padding-bottom: 8vh; text-align: center; }
@@ -181,7 +192,8 @@ kbd {
 .high .lead p { max-width: 38rem; }
 .high .act { justify-content: center; }
 
-.hint { position: absolute; right: calc(var(--gutter) + 1rem); bottom: 1.8rem; margin: 0; font-size: .98rem; text-shadow: 0 0 1rem rgba(4, 18, 42, .7); }
+.hint { position: absolute; right: calc(var(--gutter) + 1rem); bottom: 1.8rem; margin: 0; padding: .3em .9em .36em; background: var(--paper); color: var(--ink); font-size: .95rem; font-weight: 500; box-shadow: 0 .35rem .9rem rgba(3, 14, 34, .3); }
+.hint kbd { box-shadow: 0 .14em 0 #b9c7dd, 0 0 0 1px #dbe4f1; }
 .touch { display: none; }
 @media (hover: none) { .touch { display: inline; } .mouse { display: none; } }
 
@@ -278,7 +290,7 @@ kbd {
 .kin { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1.2rem; margin: 3rem 0; padding: 0; list-style: none; }
 .kin a { display: inline-block; text-decoration: none; line-height: 1.25; text-shadow: 0 0 .7rem #040d26, 0 0 .2rem #040d26; }
 .kin b { display: block; font-size: 1.14rem; font-weight: 660; font-variation-settings: "FLAR" 100; }
-.kin span { font-size: .92rem; opacity: .88; }
+.kin span { font-size: .92rem; font-weight: 460; }
 .kin a:hover b { text-decoration: underline; text-underline-offset: .2em; }
 @media (min-width: 900px) and (min-aspect-ratio: 1) {
   .deep #family { height: 100vh; }
@@ -287,7 +299,7 @@ kbd {
   .deep .kin a { pointer-events: auto; padding: .2rem .9rem; transform: translate(0, -50%); white-space: nowrap; }
   .deep .kin .west a { transform: translate(-100%, -50%); text-align: right; }
 }
-footer { margin-top: auto; padding: 0 0 1.6rem; font-size: .96rem; }
+footer { margin-top: auto; padding: 0 0 1.6rem; font-size: .98rem; }
 footer p { margin: .15rem 0; text-shadow: 0 0 1rem #040d26; }
 
 .undone {
@@ -323,6 +335,7 @@ footer p { margin: .15rem 0; text-shadow: 0 0 1rem #040d26; }
 }
 /* image en haut, texte en dessous : téléphones, et tablettes tenues debout (voir aussi « upright » dans page.js) */
 @media (max-width: 720px), (max-aspect-ratio: 1) {
+  html { --dawn: 30%; }
   .lead, #top .lead, #install .lead, #family .lead { max-width: 35.5rem; }
   #cards[data-side]::before { --from: 0deg; background: linear-gradient(0deg, rgba(4, 16, 40, .85) 35%, transparent 66%); }
   .lead, .low .lead { justify-content: flex-end; padding-bottom: 9vh; gap: 1rem; }
@@ -340,7 +353,8 @@ footer p { margin: .15rem 0; text-shadow: 0 0 1rem #040d26; }
   .bar { padding-top: .8rem; padding-bottom: .8rem; }
   .lead p { font-size: 1.05rem; }
   #top .lead, #install .lead { padding-top: 45vh; }
-  .hint { left: var(--gutter); right: var(--gutter); bottom: 1.2rem; }
+  #top .lead { padding-bottom: 1.4rem; }
+  .hint { position: static; width: fit-content; }
   .roomy { display: none; }
   .figures dd { font-size: 2.7rem; }
   .kin { grid-template-columns: repeat(auto-fit, minmax(9.2rem, 1fr)); }
