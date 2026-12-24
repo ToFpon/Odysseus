@@ -1127,12 +1127,31 @@ rempli, « {num2} » = balise 01, 02…) ; captures de la documentation dans `do
 dossier personnel de démonstration de `tools/demo-home.py` (HOME pointé dessus, LANGUAGE=fr,
 settings.json remis à zéro avant chaque capture : la vue et le double panneau sont mémorisés).
 Les dialogues ouverts (fenêtres posées sur la principale) sont composés au centre de la capture.
-Site de présentation (`site/index.html`, anglais ; en ligne sur https://tofmicro.pages-perso.free.fr/Odysseus/, envoyé par FTP
-à la fin de `tools/ppa.sh` via `tools/site.sh` — lftp, identifiants dans ~/.netrc de Tof, tout renvoyé (`--transfer-all` : les dates trompaient), jamais de suppression ; version affichée dans la pastille et l'accroche, à tenir à jour ; installation par le PPA,
-liens GitHub et Launchpad ; « Copy » ne copie que les deux commandes d'installation) : captures de
-`site/img/` faites en anglais et en sombre (`--dark`, sauf `light.png`) sur `tools/demo-home.py
-/home/tof --en` (chemin court : il s'affiche dans la recherche) ; `--search=… --replace=…` capture la
-fenêtre de recherche dans le contenu.
+Site de présentation (`site/`, anglais ; https://tofmicro.pages-perso.free.fr/Odysseus/), refait en 3D en décembre 2026 (défi de Tof :
+« avec ta touche unique, pour que ça soit waouh »). Envoyé par FTP à la fin de `tools/ppa.sh` par `tools/site.sh` (lftp, identifiants
+dans ~/.netrc de Tof, tout renvoyé — les dates trompaient —, jamais de suppression), ou par `tools/site.sh` seul. La VERSION n'y est
+écrite qu'une fois (`index.html`, « Version 3.0.0 is out. ») : à changer à chaque version. Aucune bibliothèque, aucune image dans la
+scène, rien demandé à un autre site (police Commissioner hébergée ici, OFL, dans debian/copyright). Aucune ligne de plus de 512
+caractères (lintian).
+- L'idée : l'odyssée de vos fichiers. Une seule mer, une seule caméra, treize tableaux (`SCENES`) dans l'ordre des chapitres de la page ;
+  le défilement donne `voyage.s` (0 à 12). TOUT est fonction du temps T et de s (`DANCE` : où est chaque bateau dans chaque tableau) :
+  Ctrl+Z fait vraiment reculer le temps. Chaque chapitre montre ce que fait Odysseus (vues = la flotte se range, F8 = le phare, archives
+  = le cheval de Troie « gift.zip », sûreté = la tempête…) ; clic sur l'eau = un bateau.
+- `js/gl.js` (vecteurs, matrices, WebGL 2), `js/shaders.js` (mer, ciel, papier, halo), `js/models.js` (pliage bateau → feuille → avion,
+  dossiers, voilier, cheval, île, textes imprimés), `js/voyage.js` (lumières `LIGHT`, tableaux, chorégraphie, caméra `aim`), `js/page.js`
+  (défilement, onglets, Ctrl+Z, copie). Scripts classiques, dans cet ordre : la page marche aussi ouverte depuis le disque.
+- Trois façons d'être vue : animée ; « moins de mouvement » dans le système → les mêmes tableaux, immobiles ; pas de WebGL 2 ou carte
+  graphique simulée → cartes postales (`img/voyage/*.webp`, voile du texte en CSS). Sans JavaScript, tout reste lisible.
+  Trop lent : la finesse baisse toute seule (`temper`), et remonte si l'on n'y gagne rien ; plus de 90 ms par image malgré tout
+  (très vieille carte graphique) : tableaux immobiles. Fond de page flou : une image sur deux.
+- Clin d'œil : du 18 décembre au 6 janvier, le voilier porte une guirlande (`festive`, `voyage.feast`), absente des images tirées.
+- Images tirées de la 3D : `node tools/site-shots.js cards|social|page …` (Playwright ; à refaire si un tableau change). Adresses d'essai :
+  `?3d` force la 3D (rendu logiciel, ici), `?3d=live` animée si lent que ce soit, `?3d=still` les tableaux immobiles, `?3d&pose`
+  n'anime pas : `voyage.pose(47)` dessine une image, toujours la même. Essayé dans Chromium, Firefox et WebKitGTK (rendu logiciel : la fluidité ne se juge que chez Tof), de
+  390 à 2560 px de large. PIÈGE : regarder aussi ENTRE les tableaux (s = 4,3 ; 11,4…), la caméra y traversait des objets.
+- « Copy » ne copie que les deux commandes. Captures de l'application (`site/img/*.png`), en anglais et en sombre (`--dark`, sauf
+  `light.png`) sur `tools/demo-home.py /home/tof --en` (chemin court : il s'affiche dans la recherche) ; `--search=… --replace=…`
+  capture la fenêtre de recherche dans le contenu.
 
 ## En attente (petits cas, pour une prochaine version — choix de Tof)
 
