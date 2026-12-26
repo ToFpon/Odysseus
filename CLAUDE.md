@@ -192,7 +192,8 @@ d'OpenSSH derrière `relay` ; `refuse(2, 3)` refuse les 2e et 3e renommages (sau
 Vrai noyau (`tests/kernel_vm.sh`, qui dit tout en tête ; `on_support.py`) : celui d'Ubuntu 24.04 dans QEMU, prêt en 20 s, avec un
 vrai Samba et un vrai NFS montés comme par fstab, et de vraies clés FAT, exFAT, NTFS — le bac à sable n'a aucun de ces modules.
 NOYAU=linux-image-generic-hwe-24.04, dans un BANC à lui : le noyau des systèmes à jour. LES DEUX, à chaque fois : en NFS, l'un perd
-ce que l'autre garde.
+ce que l'autre garde. Un noyau qu'Ubuntu n'a pas encore : linux-image-unsigned et linux-modules de kernel.ubuntu.com/mainline
+décompressés dans BANC/noyau, usr/lib/modules déplacé en lib/modules, `depmod -b`, puis start (7.4, décembre 2026 : tout passe).
 `test cifs question_cases.ToolTest`, `marathon vfat 1000 60 --seul`, et SIMPLE=1 devant : en simple utilisateur, comme chez tout le
 monde (root passe outre la lecture seule et peut tout étiqueter) ; LIEN=1 : par un raccourci ; `--pertes --collegue` : l'autre
 programme est sur un autre PC, avec sa propre vue du NAS. À sortir pour tout ce qui touche un NAS monté ou une clé : treize
@@ -754,7 +755,9 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   copier en SMB. Demandé à chaque regard, c'était dix : recompter après tout changement.
   « Remplacer » pour tous : un document qu'on dépose garde sa date d'origine, et Samba donne cette date-là pour le changement
   aussi → `_around` relève le dossier au moment de la question (`test_old_version_put_back`).
-  Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien.
+  Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien. Le PC du
+  collègue aussi, s'il a un Linux récent (7.0, 7.4) : le serveur donne alors l'ancienne date de ce qu'il vient d'enregistrer, mais
+  refuse qu'on le remplace (« Input/output error ») : rien de perdu.
   sshfs : vingt secondes de mémoire, que seule l'ouverture du fichier renouvelle (`test_sshfs_is_asked_again`, vrai sshfs).
 - UN DOSSIER ÉCHANGÉ CONTRE UN AUTRE pendant une question (défi lancé à Codex, qui a donné la piste). Ce que vaut la référence
   tenue, mesuré sur onze situations, noyaux 6.8 et 7.0 : FAT, exFAT, NTFS, toujours juste ; SMB, juste pour ce qui est fait d'ici,
@@ -778,6 +781,10 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   n'accuser personne à tort : partage monté dedans, nom que le serveur cache (« .zfs »), serveur qui ignore majuscules et formes
   d'accents (TrueNAS partagé aussi avec des Windows) : `test_names`, et de vrais ZFS et btrfs. Samba 4.22 et suivants confie aussi
   des dossiers : essayé (4.23 d'Ubuntu 26.04, tiré par mmdebstrap, en chroot dans la machine), aucun défaut.
+  OÙ EN EST LINUX (26/12/2026, noyaux 6.8 à 7.4 essayés) : (1) signalé par personne, et pire en 7.4 : même sans l'option de
+  montage `noac`, le nom reste faux plus d'une minute, au lieu de 30 s → rapport écrit pour Launchpad (Tof l'envoie), voisin du
+  bug 2178273, dont le correctif n'y change rien ; (2) corrigé en 7.1 et 7.2 ; dates d'origine, ci-dessous : signalé le 13/12/2026,
+  correctif en discussion. Nos précautions restent : ces noyaux-là serviront des années.
 - DATE D'ORIGINE, NFS, PC et serveur récents (« delegated timestamps », vu dès 6.17) : un FICHIER qu'on écrit est confié aussi ;
   une date ancienne posée dessus reste sur ce PC, puis tout prend la date du jour au bout d'une minute ou deux. cp -p, mv, touch -d,
   Nautilus : de même, c'est un défaut de Linux. Nos copies y échappent : ouvertes par `fsinfo.create` (O_DIRECT, retiré avant
