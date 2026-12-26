@@ -500,10 +500,11 @@ def is_removable_or_slow(path: str) -> bool:
 def may_lie(path: str) -> bool:
     """Clé USB, carte SD, disque branché en USB. Il en est de faux, vendus pour 64 Go qui en tiennent 8 (le reste est jeté, ou
     réécrit par-dessus le début), et d'usés : tous répondent « écrit ». Un disque interne est cru sur parole, comme le
-    système qui tourne dessus ; un NAS aussi : relu, c'est sa mémoire qui répondrait."""
+    système qui tourne dessus ; un NAS aussi : relu, c'est sa mémoire qui répondrait. Et un disque NTFS ouvert par ntfs-3g,
+    c'est encore la nôtre (essayé : « identique », et tout perdu) ; ntfs3, le pilote du noyau, relit pour de vrai."""
     _where, point, kind = place(path)
     source = ""
-    if kind not in NETWORK:
+    if kind not in NETWORK and not kind.startswith("fuse"):
         with contextlib.suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
             for left, _, right in (line.partition(" - ") for line in f):
                 if _unescape(left.split()[4]) == point:

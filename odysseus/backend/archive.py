@@ -809,6 +809,7 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         settle_date(p)
     outputs = {p: Original.read(p) for p in (parts or [out])}
     fileops.flush_to_disk(out)
+    fileops.must_hold(outputs)
     job.check_cancel()
     if states is None or _source_snapshot(job, sources) != states:
         job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
@@ -1252,8 +1253,9 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         if getattr(job, "extract_skipped", False) or getattr(job, "skipped_links", []):
             job.archive_kept = True     # éléments ignorés ou liens que l'on n'a pas pu recréer
         else:
-            from .fileops import flush_to_disk, placed, throw, trail
+            from .fileops import flush_to_disk, must_hold, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
+            must_hold(place for _src, place in job.extract_copier.roots)
             # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
             job.check_cancel()
             if volume_set(archive) != list(originals):

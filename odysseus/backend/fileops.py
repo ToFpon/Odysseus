@@ -25,7 +25,7 @@ import time
 import unicodedata
 import weakref
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from gi.repository import Gio, GLib
 
@@ -628,7 +628,7 @@ LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "
 GONE = (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY)
 VERIFY_S = 20                 # relire des copies : ce temps au plus, en tout
 READ_BACK = 0.75              # ce que prend la copie dans la barre ; le reste, à tout relire (`_Copier.read_back`)
-SPOT, SPOTS = 64 * 1024, 100  # ou seulement ces morceaux-là (`_Copier.sound`)
+SPOT, SPOTS = 64 * 1024, 100  # ou seulement ces morceaux-là (`probe`)
 CUT_S = 10                    # opération annulée : laisser finir l'envoi en cours, ce temps au plus
 ANSWER_S = 120                # attendre une réponse : un serveur modeste met longtemps à lister un grand dossier
 SMALL = 1024 * 1024
@@ -799,6 +799,67 @@ def reads_back(origin: str, copy: str, block: mmap.mmap, told: Callable[[int], N
             if not want:
                 return True
             told(n)
+
+
+def probe(pairs: list, check: Callable[[], None] = lambda: None) -> list:
+    """Ce qu'on vient d'écrire sur un support qui ment peut-être (`fsinfo.may_lie`) : [(fichier, son original, ou lui-même : ce
+    que le PC en a encore en mémoire)]. Une centaine de morceaux, pris partout, et toujours la fin, qui dépasse d'une fausse
+    clé : en une demi-seconde, elle est démasquée. Renvoie les paires dont un morceau n'est pas le bon."""
+    def look(pair) -> list:
+        return [(s.st_mode, s.st_size, s.st_mtime_ns) for s in map(os.lstat, pair)]
+    files = []
+    for pair in pairs:
+        with contextlib.suppress(OSError):
+            if st.S_ISREG((seen := look(pair))[0][0]):
+                files.append((pair, seen, seen[0][1]))
+    step, block = max(sum(size for *_rest, size in files) // SPOTS, SPOT), mmap.mmap(-1, SPOT)
+    at, bad = 0, []                      # at : le prochain morceau à lire, compté depuis le début de ce fichier-ci
+    for i, (pair, seen, size) in enumerate(files):
+        check()
+        spots = set(range(at, size, step))
+        at += len(spots) * step - size
+        if i == len(files) - 1 or len(files) <= SPOTS:       # peu de fichiers : la fin de chacun
+            spots.add(max(size - 1, 0))
+        with contextlib.suppress(OSError):
+            if spots and not _same_spots(*pair, sorted({x // SPOT * SPOT for x in spots}), block) and look(pair) == seen:
+                bad.append(pair)         # et non pas enregistré à l'instant par quelqu'un
+    return bad
+
+
+def _same_spots(path: str, model: str, spots: list, block: mmap.mmap) -> bool:
+    with open(model, "rb") as f:         # d'abord : c'est peut-être le même, et `straight` prie le noyau de l'oublier
+        wanted = [os.pread(f.fileno(), SPOT, at) for at in spots]
+    with open(fsinfo.straight(path), "rb", buffering=0) as f:
+        for at, want in zip(spots, wanted):
+            try:
+                n = os.preadv(f.fileno(), [block], at)
+            except OSError:
+                return False             # illisible
+            if block[:n] != want:
+                return False
+    return True
+
+
+def liar(made: Iterable[str]) -> str:
+    """Le nom du support, s'il n'a pas gardé ce qu'on vient d'y écrire (fichiers, dossiers)."""
+    made = [p for p in made if os.path.lexists(p)]
+    if not made or not fsinfo.may_lie(os.path.dirname(made[0]) + "/"):
+        return ""
+    files = []
+    for p in made:
+        files += [os.path.join(root, name) for root, _dirs, names in fsinfo.walk(p) for name in names] \
+            if fsinfo.is_real_folder(p) else [p]
+    return _volume_name(made[0]) if probe([(f, f) for f in files]) else ""
+
+
+def must_hold(made: Iterable[str]):
+    """Un original va partir, ou être remplacé, parce que made vient d'être écrit : pas si son support ne l'a pas gardé."""
+    if name := liar(made):
+        raise OSError(0, tr("« {0} » ne garde pas ce qu'on lui confie").format(name))
+
+
+def _volume_name(path: str) -> str:
+    return os.path.basename(fsinfo.mount_point(path)) or path
 
 
 def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> bool:
@@ -1296,38 +1357,15 @@ class _Copier:
 
     def sound(self) -> list:
         """Copie simple vers une clé, une carte, un disque USB : les originaux restent, mais on les effacera peut-être, confiant.
-        Quelques morceaux, pris partout dans ce qui vient d'être écrit, démasquent en une seconde un support qui ne garde
-        rien. Renvoie les fichiers dont le morceau n'est pas le bon ; un original modifié depuis ne prouve rien."""
-        spots, total, bad, block = [], 0, [], mmap.mmap(-1, SPOT)
+        Renvoie ceux dont la copie n'est pas la bonne (`probe`) ; un original modifié depuis ne prouve rien."""
+        pairs = []
         for path, c in self.copied.items():
             with contextlib.suppress(OSError):
                 s, copy = os.lstat(path), os.lstat(c.dst)
                 if st.S_ISREG(s.st_mode) and s.st_size == copy.st_size and s.st_mtime < self.began and \
                         abs(s.st_mtime - copy.st_mtime) <= 2:
-                    spots.append((total, s.st_size, path, c.dst))
-                    total += s.st_size
-        step, at = max(total // SPOTS, SPOT), 0
-        for start, size, path, copy in spots:
-            here = {max(size - 1, 0) // SPOT * SPOT} if path == spots[-1][2] else set()      # la fin, toujours
-            while at < start + size:
-                here.add((at - start) // SPOT * SPOT)
-                at += step
-            with contextlib.suppress(OSError):
-                if here and not self._same_spots(path, copy, sorted(here), block):
-                    bad.append(path)
-        return bad
-
-    def _same_spots(self, path: str, copy: str, here: list, block: mmap.mmap) -> bool:
-        with open(path, "rb") as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
-            for at in here:
-                self.job.check_cancel()
-                try:
-                    n = os.preadv(two.fileno(), [block], at)
-                except OSError:
-                    return False                 # illisible
-                if block[:n] != os.pread(one.fileno(), SPOT, at):
-                    return False
-        return True
+                    pairs.append((c.dst, path))
+        return [path for _copy, path in probe(pairs, self.job.check_cancel)]
 
     def arrived(self, path: str) -> Optional[tuple]:
         c = self.copied[path]
@@ -2038,7 +2076,8 @@ def flush_to_disk(path: str):
     """Force sur le disque tout ce qui a été écrit sur le système de fichiers de path (syncfs), à
     appeler AVANT de supprimer un original (déplacement vers un autre disque, « supprimer après »).
     Sans ça, une coupure de courant pouvait laisser la suppression écrite et la copie encore dans
-    le cache du noyau : ni l'original ni la copie. Un seul appel par élément, pas par fichier."""
+    le cache du noyau : ni l'original ni la copie. Un seul appel par élément, pas par fichier.
+    Puis `must_hold` : un support USB l'a-t-il gardé ?"""
     global _syncfs
     if _syncfs is None:
         try:
@@ -2150,6 +2189,7 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
     if not device:
         normal_mode(tmp, like=dst)
+        must_hold([tmp])
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
 
     def untouched() -> bool:
@@ -2200,6 +2240,7 @@ def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
         normal_mode(tmp, like=dst)
         with open(tmp, "rb") as fh:
             os.fsync(fh.fileno())            # l'ancien ne sera plus là pour le remplacer après une coupure
+        must_hold([tmp])
         original.check(path)
         job.check_cancel()
         copier = _Copier(job, _refuse, 0, 0, False)
@@ -2944,7 +2985,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         pending: list = []
 
         def lied(bad: list):
-            res.liar = os.path.basename(fsinfo.mount_point(there)) or there
+            res.liar = _volume_name(there)
             copier.errors.extend((path, tr("Relue sur le support, sa copie n'est pas la même")) for path in bad)
 
         def settle():

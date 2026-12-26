@@ -1052,6 +1052,7 @@ class FileActions:
                     msg = fileops.describe_result(res)
                     if res.errors:
                         msg += " — " + ntr("{0} erreur", "{0} erreurs", len(res.errors)).format(len(res.errors))
+                    if res.errors or res.liar:
                         self._show_errors(job.title, res.errors, liar=res.liar)
                     # « Annuler » seulement si une entrée vient d'être posée : sinon il annulerait
                     # l'opération d'avant (étiquettes toutes en échec, sauvegarde impossible…)
@@ -1094,8 +1095,11 @@ class FileActions:
         """Un outil (archive, PDF, son, liste de lecture, F8) : ce qu'il laisse (`fileops.trail`), arrêté en route ou en
         échec compris, s'annule par Ctrl+Z. Avant, c'est l'opération d'AVANT qui était défaite, sans un mot."""
         def work(job):
+            left = fileops.trail(job)
             try:
-                return func(job)
+                result = func(job)
+                left.liar = fileops.liar(left.new_items)
+                return result
             finally:
                 fileops.find_thrown(job)
 
@@ -1110,6 +1114,8 @@ class FileActions:
             self._refresh_devices()
             self.sidebar.refresh_trash_count()
             done(job)
+            if left.liar:
+                self._show_errors(job.title, [], liar=left.liar)
         job = manager.submit(title, work, finished)
         if watch:
             self._watch_progress(job)
@@ -1152,7 +1158,7 @@ class FileActions:
             heading = tr("« {0} » ne garde pas ce qu'on lui confie").format(liar)
             text = tr("Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, "
                       "ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. "
-                      "Vos originaux sont tous restés à leur place.") + "\n\n" + text
+                      "Vos originaux sont tous restés à leur place.") + ("\n\n" + text if text else "")
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
         alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)

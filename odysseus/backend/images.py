@@ -238,6 +238,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
                     fileops._fsync_dir(folder)
                     fileops.flush_to_disk(folder)
+                    fileops.must_hold([final])
                     original.check(requested)
                     if fileops.throw(job, [src]):
                         raise OSError(0, tr("Ce support n'a pas de corbeille."))        # partage réseau : il reste à côté
@@ -259,6 +260,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 shutil.rmtree(safe, ignore_errors=True)
         if on_file:
             on_file(i, ok)
+    res.liar = fileops.liar(res.new_items)
     job.progress(1.0)
     if sources and not res.created:
         raise ToolError(tr("Aucune image n'a pu être traitée") + "\n\n" +

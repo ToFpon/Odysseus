@@ -7038,7 +7038,7 @@ def colonnes_glisser_deposer(win):
 def support_menteur(win):
     """Déplacer vers une fausse clé USB : relue, elle n'a pas tout gardé. Aucun original ne part, la fenêtre de progression
     disait ce qu'elle faisait, une seule alerte explique tout, et Ctrl+Z retire les copies. Une bonne clé : rien de tout ça."""
-    from odysseus.backend import fsinfo
+    from odysseus.backend import archive, fsinfo
     if not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
         print("- pas de second disque : étape sautée")
         return
@@ -7084,6 +7084,18 @@ def support_menteur(win):
                       f"fausse clé : Ctrl+Z retire les copies ({os.listdir(key)})")
             else:
                 check(not told, f"bonne clé : aucune alerte ({told})")
+        # un outil, sans rien à supprimer après : elle est démasquée quand même
+        fsinfo.straight = zeros
+        before = Gtk.Window.list_toplevels()
+        win.run_tool("compress", "Archive", lambda j: archive.create(j, [os.path.join(key, n) for n in names], key + "/x.7z",
+                                                                     archive.CreateOptions(fmt="7z", level=1)), lambda j: None)
+        yield wait_jobs()
+        yield pump(0.5)
+        alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+        check([w.get_heading() for w in alerts] == [tr("« {0} » ne garde pas ce qu'on lui confie").format(
+            os.path.basename(fsinfo.mount_point(key)))], f"fausse clé : une archive la démasque aussi ({len(alerts)})")
+        for w in alerts:
+            w.close()
     finally:
         fsinfo.may_lie, fsinfo.straight = real
         del win._run

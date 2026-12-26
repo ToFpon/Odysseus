@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from gi.repository import Gio, GLib  # noqa: E402
 
-from odysseus.backend import bookmarks, fileops, folder_prefs, fsinfo, gioops  # noqa: E402
+from odysseus.backend import (archive, bookmarks, fileops, folder_prefs, fsinfo, gioops,  # noqa: E402
+                              images, search)
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 
@@ -1197,6 +1198,56 @@ class LiarTest(Supports):
         fileops.move_new(f"{self.src}/Photos", f"{self.disk}/Photos")
         self.assertEqual((os.listdir(self.src), len(self.content(self.disk))), ([], 11))
 
+    @unittest.skipUnless(images.tool() and shutil.which("7z"), "ImageMagick et 7-Zip")
+    def test_tools(self):
+        """Archives, photos, F8, Drive : l'original ne part, ou n'est remplacé, que si la clé a gardé ce qu'on vient d'y écrire.
+        Rien à comparer, ici : c'est ce que le PC en a encore en mémoire qui la confond."""
+        from test_destructive import _purge_trash
+        self.addCleanup(_purge_trash, self.d)
+        text, photo, scan = (f"{self.disk}/{n}" for n in ("note.txt", "photo.jpg", "scan.png"))
+        packed, new = f"{self.src}/sac.7z", f"{self.disk}/neuf.7z"
+        q = search.Query(pattern="chat", folder=self.disk)
+        turn, convert = images.Options(rotate=90, replace=True), images.Options(fmt="webp", replace=True)
+        tools = {
+            "remplacer du texte": (text, lambda j: search.apply_replace(q, {text: [1]}, "chien", False)[2]),
+            "pivoter": (photo, lambda j: images.process(j, [photo], turn).errors),
+            "convertir": (scan, lambda j: images.process(j, [scan], convert).errors),
+            "compresser": (f"{self.src}/Photos/a", lambda j: archive.create(
+                j, [f"{self.src}/Photos"], new, archive.CreateOptions(fmt="7z", delete_after=True)) and []),
+            "extraire": (packed, lambda j: archive.extract(
+                j, packed, archive.ExtractOptions(dest=self.disk, delete_after=True)) and []),
+            "Drive": (f"{self.src}/Photos/a", lambda j: gioops.transfer(j, [f"{self.src}/Photos"], self.disk, True).errors)}
+
+        def content(path):
+            with contextlib.suppress(FileNotFoundError), open(path, "rb") as f:
+                return f.read()
+        for lies in (True, False):
+            for name, (original, tool) in tools.items():
+                with self.subTest(name, lies=lies):
+                    for top in (self.src, self.disk):
+                        shutil.rmtree(top)
+                        os.mkdir(top)
+                    self.fill()
+                    self.write(self.disk, "note.txt", data="un chat\n")
+                    subprocess.run([images.tool(), "-size", "64x48", "plasma:", photo], check=True)
+                    subprocess.run([images.tool(), "-size", "64x48", "plasma:", scan], check=True)
+                    subprocess.run(["7z", "a", packed, f"{self.src}/Photos"], check=True, stdout=subprocess.DEVNULL)
+                    before = content(original)
+                    self.lies = lambda path, lies=lies: lies
+                    job = Job(name, tool).run_sync()
+                    said = " ".join([job.error or ""] + [m for _p, m in job.result or []])
+                    self.assertEqual(content(original) == before, lies or name == "convertir")      # sans corbeille, il reste
+                    self.assertEqual(tr("« {0} » ne garde pas ce qu'on lui confie").split("{0}")[1] in said, lies, said)
+                    self.assertEqual([n for n in os.listdir(self.disk) if n.startswith(".")], [])
+
+    def test_copies_by_gio(self):
+        """Depuis Drive, un appareil : la clé est démasquée aussi, rien ne part."""
+        self.fill()
+        for lies in (False, True):
+            self.lies = lambda path, lies=lies: lies and path.endswith("/c")
+            r = Job("Drive", lambda j: gioops.transfer(j, [f"{self.src}/Photos"], self.disk)).run_sync().result
+            self.assertEqual((bool(r.liar), r.errors, len(self.content(self.src))), (lies, [], 11))
+
     def test_probe_after_a_copy(self):
         """Simple copie : rien n'est retiré, mais on effacera peut-être les originaux ensuite, confiant."""
         self.assertEqual((self.go(move=False).liar, len(self.content(self.disk))), ("", 12))
@@ -1218,19 +1269,19 @@ class LiarTest(Supports):
             self.assertEqual(self.go(move=False).errors, [])
 
     def test_probe_is_short(self):
-        """Cent morceaux au plus, pris partout, et toujours la fin : c'est elle qui dépasse d'une fausse clé."""
+        """Une centaine de morceaux, pris partout, et toujours la fin : c'est elle qui dépasse d'une fausse clé."""
         size = 300 * fileops.SPOT
         for i in range(3):
             with open(f"{self.src}/{i}", "wb") as f:
                 f.write(os.urandom(size + 100 * i))
-        seen, real = [], fileops._Copier._same_spots
+        seen, real = [], fileops._same_spots
 
-        def spots(copier, path, copy, here, block):
-            seen.extend((os.path.basename(path), at) for at in here)
-            return real(copier, path, copy, here, block)
-        with mock.patch.object(fileops._Copier, "_same_spots", spots):
+        def same(path, model, spots, block):
+            seen.extend((os.path.basename(path), at) for at in spots)
+            return real(path, model, spots, block)
+        with mock.patch.object(fileops, "_same_spots", same):
             self.assertEqual(self.go(move=False, names="012").errors, [])
-        self.assertLessEqual(len(seen), fileops.SPOTS + 2)
+        self.assertLessEqual(len(seen), fileops.SPOTS + 3)
         self.assertIn(("2", size), seen)
         self.assertEqual({name for name, _at in seen}, set("012"))
 
