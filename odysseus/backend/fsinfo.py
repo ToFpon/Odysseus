@@ -199,7 +199,8 @@ def check_names(path: str) -> None:
     """À la réponse d'une question, là où un collègue a eu le temps d'agir. Redemande au serveur (`ask_server`) ; et d'un
     dossier confié (`delegates`), dont le noyau tient le NOM pour bon quoi qu'on exige de lui, même rangé ailleurs, un
     autre à sa place : on lui montrait celui-ci, et l'on vidait le premier. OSError : ce nom ne désigne plus celui que le
-    noyau croit. Pas à chaque fichier : une copie demanderait deux fois plus au serveur."""
+    noyau croit. Pas à chaque fichier : une copie demanderait deux fois plus au serveur.
+    Le défaut de Linux, signalé : https://bugs.launchpad.net/bugs/2194227"""
     ask_server(path)
     where, point, kind = place(path)
     if delegates(kind):

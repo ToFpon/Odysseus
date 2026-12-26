@@ -781,9 +781,10 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   n'accuser personne à tort : partage monté dedans, nom que le serveur cache (« .zfs »), serveur qui ignore majuscules et formes
   d'accents (TrueNAS partagé aussi avec des Windows) : `test_names`, et de vrais ZFS et btrfs. Samba 4.22 et suivants confie aussi
   des dossiers : essayé (4.23 d'Ubuntu 26.04, tiré par mmdebstrap, en chroot dans la machine), aucun défaut.
-  OÙ EN EST LINUX (26/12/2026, noyaux 6.8 à 7.4 essayés) : (1) 6.18 sain, 6.19 atteint ; signalé par personne, et pire en 7.4 :
-  même sans l'option de montage `noac`, le nom reste faux plus d'une minute, au lieu de 30 s → rapport écrit pour Launchpad (Tof
-  l'envoie), voisin du bug 2178273, dont le correctif n'y change rien ; (2) corrigé en 7.1 et 7.2 ; dates d'origine, ci-dessous : signalé le 13/12/2026,
+  OÙ EN EST LINUX (26/12/2026, noyaux 6.8 à 7.4 essayés) : (1) 6.18 sain, 6.19 atteint, et pire en 7.4 :
+  même sans l'option de montage `noac`, le nom reste faux plus d'une minute, au lieu de 30 s → signalé par Tof
+  (https://bugs.launchpad.net/bugs/2194227, script et piste de correction joints ; `rmdir`, ci-dessus, y est aussi), voisin du bug
+  2178273, dont le correctif n'y change rien ; (2) corrigé en 7.1 et 7.2 ; dates d'origine, ci-dessous : signalé le 13/12/2026,
   correctif en discussion. Nos précautions restent : ces noyaux-là serviront des années.
 - DATE D'ORIGINE, NFS, PC et serveur récents (« delegated timestamps », vu dès 6.17) : un FICHIER qu'on écrit est confié aussi ;
   une date ancienne posée dessus reste sur ce PC, puis tout prend la date du jour au bout d'une minute ou deux. cp -p, mv, touch -d,
