@@ -1052,7 +1052,7 @@ class FileActions:
                     msg = fileops.describe_result(res)
                     if res.errors:
                         msg += " — " + ntr("{0} erreur", "{0} erreurs", len(res.errors)).format(len(res.errors))
-                        self._show_errors(job.title, res.errors)
+                        self._show_errors(job.title, res.errors, liar=res.liar)
                     # « Annuler » seulement si une entrée vient d'être posée : sinon il annulerait
                     # l'opération d'avant (étiquettes toutes en échec, sauvegarde impossible…)
                     if res.kind in ("trash", "move", "rename", "tags", "photo", "chmod") and pushed:
@@ -1146,8 +1146,13 @@ class FileActions:
         self._run(title, work, undo=lambda r: ("rename", *r.moved[0]) if old else ("create", list(r.created)),
                   on_done=select)
 
-    def _show_errors(self, title, errors, heading=""):
+    def _show_errors(self, title, errors, heading="", liar=""):
         text = "\n".join(f"{item_name(p)} : {m}" for p, m in errors[:15])
+        if liar:                                 # clé, disque USB : fausse, ou en fin de vie
+            heading = tr("« {0} » ne garde pas ce qu'on lui confie").format(liar)
+            text = tr("Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, "
+                      "ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. "
+                      "Vos originaux sont tous restés à leur place.") + "\n\n" + text
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
         alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)

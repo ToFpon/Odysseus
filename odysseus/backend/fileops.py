@@ -14,6 +14,7 @@ import ctypes
 import errno
 import functools
 import itertools
+import mmap
 import os
 import secrets
 import shutil
@@ -87,6 +88,7 @@ class Result:
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
     # arrêtée en route par « Annuler », ce qu'il lui restait à faire : chemins, (ancien, nouveau), (place, URI trash:///)
     left: list = field(default_factory=list)
+    liar: str = ""                                   # clé, disque USB qui n'a pas rendu ce qu'on lui avait confié
 
 
 def trail(job: Job) -> Result:
@@ -625,6 +627,8 @@ LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "
                  "standard::symlink-target", *DATES))
 GONE = (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY)
 VERIFY_S = 20                 # relire des copies : ce temps au plus, en tout
+READ_BACK = 0.75              # ce que prend la copie dans la barre ; le reste, à tout relire (`_Copier.read_back`)
+SPOT, SPOTS = 64 * 1024, 100  # ou seulement ces morceaux-là (`_Copier.sound`)
 CUT_S = 10                    # opération annulée : laisser finir l'envoi en cours, ce temps au plus
 ANSWER_S = 120                # attendre une réponse : un serveur modeste met longtemps à lister un grand dossier
 SMALL = 1024 * 1024
@@ -640,6 +644,7 @@ class _Copied:
     folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
     ident: Optional[tuple] = None         # identité de la source (_ident), si elle est sûre
     told: bool = False                    # déplacement déjà annoncé à GVfs (couleur, emblèmes)
+    bad: bool = False                     # relue, son support ne rend pas ce qu'on lui avait confié (`read_back`)
     over: bool = False                    # a remplacé un élément pour de bon (support sans corbeille)
 
 
@@ -780,6 +785,20 @@ class Listing(dict):
         if state is None:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
         return state
+
+
+def reads_back(origin: str, copy: str, block: mmap.mmap, told: Callable[[int], None]) -> bool:
+    """La copie, telle que son support la rend maintenant (`fsinfo.straight`), est-elle l'original, à l'octet près ?"""
+    with open(origin, "rb") as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
+        while True:
+            want, n = one.read(CHUNK), two.readinto(block)
+            while 0 < n < len(want) and (more := two.readinto(memoryview(block)[n:])):
+                n += more
+            if block[:n] != want:
+                return False
+            if not want:
+                return True
+            told(n)
 
 
 def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> bool:
@@ -1031,7 +1050,7 @@ class _Copier:
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
         self.errors: list = []
-        self.started = time.monotonic()
+        self.started, self.began = time.monotonic(), time.time()
         self._last = 0.0
         self.current = ""
         self.copied: dict = {}       # sources copiées avec succès -> _Copied, dossier avant son contenu
@@ -1048,6 +1067,7 @@ class _Copier:
         self.staged: Optional[str] = None    # nom caché sous lequel on copie un élément entier (voir copy_file)
         self.filling = False         # dans un dossier noté en entier (`unfinished.fill`)
         self.stream = False          # clé, disque externe, réseau : écrire au rythme du support (_flush_range)
+        self.doubt = False           # clé, carte, disque USB : à relire avant de retirer un original (`read_back`)
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
         self.late = False            # FTP… : par GIO aussi, mais sous un nom caché (voir fsinfo.answers_late)
         self._names: dict = {}       # FAT… : dossier -> {nom, exact ou sans la casse : nom réel}, voir _existing()
@@ -1078,7 +1098,7 @@ class _Copier:
             status += tr(" · fichier {0} sur {1}").format(min(self.done_files + 1, self.files), self.files)
         if speed > 0 and elapsed > 1:
             status += f" · {human_size(speed)}/s"
-        self.job.progress(self.done / self.total, status)
+        self.job.progress(self.done / self.total * (READ_BACK if self.doubt else 1), status)
 
     def _around(self, dst: str) -> Callable[[], Optional[dict]]:
         """Question sur dst : ce que contient alors son dossier, {nom : (taille, date)}. Clé, NAS : un document qu'on y
@@ -1236,6 +1256,78 @@ class _Copier:
                 if cancel.is_cancelled():
                     break
         self.lists.clear()
+
+    def read_back(self) -> bool:
+        """Clé, carte, disque USB : chaque copie est relue sur son support et comparée à l'original, avant d'en retirer un
+        seul. À la toute fin : une fausse clé réécrit par-dessus ce qu'elle avait bien gardé jusque-là. Faux : annulé."""
+        todo, total, done, last, block = [], 0, 0, 0.0, mmap.mmap(-1, CHUNK)
+        for path, c in self.copied.items():
+            with contextlib.suppress(OSError):   # parti entre-temps : rien à retirer
+                if st.S_ISREG((s := os.lstat(path)).st_mode):
+                    todo.append((path, c))
+                    total += s.st_size
+
+        def told(n: int):
+            nonlocal done, last
+            self.job.check_cancel()
+            done += n
+            if time.monotonic() - last > 0.1:
+                last = time.monotonic()
+                self.job.progress(READ_BACK + (1 - READ_BACK) * min(done / max(total, 1), 1),
+                                  tr("Vérification — {0} sur {1}").format(human_size(done), human_size(total)) + "\n"
+                                  + tr("Tout est relu sur le support avant de retirer les originaux"))
+        try:
+            told(0)
+            for path, c in todo:
+                try:
+                    fine = reads_back(path, c.dst, block, told)
+                except FileNotFoundError:
+                    continue                     # rangée ailleurs entre-temps : dit au moment de retirer l'original
+                except OSError:
+                    fine = False                 # illisible
+                if not fine:                     # l'un des deux enregistré depuis ? Ce n'est pas la faute du support
+                    with contextlib.suppress(OSError):
+                        c.bad = c.src_state is None or \
+                            same_state(path, c.src_state) and sealed(self._now(c, True), c.seal)
+        except Cancelled:
+            return False
+        self.doubt = False
+        return True
+
+    def sound(self) -> list:
+        """Copie simple vers une clé, une carte, un disque USB : les originaux restent, mais on les effacera peut-être, confiant.
+        Quelques morceaux, pris partout dans ce qui vient d'être écrit, démasquent en une seconde un support qui ne garde
+        rien. Renvoie les fichiers dont le morceau n'est pas le bon ; un original modifié depuis ne prouve rien."""
+        spots, total, bad, block = [], 0, [], mmap.mmap(-1, SPOT)
+        for path, c in self.copied.items():
+            with contextlib.suppress(OSError):
+                s, copy = os.lstat(path), os.lstat(c.dst)
+                if st.S_ISREG(s.st_mode) and s.st_size == copy.st_size and s.st_mtime < self.began and \
+                        abs(s.st_mtime - copy.st_mtime) <= 2:
+                    spots.append((total, s.st_size, path, c.dst))
+                    total += s.st_size
+        step, at = max(total // SPOTS, SPOT), 0
+        for start, size, path, copy in spots:
+            here = {max(size - 1, 0) // SPOT * SPOT} if path == spots[-1][2] else set()      # la fin, toujours
+            while at < start + size:
+                here.add((at - start) // SPOT * SPOT)
+                at += step
+            with contextlib.suppress(OSError):
+                if here and not self._same_spots(path, copy, sorted(here), block):
+                    bad.append(path)
+        return bad
+
+    def _same_spots(self, path: str, copy: str, here: list, block: mmap.mmap) -> bool:
+        with open(path, "rb") as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
+            for at in here:
+                self.job.check_cancel()
+                try:
+                    n = os.preadv(two.fileno(), [block], at)
+                except OSError:
+                    return False                 # illisible
+                if block[:n] != os.pread(one.fileno(), SPOT, at):
+                    return False
+        return True
 
     def arrived(self, path: str) -> Optional[tuple]:
         c = self.copied[path]
@@ -2216,6 +2308,13 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
             copier = _copy_whole(src, tmp, sum(sizes), len(sizes), job, back)
             source = {c.dst[len(tmp):]: path for path, c in copier.copied.items()}      # une clé change des noms
             flush_to_disk(tmp)
+            if fsinfo.may_lie(tmp):
+                if not copier.read_back():
+                    raise Cancelled
+                unchanged()
+                if any(c.bad for c in copier.copied.values()):
+                    raise OSError(0, tr("{0} : original gardé").format(
+                        tr("Relue sur le support, sa copie n'est pas la même")))
             unchanged()
             posed = snapshot(tmp)
             _rename_new(tmp, dst)
@@ -2798,6 +2897,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
     copier.nocase, copier.late = fsinfo.is_samba(there), fsinfo.answers_late(there)
     copier.modes = None if not move or fsinfo.keeps_rights(there) else {}
     copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(there)
+    copier.doubt = move and fsinfo.may_lie(there)
     copier.waiting = sources
 
     def ours(src: str) -> bool:
@@ -2843,6 +2943,10 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         # clé ou un disque lent quand on déplace des centaines de fichiers choisis un à un.
         pending: list = []
 
+        def lied(bad: list):
+            res.liar = os.path.basename(fsinfo.mount_point(there)) or there
+            copier.errors.extend((path, tr("Relue sur le support, sa copie n'est pas la même")) for path in bad)
+
         def settle():
             if not pending:
                 return
@@ -2850,6 +2954,10 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             # dans le finally si la synchronisation échoue.
             batch = pending.copy()
             pending.clear()
+            unread = (dest_dir, tr("Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"))
+            if copier.doubt and job.cancelled:
+                copier.errors.append(unread)
+                return
             if not copier.gio_device:        # par GIO, tout est déjà parti : rien dans le cache du noyau
                 try:
                     flush_to_disk(batch[-1][1])
@@ -2860,6 +2968,14 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                         raise
                     flush_to_disk(batch[-1][1])
             copier.read_again()
+            if copier.doubt and not copier.read_back():
+                copier.errors.append(unread)
+                return
+            if bad := [path for path, c in copier.copied.items() if c.bad]:
+                # il a menti une fois : aucun original ne part. Une fausse clé écrase aussi son propre sommaire, et même ce
+                # qu'elle vient de bien rendre ne se retrouverait plus une fois rebranchée
+                lied(bad)
+                return
             for s_, _final in batch:
                 copier.errors.extend(_prune_moved(copier, s_))
         try:
@@ -2879,10 +2995,14 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                 if move:
                     pending.append((src, final))
                     # téléphone, serveur : tout à la fin, un dossier n'est ainsi relu qu'une fois
-                    if len(pending) >= 64 and not copier.gio_device:
+                    if len(pending) >= 64 and not (copier.gio_device or copier.doubt):
                         settle()
         finally:
             settle()          # annulation, erreur : les éléments entièrement copiés sont bien déplacés
+        if not move and copier.copied and fsinfo.may_lie(there):
+            job.progress(1.0, tr("Vérification du support…"))
+            if bad := copier.sound():
+                lied(bad)
         copier.tick(force=True)
 
 
@@ -3228,7 +3348,7 @@ def describe_result(res: Result) -> str:
         return ntr("{0} élément mis à la corbeille", "{0} éléments mis à la corbeille", n).format(n)
     if res.kind == "delete":
         return ntr("{0} élément supprimé", "{0} éléments supprimés", n).format(n)
-    if res.kind == "move":
+    if res.kind == "move" and (res.new_moves or not res.new_items):      # sinon, aucun original n'a pu partir
         return ntr("{0} élément déplacé", "{0} éléments déplacés", n).format(n)
     if res.kind == "restore":
         return ntr("{0} élément restauré", "{0} éléments restaurés", n).format(n)

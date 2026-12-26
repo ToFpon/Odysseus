@@ -6230,3 +6230,27 @@ msgstr "Operation interrupted halfway: please check “{0}”"
 
 msgid "{0} (inachevé)"
 msgstr "{0} (unfinished)"
+
+msgid "Vérification du support…"
+msgstr "Checking the drive…"
+
+msgid "Tout est relu sur le support avant de retirer les originaux"
+msgstr "Everything is read back from the drive before the originals are removed"
+
+msgid "Relue sur le support, sa copie n'est pas la même"
+msgstr "Read back from the drive, its copy is not the same"
+
+msgid "Vérification — {0} sur {1}"
+msgstr "Verifying — {0} of {1}"
+
+msgid "« {0} » ne garde pas ce qu'on lui confie"
+msgstr "“{0}” does not keep what it is given"
+
+msgid "Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. Vos originaux sont tous restés à leur place."
+msgstr "Odysseus read back what it had just written there, and it is no longer the same. This drive is faulty, or smaller than it claims: do not trust it with anything else, and check what was already on it. Your originals are all still in place."
+
+msgid "Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"
+msgstr "Cancelled before everything was verified: the originals were kept, along with their copies"
+
+msgid "(aucune)"
+msgstr "(none)"

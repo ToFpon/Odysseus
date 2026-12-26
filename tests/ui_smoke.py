@@ -7035,6 +7035,63 @@ def colonnes_glisser_deposer(win):
 
 
 @step
+def support_menteur(win):
+    """Déplacer vers une fausse clé USB : relue, elle n'a pas tout gardé. Aucun original ne part, la fenêtre de progression
+    disait ce qu'elle faisait, une seule alerte explique tout, et Ctrl+Z retire les copies. Une bonne clé : rien de tout ça."""
+    from odysseus.backend import fsinfo
+    if not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
+        print("- pas de second disque : étape sautée")
+        return
+    base, key = tempfile.mkdtemp(dir=D, prefix="menteur "), tempfile.mkdtemp(dir="/dev/shm")
+    names, real, run, jobs = ["a.jpg", "b.jpg", "c.jpg"], (fsinfo.may_lie, fsinfo.straight), win._run, []
+    for n in names:
+        with open(os.path.join(base, n), "wb") as f:
+            f.write(os.urandom(9 << 20))
+
+    def zeros(path):
+        with tempfile.TemporaryFile() as f:
+            f.truncate(os.path.getsize(path))
+            return os.dup(f.fileno())
+    fsinfo.may_lie = lambda path: path.startswith(key)
+    win._run = lambda *a_, **k: jobs.append(run(*a_, **k))
+    try:
+        for liar in (True, False):
+            fsinfo.straight = lambda path: zeros(path) if liar and path.endswith("/b.jpg") else real[1](path)
+            before, size, said = Gtk.Window.list_toplevels(), len(win.undo_stack), []
+            win.run_transfer([os.path.join(base, n) for n in names], key, move=True)
+            jobs[-1].subscribe(lambda j: said.append(j.status))
+            yield wait_jobs()
+            yield pump(0.5)
+            alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+            told = [(w.get_heading(), w.get_body()) for w in alerts]
+            check(any(x.endswith(tr("Tout est relu sur le support avant de retirer les originaux")) for x in said),
+                  f"support relu, et la fenêtre de progression le dit ({said[-3:]})")
+            check(sorted(os.listdir(base)) == (names if liar else []) and sorted(os.listdir(key)) == names,
+                  f"{'fausse' if liar else 'bonne'} clé : originaux {'gardés' if liar else 'partis'} ({os.listdir(base)})")
+            check(len(win.undo_stack) == size + 1, "une entrée d'annulation")
+            if liar:
+                check(len(told) == 1 and told[0][0] == tr("« {0} » ne garde pas ce qu'on lui confie").format(
+                    os.path.basename(fsinfo.mount_point(key))) and told[0][1].count("b.jpg") == 1,
+                    f"fausse clé : une alerte claire ({told})")
+                for w in alerts:
+                    w.close()
+                win.activate_action("win.undo", None)
+                yield wait_jobs()
+                yield Wait(5, until=lambda: [w for w in Gtk.Window.list_toplevels()        # pas de corbeille là-bas
+                                             if w not in before and isinstance(w, Adw.MessageDialog) and not w.response("delete")])
+                yield Wait(5, until=lambda: not os.listdir(key))
+                check(sorted(os.listdir(base)) == names and not os.listdir(key),
+                      f"fausse clé : Ctrl+Z retire les copies ({os.listdir(key)})")
+            else:
+                check(not told, f"bonne clé : aucune alerte ({told})")
+    finally:
+        fsinfo.may_lie, fsinfo.straight = real
+        del win._run
+        shutil.rmtree(key, ignore_errors=True)
+    yield pump(0.3)
+
+
+@step
 def operation_interrompue(win):
     """Odysseus tué net au milieu d'une copie, puis d'un renommage : au démarrage suivant, le morceau inachevé est à la
     corbeille, le fichier a retrouvé son nom, et c'est dit. Une opération qui dure : ni veille, ni fermeture de session."""

@@ -5893,3 +5893,27 @@ msgstr "Operação interrompida a meio: verifique “{0}”"
 
 msgid "{0} (inachevé)"
 msgstr "{0} (incompleto)"
+
+msgid "Vérification du support…"
+msgstr "A verificar o suporte…"
+
+msgid "Tout est relu sur le support avant de retirer les originaux"
+msgstr "Tudo é relido no suporte antes de remover os originais"
+
+msgid "Relue sur le support, sa copie n'est pas la même"
+msgstr "Relida no suporte, a cópia não é a mesma"
+
+msgid "Vérification — {0} sur {1}"
+msgstr "Verificação — {0} de {1}"
+
+msgid "« {0} » ne garde pas ce qu'on lui confie"
+msgstr "“{0}” não guarda o que lhe é confiado"
+
+msgid "Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. Vos originaux sont tous restés à leur place."
+msgstr "O Odysseus releu o que tinha acabado de lá escrever: já não é a mesma coisa. Este suporte está com defeito ou é mais pequeno do que anuncia: não lhe confie mais nada e verifique o que já continha. Todos os seus originais continuam no lugar."
+
+msgid "Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"
+msgstr "Cancelado antes de verificar tudo: os originais foram mantidos, tal como as suas cópias"
+
+msgid "(aucune)"
+msgstr "(nenhum)"

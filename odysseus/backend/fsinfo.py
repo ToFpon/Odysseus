@@ -497,6 +497,46 @@ def is_removable_or_slow(path: str) -> bool:
     return where.startswith(("/media/", "/run/media/")) or kind in WINDOWS_LIKE or kind in NETWORK
 
 
+def may_lie(path: str) -> bool:
+    """Clé USB, carte SD, disque branché en USB. Il en est de faux, vendus pour 64 Go qui en tiennent 8 (le reste est jeté, ou
+    réécrit par-dessus le début), et d'usés : tous répondent « écrit ». Un disque interne est cru sur parole, comme le
+    système qui tourne dessus ; un NAS aussi : relu, c'est sa mémoire qui répondrait."""
+    _where, point, kind = place(path)
+    source = ""
+    if kind not in NETWORK:
+        with contextlib.suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            for left, _, right in (line.partition(" - ") for line in f):
+                if _unescape(left.split()[4]) == point:
+                    source = _unescape(right.split()[1])         # le dernier monté là est au-dessus
+    try:
+        number = os.stat(source).st_rdev if source.startswith("/dev/") else 0
+    except OSError:
+        return False
+    return bool(number) and _plugged_in(f"/sys/dev/block/{os.major(number)}:{os.minor(number)}")
+
+
+def _plugged_in(block: str) -> bool:
+    here = os.path.realpath(block)
+    if card := re.match(r"(.+/mmc\d+:\w+)/block/", here):       # lecteur de cartes ; « MMC » : le disque d'un petit portable
+        with contextlib.suppress(OSError), open(card[1] + "/type", encoding="ascii") as f:
+            return f.read().strip() == "SD"
+    if "/usb" in here:
+        return True
+    with contextlib.suppress(OSError):                           # clé chiffrée : ce qu'il y a dessous
+        return any(_plugged_in(f"{here}/slaves/{name}") for name in os.listdir(here + "/slaves"))
+    return False
+
+
+def straight(path: str) -> int:
+    """path, ouvert en lecture sans passer par la mémoire du PC : c'est le support qui répond. Là où cela ne se fait pas
+    (FUSE…), le noyau est au moins prié d'oublier ce qu'il en a retenu."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with contextlib.suppress(OSError):
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_DIRECT)
+    return fd
+
+
 def is_windows_like(path: str) -> bool:
     return fs_type(path) in WINDOWS_LIKE
 

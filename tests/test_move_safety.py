@@ -4,6 +4,7 @@
 import contextlib
 import errno
 import itertools
+import mmap
 import os
 import shutil
 import stat
@@ -1083,6 +1084,212 @@ class FollowTest(Base):
         self.write("src", "A", "f")
         res = self.transfer(["A"], lambda c: ("skip", False))
         self.assertEqual(res.moved, [(os.path.join(self.src, "A"), os.path.join(self.dst, "A"))])
+
+
+class LiarTest(Supports):
+    """Clé, carte, disque USB qui ment : faux (64 Go annoncés, 8 en vrai) ou usé, il répond « écrit » et ne garde rien. Relu
+    avant de retirer un seul original (3.0.0 et avant, `mv`, Nautilus : fichiers perdus). Vraies fausses clés, sur le vrai
+    noyau : `kernel_vm.sh cle`."""
+
+    def setUp(self):
+        super().setUp()
+        self.lies, self.reads = lambda path: False, []
+        for name, fake in (("may_lie", lambda path: path.startswith(self.disk)), ("straight", self.straight)):
+            p = mock.patch.object(fsinfo, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def straight(self, path):
+        """Ce que rend le support : des zéros à la place de ce qu'il n'a pas gardé."""
+        self.reads.append(os.path.relpath(path, self.disk))
+        if not self.lies(path):
+            return os.open(path, os.O_RDONLY)
+        with tempfile.TemporaryFile() as f:
+            f.truncate(os.path.getsize(path))
+            return os.dup(f.fileno())
+
+    def go(self, move=True, names=("Photos", "film"), job=None, before=lambda: None):
+        if not os.path.exists(f"{self.src}/Photos"):
+            self.fill()
+        self.write("src", "film", data="un film " * 50000)
+
+        def work(j):
+            self.job, self.bar = j, []
+            j.subscribe(lambda j: self.bar.append(j.fraction))
+            before()
+            return fileops.transfer(j, [f"{self.src}/{n}" for n in names], self.disk, lambda c: ("skip", True), move=move)
+        self.job = Job("essai", work).run_sync()
+        return self.job.result or self.job.partial
+
+    def test_sound(self):
+        self.fill()
+        whole = self.content(self.src)
+        r = self.go()
+        self.assertEqual((r.errors, r.liar, os.listdir(self.src)), ([], "", []))
+        self.assertEqual((self.bar, self.bar[-1]), (sorted(self.bar), 1), "l'avancement ne recule pas")
+        self.assertEqual(self.content(self.disk), {**whole, "/film": "un film " * 50000})
+        self.assertEqual(sorted(self.reads), sorted([*self.NAMES, "film"]))
+
+    def test_one_lie_and_no_original_leaves(self):
+        """Même ceux que le support a bien rendus : une fausse clé écrase aussi son propre sommaire."""
+        self.lies = lambda path: path.endswith("/b")
+        r = self.go()
+        self.assertEqual([p for p, _m in r.errors], [f"{self.src}/Photos/Été/b"])
+        self.assertEqual((r.liar, len(r.new_items), r.new_moves), (os.path.basename(fsinfo.mount_point(self.disk)), 2, []))
+        self.assertEqual(self.content(self.src), self.content(self.disk))
+        self.assertEqual(fileops.describe_result(r), fileops.describe_result(fileops.Result("copy", created=r.created)))
+
+    def test_unreadable(self):
+        with mock.patch.object(fsinfo, "straight", side_effect=OSError(errno.EIO, "Input/output error")):
+            r = self.go()
+        self.assertEqual((len(r.errors), len(self.content(self.src))), (6, 12))
+
+    def test_all_read_at_the_very_end(self):
+        """Une fausse clé réécrit par-dessus ce qu'elle avait bien gardé au début : par lots, le premier serait déjà parti."""
+        names = [f"{i:03}" for i in range(70)]
+        for n in names:
+            self.write("src", n, data=n)
+        self.lies = lambda path: path.endswith("/000") and os.path.exists(f"{self.disk}/069")
+        self.assertEqual([os.path.basename(p) for p, _m in self.go(names=names).errors], ["000"])
+        self.assertTrue(all(os.path.exists(f"{self.src}/{n}") for n in names))
+
+    def test_saved_meanwhile_is_no_lie(self):
+        """Original enregistré après sa copie, ou copie retouchée sur la clé : chacun reste, le support n'y est pour rien."""
+        def meanwhile(path):
+            if path.endswith("/a"):
+                self.write("src", "Photos/a", data="V2, plus longue")
+                self.write(f"{self.disk}/Photos/Hiver/d", data="retouchée ici")
+            return self.straight(path)
+        with mock.patch.object(fsinfo, "straight", meanwhile):
+            r = self.go()
+        self.assertEqual((r.liar, sorted(os.path.basename(p) for p, _m in r.errors)), ("", ["a", "d"]))
+        self.assertEqual(sorted(n for n, v in self.content(self.src).items() if v), ["/Photos/Hiver/d", "/Photos/a"])
+        self.assertEqual(self.read(self.disk, "Photos/Hiver/d"), "retouchée ici")
+
+    def test_cancelled(self):
+        """« Annuler », pendant la copie ou la relecture : aucun original n'est parti, et c'est dit une fois."""
+        for during in ("copie", "relecture"):
+            with self.subTest(during):
+                self.content(self.disk) and [shutil.rmtree(f"{self.disk}/Photos"), os.remove(f"{self.disk}/film")
+                                             if os.path.exists(f"{self.disk}/film") else None]
+
+                def stop(path, real=fsinfo.create if during == "copie" else self.straight):
+                    if path.endswith("/film") or "film" in os.listdir(self.src) and "/.odysseus-copie-" in path:
+                        self.job.cancel()
+                    return real(path)
+                with mock.patch.object(fsinfo, "create" if during == "copie" else "straight",
+                                       (lambda path, mode, stop=stop: stop(path, lambda p: os.open(
+                                           p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode))) if during == "copie" else stop):
+                    r = self.go()
+                self.assertEqual((self.job.state, len(r.errors), r.new_moves), ("cancelled", 1, []))
+                self.assertEqual(len(self.content(self.src)), 12)
+                self.assertIn("/Photos/a", self.content(self.disk))
+
+    def test_redo(self):
+        """Rétablir un déplacement vers la clé : rien n'y reste non plus."""
+        self.fill()
+        self.lies = lambda path: path.endswith("/d")
+        with self.assertRaises(OSError) as caught:
+            fileops.move_new(f"{self.src}/Photos", f"{self.disk}/Photos")
+        self.assertIn(tr("Relue sur le support, sa copie n'est pas la même"), str(caught.exception))
+        self.assertEqual((len(self.content(self.src)), os.listdir(self.disk)), (11, []))
+        self.lies = lambda path: False
+        fileops.move_new(f"{self.src}/Photos", f"{self.disk}/Photos")
+        self.assertEqual((os.listdir(self.src), len(self.content(self.disk))), ([], 11))
+
+    def test_probe_after_a_copy(self):
+        """Simple copie : rien n'est retiré, mais on effacera peut-être les originaux ensuite, confiant."""
+        self.assertEqual((self.go(move=False).liar, len(self.content(self.disk))), ("", 12))
+        shutil.rmtree(f"{self.disk}/Photos")
+        os.remove(f"{self.disk}/film")
+        self.lies = lambda path: path.endswith("/film")
+        r = self.go(move=False)
+        self.assertEqual(([os.path.basename(p) for p, _m in r.errors], bool(r.liar)), (["film"], True))
+
+    def test_probe_accuses_nobody_wrongly(self):
+        """Journal, base de données : un original qui change pendant qu'on le copie ne prouve rien."""
+        self.lies = lambda path: path.endswith("/film")
+        real = fileops._Copier.sound
+
+        def later(copier):
+            os.utime(f"{self.src}/film")
+            return real(copier)
+        with mock.patch.object(fileops._Copier, "sound", later):
+            self.assertEqual(self.go(move=False).errors, [])
+
+    def test_probe_is_short(self):
+        """Cent morceaux au plus, pris partout, et toujours la fin : c'est elle qui dépasse d'une fausse clé."""
+        size = 300 * fileops.SPOT
+        for i in range(3):
+            with open(f"{self.src}/{i}", "wb") as f:
+                f.write(os.urandom(size + 100 * i))
+        seen, real = [], fileops._Copier._same_spots
+
+        def spots(copier, path, copy, here, block):
+            seen.extend((os.path.basename(path), at) for at in here)
+            return real(copier, path, copy, here, block)
+        with mock.patch.object(fileops._Copier, "_same_spots", spots):
+            self.assertEqual(self.go(move=False, names="012").errors, [])
+        self.assertLessEqual(len(seen), fileops.SPOTS + 2)
+        self.assertIn(("2", size), seen)
+        self.assertEqual({name for name, _at in seen}, set("012"))
+
+
+class PluggedInTest(unittest.TestCase):
+    """Sur quoi est branché un disque, d'après /sys."""
+    def test_sysfs(self):
+        with tempfile.TemporaryDirectory() as d:
+            usb, pci = f"{d}/devices/pci0/usb2/2-1/host2/block/sdb/sdb1", f"{d}/devices/pci0/ata1/host0/block/sda/sda2"
+            card, emmc = (f"{d}/devices/mmc_host/mmc{i}/mmc{i}:0001/block/mmcblk{i}/mmcblk{i}p1" for i in (0, 1))
+            key, disk = f"{d}/devices/virtual/block/dm-0", f"{d}/devices/virtual/block/dm-1"
+            for path in (usb, pci, card, emmc, key + "/slaves", disk + "/slaves"):
+                os.makedirs(path)
+            for path, kind in ((card, "SD"), (emmc, "MMC")):
+                with open(path.split("/block/")[0] + "/type", "w") as f:
+                    f.write(kind + "\n")
+            os.symlink(usb, key + "/slaves/sdb1")            # clé chiffrée
+            os.symlink(pci, disk + "/slaves/sda2")
+            for i, (path, expected) in enumerate(((usb, True), (pci, False), (card, True), (emmc, False), (key, True),
+                                                  (disk, False), (f"{d}/absent", False))):
+                os.symlink(path, f"{d}/{i}")
+                self.assertEqual(fsinfo._plugged_in(f"{d}/{i}"), expected, path)
+
+    def test_here(self):
+        for path in ("/", "/dev/shm", "/proc", "/rien/du/tout"):
+            self.assertFalse(fsinfo.may_lie(path) and "/usb" not in os.path.realpath("/sys/dev/block/8:0"), path)
+
+
+@unittest.skipUnless(os.geteuid() == 0 and shutil.which("mkfs.ext4"), "root et ext4")
+class StraightTest(unittest.TestCase):
+    """Relire pour de vrai : c'est le disque qui répond, pas la mémoire du PC."""
+    def test_the_disk_answers(self):
+        with tempfile.TemporaryDirectory() as d:
+            image, mount = f"{d}/image", f"{d}/m"
+            os.mkdir(mount)
+            with open(image, "wb") as f:
+                f.truncate(64 << 20)
+            subprocess.run(["mkfs.ext4", "-q", image], check=True)
+            if subprocess.run(["mount", "-o", "loop", image, mount], capture_output=True).returncode:
+                self.skipTest("pas de montage ici")
+            try:
+                with open(f"{mount}/film", "wb") as f:
+                    f.write(os.urandom(20 << 20))
+                fileops.flush_to_disk(f"{mount}/film")
+                number = os.stat(f"{mount}/film").st_dev
+                stat_file = f"/sys/dev/block/{os.major(number)}:{os.minor(number)}/stat"
+
+                def sectors():
+                    with open(stat_file) as f:
+                        return int(f.read().split()[2])
+                before = sectors()
+                with open(f"{mount}/film", "rb") as f:
+                    f.read()
+                self.assertLess(sectors() - before, 2048, "relecture ordinaire : la mémoire du PC")
+                block = mmap.mmap(-1, fileops.CHUNK)
+                self.assertTrue(fileops.reads_back(f"{mount}/film", f"{mount}/film", block, lambda n: None))
+                self.assertGreaterEqual((sectors() - before) * 512, 20 << 20)
+            finally:
+                subprocess.run(["umount", mount], check=True)
 
 
 if __name__ == "__main__":

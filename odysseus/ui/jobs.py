@@ -127,6 +127,7 @@ class JobRow(Gtk.ListBoxRow):
         elif j.state in ("done", "failed", "cancelled") and j.finished and j.started:
             status += tr('  ·  {0:.1f} s').format(j.finished - j.started)
         self.status.set_text(shown(status))
+        self.status.set_tooltip_text(shown(j.status))        # en entier
         self.bar.set_fraction(j.fraction)
         self.bar.set_visible(j.state in ("pending", "running"))
         self.cancel_btn.set_visible(j.state in ("pending", "running"))
@@ -147,7 +148,7 @@ class JobRow(Gtk.ListBoxRow):
 
     def _show_log(self, *_):
         j = self.job
-        text = tr("Commandes :\n") + ("\n".join("$ " + c for c in j.commands) or "(aucune)")
+        text = tr("Commandes :\n") + ("\n".join("$ " + c for c in j.commands) or tr("(aucune)"))
         if j.error:
             text += tr('\n\nErreur : {0}').format(j.error)
         if j.log:

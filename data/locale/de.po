@@ -6289,3 +6289,27 @@ msgstr "Vorgang mittendrin unterbrochen: Bitte „{0}“ überprüfen"
 
 msgid "{0} (inachevé)"
 msgstr "{0} (unfertig)"
+
+msgid "Vérification du support…"
+msgstr "Datenträger wird geprüft …"
+
+msgid "Tout est relu sur le support avant de retirer les originaux"
+msgstr "Alles wird vom Datenträger zurückgelesen, bevor die Originale entfernt werden"
+
+msgid "Relue sur le support, sa copie n'est pas la même"
+msgstr "Vom Datenträger zurückgelesen ist die Kopie nicht dieselbe"
+
+msgid "Vérification — {0} sur {1}"
+msgstr "Überprüfung — {0} von {1}"
+
+msgid "« {0} » ne garde pas ce qu'on lui confie"
+msgstr "„{0}“ behält nicht, was man ihm anvertraut"
+
+msgid "Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. Vos originaux sont tous restés à leur place."
+msgstr "Odysseus hat zurückgelesen, was es gerade dorthin geschrieben hatte: Es ist nicht mehr dasselbe. Dieser Datenträger ist defekt oder kleiner, als er angibt: Vertrauen Sie ihm nichts mehr an und prüfen Sie, was bereits darauf war. Ihre Originale sind alle noch an ihrem Platz."
+
+msgid "Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"
+msgstr "Abgebrochen, bevor alles überprüft war: Die Originale sind geblieben, ebenso ihre Kopien"
+
+msgid "(aucune)"
+msgstr "(keine)"
