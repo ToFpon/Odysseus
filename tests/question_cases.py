@@ -13,10 +13,12 @@ import errno
 import os
 import random
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -129,6 +131,7 @@ def shortcut(folder: str) -> str:
 
 REMEMBERED: dict = {}                    # chemin -> ce que le noyau en garde en mémoire ; None : rien de ce nom
 SHORTCUTS: dict = {}                     # raccourci d'ici -> dossier du NAS où il mène (`ShortcutTest`)
+RECENT = SimpleNamespace(on=False)       # imiter un noyau récent
 
 
 def on_nas(path: str) -> str:
@@ -139,13 +142,34 @@ def on_nas(path: str) -> str:
 def remembering(where: str):
     """Odysseus croit que where est un NAS monté en NFS. Le noyau y répond de mémoire, jusqu'à une minute, sauf si on lui
     demande exprès d'interroger le serveur (statx) : ce que fait un `colleague` ne se voit pas. Et rien n'y est renommé
-    « sans écraser ». (Mesuré sur de vrais NFS et Samba ; là, on_support n'imite rien.)"""
-    ask, rename, looks = getattr(fsinfo, "full_stat", None), fileops._rename2, (os.lstat, os.stat)
+    « sans écraser ». RECENT : comme Linux 6.19 et suivants, pour qui le NOM d'un dossier reste bon quoi qu'on demande,
+    tant qu'on ne relit pas celui qui le contient. (Mesuré sur de vrais NFS et Samba ; là, on_support n'imite rien.)"""
+    ask, rename, looks, scandir = getattr(fsinfo, "full_stat", None), fileops._rename2, (os.lstat, os.stat), os.scandir
+    rmdir = os.rmdir
+
+    def moved(path) -> bool:
+        """Un dossier que ce nom ne désigne plus."""
+        held = REMEMBERED[path]
+        with contextlib.suppress(FileNotFoundError):
+            return bool(held) and stat.S_ISDIR(held.st_mode) and looks[0](path).st_ino != held.st_ino
+        return bool(held) and stat.S_ISDIR(held.st_mode)
 
     def full_stat(path, flags, mask):
         for p in [p for p in REMEMBERED if flags & 0x2000 and path in (p, os.path.dirname(p))]:
-            del REMEMBERED[p]
+            if not (RECENT.on and moved(p)):
+                del REMEMBERED[p]
         return ask(path, flags, mask)
+
+    def reread(path="."):
+        for p in [p for p in REMEMBERED if on_nas(str(path)) == os.path.dirname(p)]:
+            del REMEMBERED[p]
+        return scandir(path)
+
+    def remove(path, **more):
+        """Le noyau y voit encore un dossier ; le serveur, lui, retire ce qui porte ce nom, fichier compris."""
+        held = isinstance(path, str) and REMEMBERED.get(on_nas(path))
+        there = held and stat.S_ISDIR(held.st_mode) and looks[0](path)
+        (os.remove if there and not stat.S_ISDIR(there.st_mode) else rmdir)(path, **more)
 
     def from_memory(real):
         def look(path, *args, **more):
@@ -156,6 +180,8 @@ def remembering(where: str):
         return look
     REMEMBERED.clear()
     with taken_for("nfs4", where), mock.patch.object(fsinfo, "full_stat", full_stat, create=True), \
+            mock.patch.object(fsinfo, "delegates", lambda _kind: RECENT.on, create=True), \
+            mock.patch.object(os, "scandir", reread), mock.patch.object(os, "rmdir", remove), \
             mock.patch.object(fileops, "_rename2", lambda a, b, how: where not in on_nas(b) and rename(a, b, how)), \
             mock.patch.object(os, "lstat", from_memory(looks[0])), mock.patch.object(os, "stat", from_memory(looks[1])):
         yield
@@ -176,8 +202,11 @@ def colleague(path: str):
 
 @contextlib.contextmanager
 def ignoring_case(root: str):
-    """Un NAS Windows : « photo » y désigne « Photo », et le nom est pris."""
+    """Un NAS Windows, ou un TrueNAS réglé pour eux : « photo » y désigne « Photo », et le nom est pris."""
     listdir, patches = os.listdir, []
+
+    def plain(name):
+        return unicodedata.normalize("NFC", name.casefold())       # et « é » s'écrit de deux façons
 
     def real(path):
         if not str(path).startswith(root + "/"):
@@ -186,7 +215,7 @@ def ignoring_case(root: str):
         folder = real(folder)
         with contextlib.suppress(OSError):
             names = listdir(folder)
-            name = name if name in names else next((n for n in names if n.casefold() == name.casefold()), name)
+            name = name if name in names else next((n for n in names if plain(n) == plain(name)), name)
         return os.path.join(folder, name)
     for name in ("stat", "lstat", "mkdir"):
         patches.append(mock.patch.object(os, name, lambda p, *a, _f=getattr(os, name), **k: _f(real(p), *a, **k)))
@@ -859,28 +888,219 @@ class SupportTest(_Quiet):
             os.rename(f"{d}/B/P", f"{d}/C")
             os.rename(f"{d}/D", f"{d}/B/P")
         touched = tr("Modifié depuis : laissé tel quel")
-        for kind in self.KINDS:
+        for kind in (*self.KINDS, "nfs4"):
             for change, move in ((put_in, True), (put_in, False), (swapped, True)):
                 with self.subTest(kind, change=change.__name__, move=move), contextlib.ExitStack() as fake:
                     d, w = self.folder("A/P", "B/P/doc", "D/autre", "E/doc")
                     fake.enter_context(taken_for(kind, d))
+                    fake.enter_context(mock.patch.object(fsinfo, "delegates", lambda k: k == "nfs4", create=True))
                     asked = []
+
+                    def frozen(d=d, kind=kind):          # NFS, noyaux récents : sa date ne dit rien de ce qu'on y met d'ici
+                        kind == "nfs4" and os.utime(f"{d}/B/P", (10**9, 10**9))
 
                     def ask(c):
                         asked.append(c.again)
                         if len(asked) == 1:
                             change(d)
+                            frozen()
                         return "replace" if len(asked) == 1 else "skip", False
+                    frozen()
                     w._ask_conflict = ask
                     w.run_transfer([f"{d}/A/P"], f"{d}/B", move=move)
-                    self.assertEqual((asked, SAID), ([0, 2], []))
+                    self.assertEqual((asked, SAID), ([0, 1 if change is swapped else 2], []))
                     ours = w._as_shown([f"{d}/B/P", f"{d}/E"])
                     ours()
                     w.run_transfer([f"{d}/A/P"], f"{d}/B/P", move=move)
+                    frozen()
                     after = tree(d)
                     j = Job("", lambda j: fileops.delete(j, ours())).run_sync()
                     self.assertEqual(after.pop("E/doc"), "E/doc")
                     self.assertEqual((tree(d), j.result.errors), (after, [(f"{d}/B/P", touched)]))
+
+    def merge(self, kind: str, during, wrong: bool = False, move: bool = True) -> tuple:
+        """« Fusionner « P » ? », de A dans B, sur ce genre de support ; during(dossier) à chaque question. wrong : le
+        noyau prend l'autre dossier pour le même. Rend (ce que chaque question disait, les fichiers à la fin)."""
+        d, w = self.folder("A/P/neuf", "B/P/ancien", "D/autre")
+        for folder in "A/P", "B/P", "D":
+            os.utime(f"{d}/{folder}", (10**9, 10**9))
+        asked = []
+
+        def ask(c):
+            asked.append(c.again)
+            during(d, len(asked))
+            return "merge" if c.again != 1 else "skip", False
+        w._ask_conflict = ask
+        with taken_for(kind, d), mock.patch.object(os.path, "samestat", lambda *_: True) if wrong else \
+                contextlib.nullcontext():
+            w.run_transfer([f"{d}/A/P"], f"{d}/B", move=move)
+        held = [os.readlink(f"/proc/self/fd/{n}") for n in os.listdir("/proc/self/fd") if
+                os.path.exists(f"/proc/self/fd/{n}")]
+        self.assertEqual([path for path in held if path.startswith(d)], [], "une clé ne s'éjecterait plus")
+        return asked, tree(d)
+
+    def test_another_folder(self):
+        """« Fusionner ? », et un autre dossier prend ce nom pendant la question : rien n'y était reconnu, on versait dans
+        cet autre, ou l'on déplaçait cet autre. Tenu par une référence (idée de Codex), il l'est, même si l'autre a sa
+        date. Sur un partage dont le noyau a perdu les numéros (SMB : un collègue y a renommé un dossier), par sa date."""
+        for kind in "vfat", "exfat", "fuseblk", "cifs", "nfs4", "fuse.sshfs":
+            for which in "BA":
+                for dated, wrong, move in ((True, False, True), (True, False, False), (False, True, True)):
+                    if wrong and kind in ("vfat", "exfat", "fuseblk"):
+                        continue                         # tout y passe par ce noyau : il ne s'y trompe pas
+
+                    def swap(d, n, which=which, dated=dated):
+                        if n == 1:
+                            os.rename(f"{d}/{which}/P", f"{d}/C")
+                            os.rename(f"{d}/D", f"{d}/{which}/P")
+                            dated or os.utime(f"{d}/{which}/P")
+                    with self.subTest(kind, which=which, dated=dated, wrong=wrong, move=move):
+                        if wrong:
+                            asked, _after = self.merge(kind, swap, True, move)
+                            self.assertEqual(asked, [0, 2])
+                            continue
+                        asked, after = self.merge(kind, swap, False, move)
+                        self.assertEqual((asked, SAID), ([0, 1], []))
+                        there = {"A/P/neuf": "A/P/neuf", "C/ancien": "B/P/ancien", "B/P/autre": "D/autre"} \
+                            if which == "B" else \
+                            {"C/neuf": "A/P/neuf", "B/P/ancien": "B/P/ancien", "A/P/autre": "D/autre"}
+                        self.assertEqual(after, there)
+
+    def test_same_folder_still(self):
+        """Un autre programme range quelque chose dans ce dossier pendant la question. Clé : c'est lui, à coup sûr, rien
+        n'est redemandé. Partage : le noyau s'y trompe parfois, et sa date a changé ; redemandé, une seule fois."""
+        def put_in(d, n):
+            write(f"{d}/B/P/{n}", "autre programme")
+        for kind, wanted in (("vfat", [0]), ("fuseblk", [0]), ("cifs", [0, 2]), ("nfs4", [0, 2]),
+                             ("fuse.sshfs", [0, 2])):
+            with self.subTest(kind):
+                asked, after = self.merge(kind, put_in)
+                self.assertEqual((asked, SAID), (wanted, []))
+                self.assertEqual({f: after.get(f) for f in ("B/P/neuf", "B/P/ancien", "B/P/1")},
+                                 {"B/P/neuf": "A/P/neuf", "B/P/ancien": "B/P/ancien", "B/P/1": "autre programme"})
+
+    def test_few_references(self):
+        """Une référence par photo choisie : à « Supprimer définitivement ? », mille photos d'une clé auraient épuisé tout
+        ce qu'un programme peut ouvrir (1024). « Remplacer » pour tous : une à la fois."""
+        names, most = [str(n) for n in range(30)], []
+
+        def count(*_args):
+            most.append(sum(1 for n in os.listdir("/proc/self/fd") if os.path.exists(f"/proc/self/fd/{n}")))
+            return 0
+        d, w = self.folder(*(f"{folder}/{n}" for folder in "AB" for n in names))
+        count()
+        with taken_for("vfat", d), mock.patch.object(fileops, "_moved_on", count):
+            w._as_shown([f"{d}/A/{n}" for n in names])()
+            count()
+            w._ask_conflict = lambda _c: ("replace", True)
+            w.run_transfer([f"{d}/A/{n}" for n in names], f"{d}/B", move=False)
+        self.assertGreater(len(most), len(names))
+        self.assertLess(max(most) - most[0], 10)
+        left = [os.path.realpath(f"/proc/self/fd/{n}") for n in os.listdir("/proc/self/fd")]
+        self.assertEqual([p for p in left if p.startswith(d)], [])            # sinon la clé ne s'éjecterait plus
+
+    def test_two_of_a_kind(self):
+        """Clé : deux photos de la même taille, prises dans les mêmes 2 secondes (FAT ne tient pas mieux la date). Un
+        autre programme met la seconde à la place de celle que montre « Remplacer ? » : elle partait."""
+        for kind in "vfat", "fuseblk":
+            for which in "BA":
+                with self.subTest(kind, which=which):
+                    d, w = self.folder("A/x", "B/x", "D/x")
+                    for f in "ABD":
+                        os.utime(f"{d}/{f}/x", (10**9, 10**9))
+
+                    def swap(which=which, d=d):
+                        os.rename(f"{d}/{which}/x", f"{d}/C")
+                        os.rename(f"{d}/D/x", f"{d}/{which}/x")
+                    asked = answers(w, "replace", "skip", meanwhile=swap)
+                    with taken_for(kind, d):
+                        w.run_transfer([f"{d}/A/x"], f"{d}/B", move=True)
+                    first = ("A/x", "B/x", False)
+                    self.assertEqual(asked, [first, ("A/x", "D/x", True) if which == "B" else ("D/x", "B/x", True)])
+                    self.assertEqual(tree(d), {"A/x": "A/x", "C": "B/x", "B/x": "D/x", "D": ""} if which == "B" else
+                                     {"C": "A/x", "B/x": "B/x", "A/x": "D/x", "D": ""})
+
+    def test_chosen_one_and_all(self):
+        """« Pour tous », et pendant cette question-là un autre prend le nom de l'élément choisi. Reposée pour lui, la
+        question trouvait déjà sa réponse : cet autre partait à sa place, sans avoir été montré."""
+        for kind in (*self.KINDS, "nfs4"):
+            for what, choice in (("x", "replace"), ("P", "merge")):
+                for twin in (False, True):               # l'existant vient d'être posé par cette même opération
+                    with self.subTest(kind, what=what, twin=twin):
+                        inside = "/doc" if what == "P" else ""
+                        d, w = self.folder(f"A/{what}{inside}", f"B/{what}{inside}", f"D/{what}{inside}", f"E/{what}{inside}")
+                        if twin:
+                            shutil.rmtree(f"{d}/B")
+                            os.mkdir(f"{d}/B")
+                        asked = []
+
+                        def ask(c, d=d, what=what, choice=choice):
+                            asked.append(c.again)
+                            if len(asked) == 1:
+                                os.rename(f"{d}/A/{what}", f"{d}/C")
+                                os.rename(f"{d}/D/{what}", f"{d}/A/{what}")
+                            return (choice, True) if len(asked) == 1 else ("skip", False)
+                        w._ask_conflict = ask
+                        with taken_for(kind, d):
+                            w.run_transfer([f"{d}/E/{what}"] * twin + [f"{d}/A/{what}"], f"{d}/B", move=True)
+                        self.assertEqual((asked, SAID), ([0, 1], []))
+                        self.assertEqual((read(f"{d}/A/{what}{inside}"), read(f"{d}/C{inside}")),
+                                         (f"D/{what}{inside}", f"A/{what}{inside}"))
+
+    def test_names(self):
+        """Noyaux récents, NFS (`fsinfo.check_names`) : à ne pas prendre pour un dossier rangé ailleurs par un collègue."""
+        real, hidden = SimpleNamespace(stat=os.stat, lstat=os.lstat, scandir=os.scandir), set()
+        d = self.folder("A/P/x", "A/Q/x", "A/.zfs/x", "A/Été/x")[0]
+        path, up, then = f"{d}/A/P", f"{d}/A", os.stat(f"{d}/A")
+
+        def scandir(folder):
+            if None in hidden:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), folder)
+            return contextlib.nullcontext([e for e in real.scandir(folder) if e.name not in hidden])
+
+        def other_share(p):
+            return SimpleNamespace(st_mode=stat.S_IFDIR, st_dev=-1, st_ino=2) if p == path else real.lstat(p)
+        with taken_for("nfs4", d), mock.patch.object(fsinfo, "delegates", lambda _kind: True, create=True), \
+                mock.patch.object(os, "scandir", scandir), \
+                mock.patch.object(os, "stat", lambda p, *a, **k: then if p == up else real.stat(p, *a, **k)):
+            fsinfo.check_names(path)
+            os.rename(path, f"{d}/A/R")                      # par nous : la date du dossier peut n'en rien dire
+            os.rename(f"{d}/A/Q", path)
+            fsinfo.check_names(path)
+            with mock.patch.object(os, "lstat", other_share):    # un autre partage monté là
+                fsinfo.check_names(path)
+            with ignoring_case(d):                           # pour un TrueNAS réglé comme Windows, c'est le même nom
+                for name in "a/p", "a/" + unicodedata.normalize("NFD", "été"):
+                    fsinfo.check_names(f"{d}/{name}")
+            hidden.add(".zfs")                               # les instantanés d'un TrueNAS : là, mais pas montrés
+            fsinfo.check_names(f"{d}/A/.zfs")
+            fsinfo.check_names(f"{d}/A/personne")            # rien de ce nom : ce n'est pas à lui de le dire
+            hidden.add("P")                                  # rangé ailleurs, et le noyau soutient qu'il est là
+            with self.assertRaises(OSError) as e:
+                fsinfo._listed.clear()
+                fsinfo.check_names(path)
+            self.assertEqual((e.exception.errno, e.exception.filename), (errno.ESTALE, path))
+            hidden.add(None)                                 # pas le droit de lister : on ne sait pas
+            fsinfo.check_names(path)
+
+    def test_written_without_end(self):
+        """Clé : un programme écrit sans arrêt dans l'existant, ou dans celui qu'on y met. Ils se reconnaissent à la
+        référence tenue ; la question n'est reposée qu'une fois, comme sur un disque ordinaire (quatre, puis « Échec »)."""
+        for which in "BA":
+            with self.subTest(which):
+                d, w = self.folder("A/x", "B/x")
+                asked = []
+
+                def ask(c, d=d, which=which):
+                    asked.append(c.again)
+                    with open(f"{d}/{which}/x", "a") as f:
+                        f.write(" encore")
+                    return "replace", False
+                w._ask_conflict = ask
+                with taken_for("vfat", d):
+                    w.run_transfer([f"{d}/A/x"], f"{d}/B", move=False)
+                self.assertEqual((asked, SAID), ([0, 2], []))
+                self.assertEqual(read(f"{d}/B/x"), "A/x" + " encore encore" * (which == "A"))
 
     def test_old_version_put_back(self):
         """« Remplacer » pour tous. Pendant la question, un collègue remet la vieille version d'un des fichiers suivants,
@@ -1049,9 +1269,26 @@ class SupportTest(_Quiet):
                 self.assertEqual(sorted(tree(d)), ["ici/P/deux", "ici/gros", "ici/un"])
                 self.assertEqual((tree(nas), SAID[1:]), ({"avant": "ici/avant", "un": "ancien"}, []))
 
+    def test_direct_refused(self):
+        """NAS, un noyau qui refuserait O_DIRECT (`fsinfo.create`), le fichier déjà créé : tout y est copié quand même."""
+        d, w = self.folder("un", "P/deux")
+        nas, before, real, refused = tempfile.mkdtemp(dir=self.d), tree(d), os.open, []
+
+        def opened(path, flags, *a, **k):
+            fd = real(path, flags & ~os.O_DIRECT, *a, **k)
+            if flags & os.O_DIRECT:
+                os.close(fd)
+                refused.append(path)
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return fd
+        with taken_for("nfs4", nas), mock.patch.object(os, "open", opened):
+            w.run_transfer([f"{d}/un", f"{d}/P"], nas, move=False)
+        self.assertEqual((tree(nas), SAID, len(refused)), (before, [], 2))
+
     def test_two_in_the_same_second(self):
-        """Clé FAT : la date d'un dossier y est tenue à 2 secondes près, et GVfs ne relit une corbeille que si elle a
-        changé. Deux remplacements de suite : le second fichier remplacé « n'était plus dans la corbeille »."""
+        """GVfs ne relit une corbeille que si la date de son dossier a changé. Une clé FAT la tient à 2 secondes près ; un
+        NAS en NFS, Linux 6.19 et suivants, la laisse en arrière sur nos propres changements. Deux remplacements de
+        suite : le second fichier remplacé « n'était plus dans la corbeille »."""
         if not real_disk(self, key := f"{self.d}/clé"):
             self.skipTest("montage impossible")
 
@@ -1062,20 +1299,22 @@ class SupportTest(_Quiet):
                     os.utime(f"{key}/.Trash-0/files", (5 * 10**8,) * 2)
                 return out
             return after
-        for move in (True, False):
-            with self.subTest(move=move):
-                d, w = self.folder("un", "deux", "trois")
-                before = tree(d)
-                for f in before:
-                    write(f"{key}/{f}", f"ancien {f}")
-                with taken_for("vfat", key), mock.patch.object(fileops, "_retire", same_date(fileops._retire)), \
-                        mock.patch.object(fileops, "_rename_new", same_date(fileops._rename_new)):
+        for kind in ("vfat", "nfs4"):
+            for move in (True, False):
+                with self.subTest(kind, move=move):
+                    d, w = self.folder("un", "deux", "trois")
+                    before = tree(d)
                     for f in before:
-                        w.run_transfer([f"{d}/{f}"], key, move=move)
-                    for _f in before:
-                        w.undo()
-                self.assertEqual((tree(d), SAID), (before, []))
-                self.assertEqual({f: read(f"{key}/{f}") for f in before}, {f: f"ancien {f}" for f in before})
+                        write(f"{key}/{f}", f"ancien {f}")
+                    with taken_for(kind, key), mock.patch.object(fileops, "_retire", same_date(fileops._retire)), \
+                            mock.patch.object(fsinfo, "delegates", lambda k: k == "nfs4", create=True), \
+                            mock.patch.object(fileops, "_rename_new", same_date(fileops._rename_new)):
+                        for f in before:
+                            w.run_transfer([f"{d}/{f}"], key, move=move)
+                        for _f in before:
+                            w.undo()
+                    self.assertEqual((tree(d), SAID), (before, []))
+                    self.assertEqual({f: read(f"{key}/{f}") for f in before}, {f: f"ancien {f}" for f in before})
 
     def test_ghosts_in_the_trash(self):
         """GVfs relit la corbeille avant chaque départ, mais seulement si sa date a changé (toutes les 4 ms au mieux avant
@@ -1223,6 +1462,71 @@ class ColleagueTest(_Quiet):
                                           during=lambda: self.saves("doc", how))
                     self.assertEqual((asked, SAID), (["nas doc", "collègue"], []))
                     self.assertEqual((read(f"{self.nas}/doc"), read(f"{self.here}/doc")), ("collègue", "ici doc"))
+
+    def test_folder_moved_away(self):
+        """« Fusionner « P » ? » ; il range P ailleurs et met un autre dossier à sa place. En NFS, le nôtre y était versé
+        quand même, ou le sien vidé là où il venait de le ranger. Linux 6.19 et suivants tiennent même ce nom pour bon quoi
+        qu'on leur demande (`fsinfo.delegates`), du moment que nous venons d'écrire dans ce dossier."""
+        for recent in (False, True):
+            for back in (False, True):
+                with self.subTest(recent=recent, back=back), mock.patch.object(RECENT, "on", recent):
+                    self.w = self.fresh("P/un P/deux Q/trois", "P/un P/quatre")
+                    os.listdir(self.nas), os.listdir(f"{self.nas}/P")
+
+                    def swap():
+                        for a, b in ("P", "ailleurs"), ("Q", "P"):
+                            with colleague(f"{self.nas}/{a}") as path:
+                                os.rename(path, os.path.join(os.path.dirname(path), b))
+                    asked = self.transfer("P", back=back, answers=[("merge", False), ("skip", False)], during=swap)
+                    with colleague(self.nas) as nas:
+                        now = tree(nas)
+                    self.assertEqual(now, {"ailleurs/un": "nas P/un", "ailleurs/deux": "nas P/deux",
+                                           "P/trois": "nas Q/trois"})
+                    self.assertEqual((len(asked), tree(self.here), SAID),
+                                     (2, {"P/un": "ici P/un", "P/quatre": "ici P/quatre"}, []))
+
+    def test_folder_replaced_by_a_file(self):
+        """Déplacer DEPUIS le NAS : pendant une question sur « doc », il range ailleurs un dossier choisi aussi, et met un
+        fichier à sa place. « Retire ce dossier » : en NFS, le serveur retire ce qui porte ce nom. Son fichier, que rien
+        n'avait montré ni copié, était supprimé pour de bon."""
+        for recent in (False, True):
+            for names in ("P doc", "doc P"):
+                for inside in ("P/x", ""):
+                    with self.subTest(names, recent=recent, inside=inside), mock.patch.object(RECENT, "on", recent):
+                        self.w = self.fresh(f"doc {inside}", "doc")
+                        os.makedirs(f"{self.nas}/P", exist_ok=True)
+                        os.listdir(self.nas), os.listdir(f"{self.nas}/P")
+
+                        def swap():
+                            with colleague(f"{self.nas}/P") as path:
+                                os.rename(path, f"{os.path.dirname(path)}/ailleurs")
+                                write(path, "collègue")
+                        self.transfer(names, back=True, answers=[("skip", False)], during=swap)
+                        with colleague(self.nas) as nas:
+                            now = [*tree(nas).values(), *tree(self.here).values()]
+                        self.assertEqual(now.count("collègue"), 1)
+                        self.assertTrue(not inside or "nas P/x" in now)
+
+    def test_date_he_sees(self):
+        """La date d'origine de ce que nous copions là-bas, ou que Ctrl+Z y remet. En NFS, PC et serveur récents, elle restait
+        ici, et tout y prenait la date du jour (avec cp -p et Nautilus aussi) : `fsinfo.create`."""
+        self.w, real, direct = self.fresh("doc", "photo"), os.open, []
+
+        def opened(path, flags, *args, **more):
+            if flags & os.O_EXCL and "/.odysseus-" in str(path):
+                direct.append(bool(flags & os.O_DIRECT))
+            return real(path, flags, *args, **more)
+        wanted = [round(os.stat(f).st_mtime) for f in (f"{self.here}/photo", f"{self.nas}/doc")]
+        with mock.patch.object(os, "open", opened):
+            self.transfer("photo", move=False)
+            kept = keep.Backups("essai").keep(f"{self.nas}/doc")
+            write(f"{self.nas}/neuf", "autre")
+            os.replace(f"{self.nas}/neuf", f"{self.nas}/doc")
+            keep.restore(kept, f"{self.nas}/doc")
+        with colleague(self.nas) as nas:
+            now = [round(os.stat(f"{nas}/{n}").st_mtime) for n in ("photo", "doc")]
+        self.assertEqual(now, wanted)
+        self.assertEqual(direct, [fsinfo.fs_type(f"{self.nas}/doc") == "nfs4"] * 2)
 
     def test_replace_all(self):
         """« Remplacer » pour tous, et il enregistre un des suivants : la question est reposée pour lui."""
@@ -2067,9 +2371,8 @@ class Marathon:
     en lecture seule arrêtent
     (`no_privilege`) ; un refus est permis, mais dit. like : le dernier disque passe pour un NAS ou une clé (`taken_for`).
     Limites connues, là : un élément choisi, échangé pendant une question sur un AUTRE, part à la place du premier (sauf
-    pour supprimer) ; un dossier échangé contre un autre se voit à sa date, une seule fois, et pas pour y verser quelque
-    chose ; clé seulement : un vieux document rangé après « pour tous », dans un autre dossier que celui de la question,
-    ne se voit pas."""
+    pour supprimer) ; clé seulement : un vieux document rangé après « pour tous », dans un autre dossier que celui de la
+    question, ne se voit pas."""
 
     def __init__(self, seed: int, top: str, disk: str = "", trash: bool = True, plain: bool = bool(os.getuid()),
                  like: str = ""):
@@ -2165,8 +2468,6 @@ class Marathon:
             later = [p for p in (f"{self.dest}/{rel}" for rel, _d, _p in self.given) if os.path.isfile(p) and
                      not p.startswith(tuple(above))]
             targets += self.rnd.sample(later, min(3, len(later)))
-        elif self.like:
-            targets = [p for p in targets if os.path.isfile(p)]
         targets = [p for p in targets if os.path.lexists(p) and p not in self.roots and "/.odysseus-" not in p]
         if not targets:
             return
@@ -2235,7 +2536,7 @@ class Marathon:
         if choice == "replace" and not self.trash:
             self.gone |= {d for d in shown if d not in self.fixed} | there
             self.all += [kind] * for_all
-        if self.like:                                   # dossier choisi, échangé contre un autre : versé à sa place
+        if self.like:                                   # dossier choisi, échangé pendant la question d'un autre
             self.given += self.contents(self.chosen)
         for kind in self.all:
             self.gone |= self.alike(*kind)

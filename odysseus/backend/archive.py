@@ -534,7 +534,7 @@ def _remove_sources(sources, states):
             if stat.S_ISDIR(expected[2]):
                 # Retirer les enfants change les dates du dossier. Vérifier son identité.
                 if current[:2] == expected[:2]:
-                    os.rmdir(name, dir_fd=fd)
+                    fsinfo.rmdir(path, name, dir_fd=fd)
             elif current == expected:
                 if current[-1] == 1:
                     os.remove(name, dir_fd=fd)
@@ -1241,7 +1241,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
             shutil.rmtree(tmp, ignore_errors=True)
             if created:                  # échec (codec RAR absent, annulation…) : pas de dossier vide laissé
                 with contextlib.suppress(OSError):
-                    os.rmdir(dest)
+                    fsinfo.rmdir(dest)
                     job.extract_copier.roots.clear()
             raise
         finally:

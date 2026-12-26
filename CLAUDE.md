@@ -191,13 +191,16 @@ des inodes oubliés dans un dossier ordinaire. SFTP (`Sftp`) : le VRAI gvfsd-sft
 d'OpenSSH derrière `relay` ; `refuse(2, 3)` refuse les 2e et 3e renommages (sauté si openssh-sftp-server manque).
 Vrai noyau (`tests/kernel_vm.sh`, qui dit tout en tête ; `on_support.py`) : celui d'Ubuntu 24.04 dans QEMU, prêt en 20 s, avec un
 vrai Samba et un vrai NFS montés comme par fstab, et de vraies clés FAT, exFAT, NTFS — le bac à sable n'a aucun de ces modules.
+NOYAU=linux-image-generic-hwe-24.04, dans un BANC à lui : le noyau des systèmes à jour. LES DEUX, à chaque fois : en NFS, l'un perd
+ce que l'autre garde.
 `test cifs question_cases.ToolTest`, `marathon vfat 1000 60 --seul`, et SIMPLE=1 devant : en simple utilisateur, comme chez tout le
 monde (root passe outre la lecture seule et peut tout étiqueter) ; LIEN=1 : par un raccourci ; `--pertes --collegue` : l'autre
 programme est sur un autre PC, avec sa propre vue du NAS. À sortir pour tout ce qui touche un NAS monté ou une clé : treize
 défauts de la 2.9.19 n'étaient visibles que là. Doivent passer : ToolTest, ExtractionTest, ColleagueTest (cifs, nfs : le collègue a
-sa connexion à lui, /autre, ou le dossier du serveur), marathon `--seul` et `--pertes`. Échecs connus :
-QuestionTest (un fichier échangé contre un autre ne se reconnaît pas), AllTest (homonymes : « (2) » sans question), RefusedTest
-(pas de dossier en lecture seule sur une clé), UndoAuditTest (liens, inodes). Rapide, sans machine : `question_cases.py … --comme=cifs`
+sa connexion à lui, /autre, ou le dossier du serveur), marathon `--seul` et `--pertes` ; AllTest sur un NAS. Échecs connus :
+QuestionTest (un fichier échangé, ou enregistré, fait reposer la question au lieu d'être laissé, ou reconnu ; éléments choisis
+suivants), AllTest sur une clé (homonymes : « (2) » sans question ; même taille, même date à 2 secondes près), RefusedTest (pas de
+dossier en lecture seule sur une clé), UndoAuditTest (liens, inodes). Rapide, sans machine : `question_cases.py … --comme=cifs`
 (ou vfat : `taken_for`), et `SupportTest`, qui rejoue ici ces défauts.
 Avec un dock (`ODYSSEUS_DOCK=1` devant test_questions, test_undo_audit ou un marathon) : trash:/// surveillée, comme sur tout bureau
 GNOME. GVfs s'y conduit autrement (plus bas) ; tous les essais d'avant décembre 2026 se passaient sans.
@@ -351,6 +354,12 @@ question est reposée avec son nouvel état (`Conflict.again`, 4 fois au plus) ;
 et c'est dit ; un de leurs dossiers n'est plus le même → tout s'arrête (`stopped`). Les éléments choisis suivants sont relevés à la
 première question (`waiting` → `chosen`) et vérifiés à leur tour. Remplacer par copie : contrôlé encore juste avant l'échange.
 Enregistré depuis : reposée une seule fois pour ça (`again` = 2), sinon un fichier écrit sans arrêt la reposerait sans fin.
+Clé, NAS : aucun numéro n'y dure, donc une RÉFÉRENCE tenue le temps de la question (`_Held`, O_PATH ; idée de Codex, mesurée
+sur le banc) : ce qu'on tient garde le sien, que le noyau ne donne à personne d'autre. Tout élément d'une clé ; d'un NAS, les
+dossiers seulement (NFS ne supprime pas un fichier que quelqu'un tient, il le cache : « .nfs… »). Deux par question, jamais une
+par élément choisi (1024 descripteurs par programme, `test_few_references`), et lâchées avec elle : une clé ne s'éjecte pas tant
+qu'on la tient. Ce que ça vaut sur chaque support : « NAS MONTÉ PAR FSTAB, CLÉS ».
+« Pour tous » et la question reposée : ne retenir la réponse que si rien n'a changé (`decide`), sinon elle répondait d'avance.
 « Appliquer à tous » + « Remplacer » ne vaut que pour les conflits PAREILS à celui montré (`alike` : fichier ou dossier des
 deux côtés, et si l'élément en place vient d'être posé par cette même opération) ; les autres choix, pour tout le genre. Et
 seulement pour ce qui était là à la question (`told`, `_later` : date de modification, ctime sur un disque) : enregistré ou posé
@@ -390,12 +399,12 @@ l'ait demandé. À la main :
 tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre les droits, 7-Zip compris) : les dossiers en
 lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question
-reposée : remplacé ; clé, NAS : taille et date seulement, et les éléments choisis suivants n'y sont pas vérifiés (« pour
-tous » : un vieux fichier rangé entre-temps dans un AUTRE dossier que celui de la question, sauf en NFS ; une date à la minute
-près sur FTP) ; fichier tout neuf posé là où un autre programme vient
-d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur nom ; dossier
-versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais Ctrl+Z ne
-range pas tout.
+reposée : remplacé ; clé, NAS : les éléments choisis suivants n'y sont pas vérifiés, et un FICHIER de NAS ne se reconnaît qu'à sa
+taille et à sa date (« pour tous », clé comprise : un vieux fichier rangé entre-temps dans un AUTRE dossier que celui de la
+question, sauf en NFS, ou de mêmes taille et date ; une date à la minute près sur FTP) ; fichier tout neuf posé là où un autre
+programme vient d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur
+nom ; dossier versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais
+Ctrl+Z ne range pas tout.
 CTRL+Z APRÈS UN OUTIL (compresser, extraire, PDF, images, son, liste de lecture, « Restaurer » ; demande de Tof, décembre 2026 ;
 `ToolTest` de question_cases, `annuler_outils` d'ui_smoke). Avant, rien n'était noté : Ctrl+Z défaisait l'opération d'AVANT, sans
 un mot. RÈGLE : un outil qui écrit passe par `FileActions.run_tool` (ou `_run`), jamais par `manager.submit`, et note au fur et à
@@ -747,6 +756,33 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   aussi → `_around` relève le dossier au moment de la question (`test_old_version_put_back`).
   Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien.
   sshfs : vingt secondes de mémoire, que seule l'ouverture du fichier renouvelle (`test_sshfs_is_asked_again`, vrai sshfs).
+- UN DOSSIER ÉCHANGÉ CONTRE UN AUTRE pendant une question (défi lancé à Codex, qui a donné la piste). Ce que vaut la référence
+  tenue, mesuré sur onze situations, noyaux 6.8 et 7.0 : FAT, exFAT, NTFS, toujours juste ; SMB, juste pour ce qui est fait d'ici,
+  pas pour ce que fait un collègue : dès qu'il renomme un dossier que ce PC connaît, le noyau oublie les numéros du serveur
+  jusqu'au démontage (« Autodisabling the use of server inode numbers ») et dit « le même » de tout ce qui porte ce nom ; NFS :
+  un numéro libéré est resservi. Donc, sur un NAS, la DATE du dossier en plus (`_moved_on`) : elle a changé, la question est
+  reposée UNE fois ; sur une clé, la référence suffit, et y ranger un fichier ne la repose pas. `test_another_folder`,
+  `test_same_folder_still`.
+- « RETIRE CE DOSSIER », en NFS 4, retire ce qui porte ce nom, FICHIER compris (REMOVE ignore de quel genre il est), et le noyau,
+  qui répond de mémoire, y voit encore le dossier : un collègue rangeait « P » ailleurs, posait un document « P » à sa place, et
+  déplacer, fusionner, Ctrl+Z ou « supprimer après » le supprimait pour de bon, sans un mot (3.0.0 et avant, tous noyaux ; trouvé
+  par `marathon nfs 87500 60 --collegue`). JAMAIS `os.rmdir` sur un dossier de l'utilisateur : `fsinfo.rmdir` (deux requêtes).
+  SMB refuse de lui-même. `test_folder_replaced_by_a_file`.
+- NFS DEPUIS LINUX 6.19 (« directory delegations » ; déjà le noyau d'une Ubuntu 24.04 à jour, il faut aussi un serveur récent) :
+  d'un dossier que le serveur lui CONFIE (`fsinfo.delegates`), le noyau (1) tient le nom pour bon même rangé ailleurs par un
+  collègue, un autre à sa place, FORCE_SYNC ou pas : seule la lecture du dossier qui le contient le détrompe →
+  `fsinfo.check_names`, à la réponse d'une question seulement (à chaque contrôle, une copie demandait deux fois plus au serveur) ;
+  (2) ne met plus à jour sa DATE après ce qu'on y change d'ici → `fsinfo.dull_dates`, corbeille redatée comme sur une clé (sinon
+  Ctrl+Z répondait « n'est plus dans la corbeille »), et `_shown_state` note aussi ce qu'il contient (sinon un fichier déposé par un
+  programme d'ici pendant « Remplacer ce dossier ? » partait avec lui). 3.0.0 : un document perdu tous les vingt pas du marathon. À
+  n'accuser personne à tort : partage monté dedans, nom que le serveur cache (« .zfs »), serveur qui ignore majuscules et formes
+  d'accents (TrueNAS partagé aussi avec des Windows) : `test_names`, et de vrais ZFS et btrfs. Samba 4.22 et suivants confie aussi
+  des dossiers : essayé (4.23 d'Ubuntu 26.04, tiré par mmdebstrap, en chroot dans la machine), aucun défaut.
+- DATE D'ORIGINE, NFS, PC et serveur récents (« delegated timestamps », vu dès 6.17) : un FICHIER qu'on écrit est confié aussi ;
+  une date ancienne posée dessus reste sur ce PC, puis tout prend la date du jour au bout d'une minute ou deux. cp -p, mv, touch -d,
+  Nautilus : de même, c'est un défaut de Linux. Nos copies y échappent : ouvertes par `fsinfo.create` (O_DIRECT, retiré avant
+  d'écrire : le noyau ne demande rien ; refusé, on s'en passe), et `fileops.copy2` au lieu de shutil.copy2 pour ce que rend Ctrl+Z.
+  Tout nouveau code qui écrit une copie datée y passe. `test_date_he_sees`. Reste : ce que 7-Zip extrait directement sur le NAS.
 - PAR UN RACCOURCI (« ~/Vidéos » → /mnt/nas/Vidéos, courant chez qui a un NAS) : seul comptait le chemin ÉCRIT ; un NAS, une
   clé, un partage de GVfs y passaient pour un disque ordinaire, sans aucune des précautions ci-dessus (2.9.19 et avant), et un
   NAS éteint figeait la fenêtre. `fsinfo.place` suit les raccourcis tant qu'on est ici, s'arrête à la porte du réseau (rien ne

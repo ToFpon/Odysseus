@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
+import fcntl
 import os
 import re
 import select
 import stat
 import threading
 import time
+import unicodedata
 from typing import Callable, Optional
 
 from gi.repository import Gio
@@ -175,6 +178,105 @@ def ask_server(path: str) -> None:
         with contextlib.suppress(OSError):
             os.close(os.open(where, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
     full_stat(where, FORCE_SYNC | NOFOLLOW, BASIC)
+
+
+def delegates(kind: Optional[str]) -> bool:
+    """NFS, depuis Linux 6.19 : le serveur confie des dossiers à ce PC (« directory delegations »)."""
+    if kind == "nfs4":
+        with contextlib.suppress(OSError), open("/sys/module/nfsv4/parameters/directory_delegations") as f:
+            return f.read(1) == "Y"
+    return False
+
+
+def dull_dates(path: str) -> bool:
+    """La date d'un dossier n'y dit pas ce que nous venons d'y faire : FAT la tient à 2 secondes près ; d'un dossier confié
+    (`delegates`), le noyau garde celle d'avant, tant qu'un autre PC n'y touche pas."""
+    kind = fs_type(path)
+    return kind in WINDOWS_LIKE or delegates(kind)
+
+
+def check_names(path: str) -> None:
+    """À la réponse d'une question, là où un collègue a eu le temps d'agir. Redemande au serveur (`ask_server`) ; et d'un
+    dossier confié (`delegates`), dont le noyau tient le NOM pour bon quoi qu'on exige de lui, même rangé ailleurs, un
+    autre à sa place : on lui montrait celui-ci, et l'on vidait le premier. OSError : ce nom ne désigne plus celui que le
+    noyau croit. Pas à chaque fichier : une copie demanderait deux fois plus au serveur."""
+    ask_server(path)
+    where, point, kind = place(path)
+    if delegates(kind):
+        for name in filter(None, where[len(point):].split("/")):
+            up, point = point, os.path.join(point, name)
+            if point != where or is_real_folder(where):
+                _check_name(up, name)
+
+
+def rmdir(path: str, name: str = "", **at) -> None:
+    """os.rmdir, pour tout dossier de l'utilisateur. En NFS, le serveur retire ce qui porte ce nom, FICHIER compris. Le
+    noyau, qui répond de mémoire, y voyait encore le dossier : le document qu'un collègue venait de mettre à sa place était
+    supprimé pour de bon. name, dir_fd : le même, vu de son dossier déjà ouvert."""
+    where, _point, kind = place(path)
+    if kind == "nfs4":
+        up, last = os.path.split(where)
+        full_stat(up, FORCE_SYNC, BASIC)
+        full_stat(where, FORCE_SYNC | NOFOLLOW, BASIC)
+        if delegates(kind):
+            _check_name(up, last)
+    os.rmdir(name or path, **at)
+
+
+def create(path: str, mode: int = 0o600) -> int:
+    """Notre copie d'un fichier, ouverte en écriture ; elle recevra la date de l'original. En NFS (PC et serveur récents),
+    un fichier qu'on écrit est confié à ce PC : une date ancienne y restait, et le serveur l'oubliait. Des photos copiées
+    finissaient toutes à la date du jour ; avec cp -p et Nautilus aussi. O_DIRECT, retiré aussitôt : rien n'est confié."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    if fs_type(path) == "nfs4":
+        try:
+            fd = os.open(path, flags | os.O_DIRECT, mode)
+            fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_DIRECT)
+            return fd
+        except OSError as e:
+            if e.errno != errno.EINVAL:
+                raise
+            with contextlib.suppress(OSError):       # un noyau qui n'en veut pas, le fichier déjà créé : copié sans lui
+                os.unlink(path)
+    return os.open(path, flags, mode)
+
+
+_listed: dict = {}       # dossier d'un NAS -> (son état, pas relu avant, {nom : numéro})
+
+
+def _check_name(up: str, name: str) -> None:
+    """Relire up remet le noyau d'accord avec le serveur ; OSError : même ainsi, il n'en démord pas."""
+    try:
+        if _named(up, name) or _named(up, name, again=True):
+            return
+    except OSError:
+        return                   # absent, ou pas le droit de lister : comme avant
+    raise OSError(errno.ESTALE, os.strerror(errno.ESTALE), os.path.join(up, name))
+
+
+def _named(up: str, name: str, again: bool = False) -> bool:
+    """Le dossier que le noyau connaît sous ce nom est-il celui que le serveur y range ? Relu si up a changé, mais une fois
+    par rafale, et sans y passer plus d'un dixième du temps. again : même s'il paraît inchangé, sa date reste en retard sur
+    ce que nous venons d'y faire nous-mêmes."""
+    s, now = os.stat(up), time.monotonic()
+    state = s.st_ino, s.st_mtime_ns, s.st_ctime_ns
+    then, until, numbers = _listed.get(up, (None, 0.0, {}))
+    if again or then != state and now > until:
+        with os.scandir(up) as entries:
+            numbers = {e.name: e.inode() for e in entries}
+        if len(_listed) > 20:
+            _listed.clear()
+        took = time.monotonic() - now
+        _listed[up] = state, now + 11 * took + 0.1, numbers
+    here, number = os.lstat(os.path.join(up, name)), numbers.get(name)
+    if number is None:       # un serveur qui ne distingue ni les majuscules, ni les deux façons d'écrire un accent
+        number = next((i for n, i in numbers.items() if _plain(n) == _plain(name)), None)
+    # un autre partage est monté là ; un nom que le serveur cache exprès (« .zfs », « .snapshot »)
+    return number == here.st_ino or here.st_dev != s.st_dev or number is None and name.startswith(".")
+
+
+def _plain(name: str) -> str:
+    return unicodedata.normalize("NFC", name.casefold())
 
 
 def is_network(path: str) -> bool:

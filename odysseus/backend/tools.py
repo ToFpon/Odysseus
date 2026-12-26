@@ -348,6 +348,10 @@ def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool =
 def _rename_and_remove(path: str, is_dir: bool = False):
     parent = os.path.dirname(path)
     target = path
+    if is_dir:
+        fsinfo.check_names(path)
+        if not fsinfo.is_real_folder(path):
+            return                           # NAS : un collègue a mis un fichier à sa place (`fsinfo.rmdir`)
     try:
         for _ in range(3):
             new = os.path.join(parent, secrets.token_hex(8))

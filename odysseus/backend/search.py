@@ -297,7 +297,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
     backups, si fourni, reçoit les sauvegardes créées. job : avancement, « Annuler », et la version d'avant de chaque
     fichier remplacé, pour Ctrl+Z (`fileops.trail`)."""
     from . import keep
-    from .fileops import _fsync_dir, pose, swap_in, trail, work_name
+    from .fileops import _fsync_dir, copy2, pose, swap_in, trail, work_name
     rx = compile_rx(q)
     repl = replacement if q.regex else replacement.replace("\\", "\\\\")
     total = files = 0
@@ -348,7 +348,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
                 original.check(path)
                 name = backup_name(path)
                 tmp = work_name(os.path.dirname(name), "remplacer")
-                shutil.copy2(real, tmp)
+                copy2(real, tmp)
                 pose(tmp, name)
                 bak = [name]
                 if backups is not None:

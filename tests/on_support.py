@@ -166,15 +166,6 @@ def marathon(kind: str, seed: int, seconds: float, *options):
             time.sleep(0.3)
         raise SystemExit(f"l'essai n'a pas pu écrire {path}")
 
-    def only_files(self, c=None):                                     # un dossier échangé contre un autre ne se voit pas
-        chosen = self.chosen
-        if c is None:
-            self.chosen = [p for p in chosen if os.path.isfile(p) and not any(p.startswith(o + "/") for o in chosen)]
-        try:
-            someone(self, c)
-        finally:
-            self.chosen = chosen
-
     def afar(func):
         return lambda *args, **kw: func(*(from_afar(kind, a) if isinstance(a, str) else a for a in args), **kw)
 
@@ -191,7 +182,7 @@ def marathon(kind: str, seed: int, seconds: float, *options):
                     stack.enter_context(mock.patch.object(owner, n, afar(getattr(owner, n))))
             stack.enter_context(mock.patch.object(q, "write", afar(plain_write)))
             stack.enter_context(mock.patch.object(q.Marathon, "move", rename))
-            only_files(self, c) if "--pertes" in options else someone(self, c)
+            someone(self, c)
 
     def refresh(self):
         """L'arbitre regarde d'ici : que le noyau redemande au serveur ce qu'il croit savoir."""
@@ -227,8 +218,6 @@ def marathon(kind: str, seed: int, seconds: float, *options):
         threading.Thread(target=cuts, daemon=True).start()
     if "--seul" in options:
         q.Marathon.busy = property(lambda _self: False, lambda _self, _value: None)
-    if "--pertes" in options:
-        q.Marathon.someone = only_files
     if "--collegue" in options:
         q.Marathon.someone = colleague
     q.write, q.Marathon.docs, q.Marathon.paths, q.Marathon.check = write, docs, paths, check

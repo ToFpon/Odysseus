@@ -113,7 +113,7 @@ def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
     folder = os.path.dirname(target)
     tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
     try:
-        shutil.copy2(backup, tmp)
+        fileops.copy2(backup, tmp)
         _fsync(tmp)
         if original:
             fileops.swap_in(tmp, original, path)
@@ -216,7 +216,7 @@ def _bak(bak: str, before: str, redo: bool) -> str:
     with contextlib.suppress(OSError):
         if redo:
             tmp = fileops.work_name(os.path.dirname(bak), "remplacer")
-            shutil.copy2(before, tmp)
+            fileops.copy2(before, tmp)
             return fileops.place_new(tmp, bak)
         if filecmp.cmp(bak, before, shallow=False):
             os.unlink(bak)

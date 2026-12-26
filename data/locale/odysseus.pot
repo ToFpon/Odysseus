@@ -168,7 +168,7 @@ msgstr ""
 msgid "Plusieurs éléments portent le même nom : {0}"
 msgstr ""
 
-#: odysseus/backend/archive.py:1258 odysseus/backend/engine.py:44 odysseus/backend/fileops.py:921 odysseus/backend/fileops.py:2340
+#: odysseus/backend/archive.py:1258 odysseus/backend/engine.py:44 odysseus/backend/fileops.py:956 odysseus/backend/fileops.py:2383
 msgid "Modifié depuis : laissé tel quel"
 msgstr ""
 
@@ -186,7 +186,7 @@ msgid_plural "{0} fichiers n'ont pas pu être lus"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/batchrename.py:179 odysseus/backend/fileops.py:536
+#: odysseus/backend/batchrename.py:179 odysseus/backend/fileops.py:571
 msgid "Le nom ne peut pas être vide"
 msgstr ""
 
@@ -202,7 +202,7 @@ msgstr ""
 msgid "« .. » n'est pas un nom valide."
 msgstr ""
 
-#: odysseus/backend/batchrename.py:187 odysseus/backend/fileops.py:542
+#: odysseus/backend/batchrename.py:187 odysseus/backend/fileops.py:577
 msgid "Le nom est trop long"
 msgstr ""
 
@@ -250,11 +250,11 @@ msgstr ""
 msgid "« {0} » créerait un conflit avec un fichier existant."
 msgstr ""
 
-#: odysseus/backend/batchrename.py:283 odysseus/backend/fileops.py:3039 odysseus/backend/fileops.py:3050 odysseus/backend/fileops.py:3093
+#: odysseus/backend/batchrename.py:283 odysseus/backend/fileops.py:3082 odysseus/backend/fileops.py:3093 odysseus/backend/fileops.py:3136
 msgid "« {0} » existe déjà"
 msgstr ""
 
-#: odysseus/backend/batchrename.py:294 odysseus/backend/fileops.py:3075
+#: odysseus/backend/batchrename.py:294 odysseus/backend/fileops.py:3118
 msgid "Impossible de rétablir le nom initial. Vérifier le chemin temporaire « {0} »."
 msgstr ""
 
@@ -608,232 +608,232 @@ msgstr ""
 msgid "Ambiophonique"
 msgstr ""
 
-#: odysseus/backend/fileops.py:350
+#: odysseus/backend/fileops.py:351
 msgid "Le dossier « {0} » n'est plus le même : laissé en place"
 msgstr ""
 
-#: odysseus/backend/fileops.py:359
+#: odysseus/backend/fileops.py:360
 msgid "Un autre élément a pris ce nom depuis : laissé tel quel"
 msgstr ""
 
-#: odysseus/backend/fileops.py:538
+#: odysseus/backend/fileops.py:573
 msgid "Le nom ne peut pas contenir « / »"
 msgstr ""
 
-#: odysseus/backend/fileops.py:836
+#: odysseus/backend/fileops.py:871
 msgid "Le support ne répond plus"
 msgstr ""
 
-#: odysseus/backend/fileops.py:352
+#: odysseus/backend/fileops.py:353
 msgid "Le lien symbolique « {0} » ne mène plus au même dossier : laissé en place"
 msgstr ""
 
-#: odysseus/backend/fileops.py:354
+#: odysseus/backend/fileops.py:355
 msgid "Le lien symbolique « {0} » n'existe plus : laissé en place"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1038 odysseus/ui/actions_files.py:1989 odysseus/ui/actions_files.py:2034
+#: odysseus/backend/fileops.py:1073 odysseus/ui/actions_files.py:1989 odysseus/ui/actions_files.py:2034
 msgid "Déplacement"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1038
+#: odysseus/backend/fileops.py:1073
 msgid "Copie"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1671 odysseus/backend/gioops.py:534
+#: odysseus/backend/fileops.py:1707 odysseus/backend/gioops.py:534
 msgid "Retrait de la copie entamée…"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2950 odysseus/backend/fileops.py:3018 odysseus/backend/fileops.py:2982 odysseus/backend/fileops.py:2988
+#: odysseus/backend/fileops.py:2993 odysseus/backend/fileops.py:3061 odysseus/backend/fileops.py:3025 odysseus/backend/fileops.py:3031
 msgid "n'est plus dans la corbeille"
 msgstr ""
 
-#: odysseus/backend/fileops.py:3159 odysseus/ui/actions_files.py:831
+#: odysseus/backend/fileops.py:3202 odysseus/ui/actions_files.py:831
 msgid "{0} élément copié"
 msgid_plural "{0} éléments copiés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:524 odysseus/backend/gioops.py:128
+#: odysseus/backend/fileops.py:559 odysseus/backend/gioops.py:128
 msgid " (copie)"
 msgstr ""
 
-#: odysseus/backend/fileops.py:540
+#: odysseus/backend/fileops.py:575
 msgid "« {0} » n'est pas un nom valide"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1039
+#: odysseus/backend/fileops.py:1074
 msgid "{verb} de « {name} » — {done} sur {total}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1191 odysseus/backend/gioops.py:541
+#: odysseus/backend/fileops.py:1227 odysseus/backend/gioops.py:541
 msgid "Vérification des copies…"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1267
+#: odysseus/backend/fileops.py:1303
 msgid "plus de 4 Go : trop gros pour une clé FAT32 (exFAT ou NTFS le permettent)"
 msgstr ""
 
-#: odysseus/backend/fileops.py:3116
+#: odysseus/backend/fileops.py:3159
 msgid "Lien vers {0}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:3130
+#: odysseus/backend/fileops.py:3173
 msgid "{0} élément mis à la corbeille"
 msgid_plural "{0} éléments mis à la corbeille"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3132
+#: odysseus/backend/fileops.py:3175
 msgid "{0} élément supprimé"
 msgid_plural "{0} éléments supprimés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3134
+#: odysseus/backend/fileops.py:3177
 msgid "{0} élément déplacé"
 msgid_plural "{0} éléments déplacés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3136
+#: odysseus/backend/fileops.py:3179
 msgid "{0} élément restauré"
 msgid_plural "{0} éléments restaurés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3139
+#: odysseus/backend/fileops.py:3182
 msgid "Permissions de {0} élément changées"
 msgid_plural "Permissions de {0} éléments changées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3144
+#: odysseus/backend/fileops.py:3187
 msgid "{0} fichier modifié de nouveau"
 msgid_plural "{0} fichiers modifiés de nouveau"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3147
+#: odysseus/backend/fileops.py:3190
 msgid "Métadonnées de {0} photo modifiées"
 msgid_plural "Métadonnées de {0} photos modifiées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3150
+#: odysseus/backend/fileops.py:3193
 msgid "Étiquettes de {0} fichier modifiées"
 msgid_plural "Étiquettes de {0} fichiers modifiées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3153
+#: odysseus/backend/fileops.py:3196
 msgid "{0} image enregistrée"
 msgid_plural "{0} images enregistrées"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3156
+#: odysseus/backend/fileops.py:3199
 msgid "{0} élément renommé"
 msgid_plural "{0} éléments renommés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:3158
+#: odysseus/backend/fileops.py:3201
 msgid "{0} lien créé"
 msgid_plural "{0} liens créés"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:1042
+#: odysseus/backend/fileops.py:1077
 msgid " · fichier {0} sur {1}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1683
+#: odysseus/backend/fileops.py:1719
 msgid "L'ancien élément ne peut pas revenir : copie laissée à destination"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1688
+#: odysseus/backend/fileops.py:1724
 msgid "L'ancien élément reste à la corbeille : sa place est prise"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2137 odysseus/backend/fileops.py:2355 odysseus/backend/fileops.py:2342 odysseus/backend/gioops.py:358
+#: odysseus/backend/fileops.py:2180 odysseus/backend/fileops.py:2398 odysseus/backend/fileops.py:2385 odysseus/backend/gioops.py:358
 msgid "Sa copie a changé ou disparu : original gardé"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2595
+#: odysseus/backend/fileops.py:2638
 msgid "Le dossier de destination n'existe pas : {0}"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2917
+#: odysseus/backend/fileops.py:2960
 msgid "Vidage de la corbeille…"
 msgstr ""
 
-#: odysseus/backend/fileops.py:3143
+#: odysseus/backend/fileops.py:3186
 msgid "{0} fichier remis comme avant"
 msgid_plural "{0} fichiers remis comme avant"
 msgstr[0] ""
 msgstr[1] ""
 
-#: odysseus/backend/fileops.py:524 odysseus/backend/gioops.py:128
+#: odysseus/backend/fileops.py:559 odysseus/backend/gioops.py:128
 msgid " (copie {0})"
 msgstr ""
 
-#: odysseus/backend/fileops.py:876
+#: odysseus/backend/fileops.py:911
 msgid "Copie différente de l'original : laissée à destination"
 msgstr ""
 
-#: odysseus/backend/fileops.py:877
+#: odysseus/backend/fileops.py:912
 msgid "Copie impossible à vérifier : laissée à destination"
 msgstr ""
 
 #. l'ancien = le fichier ou le dossier qu'on voulait remplacer ; {0} = l'erreur
-#: odysseus/backend/fileops.py:2298
+#: odysseus/backend/fileops.py:2341
 msgid "{0}. L'ancien est gardé dans le même dossier, sous le nom caché « {1} »"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2599 odysseus/backend/gioops.py:494
+#: odysseus/backend/fileops.py:2642 odysseus/backend/gioops.py:494
 msgid "Impossible de copier « {0} » dans lui-même"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2811
+#: odysseus/backend/fileops.py:2854
 msgid "Mise à la corbeille de « {0} »"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2992
+#: odysseus/backend/fileops.py:3035
 msgid "Emplacement d'origine inconnu"
 msgstr ""
 
-#: odysseus/backend/fileops.py:575
+#: odysseus/backend/fileops.py:610
 msgid "Préparation… {0} fichiers, {1}"
 msgstr ""
 
 #. « {0} : copie laissée à destination » : {0} est une erreur du système
-#: odysseus/backend/fileops.py:883
+#: odysseus/backend/fileops.py:918
 msgid "{0} : copie laissée à destination"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1333
+#: odysseus/backend/fileops.py:1369
 msgid "copie incomplète (taille différente de l'original)"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1993
+#: odysseus/backend/fileops.py:2036
 msgid "{0}. Le fichier modifié est gardé ici : {1}"
 msgstr ""
 
 #. « {0} : original gardé » : {0} est une erreur du système
-#: odysseus/backend/fileops.py:2383 odysseus/backend/gioops.py:369 odysseus/backend/gioops.py:546
+#: odysseus/backend/fileops.py:2426 odysseus/backend/gioops.py:369 odysseus/backend/gioops.py:546
 msgid "{0} : original gardé"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1434
+#: odysseus/backend/fileops.py:1470
 msgid "les liens symboliques ne peuvent pas être copiés sur ce support"
 msgstr ""
 
-#: odysseus/backend/fileops.py:1467
+#: odysseus/backend/fileops.py:1503
 msgid "Fichier spécial ignoré"
 msgstr ""
 
-#: odysseus/backend/fileops.py:2849
+#: odysseus/backend/fileops.py:2892
 msgid "Suppression… {0} sur {1}"
 msgstr ""
 
@@ -1174,112 +1174,112 @@ msgstr ""
 msgid "encodage non UTF-8, fichier laissé intact"
 msgstr ""
 
-#: odysseus/backend/tools.py:374
+#: odysseus/backend/tools.py:378
 msgid "Personnalisé"
 msgstr ""
 
-#: odysseus/backend/tools.py:375
+#: odysseus/backend/tools.py:379
 msgid "1,44 Mo (disquette)"
 msgstr ""
 
-#: odysseus/backend/tools.py:376
+#: odysseus/backend/tools.py:380
 msgid "10 Mo (pièce jointe)"
 msgstr ""
 
-#: odysseus/backend/tools.py:377
+#: odysseus/backend/tools.py:381
 msgid "25 Mo (courriel)"
 msgstr ""
 
-#: odysseus/backend/tools.py:378
+#: odysseus/backend/tools.py:382
 msgid "100 Mo"
 msgstr ""
 
-#: odysseus/backend/tools.py:379
+#: odysseus/backend/tools.py:383
 msgid "650 Mo (CD)"
 msgstr ""
 
-#: odysseus/backend/tools.py:380
+#: odysseus/backend/tools.py:384
 msgid "700 Mo (CD)"
 msgstr ""
 
-#: odysseus/backend/tools.py:381
+#: odysseus/backend/tools.py:385
 msgid "2 Go"
 msgstr ""
 
-#: odysseus/backend/tools.py:382
+#: odysseus/backend/tools.py:386
 msgid "4 Go (FAT32)"
 msgstr ""
 
-#: odysseus/backend/tools.py:383
+#: odysseus/backend/tools.py:387
 msgid "4,7 Go (DVD)"
 msgstr ""
 
-#: odysseus/backend/tools.py:384
+#: odysseus/backend/tools.py:388
 msgid "8,5 Go (DVD DL)"
 msgstr ""
 
-#: odysseus/backend/tools.py:385
+#: odysseus/backend/tools.py:389
 msgid "25 Go (Blu-ray)"
 msgstr ""
 
-#: odysseus/backend/tools.py:565
+#: odysseus/backend/tools.py:569
 msgid "Inventaire des fichiers…"
 msgstr ""
 
-#: odysseus/backend/tools.py:711
+#: odysseus/backend/tools.py:715
 msgid "Faible"
 msgstr ""
 
-#: odysseus/backend/tools.py:731
+#: odysseus/backend/tools.py:735
 msgid "Banc d'essai en cours…"
 msgstr ""
 
-#: odysseus/backend/tools.py:400 odysseus/backend/tools.py:411
+#: odysseus/backend/tools.py:404 odysseus/backend/tools.py:415
 msgid "La taille doit être positive"
 msgstr ""
 
-#: odysseus/backend/tools.py:525
+#: odysseus/backend/tools.py:529
 msgid "Choisissez le premier volume (fichier se terminant par .001)"
 msgstr ""
 
-#: odysseus/backend/tools.py:532
+#: odysseus/backend/tools.py:536
 msgid "Aucun volume trouvé"
 msgstr ""
 
-#: odysseus/backend/tools.py:699 odysseus/ui/properties.py:52 odysseus/ui/properties.py:31 odysseus/ui/properties.py:36
+#: odysseus/backend/tools.py:703 odysseus/ui/properties.py:52 odysseus/ui/properties.py:31 odysseus/ui/properties.py:36
 msgid "Aucun"
 msgstr ""
 
 #. solidité d'un mot de passe (faible, moyen, fort)
-#: odysseus/backend/tools.py:714
+#: odysseus/backend/tools.py:718
 msgid "Moyen"
 msgstr ""
 
-#: odysseus/backend/tools.py:725
+#: odysseus/backend/tools.py:729
 msgid "7-Zip est introuvable"
 msgstr ""
 
-#: odysseus/backend/tools.py:635
+#: odysseus/backend/tools.py:639
 msgid "Comparaison"
 msgstr ""
 
-#: odysseus/backend/tools.py:716
+#: odysseus/backend/tools.py:720
 msgid "Fort"
 msgstr ""
 
-#: odysseus/backend/tools.py:718
+#: odysseus/backend/tools.py:722
 msgid "Très fort"
 msgstr ""
 
-#: odysseus/backend/tools.py:395
+#: odysseus/backend/tools.py:399
 msgid "Taille invalide : {text}"
 msgstr ""
 
-#: odysseus/backend/tools.py:540 odysseus/backend/tools.py:415
+#: odysseus/backend/tools.py:544 odysseus/backend/tools.py:419
 msgid "Le fichier existe déjà : {out}"
 msgstr ""
 
-#: odysseus/backend/tools.py:739
+#: odysseus/backend/tools.py:743
 msgid "Dictionnaire 2^{0}"
 msgstr ""
 
@@ -1287,7 +1287,7 @@ msgstr ""
 msgid "Passe {0}/{passes} — {1}"
 msgstr ""
 
-#: odysseus/backend/tools.py:472
+#: odysseus/backend/tools.py:476
 msgid "Volume {i} — {0}"
 msgstr ""
 

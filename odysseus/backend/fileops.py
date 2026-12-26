@@ -112,6 +112,7 @@ class Place(str):
     prefs: object = None             # réglages GVfs du dossier retiré (couleur, emblèmes, tri…), à lui rendre
     marks: Optional[dict] = None     # signet, étoile, réglages partis vers la destination (folder_prefs.merge)
     state: Optional[tuple] = None    # montré par une question : son contenu d'alors (`_seen`)
+    held: Optional[_Held] = None     # et de quoi le reconnaître, là où ident ne le peut pas
     look: Optional[tuple] = None     # jeté sans fiche possible (clé, NAS) : sa taille et sa date d'alors
     came: Optional[str] = None       # posé là par l'opération même qui l'a ensuite jeté : d'où il venait
     last: Optional["Place"] = None   # et une fois rendu à cet endroit-là : d'où il a été jeté
@@ -201,11 +202,11 @@ _past = itertools.count(10**9 + 2 * secrets.randbelow(10**8), 2)
 
 
 def _look_again(folder: str):
-    """GVfs ne relit une corbeille que si la date de son dossier a changé. Clé USB : elle y est tenue à 2 secondes près
-    (FAT), un second changement passait inaperçu ; une date jamais vue, dans le passé, le lui signale. NAS monté par
-    fstab : après un renommage « sans écraser », le noyau rend encore l'ancienne. L'élément lui échappait : Ctrl+Z
-    répondait « n'est plus dans la corbeille »."""
-    if fsinfo.is_windows_like(folder):
+    """GVfs ne relit une corbeille que si la date de son dossier a changé. Clé, NAS (`fsinfo.dull_dates`) : un changement y
+    passait inaperçu ; une date jamais vue, dans le passé, le lui signale. Autre NAS monté par fstab : après un renommage
+    « sans écraser », le noyau rend encore l'ancienne. L'élément lui échappait : Ctrl+Z répondait « n'est plus dans la
+    corbeille »."""
+    if fsinfo.dull_dates(folder):
         with contextlib.suppress(OSError):
             os.utime(folder, (date := next(_past), date))
     elif fsinfo.trust(folder) != "firm":
@@ -375,11 +376,32 @@ def replaced(path: str) -> bool:
         return False
 
 
+class _Held:
+    """L'élément que montre une question, tenu par une référence O_PATH (idée de Codex) sur une clé ou un NAS. Son numéro
+    n'y dure pas : tant qu'on le tient, le noyau le lui garde, et ne le donne à aucun autre. Rien n'est lu, verrouillé, ni
+    ouvert chez le serveur ; mais une clé ne s'éjecte pas : lâché dès que la question ne sert plus."""
+    fd = -1
+
+    def __init__(self, path: str):
+        self.fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+
+    def __del__(self):
+        if self.fd >= 0:
+            os.close(self.fd)
+
+    def at(self, path: str) -> bool:
+        return os.path.samestat(os.fstat(self.fd), os.lstat(path))
+
+
 def _seen(path: str, homes: dict, again: int = 0) -> Place:
     """path tel qu'une question le montre : cet élément-là, avec ce contenu — sauf si elle a déjà été reposée pour ça
     (`Conflict.again`) : un fichier qu'un programme écrit sans arrêt la reposerait sans fin."""
     out = placed(str(path), homes)
-    if again != 2 or out.ident is None:
+    # NAS, un fichier : non, NFS ne supprime pas ce que quelqu'un tient, il le cache (« .nfs… »)
+    if out.ident is None and (_trust(path) == "loose" or fsinfo.is_real_folder(path)):
+        with contextlib.suppress(OSError):
+            out.held = _Held(path)
+    if again != 2 or out.ident is None and out.held is None:
         with contextlib.suppress(OSError):
             out.state = _state(path, _trust(path)) if again == 2 else _shown_state(out)
     return out
@@ -387,9 +409,15 @@ def _seen(path: str, homes: dict, again: int = 0) -> Place:
 
 def _shown_state(place: Place) -> tuple:
     """Son état, et pour un dossier sans fiche (clé, NAS) sa date : elle change dès qu'on y range ou qu'on en retire
-    quelque chose, et un autre du même nom n'a pas la même."""
-    state = _state(place, _trust(place))
-    return (*state, os.lstat(place).st_mtime_ns) if state == FOLDER and place.ident is None else state
+    quelque chose, et un autre du même nom n'a pas la même. Là où elle ne dit rien de ce qu'un programme d'ici vient d'y
+    mettre (`fsinfo.delegates`) : ce qu'il contient, aussi."""
+    state, inside = _state(place, _trust(place)), []
+    if state != FOLDER or place.ident is not None:
+        return state
+    if fsinfo.delegates(fsinfo.fs_type(place)):
+        with contextlib.suppress(OSError), os.scandir(place) as entries:
+            inside = sorted((e.name, e.inode()) for e in entries)
+    return *state, os.lstat(place).st_mtime_ns, inside
 
 
 def shown(path: str, homes: dict) -> str:
@@ -404,16 +432,23 @@ def shown(path: str, homes: dict) -> str:
 
 def _moved_on(seen: Place, gone: bool = False) -> int:
     """0 : toujours ce que montrait la question ; 1 : un autre élément, ou plus rien ; 2 : lui, enregistré depuis. Clé,
-    partage réseau : seules sa taille et sa date le distinguent d'un autre. gone : un dossier va disparaître, avec tout
-    ce qu'il contient (remplacé, supprimé) ; pour y verser quelque chose, sa date n'importe pas."""
+    NAS : une référence tenue (`_Held`) le distingue d'un autre, sinon sa taille et sa date. gone : un dossier va
+    disparaître, avec tout ce qu'il contient (remplacé, supprimé). Pour y verser quelque chose, sa date n'importe que sur
+    un partage : dès qu'un collègue y a renommé un dossier, SMB oublie les numéros du serveur, et dit « le même » de tout
+    ce qui porte ce nom."""
     try:
-        if seen.ident is not None and not _still(seen):
+        fsinfo.check_names(seen)
+        trust = _trust(seen)
+        now = _state(seen, trust, os.lstat(seen))
+        known = seen.ident is not None or seen.held is not None
+        if known and not (_still(seen) if seen.held is None else seen.held.at(seen)):
             return 1
-        if seen.ident is not None and seen.state is None or _state(seen, _trust(seen)) == seen.state:
+        if now == seen.state or known and seen.state is None:
             return 0
-        if seen.state and seen.state[:1] == FOLDER and fsinfo.is_real_folder(seen):
-            return 2 if gone and _shown_state(seen) != seen.state else 0
-        return 1 if seen.ident is None else 2
+        if seen.state and seen.state[:1] == FOLDER == now:
+            doubt = gone or trust == "network" and not fsinfo.answers_late(seen)
+            return 2 if doubt and _shown_state(seen) != seen.state else 0
+        return 2 if known else 1
     except OSError:
         return 1
 
@@ -852,7 +887,7 @@ def take_back(top: str, items: list, same: Callable) -> list:
             with Patience() as limit:        # serveur muet : on n'attend pas sans fin
                 f.delete(limit)              # GIO refuse un dossier qui n'est pas vide (téléphones et WebDAV compris)
             return
-        path, act = f.get_path(), os.rmdir if folder else os.remove
+        path, act = f.get_path(), fsinfo.rmdir if folder else os.remove
         try:
             act(path)
         except PermissionError:
@@ -1096,7 +1131,7 @@ class _Copier:
             answer = (choice, None, there) if choice else ()
         if not answer:
             homes: dict = {}
-            me, there = _seen(c.src, homes), _seen(c.dst, homes, c.again)
+            me, there = _seen(c.src, homes, c.again), _seen(c.dst, homes, c.again)
             self.chosen.update((s, placed(str(s), homes)) for s in self.waiting)
             self.waiting = []
             around, start = self._around(c.dst), time.monotonic()
@@ -1116,7 +1151,9 @@ class _Copier:
                 self.stopped.append((os.path.dirname(place), e.strerror or str(e)))
                 raise Cancelled() from None
         changed = _moved_on(there, choice == "replace") if choice in ("replace", "merge") else 0
-        if for_all and not changed:
+        if choice != "skip" and me.ident is None:
+            changed = changed or _moved_on(me)
+        if for_all and not changed:                            # sinon elle répondrait d'avance à la question reposée
             self.sticky.pop(alike, None)                       # la dernière réponse compte
             self.sticky[alike if choice == "replace" else kind] = choice
             # redit : un programme y écrit sans arrêt, une autre copie arrive là aussi. Pas une question par fichier
@@ -1126,7 +1163,6 @@ class _Copier:
         if choice != "skip":
             check_ours(me)
             os.lstat(me)
-            changed = changed or me.ident is None and _moved_on(me)
             if changed:
                 raise _Changed(c.dst, changed)
         return answer
@@ -1288,7 +1324,7 @@ class _Copier:
         try:
             with open(src, "rb") as fin:
                 src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.S_IMODE(s.st_mode) | 0o200)
+                fd = fsinfo.create(tmp, st.S_IMODE(s.st_mode) | 0o200)
                 tmp_created = True
                 try:
                     use_cfr = hasattr(os, "copy_file_range")
@@ -1943,6 +1979,13 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
     return tmp
 
 
+def copy2(src: str, tmp: str):
+    """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`)."""
+    with open(src, "rb") as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
+        shutil.copyfileobj(fin, out, CHUNK)
+    shutil.copystat(src, tmp)
+
+
 def pose(tmp: str, dst: str, job: Optional[Job] = None):
     """Donne son vrai nom à une sortie de `work_name`, sans rien écraser : FileExistsError si dst existe."""
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, job)
@@ -2193,7 +2236,7 @@ def trashed_uris(job: Job, origs: list, since: str = "") -> list:
     for i, o in enumerate(origs):
         for name in set(_trash_names(o)):
             names.setdefault(name, []).append(i)
-    for mount in {fsinfo.mount_point(name) for name in names if fsinfo.is_windows_like(name)}:
+    for mount in {fsinfo.mount_point(name) for name in names if fsinfo.dull_dates(name)}:
         for trash in trashwatch.mount_trash_dirs(mount):
             _look_again(trash + "/files")
 
@@ -2356,7 +2399,7 @@ def _prune_moved(copier: "_Copier", src: str) -> list:
             return
         try:
             announce(path)
-            os.rmdir(path)
+            fsinfo.rmdir(path)
             left(path)
         except PermissionError as e:
             kept.append((path, e.strerror or str(e)))
@@ -2848,8 +2891,8 @@ def delete(job: Job, paths: list[str]) -> Result:
                         if done % 200 == 0:
                             job.progress(done / max(files, 1), tr("Suppression… {0} sur {1}").format(done, files))
                     for d in dirs:
-                        os.rmdir(os.path.join(root, d))
-                os.rmdir(p)
+                        fsinfo.rmdir(os.path.join(root, d))
+                fsinfo.rmdir(p)
             else:
                 os.remove(p)
                 done += 1

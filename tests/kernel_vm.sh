@@ -5,6 +5,7 @@
 # dosfstools exfatprogs ntfs-3g
 #
 #   export BANC=/un/dossier              le noyau (170 Mo, téléchargé une fois) et la machine
+#   export NOYAU=linux-image-generic-hwe-24.04     un plus récent, celui des systèmes à jour ; dans un BANC à lui
 #   tests/kernel_vm.sh start             une minute ; stop pour finir
 #   tests/kernel_vm.sh test cifs question_cases.ToolTest question_cases.QuestionTest
 #   tests/kernel_vm.sh marathon vfat 1000 60 [--seul] [--pertes] [--sans-corbeille] [--coupures]     graine, secondes
@@ -13,9 +14,10 @@
 #   SIMPLE=1 devant test ou marathon : en simple utilisateur, comme sur un vrai bureau, au lieu de root
 #   LIEN=1 devant test : le support est atteint par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos)
 #
-# Un NAS, une clé ne reconnaissent un fichier qu'à sa taille et à sa date : QuestionTest, AllTest et UndoAuditTest y
-# ont des échecs connus (CLAUDE.md, « Vrai noyau »). ToolTest et ExtractionTest doivent passer. SupportTest imite ces
-# supports dans le bac à sable : sans objet ici, sauf test_ghosts_in_the_trash.
+# Un NAS, une clé ne reconnaissent un fichier qu'à sa taille et à sa date : QuestionTest et UndoAuditTest y ont des
+# échecs connus, AllTest sur une clé aussi (CLAUDE.md, « Vrai noyau »). ToolTest et ExtractionTest doivent passer,
+# ColleagueTest sur un NAS. SupportTest imite ces supports dans le bac à sable : sans objet ici, sauf
+# test_ghosts_in_the_trash.
 set -e
 HERE=$(dirname "$(realpath "$0")")
 : "${BANC:?export BANC=/un/dossier}"
@@ -25,8 +27,8 @@ prepare() {
   mkdir -p "$BANC"/{deb,noyau,initrd/{bin,mod,proc,sys,dev,host,rw,racine}} "$P"/{a_faire,sorties}
   V=$(ls "$BANC/noyau/lib/modules" 2> /dev/null || true)
   if [ -z "$V" ]; then
-    V=$(apt-cache depends linux-image-generic | sed -n 's/.*Depends: linux-image-\([0-9].*\)/\1/p' | head -n 1)
-    (cd "$BANC/deb" && apt-get download "linux-image-$V" "linux-modules-$V" "linux-modules-extra-$V")
+    V=$(apt-cache depends "${NOYAU:-linux-image-generic}" | sed -n 's/.*Depends: linux-image-\([0-9].*\)/\1/p' | head -n 1)
+    (cd "$BANC/deb" && apt-get download "linux-image-$V" "linux-modules-$V" $(apt-cache pkgnames "linux-modules-extra-$V"))
     for deb in "$BANC"/deb/*.deb; do dpkg -x "$deb" "$BANC/noyau"; done
     rm -f "$BANC"/deb/*.deb
     depmod -b "$BANC/noyau" "$V"
@@ -72,8 +74,13 @@ done
 EOF
   cat > "$P/support.sh" << 'EOF'
 # support TYPE NOM [taille] : un support neuf, vide, monté en /mnt/NOM (clés : options d'udisks sous Ubuntu 24.04)
+disk() {         # disk DOSSIER : un vrai disque ext4, dont les numéros d'inodes durent (pas ceux de la racine, un overlay)
+  mountpoint -q "$1" && return
+  mkdir -p "$1"; truncate -s 900M "/dev/shm/${1##*/}.img"; mkfs.ext4 -q "/dev/shm/${1##*/}.img"
+  mount -o loop "/dev/shm/${1##*/}.img" "$1"
+}
 nas() {          # un vrai serveur Samba ; /srv/nas : ce qu'il a vraiment sur son disque
-  mkdir -p /srv/nas /srv/etat; chmod 777 /srv/nas
+  disk /srv/nas; mkdir -p /srv/etat; chmod 777 /srv/nas
   cat > /srv/smb.conf << C
 [global]
 map to guest = Bad User
@@ -98,10 +105,10 @@ C
 }
 nfs() {          # un vrai serveur NFS 4.2 ; /srv/nfs : ce qu'il a vraiment
   mountpoint -q /srv/nfs && return
-  modprobe nfsd; mkdir -p /srv/nfs /proc/fs/nfsd /var/lib/nfs/{rpc_pipefs,v4recovery} /run/rpcbind
+  modprobe nfsd; mkdir -p /proc/fs/nfsd /var/lib/nfs/{rpc_pipefs,v4recovery} /run/rpcbind
   mountpoint -q /proc/fs/nfsd || mount -t nfsd nfsd /proc/fs/nfsd
   mount -t rpc_pipefs sunrpc /var/lib/nfs/rpc_pipefs
-  truncate -s 600M /dev/shm/nfs.img; mkfs.ext4 -q /dev/shm/nfs.img; mount -o loop /dev/shm/nfs.img /srv/nfs
+  disk /srv/nfs
   touch /var/lib/nfs/{etab,rmtab}
   exportfs -i -o rw,no_root_squash,insecure,no_subtree_check,fsid=0,sync 127.0.0.1:/srv/nfs
   echo 10 > /proc/fs/nfsd/nfsv4leasetime; echo 10 > /proc/fs/nfsd/nfsv4gracetime       # au lieu de 90 s

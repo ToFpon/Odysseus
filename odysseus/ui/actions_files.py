@@ -413,7 +413,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 with contextlib.suppress(OSError):      # dossier créé là-bas, resté : un lien n'avait pas pu l'y suivre
                     folder = os.path.dirname(here)
                     while folder in (back_as or ()):
-                        os.rmdir(folder)
+                        fsinfo.rmdir(folder)
                         folder = os.path.dirname(folder)
                 now = fileops.placed(str(new), homes)
                 now.back = way
@@ -439,7 +439,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
             enter(path)
         for src, dst in reversed(again):
             try:
-                os.rmdir(src)                        # pas vide : quelque chose y est resté, il reste aussi
+                fsinfo.rmdir(src)                    # pas vide : quelque chose y est resté, il reste aussi
             except OSError:
                 continue
             fileops.retired(src.ident)
@@ -521,12 +521,12 @@ def _prune_empty_folder(created_dir: str, dst_paths: list[str]) -> bool:
     for d in nested:
         while d != root and d.startswith(prefix):
             try:
-                os.rmdir(d)
+                fsinfo.rmdir(d)
             except OSError:
                 break
             d = os.path.dirname(d)
     try:
-        os.rmdir(root)
+        fsinfo.rmdir(root)
         return True
     except OSError:
         return False
@@ -1529,7 +1529,7 @@ class FileActions:
                     if not (isinstance(partial, fileops.Result) and (partial.new_moves or partial.created)):
                         try:
                             fileops.check_folder(dest)
-                            os.rmdir(dest)
+                            fsinfo.rmdir(dest)
                         except OSError:
                             pass
 
@@ -2011,7 +2011,7 @@ class FileActions:
                     if made_dir and not res.moved:
                         try:
                             fileops.check_folder(created_dir)
-                            os.rmdir(created_dir)
+                            fsinfo.rmdir(created_dir)
                             fileops.retired(getattr(created_dir, "ident", None))
                         except OSError:
                             pass

@@ -360,7 +360,7 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
         try:
             if src.is_native():
                 # chacun refuse ce que l'autre retire : un fichier arrivé à l'instant à la place d'un dossier reste
-                (os.rmdir if is_dir else os.remove)(child.get_path())
+                (fsinfo.rmdir if is_dir else os.remove)(child.get_path())
             else:
                 with Patience(ANSWER_S) as limit:
                     child.delete(limit)
