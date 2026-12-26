@@ -665,7 +665,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # nom final, une autre compression lancée en même temps vers ce nom y AJOUTAIT ses fichiers
         # (« a » met à jour une archive existante). Volumes (.001…) : nommés par 7-Zip, à part.
         fresh = o.update_mode == "new" and (here or not o.volume_size)
-        target = work_name(folder, "archive", big=True) + split_ext(out)[1] if fresh else out
+        target = work_name(out, "archive", big=True) + split_ext(out)[1] if fresh else out
         update = not fresh and os.path.exists(target)       # mise à jour voulue d'une archive existante
         # restes d'une autre série de volumes (« nom.005 ») : pas à nous
         stale = set(glob.glob(glob.escape(out) + ".*")) if o.volume_size and not fresh else ()
@@ -691,7 +691,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         _delete_sources_after(job, sources, o, out, states, parts)
         return out
 
-    tmp_out = work_name(folder, "archive", big=True)   # jamais un « X.part » existant
+    tmp_out = work_name(out, "archive", big=True)   # jamais un « X.part » existant
     total = total_size(sources)
     try:
         if fmt.engine == "tar":
@@ -1154,9 +1154,10 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
     Extraction dans un dossier temporaire caché à côté, puis rangement : un seul élément à la racine
     va à côté de l'archive, plusieurs vont dans un dossier au nom de l'archive. Une annulation ou
     une erreur ne laisse rien derrière elle."""
+    from .fileops import hidden_folder
     parent = o.dest or os.path.dirname(os.path.abspath(archive))
     os.makedirs(parent, exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix=".odysseus-extract-", dir=parent)
+    tmp = hidden_folder(os.path.join(parent, det.base_name or "archive"), "extract")
     try:
         _extract_into(job, archive, det, o, tmp)
         job.check_cancel()
@@ -1215,6 +1216,7 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
 
 
 def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Original]) -> str:
+    from .fileops import hidden_folder
     det = formats.detect(archive)
     if job.extract_copier.windows:
         det = replace(det, base_name=_there(det.base_name), inner_name=_there(det.inner_name))
@@ -1229,7 +1231,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         os.makedirs(dest, exist_ok=True)
         if created:
             job.extract_copier._made("", dest)       # pour Ctrl+Z : ce dossier entier
-        tmp = tempfile.mkdtemp(prefix=".odysseus-extract-", dir=dest)
+        tmp = hidden_folder(os.path.join(dest, det.base_name or "archive"), "extract")
         try:
             _extract_into(job, archive, det, o, tmp)
             job.check_cancel()
@@ -1447,7 +1449,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
       vraie archive restait telle quelle) ;
     - droits d'origine gardés, dès l'écriture (umask) : une archive privée devenait lisible par tous.
     command(chemin réel) rend les arguments ; un « -t » y est ajouté si le vrai nom n'a pas la même extension."""
-    from .fileops import _fsync_dir, _tmp_name, placed, swap_in, trail
+    from .fileops import _fsync_dir, hidden, placed, swap_in, trail
     original = Original.read(archive)
     real, folder = original.target, os.path.dirname(original.target)
     mode = stat.S_IMODE(os.stat(real).st_mode)
@@ -1465,7 +1467,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
         return step.run_tool(argv, cwd=cwd, label=label, umask=0o777 & ~mode)
     if fsinfo.answers_late(real):
         return _on_copy(job, archive, run)         # WebDAV, FTP : un envoi refusé ne se saurait pas
-    new = _tmp_name(folder, "archive") + ("." + ext if ext else "")
+    new = hidden(real, "archive") + ("." + ext if ext else "")
     try:
         text = run(job, real, new)
         with open(new, "rb") as fh:
@@ -1536,9 +1538,8 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
         return
     # 7-Zip n'a pas d'option « ajouter dans un sous-dossier » : on prépare l'arborescence, à côté de l'archive
     # (même disque : liens durs, rien n'est copié ; jamais dans /tmp, parfois en mémoire)
-    from .fileops import work_dir
-    near = work_dir(os.path.dirname(os.path.realpath(archive)))
-    with tempfile.TemporaryDirectory(prefix=".odysseus-stage-", dir=near) as tmp:
+    from .fileops import workshop
+    with workshop(os.path.realpath(archive), "stage") as tmp:
         stage = os.path.join(tmp, inner_dir)
         os.makedirs(stage, exist_ok=True)
         for f in files:
@@ -1611,9 +1612,8 @@ def new_folder_in_archive(job: Job, archive: str, inner_path: str, password: str
 
 def convert(job: Job, archive: str, out: str, o: CreateOptions, password: str = "") -> str:
     """Convertit une archive vers un autre format (extraction temporaire puis recompression)."""
-    from .fileops import work_dir
-    near = work_dir(os.path.dirname(os.path.abspath(out)))
-    with tempfile.TemporaryDirectory(prefix=".odysseus-conv-", dir=near) as tmp:
+    from .fileops import workshop
+    with workshop(out, "conv") as tmp:
         step = job.part(0, 0.5, "1/2 ")
         step.shared = {}                     # rien à annuler là-dedans : ce dossier est à nous, et s'en va
         extract(step, archive, ExtractOptions(dest=tmp, password=password, subfolder="never", overwrite="overwrite"))

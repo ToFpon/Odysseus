@@ -11,6 +11,7 @@
 #   tests/kernel_vm.sh marathon vfat 1000 60 [--seul] [--pertes] [--sans-corbeille] [--coupures]     graine, secondes
 #       [--collegue : l'autre programme est sur un autre PC] [--lien : par un raccourci]
 #   tests/kernel_vm.sh run '. /partage/support.sh; support exfat cle; ls -la /mnt/cle' [secondes]
+#   PLUS='-drive file=disque.img,format=raw,if=virtio' devant start : un disque de plus, qui dure (couper le courant…)
 #   SIMPLE=1 devant test ou marathon : en simple utilisateur, comme sur un vrai bureau, au lieu de root
 #   LIEN=1 devant test : le support est atteint par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos)
 #
@@ -172,7 +173,7 @@ case $1 in
       -kernel "$BANC"/noyau/boot/vmlinuz-* -initrd "$BANC/initrd.img" \
       -append "console=ttyS0 loglevel=4 panic=5 mitigations=off" \
       -virtfs local,path=/,mount_tag=hote,security_model=passthrough,readonly=on,multidevs=remap \
-      -virtfs "local,path=$P,mount_tag=partage,security_model=none" -pidfile "$BANC/vm.pid" \
+      -virtfs "local,path=$P,mount_tag=partage,security_model=none" -pidfile "$BANC/vm.pid" $PLUS \
       > "$BANC/console.txt" 2>&1 < /dev/null &
     for _i in $(seq 180); do [ -s "$P/pret" ] && break; sleep 1; done
     [ -s "$P/pret" ] && echo "noyau $(cat "$P/pret")" || { tail -n 20 "$BANC/console.txt"; exit 1; };;

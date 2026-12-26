@@ -180,7 +180,7 @@ def extract_audio(job: Job, videos: list[str], fmt: str, quality: str, dest_dir:
         # écrit sous un nom caché (même extension : ffmpeg en déduit le format), posé ensuite sans jamais
         # écraser (place_new) — avant, `-y` sous le vrai nom : deux extractions simultanées dans le même
         # fichier, un fichier tronqué sous le vrai nom si Odysseus est tué
-        tmp = work_name(os.path.dirname(out), "audio") + os.path.splitext(out)[1]
+        tmp = work_name(out, "audio") + os.path.splitext(out)[1]
         duration = probe_duration(video) or 0.0
         cmd = ["ffmpeg", "-n", "-hide_banner", "-i", video, "-vn", "-progress", "pipe:1", "-nostats"]
         if quality == "copy" and fmt not in LOSSLESS:

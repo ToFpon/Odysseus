@@ -76,8 +76,11 @@ class OdysseusApp(Adw.Application):
         # principale puis celle d'une archive, ou des Propriétés ouvertes depuis le bureau pendant
         # « Changer les permissions des fichiers inclus », tuait l'opération sans question
         from .ui.jobs import manager
-        self._held = False
+        self._held, self._awake, self._awake_soon = False, 0, 0
         manager.connect("changed", self._sync_hold)
+        # une clé revient, un partage est remonté : ce qu'une copie coupée au milieu y avait laissé
+        self._tidied, self._volumes = False, Gio.VolumeMonitor.get()
+        self._volumes.connect("mount-added", self._on_mount_added)
         from .backend import gsconnect
         gsconnect.devices.start()           # appareils GSConnect suivis dès le départ, pour le menu
         from .backend import archive
@@ -119,12 +122,51 @@ class OdysseusApp(Adw.Application):
 
     def _sync_hold(self, manager):
         busy = bool(manager.running)
-        if busy and not self._held:
-            self._held = True
+        if busy == self._held:
+            return
+        self._held = busy
+        if busy:
             self.hold()
-        elif not busy and self._held:
-            self._held = False
-            self.release()
+            self._awake_soon = GLib.timeout_add(1000, self._stay_awake)
+            return
+        self.release()
+        if self._awake_soon:
+            GLib.source_remove(self._awake_soon)
+        elif self._awake:
+            self.uninhibit(self._awake)
+        self._awake = self._awake_soon = 0
+
+    def _stay_awake(self) -> bool:
+        """Une opération qui dure : pas de mise en veille, et la session ne se ferme pas sans question. Comme Nautilus."""
+        self._awake_soon = 0
+        self._awake = self.inhibit(self._window(), Gtk.ApplicationInhibitFlags.LOGOUT
+                                   | Gtk.ApplicationInhibitFlags.SUSPEND, tr("Des opérations sont en cours"))
+        return False
+
+    def _on_mount_added(self, *_):
+        from .backend import unfinished
+        if unfinished.waiting():
+            GLib.timeout_add_seconds(2, self._tidy)          # le temps que son chemin soit là
+
+    def _tidy(self) -> bool:
+        """Range ce qu'une opération arrêtée net a laissé sous un nom caché (`unfinished`), et le dit."""
+        from .backend import unfinished
+
+        def work():
+            if done := unfinished.tidy():
+                GLib.idle_add(tell, done)
+
+        def tell(done) -> bool:
+            from .ui.common import toast
+            # Traducteurs : opération arrêtée net (courant coupé…) ; « vérifiez » : il est entier, est-ce la bonne version ?
+            said = {"corbeille": tr("Opération interrompue : le morceau inachevé de « {0} » est à la corbeille"),
+                    "supprimé": tr("Opération interrompue : le morceau inachevé de « {0} » a été supprimé"),
+                    "là": tr("Opération interrompue au milieu : vérifiez « {0} »")}
+            for what, name in sorted(dict.fromkeys(done), key=lambda d: d[0] != "là")[:3]:
+                toast(self._window(visible_only=True), said[what].format(name), timeout=0 if what == "là" else 10)
+            return False
+        threading.Thread(target=work, daemon=True).start()
+        return False
 
     def _quit(self):
         win = self._window(visible_only=True)
@@ -164,6 +206,9 @@ class OdysseusApp(Adw.Application):
             location, second, active = st.locations()
         win = MainWindow(self, location, dual=dual, second=second, active=active)
         win.present()
+        if not self._tidied:
+            self._tidied = True
+            self._tidy()
         return win
 
     def _window(self, visible_only: bool = False):

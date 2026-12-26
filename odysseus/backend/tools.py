@@ -459,7 +459,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                     break
                 name = f"{base}.{i:03d}"
                 written, start = 0, done
-                work = work_name(out_dir, "volume", big=True) if here else name
+                work = work_name(name, "volume", big=True) if here else name
                 with open(work, "xb") as fout:
                     ours = os.fstat(fout.fileno())
                     created.append((work, ours.st_dev, ours.st_ino))
@@ -496,7 +496,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         raise
     check_free(f"{base}.{len(parts) + 1:03d}")
     if sha:
-        work = work_name(out_dir, "sha256", big=True) if here else base + ".sha256"
+        work = work_name(base + ".sha256", "sha256", big=True) if here else base + ".sha256"
         with open(work, "x", encoding="utf-8", errors="surrogateescape") as fh:
             ours = os.fstat(fh.fileno())
             created.append((work, ours.st_dev, ours.st_ino))
@@ -544,7 +544,7 @@ def join_files(job: Job, first: str, out: str = "") -> str:
         raise ToolError(tr('Le fichier existe déjà : {out}').format(out=out))
     total = sum(os.path.getsize(v) for v in vols) or 1
     done = 0
-    part = work_name(os.path.dirname(os.path.abspath(out)), "volumes", big=True)   # jamais un « X.part » existant
+    part = work_name(out, "volumes", big=True)   # jamais un « X.part » existant
     try:
         with open(part, "wb") as fout:
             for v in vols:

@@ -111,7 +111,7 @@ def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
             raise OSError(0, tr("Modifié depuis : laissé tel quel"))
     target = original.target if original else real(path)
     folder = os.path.dirname(target)
-    tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(target, "edit") + os.path.splitext(target)[1].lower()
     try:
         fileops.copy2(backup, tmp)
         _fsync(tmp)
@@ -215,7 +215,7 @@ def _bak(bak: str, before: str, redo: bool) -> str:
     (comparé, elle peut avoir servi à autre chose). « Rétablir » la refait."""
     with contextlib.suppress(OSError):
         if redo:
-            tmp = fileops.work_name(os.path.dirname(bak), "remplacer")
+            tmp = fileops.work_name(bak, "remplacer")
             fileops.copy2(before, tmp)
             return fileops.place_new(tmp, bak)
         if filecmp.cmp(bak, before, shallow=False):

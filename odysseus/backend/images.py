@@ -19,7 +19,7 @@ from gi.repository import GdkPixbuf, GLib
 
 from .. import features
 from ..i18n import tr
-from . import fileops, keep
+from . import fileops, keep, unfinished
 from .engine import Cancelled, Job, Original, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
@@ -51,6 +51,7 @@ def source_format(name: str) -> str:
     return READABLE.get(ext_of(name), "")
 
 
+@unfinished.task()               # Annoter n'en est pas une
 def write_safely(path: str, write: Callable[[str], None], original: Optional[Original] = None) -> tuple:
     """Écrit une image par `write(copie)` sous un nom caché à côté de `path` (cible réelle d'un lien), puis la
     pose d'un coup : l'original reste intact si l'écriture échoue. `original` : relevé à l'ouverture de l'image
@@ -58,7 +59,7 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
     Renvoie de quoi l'annuler par Ctrl+Z : l'image d'avant est gardée (`keep`)."""
     target = original.target if original else path
     folder = os.path.dirname(target) or "."
-    tmp = fileops.work_name(folder, "image") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(target, "image") + os.path.splitext(target)[1].lower()
     versions, before = keep.Backups("image"), ""
     try:
         write(tmp)
@@ -195,7 +196,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
             folder = o.dest_dir if (o.dest_dir and not o.replace) else os.path.dirname(src)
             name = output_name(src, o)
             dst = os.path.join(folder, name)
-            tmp = fileops.work_name(folder, "image")
+            tmp = fileops.work_name(dst, "image")
             im_src, im_out = src, tmp
             if "%" in src or "%" in tmp:
                 # ImageMagick lit « %d », « %o », « %x »… d'un chemin comme un gabarit, à l'entrée comme à la

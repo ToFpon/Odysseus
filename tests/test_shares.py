@@ -179,7 +179,7 @@ class PhoneTest(ElsewhereTest):
             raise OSError(errno.EIO, "débranché")
         self.patch(fileops._Copier, send=unplugged)
         self.patch(fileops.GLib, get_home_dir=lambda: self.here)
-        work = self.write(fileops.work_name(self.there, "essai"), b"un chien\n")
+        work = self.write(fileops.work_name(note, "essai"), b"un chien\n")
         self.patch(fsinfo, copies_by_gio=lambda p: False)
         with mock.patch.object(fileops._Copier, "by_hidden_name", lambda _c, src, dst, put=None: shutil.copy(src, dst)), \
                 self.assertRaises(OSError) as caught:

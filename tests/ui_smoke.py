@@ -153,6 +153,7 @@ def check(cond, msg):
 def run_all(win):
     def driver():
         for fn in steps:
+            del win.undo_stack[:-10]           # il en garde 30 : à sa limite, compter ses entrées ne dit plus rien
             log.append(fn.__name__)
             gen = fn(win)
             if gen is not None and hasattr(gen, "__next__"):
@@ -7031,6 +7032,71 @@ def colonnes_glisser_deposer(win):
         w2.close()
         yield pump(0.3)
         shutil.rmtree(base, ignore_errors=True)
+
+
+@step
+def operation_interrompue(win):
+    """Odysseus tué net au milieu d'une copie, puis d'un renommage : au démarrage suivant, le morceau inachevé est à la
+    corbeille, le fichier a retrouvé son nom, et c'est dit. Une opération qui dure : ni veille, ni fermeture de session."""
+    from odysseus.backend import unfinished
+    d = os.path.join(TMP, "home", "Interrompu")
+    os.makedirs(os.path.join(d, "arrivée"))
+    for name in ("film.mkv", "Photo.JPG"):
+        with open(os.path.join(d, name), "wb") as f:
+            f.write(os.urandom(20 << 20))
+    die = ("import os, signal, sys\n"
+           f"sys.path.insert(0, {ROOT!r})\n"
+           "from odysseus.backend import fileops\n"
+           "from odysseus.backend.engine import Job\n"
+           "def die(*a, **k):\n    os.kill(os.getpid(), signal.SIGKILL)\n")
+    copy = ("fileops._Copier.tick = lambda self, force=False: self.done > (8 << 20) and die()\n"
+            f"Job('t', lambda j: fileops.transfer(j, [{d + '/film.mkv'!r}], {d + '/arrivée'!r}, None)).run_sync()\n")
+    rename = ("real = fileops._rename_new\n"
+              "fileops._rename_new = lambda a, b: die() if 'casse' in a else real(a, b)\n"
+              f"fileops.rename({d + '/Photo.JPG'!r}, 'photo.jpg')\n")
+    for what in (copy, rename):
+        subprocess.run([sys.executable, "-c", die + what], capture_output=True, timeout=60)
+    left = [n for root, _dirs, names in os.walk(d) for n in names if "odysseus-" in n]
+    check(len(left) == 2 and not os.path.exists(os.path.join(d, "Photo.JPG")),
+          f"interrompu : un morceau et un fichier de l'utilisateur sous un nom caché ({left})")
+    titles, real_add = [], win.toast_overlay.add_toast
+    win.toast_overlay.add_toast = lambda t: (titles.append(t.get_title()), t.set_timeout(1), real_add(t))
+    held, real = [], (app.inhibit, app.uninhibit)
+    app.inhibit = lambda _w, flags, why: held.append((flags, why)) or 7
+    app.uninhibit = held.append
+    gate = threading.Event()
+    try:
+        win.pane.open(d)
+        app._tidy()
+        yield Wait(10, until=lambda: len(titles) == 2)
+        check(titles == [tr("Opération interrompue au milieu : vérifiez « {0} »").format("Photo.JPG"),
+                         tr("Opération interrompue : le morceau inachevé de « {0} » est à la corbeille").format("film.mkv")],
+              f"interrompu : rangé, et dit ({titles})")
+        check(sorted(os.listdir(d)) == ["Photo.JPG", "arrivée", "film.mkv"] and not os.listdir(d + "/arrivée"),
+              f"interrompu : plus rien de caché, le fichier a retrouvé son nom ({os.listdir(d)})")
+        piece = os.path.join(os.environ["XDG_DATA_HOME"], "Trash", "files", tr("{0} (inachevé)").format("film") + ".mkv")
+        check(os.path.isfile(piece) and 0 < os.path.getsize(piece) < 20 << 20, "interrompu : son morceau est à la corbeille")
+        books = os.listdir(unfinished.FOLDER) if os.path.isdir(unfinished.FOLDER) else []
+        check(not books, f"interrompu : carnet vide ({books}, {[n.line for n in unfinished._notes.values()]})")
+        manager.submit("courte", lambda j: None)
+        yield Wait(1.4)
+        check(not held, "une opération courte ne retient pas la session")
+        manager.submit("longue", lambda j: gate.wait(20))
+        yield Wait(5, until=lambda: held)
+        flags = Gtk.ApplicationInhibitFlags
+        check(held == [(flags.LOGOUT | flags.SUSPEND, tr("Des opérations sont en cours"))],
+              f"une opération qui dure retient la veille et la session ({held})")
+        gate.set()
+        yield wait_jobs()
+        yield Wait(3, until=lambda: len(held) == 2)
+        check(held[1:] == [7], "opération finie : la session n'est plus retenue")
+    finally:
+        gate.set()
+        win.toast_overlay.add_toast = real_add
+        app.inhibit, app.uninhibit = real
+        win.pane.open(D)
+        yield Wait(5, until=lambda: not win.pane.model.loading)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def on_window(_a, w):

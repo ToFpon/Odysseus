@@ -18,7 +18,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from typing import Optional
 
@@ -176,9 +175,8 @@ def _original(src: str, dst: str) -> Optional[Original]:
 def _tmp_near(dst: str, original: Optional[Original] = None) -> str:
     # Sur place à travers un lien, travailler sur le disque de la cible initiale.
     path = original.target if original else dst
-    folder = fileops.work_dir(os.path.dirname(os.path.abspath(path)))
-    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix=".odysseus-", dir=folder)
-    os.close(fd)
+    tmp = fileops.work_name(path, "pdf") + ".pdf"
+    os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     return tmp
 
 

@@ -367,8 +367,7 @@ def write(path: str, dest: Optional[str] = None, job=None, **changes) -> str:
     if dest is None:
         out = keep.rewrite(path, lambda tmp: _edit_file(tmp, changes), job)
     else:
-        folder = os.path.dirname(os.path.abspath(dest))
-        tmp = fileops.work_name(folder, "photo") + os.path.splitext(dest)[1].lower()
+        tmp = fileops.work_name(dest, "photo") + os.path.splitext(dest)[1].lower()
         try:
             shutil.copy2(keep.real(path), tmp)
             os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)

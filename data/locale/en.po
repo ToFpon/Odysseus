@@ -6218,3 +6218,15 @@ msgstr[1] "{0} files changed again"
 
 msgid "OneDrive a refusé de le supprimer"
 msgstr "OneDrive refused to delete it"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » est à la corbeille"
+msgstr "Operation interrupted: the unfinished part of “{0}” is in the trash"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » a été supprimé"
+msgstr "Operation interrupted: the unfinished part of “{0}” has been deleted"
+
+msgid "Opération interrompue au milieu : vérifiez « {0} »"
+msgstr "Operation interrupted halfway: please check “{0}”"
+
+msgid "{0} (inachevé)"
+msgstr "{0} (unfinished)"

@@ -6263,3 +6263,15 @@ msgstr[1] "{0} arquivos modificados novamente"
 
 msgid "OneDrive a refusé de le supprimer"
 msgstr "O OneDrive recusou a exclusão"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » est à la corbeille"
+msgstr "Operação interrompida: a parte incompleta de “{0}” está na lixeira"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » a été supprimé"
+msgstr "Operação interrompida: a parte incompleta de “{0}” foi excluída"
+
+msgid "Opération interrompue au milieu : vérifiez « {0} »"
+msgstr "Operação interrompida no meio: verifique “{0}”"
+
+msgid "{0} (inachevé)"
+msgstr "{0} (incompleto)"

@@ -29,7 +29,7 @@ from typing import Callable, Optional
 from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
-from . import folder_prefs, fsinfo, trashwatch
+from . import folder_prefs, fsinfo, trashwatch, unfinished
 from .engine import UMASK, Cancelled, Job, Original, ToolError, human_size, normal_mode
 from .scanner import trash_orig_path
 
@@ -1046,6 +1046,7 @@ class _Copier:
         self.fat = False             # FAT32 : 4 Go maximum par fichier
         self.sync = False            # fsync de chaque fichier (remplacement : rien de « vide » après)
         self.staged: Optional[str] = None    # nom caché sous lequel on copie un élément entier (voir copy_file)
+        self.filling = False         # dans un dossier noté en entier (`unfinished.fill`)
         self.stream = False          # clé, disque externe, réseau : écrire au rythme du support (_flush_range)
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
         self.late = False            # FTP… : par GIO aussi, mais sous un nom caché (voir fsinfo.answers_late)
@@ -1319,7 +1320,12 @@ class _Copier:
                 raise _Taken(dst) from None
         # déjà sous notre nom caché : pas un second. Passé d'un nom caché à un autre, Samba le note « caché », et il le
         # restait sous son vrai nom (fichier remplacé sur un NAS : introuvable depuis un PC Windows).
-        tmp = dst if dst == self.staged else _tmp_name(os.path.dirname(dst) or ".", "copie")
+        if dst == self.staged:
+            tmp = dst
+        elif self.filling and s.st_size <= CHUNK:        # noté avec son dossier
+            tmp = _tmp_name(os.path.dirname(dst), unfinished.SMALL)
+        else:
+            tmp = hidden(dst, "copie")
         tmp_created = False
         try:
             with open(src, "rb") as fin:
@@ -1383,12 +1389,16 @@ class _Copier:
                 raise _Taken(dst) from None
             tmp_created = False
         except BaseException:
-            # annulation, disque plein, clé retirée, nom pris… : pas de fichier à moitié copié
+            # annulation, disque plein, nom pris… : pas de fichier à moitié copié. Clé retirée : `unfinished` s'en souvient
             if tmp_created:
                 try:
                     os.remove(tmp)
+                    unfinished.forget(tmp)
                 except OSError:
-                    pass
+                    if tmp != dst:
+                        unfinished.stuck(tmp, os.path.basename(dst))
+            elif tmp != dst:
+                unfinished.forget(tmp)
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust)
 
@@ -1423,7 +1433,7 @@ class _Copier:
 
     def by_hidden_name(self, src: str, dst: str, put=None):
         """Envoi par GIO sous un nom caché, puis dst d'un coup, sans écraser (ou par `put`, os.replace)."""
-        tmp, src_state = _tmp_name(os.path.dirname(dst), "envoi"), self._look(src)
+        tmp, src_state = hidden(dst, "envoi"), self._look(src)
         try:
             self.send(src, tmp)
             trust, seen = self._look(tmp) or ("", OTHER)
@@ -1432,6 +1442,7 @@ class _Copier:
         except BaseException:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
+                unfinished.forget(tmp)
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust)
 
@@ -1487,14 +1498,22 @@ class _Copier:
                     self._made(src, dst)
                 with os.scandir(src) as it:
                     children = [e.name for e in it]
-                for name in children:
-                    child = os.path.join(src, name)
-                    if child in self.back:
-                        name = self.back[child][0]
-                    # dossier créé à l'instant (en exclusif) : rien n'y est encore, sauf une copie lancée en
-                    # même temps — sa création exclusive refuse alors le nom (_Taken) et place revérifie
-                    self.place(child, os.path.join(dst, fsinfo.safe_name(name) if self.windows else name), nested=True,
-                               known_free=not existed and not self.windows)
+                top, self.filling = not self.filling, True
+                if top:
+                    unfinished.fill(dst)
+                try:
+                    for name in children:
+                        child = os.path.join(src, name)
+                        if child in self.back:
+                            name = self.back[child][0]
+                        # dossier créé à l'instant (en exclusif) : rien n'y est encore, sauf une copie lancée en
+                        # même temps — sa création exclusive refuse alors le nom (_Taken) et place revérifie
+                        self.place(child, os.path.join(dst, fsinfo.safe_name(name) if self.windows else name),
+                                   nested=True, known_free=not existed and not self.windows)
+                finally:
+                    self.filling = not top
+                if top:
+                    unfinished.filled(dst)
                 if not existed:          # fusion : le dossier déjà là garde ses droits et sa date
                     self._attributes(src, dst, s)
             elif st.S_ISREG(s.st_mode):
@@ -1581,7 +1600,7 @@ class _Copier:
                 self.errors.append((src, e.strerror or str(e)))
                 return None
             return dst
-        tmp = _tmp_name(os.path.dirname(dst), "copie")
+        tmp = hidden(dst, "copie")
         before = len(self.errors)
         roots_before = len(self.roots)
         copied_before = len(self.copied)
@@ -1635,6 +1654,7 @@ class _Copier:
         """new, complet et à côté, prend la place de dst, qui part à la corbeille (keep : pour que Ctrl+Z l'en sorte), et
         en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé."""
         old = placed(dst, self.homes)
+        unfinished.note(new, os.path.basename(dst), unfinished.WHOLE)       # arrêté là, il prend quand même sa place
         if not _retire(old):
             if fsinfo.is_real_folder(dst) and not os.access(dst, os.W_OK, effective_ids=True):
                 raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), dst)     # protégé : la corbeille le refuse
@@ -1688,6 +1708,7 @@ class _Copier:
         try:
             if os.path.lexists(tmp):
                 discard(tmp)
+                unfinished.forget(tmp)
         except OSError as e:
             self.errors.append((tmp, e.strerror or str(e)))
 
@@ -1739,15 +1760,29 @@ class _Copier:
         del self.roots[roots_before:]
 
 
+_serial = itertools.count()
+
+
 def _tmp_name(folder: str, tag: str, lent: bool = False) -> str:
     """Nom temporaire court et unique dans folder. Il reprenait le nom du fichier : avec un nom
     de 250 octets, il dépassait la limite de 255 (ENAMETOOLONG). lent : prêté un instant à un élément de l'utilisateur ;
     sans point devant sur un partage Windows, où Samba noterait « caché » sur l'élément, même rendu à son vrai nom."""
     dot = "" if lent and fsinfo.is_samba(folder + "/") else "."
-    while True:
-        p = os.path.join(folder, f"{dot}odysseus-{tag}-{os.getpid()}-{secrets.token_hex(4)}")
-        if not os.path.lexists(p):
-            return p
+    return os.path.join(folder, f"{dot}odysseus-{tag}-{unfinished.RUN}-{next(_serial):x}")
+
+
+def hidden(dst: str, tag: str, lent: bool = False, other: str = "") -> str:
+    """Nom caché à côté de dst, noté AVANT de servir (`unfinished`) : à écrire dst, ou (lent) à le cacher un instant."""
+    folder, slash, name = dst.rpartition("/")
+    kind = unfinished.WHOLE if lent else unfinished.PIECE
+    return unfinished.note(_tmp_name(folder or slash or ".", tag, lent), name, kind, other)
+
+
+def hidden_folder(dst: str, tag: str) -> str:
+    """Dossier caché, lisible de nous seuls, à côté de dst (`hidden`)."""
+    tmp = hidden(dst, tag)
+    os.mkdir(tmp, 0o700)
+    return tmp
 
 
 _sfr = None
@@ -1866,8 +1901,9 @@ def _rename_new(src: str, dst: str):
         if os.path.lexists(dst):
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
         os.rename(src, dst)
+    unfinished.forget(src)
     if os.path.basename(src).startswith(".") and not os.path.basename(dst).startswith(".") and \
-            fsinfo.is_samba(dst) and not fsinfo.is_gvfs(dst):
+            fsinfo.fs_type(dst) in ("cifs", "smb3"):
         _unhide(dst)
 
 
@@ -1952,9 +1988,22 @@ def work_dir(folder: str, big: bool = False) -> str:
     return own_work_dir() if fsinfo.answers_late(real) or fsinfo.is_gvfs(real) and not big else folder
 
 
-def work_name(folder: str, tag: str, big: bool = False) -> str:
-    """Nom caché d'une sortie, posée ensuite par `place_new`, `pose` ou `swap_in` (voir `work_dir`)."""
-    return _tmp_name(work_dir(folder, big), tag)
+def work_name(dst: str, tag: str, big: bool = False) -> str:
+    """Nom caché où écrire dst, posé ensuite par `place_new`, `pose` ou `swap_in` (voir `work_dir`)."""
+    folder = os.path.dirname(os.path.abspath(dst))
+    there = work_dir(folder, big)
+    return _tmp_name(there, tag) if there == WORK_DIR else hidden(os.path.join(there, os.path.basename(dst)), tag)
+
+
+@contextlib.contextmanager
+def workshop(dst: str, tag: str):
+    """Dossier de travail caché, le temps de préparer de quoi faire dst (voir `work_dir`)."""
+    tmp = work_name(dst, tag)
+    os.mkdir(tmp, 0o700)
+    try:
+        yield tmp
+    finally:
+        discard(tmp)
 
 
 def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_Copier]:
@@ -1968,7 +2017,7 @@ def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_C
 
 def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
     """Copie de travail d'un fichier (même extension), à modifier puis à remettre à sa place par `swap_in`."""
-    tmp = work_name(os.path.dirname(src), tag) + os.path.splitext(src)[1].lower()
+    tmp = work_name(src, tag) + os.path.splitext(src)[1].lower()
     copier = _carrier(tmp, src, os.stat(src).st_size, job)
     try:
         copier.send(src, tmp) if copier else shutil.copy2(src, tmp)
@@ -2150,7 +2199,7 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
         # autre disque (annuler / rétablir un déplacement) : copie complète sous un nom caché, mise
         # sur disque, pose sans écraser, puis seulement l'original retiré. shutil.move écrivait sous
         # le vrai nom (fichier tronqué si le disque est plein) et supprimait sans mise sur disque.
-        tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
+        tmp = hidden(dst, "copie")
         src = src.rstrip("/")
         before = snapshot(src)
         trust, patience = _trust(tmp), Patience()
@@ -2173,6 +2222,7 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
         except BaseException:
             if os.path.lexists(tmp):
                 discard(tmp)
+                unfinished.forget(tmp)
             raise
         posed[""] = seal(dst, trust, posed[""])
         flush_to_disk(dst)
@@ -2310,11 +2360,15 @@ def _swap_into(new: str, dst: str):
     new_is_dir = fsinfo.is_real_folder(new)
     if not old_is_dir and not new_is_dir and not fsinfo.removes_first(dst):
         os.replace(new, dst)
+        unfinished.forget(new)
         return
+    folder, name = os.path.split(dst)
+    unfinished.note(new, name, unfinished.WHOLE, sure=True)      # le nouveau, puis l'ancien dès qu'ils sont échangés
     if _exchange(new, dst):
         discard(new)
+        unfinished.forget(new)
         return
-    aside, there = _tmp_name(os.path.dirname(dst), "ancien"), False
+    aside, there = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True), False
     try:
         try:
             _rename_new(dst, aside)
@@ -2326,6 +2380,7 @@ def _swap_into(new: str, dst: str):
         _rename_new(new, dst)
         there = True
         discard(aside)
+        unfinished.forget(aside)
     except OSError as e:
         back = not (there and old_is_dir)    # dossier peut-être à moitié retiré : le nouveau reste
         try:
@@ -3107,7 +3162,7 @@ def make_file(folder: str, name: str, template: str = "") -> str:
 
 def _rename_case_only(src: str, dst: str):
     """Passer par un nom libre et rendre le nom initial si la deuxième étape échoue."""
-    tmp = _tmp_name(os.path.dirname(src), "casse", lent=True)
+    tmp = hidden(src, "casse", lent=True)
     _rename_new(src, tmp)
     try:
         _rename_new(tmp, dst)

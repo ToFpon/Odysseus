@@ -6277,3 +6277,15 @@ msgstr[1] "{0} Dateien erneut geändert"
 
 msgid "OneDrive a refusé de le supprimer"
 msgstr "OneDrive hat das Löschen verweigert"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » est à la corbeille"
+msgstr "Vorgang unterbrochen: Das unfertige Stück von „{0}“ liegt im Papierkorb"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » a été supprimé"
+msgstr "Vorgang unterbrochen: Das unfertige Stück von „{0}“ wurde gelöscht"
+
+msgid "Opération interrompue au milieu : vérifiez « {0} »"
+msgstr "Vorgang mittendrin unterbrochen: Bitte „{0}“ überprüfen"
+
+msgid "{0} (inachevé)"
+msgstr "{0} (unfertig)"

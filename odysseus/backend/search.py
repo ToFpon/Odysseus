@@ -347,13 +347,13 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
             if backup:
                 original.check(path)
                 name = backup_name(path)
-                tmp = work_name(os.path.dirname(name), "remplacer")
+                tmp = work_name(name, "remplacer")
                 copy2(real, tmp)
                 pose(tmp, name)
                 bak = [name]
                 if backups is not None:
                     backups.append(name)
-            tmp = work_name(folder, "remplacer")
+            tmp = work_name(real, "remplacer")
             # création exclusive (jamais à travers un lien posé sous ce nom), mise sur disque avant l'échange
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:

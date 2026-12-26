@@ -7,6 +7,7 @@ import itertools
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from gi.repository import Gio, GLib  # noqa: E402
 
-from odysseus.backend import bookmarks, fileops, folder_prefs, gioops  # noqa: E402
+from odysseus.backend import bookmarks, fileops, folder_prefs, fsinfo, gioops  # noqa: E402
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 

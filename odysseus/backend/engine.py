@@ -14,7 +14,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
-from . import fsinfo
+from . import fsinfo, unfinished
 from ..i18n import decimal, tr
 
 _PERCENT_RE = re.compile(r"(\d{1,3})%")
@@ -243,7 +243,8 @@ class Job:
         self.started = time.time()
         self.progress(0.0, tr("Démarrage…"))
         try:
-            self.result = self.func(self)
+            with unfinished.task():
+                self.result = self.func(self)
             if self._cancel.is_set():
                 raise Cancelled()
             self.state = "done"

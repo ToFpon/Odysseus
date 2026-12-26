@@ -538,7 +538,7 @@ def _ffmpeg_rewrite(path: str, changes: dict, job=None) -> str:
     target = original.target
     _check_links(target)
     folder = os.path.dirname(target)
-    tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(target, "edit") + os.path.splitext(target)[1].lower()
     args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", target, "-map", "0", "-c", "copy",
             "-map_metadata", "0"]
     if is_mov(target):

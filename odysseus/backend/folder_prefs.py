@@ -16,6 +16,8 @@ from typing import Iterable
 
 from gi.repository import Gio, GLib
 
+from . import unfinished
+
 _SYNC_MS = 500
 _pending = threading.Event()      # des déplacements annoncés à GVfs, pas encore confirmés
 
@@ -46,6 +48,7 @@ def settle():
 
 def moved(src: str, dst: str):
     """src est devenu dst (déjà fait sur le disque)."""
+    unfinished.follow(src, dst)
     if _tell_gvfs("do_local_file_moved", src, dst):
         _pending.set()
 
