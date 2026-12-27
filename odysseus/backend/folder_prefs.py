@@ -20,6 +20,7 @@ from . import unfinished
 
 _SYNC_MS = 500
 _pending = threading.Event()      # des déplacements annoncés à GVfs, pas encore confirmés
+followed: list = []               # listes de {chemin : …} à tenir à jour aussi (`follow`) : voir FileActions._let_go_later
 
 
 def _tell_gvfs(method: str, *paths: str) -> bool:
@@ -77,7 +78,10 @@ def rekey(data: dict, pairs: Iterable[tuple[str, str]]) -> bool:
     """Chemins de `data` déplacés selon pairs [(ancien, nouveau)…], contenu des dossiers compris. Les
     destinations sont finales : la source la plus précise décide seule, et tout est retiré avant d'être reposé
     (échange A ↔ B). Une destination qui a déjà ses réglages les garde (fusion de dossiers)."""
-    moves = _moves(pairs)
+    return _rekey(data, _moves(pairs))
+
+
+def _rekey(data: dict, moves: dict) -> bool:
     if not moves or not data:
         return False
     out = []
@@ -96,6 +100,9 @@ def follow(pairs: list[tuple[str, str]]):
     from . import bookmarks, folder_colors, folder_columns, folder_sort, folder_view
     for module in (folder_colors, folder_columns, folder_sort, folder_view):
         module.moved(pairs)
+    moves = _moves(pairs)
+    for data in (d for some in followed for d in some):
+        _rekey(data, moves)
     try:
         bookmarks.moved(pairs)
     except OSError:

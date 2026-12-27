@@ -695,11 +695,20 @@ msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes
 msgstr[0] "{0} Objekt verschoben; das Original bleibt zwei Minuten im Papierkorb"
 msgstr[1] "{0} Objekte verschoben; die Originale bleiben zwei Minuten im Papierkorb"
 
-msgid "Vos originaux sont restés à la corbeille"
-msgstr "Ihre Originale sind noch im Papierkorb"
+msgid "Le serveur finit d'écrire sur son disque… encore {0} seconde"
+msgid_plural "Le serveur finit d'écrire sur son disque… encore {0} secondes"
+msgstr[0] "Der Server schreibt noch auf seine Festplatte… noch {0} Sekunde"
+msgstr[1] "Der Server schreibt noch auf seine Festplatte… noch {0} Sekunden"
 
-msgid "Leurs copies ne sont pas retrouvées sur le serveur, qui a peut-être redémarré : {0}"
-msgstr "Die Kopien wurden auf dem Server nicht gefunden, der vielleicht neu gestartet wurde: {0}"
+msgid "Votre original est resté à la corbeille"
+msgid_plural "Vos originaux sont restés à la corbeille"
+msgstr[0] "Ihr Original ist im Papierkorb geblieben"
+msgstr[1] "Ihre Originale sind im Papierkorb geblieben"
+
+msgid "Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a changé depuis."
+msgid_plural "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, ou des fichiers ont changé depuis."
+msgstr[0] "Der Server hat keine genaue Kopie davon: Er wurde neu gestartet, ist nicht mehr verbunden, oder eines der beiden wurde seitdem geändert."
+msgstr[1] "Der Server hat keine genauen Kopien davon: Er wurde neu gestartet, ist nicht mehr verbunden, oder einige Dateien wurden seitdem geändert."
 
 #: odysseus/backend/fileops.py:1275
 msgid "{0} élément restauré"

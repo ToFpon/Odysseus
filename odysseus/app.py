@@ -121,7 +121,8 @@ class OdysseusApp(Adw.Application):
             self._fm1 = None
 
     def _sync_hold(self, manager):
-        busy = bool(manager.running)
+        # finie, il reste à la traiter (alerte, originaux à la corbeille…) : sans fenêtre, Odysseus s'arrêtait avant
+        busy = not all(j.closed for j in manager.jobs)
         if busy == self._held:
             return
         self._held = busy
@@ -200,6 +201,7 @@ class OdysseusApp(Adw.Application):
         """Nouvelle fenêtre ; sans dossier demandé (dock, menu, « odysseus » seul) : celui du réglage
         « Ouvrir Odysseus sur » (ui/startup.py)."""
         from .ui.window import MainWindow
+        self._quitting = False              # après Ctrl+Q, Odysseus a pu rester un moment (FileActions._let_go_later)
         second, active = None, 0
         if location is None and startup:
             from .ui import startup as st

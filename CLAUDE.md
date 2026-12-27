@@ -163,7 +163,7 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
 Le `python3` du bac à sable n'a pas `gi` : utiliser `python3.12`.
 
 ```sh
-python3.12 -m unittest discover -s tests            # moteur (sans GTK)
+dbus-run-session -- python3.12 -m unittest discover -s tests   # moteur (sans GTK) ; sans session, les essais de corbeille SAUTENT
 xvfb-run -a python3.12 tests/ui_smoke.py            # interface : doit finir par « Aucune erreur. »
 LANGUAGE=en xvfb-run -a python3.12 tests/ui_smoke.py
 LANGUAGE=de xvfb-run -a python3.12 tests/ui_smoke.py
@@ -406,7 +406,8 @@ Marathon (`MarathonTest`) : copier, déplacer, extraire, compresser, jeter, supp
 « Annuler » en route compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions
 ouvertes, avec et sans second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on
 l'ait demandé. À la main :
-`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple] [--lien]`. La 2.9.16 y
+`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple] [--lien]
+[--comme=cifs|vfat|barre]` (barre : le second disque est un NAS de la barre latérale, `let_go` compris). La 2.9.16 y
 tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre les droits, 7-Zip compris) : les dossiers en
 lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question
@@ -560,13 +561,24 @@ une erreur (3.0.0 et avant) :
 NFS n'a aucun des trois (essayé) : il ne répond qu'une fois les noms sur son disque, et le noyau renvoie ce qui s'est perdu.
 NAS DE LA BARRE LATÉRALE (smb://, sftp://, ftp://… de GVfs) : ni lui ni la bibliothèque de Samba ne savent demander au serveur
 d'écrire sur son disque. Coupure une seconde après la fin, 41 perdus sur 41, 40 au bout de dix, aucun au bout de quarante (ext4,
-btrfs) ; Nautilus, pareil. Donc (`fsinfo.unsure`, choix de Tof) les originaux d'un DÉPLACEMENT vont à la corbeille, d'un bloc quand
-tout un dossier est copié, notés dans `Result.aside` ; `ASIDE_S` (120 s) plus tard, `fileops.let_go` les en sort si les copies sont
-toujours là-bas — lues pour de vrai : d'un FTP, GVfs dit encore la taille de ce qui n'y est plus. Sinon ils y restent, et c'est
-dit ; Odysseus fermé d'ici là, ils y restent aussi. Sorti de la corbeille ou rejeté entre-temps, un élément n'est plus à nous
-(`trashed_as`). Pas de corbeille ici (clé FAT sans la sienne…) : supprimés comme avant. Ce que ça se voit : le compteur de la
-corbeille monte deux minutes, la place ne se libère qu'après, et éjecter la clé d'où l'on déplaçait pose la question de la
-corbeille. Testé : `test_originals_*` (vrais WebDAV, FTP, SFTP), `originaux_a_la_corbeille` d'ui_smoke, `epreuve apres … smb`.
+btrfs) ; Nautilus, pareil. Donc (`fsinfo.unsure`, choix de Tof : « corbeille deux minutes ») les originaux d'un DÉPLACEMENT vont à
+la corbeille (`set_aside`), d'un bloc pour tout dossier copié vers un nouveau, notés dans `Result.aside` ; `ASIDE_S` (120 s) plus
+tard, `fileops.let_go` les en sort, à deux conditions, sinon ils y restent, et c'est dit :
+- le serveur a toujours la copie (`really_there` : sa taille, son début et sa fin, lus pour de vrai). Courant coupé, elle manque,
+  elle est vide, coupée, ou pleine de zéros à la bonne taille (Windows) ; et d'un FTP, GVfs redit les tailles qu'il connaissait tant
+  qu'on ne relit pas le dossier. Il ne répond plus : tout reste, sans l'attendre pour chacun ;
+- il n'y a rien de plus dans l'original (`snapshot`) : un fichier déposé dans le dossier à l'instant où il partait, un autre
+  enregistré ensuite par un programme qui le tenait ouvert n'ont pas de copie, et partaient avec le reste.
+Copie rangée ailleurs par nous entre-temps : suivie (`folder_prefs.followed`). Fenêtres fermées, Ctrl+Q : Odysseus reste jusque-là,
+puis s'arrête ; session fermée : ils restent à la corbeille. Sorti de là ou jeté de nouveau, un élément n'est plus à nous (`_label` :
+sa fiche .trashinfo, lue par nous ; avec un dock, GVfs redit un moment l'ancienne).
+Pas de corbeille ici (téléphone, autre NAS, disque plein), ou depuis Google Drive, où supprimé veut dire pour de bon : c'est
+l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; « Annuler » garde tout, des deux
+côtés. Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la corbeille ; sans corbeille, ou vers Drive, ils n'attendent pas.
+Ce que ça se voit : le compteur de la corbeille monte deux minutes, la place ne se libère qu'après, et éjecter la clé d'où l'on
+déplaçait pose la question de la corbeille. Testé : `SidebarNasTest`, `test_originals_*` (vrais WebDAV, FTP, SFTP),
+`test_to_a_sidebar_nas` (Drive), `originaux_a_la_corbeille` d'ui_smoke, marathon `--comme=barre`, `epreuve apres … smb` (vrai Samba,
+fin des deux minutes comprise : coupure 1 et 10 s après, 0 perdu, tout reste à la corbeille ; 45 s après, tout en sort).
 LIMITES, rien à faire d'ici : ce qu'on RÉÉCRIT sur un tel NAS (photo pivotée…) ; un NAS réglé pour ne pas obéir (« strict sync =
 no », NFS « async ») ; davfs2 et rclone, qui envoient plus tard.
 
@@ -804,7 +816,8 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   jeter). Sinon « n'est plus dans la corbeille » au second Ctrl+Z, ou au second fichier remplacé dans les mêmes 2 secondes.
   FANTÔMES, même cause, même sur un disque ordinaire (4 ms avant Linux 6.13) : GVfs relit avant CHAQUE suppression ; deux dans la même
   graduation, il garde le dernier parti, et le même nom jeté ensuite reste invisible → toute suppression dans la corbeille passe par
-  `fileops.expunge`. Laissés par un autre programme, ou GVfs qui a perdu un disque : `trashed_uris` et `look_in_trash` ne trouvent pas
+  `fileops.expunge` (un simple fichier en sort directement, `_unlink_trashed` : GVfs relisait tout avant chacun, 4 000 demandaient
+  50 s sans dock, 5 maintenant, « Vider la corbeille » compris). Laissés par un autre programme, ou GVfs qui a perdu un disque : `trashed_uris` et `look_in_trash` ne trouvent pas
   → `trashwatch.wake` le relance et cherche de nouveau. `test_ghosts_in_the_trash`.
   AVEC UN DOCK (Zorin, Ubuntu), c'est l'inverse : trash:/// surveillée, GVfs ne relit plus rien et n'apprend une arrivée que par inotify,
   souvent 0,1 s après. Cherchée tout de suite, elle manquait : Ctrl+Z ne rendait pas toujours ce qu'on venait de remplacer (une fois
@@ -1023,7 +1036,8 @@ JSON abîmé (y compris une racine autre qu’un objet) gardé en `settings.json
 pris, réserver un `settings.json-….bad` distinct dans le même dossier. Un second incident écrasait
 la première copie récupérable (`MiscTest.test_settings_preserve_bad_files`).
 Une opération en cours garde l'application en vie (`app._sync_hold` : fermer la
-fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait) ; hôte caché des Propriétés
+fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait), et jusqu'à ce que sa fin soit
+traitée (`Job.closed`) : « Quitter » pendant une copie, ce qui restait n'était jamais dit ; hôte caché des Propriétés
 partagé et compté (`_prop_users`), jamais pris pour « dernier emplacement » ni montré par le dock
 (`app._window(visible_only=True)`) ; dossier ouvert depuis une autre application = nouvel onglet ; automontage
 systemd : la ligne du DESSUS de mountinfo gagne (`fsinfo.mounts`, table relue seulement quand le noyau prévient d'un

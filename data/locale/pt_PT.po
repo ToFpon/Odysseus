@@ -659,11 +659,20 @@ msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes
 msgstr[0] "{0} item movido; o original aguarda dois minutos no lixo"
 msgstr[1] "{0} itens movidos; os originais aguardam dois minutos no lixo"
 
-msgid "Vos originaux sont restés à la corbeille"
-msgstr "Os seus originais continuam no lixo"
+msgid "Le serveur finit d'écrire sur son disque… encore {0} seconde"
+msgid_plural "Le serveur finit d'écrire sur son disque… encore {0} secondes"
+msgstr[0] "O servidor está a acabar de escrever no disco… falta {0} segundo"
+msgstr[1] "O servidor está a acabar de escrever no disco… faltam {0} segundos"
 
-msgid "Leurs copies ne sont pas retrouvées sur le serveur, qui a peut-être redémarré : {0}"
-msgstr "As cópias não foram encontradas no servidor, que talvez tenha reiniciado: {0}"
+msgid "Votre original est resté à la corbeille"
+msgid_plural "Vos originaux sont restés à la corbeille"
+msgstr[0] "O seu original continua no lixo"
+msgstr[1] "Os seus originais continuam no lixo"
+
+msgid "Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a changé depuis."
+msgid_plural "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, ou des fichiers ont changé depuis."
+msgstr[0] "O servidor não tem a cópia exata dele: foi reiniciado, já não está ligado, ou um dos dois mudou entretanto."
+msgstr[1] "O servidor não tem as cópias exatas deles: foi reiniciado, já não está ligado, ou alguns ficheiros mudaram entretanto."
 
 #: odysseus/backend/fileops.py:1306
 msgid "{0} élément restauré"

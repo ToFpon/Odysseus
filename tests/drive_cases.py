@@ -27,9 +27,9 @@ GVFSD = subprocess.Popen([fake_drive.GVFSD], stdout=subprocess.DEVNULL, stderr=s
 
 from gi.repository import Gio, GLib  # noqa: E402
 from odysseus.backend import fileops, gioops, scanner  # noqa: E402
-from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.backend.engine import Cancelled, Job  # noqa: E402
 
-FOLDERS = {}
+FOLDERS: dict = {}
 google, onedrive = unittest.skipIf(ONEDRIVE, "Google Drive"), unittest.skipUnless(ONEDRIVE, "OneDrive")
 
 
@@ -241,6 +241,36 @@ class DriveTest(unittest.TestCase):
         with self.subTest("dans lui-même"):
             _job, res = self.go([DRIVE.uri(self.folder, two)], res.moved[0][1])
             self.assertEqual((len(res.errors), self.there()), (1, {"Deux/note.txt": b"note"}))
+
+    def test_to_a_sidebar_nas(self):
+        """Vers un NAS de la barre latérale (`fsinfo.unsure`, ici imité) : supprimé chez Google, c'est pour de bon. Rien n'en
+        part avant que le NAS ait eu le temps d'écrire, une fois pour tous, et ce qu'il a perdu y reste."""
+        files, tops = {"Lot/a.txt": b"a" * 70_000, "Lot/vide": b"", "note.txt": b"note"}, {}
+        for what in ("tout arrive", "zéros", "annulé"):
+            top = tops[what] = DRIVE.add(what, self.folder)
+            lot = DRIVE.add("Lot", top)
+            for name, data in files.items():
+                DRIVE.add(os.path.basename(name), lot if "/" in name else top, data)
+        for what, top in tops.items():
+            nas, waited = f"{self.here}/{what}", []
+            os.mkdir(nas)
+
+            def outwait(_job):
+                waited.append({k for k, v in DRIVE.tree(top).items() if v is not None})
+                if what == "zéros":                       # le courant coupé : la bonne taille, la bonne date, et rien dedans
+                    s = os.stat(f"{nas}/Lot/a.txt")
+                    with open(f"{nas}/Lot/a.txt", "wb") as f:
+                        f.write(bytes(s.st_size))
+                    os.utime(f"{nas}/Lot/a.txt", ns=(s.st_atime_ns, s.st_mtime_ns))
+                elif what == "annulé":
+                    raise Cancelled
+            with self.subTest(what), mock.patch.object(gioops.fsinfo, "unsure", lambda _p: True), \
+                    mock.patch.object(gioops, "outwait", outwait), mock.patch.object(gioops, "_trust", lambda _p: "loose"):
+                job, res = self.go([DRIVE.uri(self.folder, top, DRIVE.find(n, top)) for n in ("Lot", "note.txt")], nas)
+                left = {"tout arrive": set(), "zéros": {"Lot/a.txt"}, "annulé": set(files)}[what]
+                self.assertEqual((waited, {k for k, v in DRIVE.tree(top).items() if v is not None}), ([set(files)], left))
+                self.assertEqual((job.state, len(res.errors)), ("cancelled" if what == "annulé" else "done", len(left - {"Lot/vide"})))
+                self.assertEqual({k.partition("/")[2] for k in self.local() if k.startswith(what)}, set(files))
 
     # -- Ctrl+Z, Ctrl+Maj+Z (avant : c'est l'opération d'avant qui était défaite)
     def test_undo_and_redo(self):

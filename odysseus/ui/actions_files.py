@@ -408,7 +408,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 left = fileops.vacant(str(old), homes)
                 # jamais par-dessus un élément arrivé entre-temps
                 step, back_as = job.part(i / len(items), 1 / len(items)), getattr(old, "back", None)
-                way = fileops.move_new(here, str(new), step, back_as)
+                way = fileops.move_new(here, str(new), step, back_as, res.aside)
                 del todo[id(pair)]
                 with contextlib.suppress(OSError):      # dossier créé là-bas, resté : un lien n'avait pas pu l'y suivre
                     folder = os.path.dirname(here)
@@ -453,6 +453,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 job.check_cancel()
                 put_back(where)
     finally:
+        fileops.find_aside(job, res)
         res.left, res.replaced = list(todo.values()), list(thrown.values())
         if replaced:
             trashwatch.settle()
@@ -1095,22 +1096,33 @@ class FileActions:
 
     def _let_go_later(self, aside: list):
         """Déplacés vers un NAS de la barre latérale : dans deux minutes, leurs originaux quittent la corbeille, s'il a toujours
-        les copies (`fileops.let_go`). Odysseus fermé d'ici là : ils y restent."""
-        def work():
-            GLib.idle_add(told, fileops.let_go(Job("", lambda _j: None), aside))
-
-        def told(lost) -> bool:
-            here = self.live()
-            here.sidebar.refresh_trash_count()
-            if lost:
-                # Traducteurs : {0} : noms de fichiers et de dossiers déplacés vers un NAS, qui a perdu le courant juste après
-                alert(here, tr("Vos originaux sont restés à la corbeille"),
-                      tr("Leurs copies ne sont pas retrouvées sur le serveur, qui a peut-être redémarré : {0}").format(
-                          describe_paths(lost)))
-            return False
+        les copies (`fileops.let_go`), même rangées ailleurs par nous entre-temps. Toutes les fenêtres fermées, Odysseus reste
+        jusque-là ; la session aussi fermée, les originaux restent à la corbeille."""
+        app, copies = Gio.Application.get_default(), [c for *_who, c in aside]
+        app.hold()
+        folder_prefs.followed.append(copies)
 
         def start() -> bool:
+            folder_prefs.followed[:] = [c for c in folder_prefs.followed if c is not copies]
             threading.Thread(target=work, daemon=True).start()
+            return False
+
+        def work():
+            lost = [place for place, *_rest in aside]
+            try:
+                lost = fileops.let_go(Job("", None), aside)
+            finally:
+                GLib.idle_add(told, lost)
+
+        def told(lost) -> bool:
+            n = len(lost)
+            if lost:
+                # Traducteurs : fichiers et dossiers déplacés vers un NAS, qui a peut-être perdu le courant juste après
+                alert(self.live(), ntr("Votre original est resté à la corbeille", "Vos originaux sont restés à la corbeille", n),
+                      ntr("Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a "
+                          "changé depuis.", "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, "
+                          "ou des fichiers ont changé depuis.", n) + "\n\n" + describe_paths(lost))
+            app.release()
             return False
         GLib.timeout_add_seconds(fileops.ASIDE_S, start)
 
@@ -1186,7 +1198,7 @@ class FileActions:
                       "Vos originaux sont tous restés à leur place.") + ("\n\n" + text if text else "")
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
-        alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
+        alert(self.live(), heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
     def _follow_moves(self, res: fileops.Result, since: float = float("inf")):
         folders = [(s, d) for s, d in res.new_moves if getattr(s, "folder", None)]

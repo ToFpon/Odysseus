@@ -381,14 +381,15 @@ class UndoAuditTest(unittest.TestCase):
         self.assertEqual(read(f"{self.d}/encore.txt"), "d")
 
     def test_empty_trash(self):
-        """Un dossier part d'un bloc (une demande par fichier, toutes refusées : 5 s pour 8 000) ; le reste est dit."""
+        """Un dossier part d'un bloc (une demande par fichier, toutes refusées : 5 s pour 8 000), un simple fichier sans même
+        demander à GVfs (il relit tout avant chacun : 50 s pour 4 000) ; le reste est dit."""
         if not gvfs():
             self.skipTest("corbeille GVfs (dbus-run-session)")
         w, asked = Win(), []
         for n in range(20):
             write(f"{self.d}/Gros/{n % 3}/{n}", "d")
-        write(f"{self.d}/reste", "d")
-        w._trash_paths([f"{self.d}/Gros", f"{self.d}/reste"])
+        write(f"{self.d}/reste/x", "d"), write(f"{self.d}/seul", "d")
+        w._trash_paths([f"{self.d}/{n}" for n in ("Gros", "reste", "seul")])
         kind = type(Gio.File.new_for_uri("trash:///"))
         real, everything = kind.delete, fileops.trash_items
 
@@ -411,8 +412,7 @@ class UndoAuditTest(unittest.TestCase):
                 self.assertEqual(LOG[-1], ("reste", [("reste", "refusé")]) if refused
                                  else ("toast", tr("Corbeille vidée")))
                 self.assertEqual([info.get_name() for info, _f in ours(None)], left)
-                self.assertIn("reste", asked)
-                self.assertNotIn("0", asked)
+                self.assertEqual(sorted(asked), ["Gros", "reste"] if refused else ["reste"])
 
     def test_undo_trash_uri_reused_in_another_folder(self):
         if not gvfs():

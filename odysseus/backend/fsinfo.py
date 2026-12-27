@@ -453,6 +453,8 @@ def unsure(path: str) -> bool:
     """Serveur ouvert par la barre latérale (GVfs : smb://, sftp://, ftp://…). Il garde jusqu'à une minute en mémoire ce qu'on
     lui envoie, et rien ne peut lui demander de le mettre sur son disque : ni GVfs, ni les bibliothèques qu'il emploie.
     Courant coupé là-bas dans la minute, il n'en reste rien."""
+    if "://" in path:
+        return path.partition(":")[0] in ("smb", "sftp", "ftp", "ftps", "dav", "davs", "afp", "nfs")
     return is_gvfs(path) and not is_gvfs_device(path) and not is_gio_only(path)
 
 

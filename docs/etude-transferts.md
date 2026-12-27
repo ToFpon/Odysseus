@@ -66,16 +66,22 @@ photos à la corbeille ; les fichiers extraits étaient vides et l'archive à la
 
 NAS ouvert par la barre latérale (« smb:// », par GVfs), 41 fichiers déplacés :
 
-| courant coupé là-bas… | perdus sur 41 |
-|---|---|
-| une seconde après « terminé », Nautilus | 40 |
-| une seconde après, Odysseus (cette branche n'y change rien) | 41 |
-| 10 secondes après | 40 |
-| 40 secondes après | 0 |
-| **essai à part**, une seconde après : les originaux attendent deux minutes à la corbeille | **0** (disque en ext4 et en btrfs) |
+| Courant coupé là-bas… : perdus sur 41 | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|
+| une seconde après « terminé » | 40 | 41 | **0** (disque en ext4 et en btrfs) |
+| 10 secondes après | | 40 | **0** |
+| 40 secondes après (45 pour « maintenant ») | | 0 | **0** |
 
-L'essai à part n'est pas dans cette branche : c'est à Tof de choisir. Les originaux d'un déplacement vers un tel NAS vont à la
-corbeille au lieu d'être supprimés, et en sortent tout seuls deux minutes plus tard si le NAS a toujours les copies.
+Le NAS répond « reçu » dès que c'est dans sa mémoire, et l'écrit sur son disque dans la demi-minute. Monté par fstab, on peut lui
+demander de l'écrire tout de suite ; ouvert par la barre latérale, non : ni GVfs ni la bibliothèque de Samba ne savent le faire.
+Choix de Tof, **« corbeille deux minutes »** : les originaux d'un déplacement vers un tel NAS vont à la corbeille au lieu d'être
+supprimés. Deux minutes plus tard, ils en sortent tout seuls, si le NAS a toujours les copies (leur taille, leur début et leur fin
+sont relus là-bas) et s'il n'y a rien de plus dans les originaux. Sinon ils y restent, et c'est dit.
+
+- Fermer la fenêtre n'y change rien, Odysseus reste jusque-là ; session fermée ou PC éteint, ils restent à la corbeille.
+- Là où il n'y a pas de corbeille (un téléphone, un autre NAS, un disque plein), et depuis Google Drive, où « supprimé » veut dire
+  pour de bon, c'est l'opération elle-même qui attend les deux minutes avant de vérifier et de retirer ; « Annuler » garde tout.
+- Ce que ça coûte : la place n'est rendue qu'au bout de deux minutes.
 
 ### Odysseus tué net
 
@@ -158,7 +164,7 @@ Un NAS (1 Gbit/s ; processeur émulé, donc des ordres de grandeur) : rien de pl
 
 Odysseus s'en charge :
 - aucun original ne part d'ici avant que sa copie soit complète, mise sur le disque de là-bas, et relue sur la clé si c'en est une
-  (un NAS ouvert par la barre latérale : voir plus bas) ;
+  (un NAS ouvert par la barre latérale ne sait pas répondre là-dessus : deux minutes d'attente, puis un contrôle) ;
 - « terminé » veut dire écrit sur la clé, noms compris ;
 - une opération coupée net est rangée au démarrage suivant ;
 - dans le doute, les deux restent, et c'est dit.
@@ -168,7 +174,8 @@ Dépend d'autrui, et reste écrit comme limite :
 - la mémoire propre à la clé, qui peut mentir une fois retirée ;
 - sur un NAS, un document échangé par un collègue contre un autre de même taille et de même date, à la nanoseconde près ;
 - un NAS dont le disque est usé, ou réglé pour répondre « écrit » sans écrire (« strict sync = no », NFS « async ») ;
-- un NAS ouvert par la barre latérale : ni GVfs ni la bibliothèque de Samba ne savent demander au serveur d'écrire sur son disque.
+- sur un NAS ouvert par la barre latérale, ce qu'on **réécrit** (photo pivotée, texte remplacé) : là, rien n'attend à la corbeille.
+  Et seuls le début, la fin et la taille d'une copie y sont vérifiés, pas le milieu.
 
 ## Rejouer
 

@@ -4,7 +4,7 @@ autre opération ou un autre programme change les fichiers : la réponse ne vaut
 
     dbus-run-session -- python3.12 -m unittest tests.test_questions
     dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple]
-        [--comme=cifs|vfat]                                                                                 le marathon
+        [--comme=cifs|vfat|barre]                                                                           le marathon
 """
 
 import builtins
@@ -32,7 +32,8 @@ from gi.repository import Gio, GLib
 import undo_audit_cases as cases
 from undo_audit_cases import Win, af, fileops, read, real_disk, tr, write
 
-from odysseus.backend import archive, batchrename, fsinfo, images, keep, media, pdf, photometa, playlist, search, tools
+from odysseus.backend import archive, batchrename, folder_prefs, fsinfo, images, keep, media, pdf, photometa, playlist  # noqa: E501
+from odysseus.backend import search, tools
 from odysseus.backend.engine import Job, Original, ToolError, normal_mode
 from odysseus.ui import actions_archives as aa
 from odysseus.ui import pdf_dialogs, properties
@@ -121,11 +122,13 @@ def opened(*paths):
 
 @contextlib.contextmanager
 def taken_for(kind: str, where: str):
-    """Odysseus croit que where est un support d'un autre genre : « cifs », un NAS monté par fstab ; « vfat », une clé.
-    Rien n'y est sûr que la taille et la date. (Les vrais ont été essayés dans une machine virtuelle : voir CLAUDE.md.)"""
-    mounts, where = fsinfo.mounts, os.path.realpath(where)
-    with mock.patch.object(fsinfo, "mounts", lambda: [(where, kind)] + mounts()), \
-            mock.patch.object(fileops, "_exchange", lambda _a, _b: False):
+    """Odysseus croit que where est un support d'un autre genre : « cifs », un NAS monté par fstab ; « vfat », une clé ;
+    « barre », un NAS ouvert par la barre latérale, qui peut encore tout perdre (`fsinfo.unsure`). Rien n'y est sûr que la
+    taille et la date. (Les vrais ont été essayés dans une machine virtuelle : voir CLAUDE.md.)"""
+    mounts, where, unsure = fsinfo.mounts, os.path.realpath(where), kind == "barre"
+    with mock.patch.object(fsinfo, "mounts", lambda: [(where, "cifs" if unsure else kind)] + mounts()), \
+            mock.patch.object(fsinfo, "unsure", lambda p: unsure and f"{os.path.realpath(p)}/".startswith(where + "/")), \
+            mock.patch.object(fileops, "ASIDE_S", 0), mock.patch.object(fileops, "_exchange", lambda _a, _b: False):
         yield
 
 
@@ -1730,6 +1733,207 @@ class ShortcutTest(ColleagueTest):
         return w
 
 
+class SidebarNasTest(_Quiet):
+    """NAS de la barre latérale (`fsinfo.unsure`), imité par un dossier d'un autre disque. Il garde un moment en mémoire ce qu'on
+    lui envoie, et rien ne peut lui demander de l'écrire : rien d'ici ne part pour de bon avant deux minutes, ni sans qu'il ait
+    toujours les copies. Avant, son courant coupé une seconde après « terminé » emportait tout. (De vrais : `share_cases`, et
+    `kernel_vm.sh epreuve apres … smb`.)"""
+
+    def setUp(self):
+        super().setUp()
+        if os.stat("/dev/shm").st_dev == os.stat(self.d).st_dev:
+            self.skipTest("pas de second disque")
+        self.nas, self.later, self.w = tempfile.mkdtemp(dir="/dev/shm"), [], Window("merge")
+        self.addCleanup(shutil.rmtree, self.nas, True)
+        self.w._let_go_later = self.later.extend                 # la fenêtre, elle, attend
+        self.trash = f"{os.environ['XDG_DATA_HOME']}/Trash/files"
+        self.others = set(os.listdir(self.trash)) if os.path.isdir(self.trash) else set()
+        for module, name, new in ((fsinfo, "unsure", lambda p: p.startswith(self.nas)), (fileops, "ASIDE_S", 1)):
+            patch = mock.patch.object(module, name, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def move(self, *names):
+        self.w.run_transfer([f"{self.d}/{n}" for n in names], self.nas, move=True)
+
+    def waiting(self) -> dict:
+        """Ce qui attend à la corbeille, sous son nom d'avant (elle numérote les homonymes)."""
+        out = {}
+        for path, data in tree(self.trash).items():
+            name, *below = path.split("/")
+            if name not in self.others:
+                note = GLib.KeyFile()
+                note.load_from_file(f"{os.path.dirname(self.trash)}/info/{name}.trashinfo", GLib.KeyFileFlags.NONE)
+                out["/".join([os.path.basename(note.get_string("Trash Info", "Path")), *below])] = data
+        return out
+
+    def let_go(self) -> list:
+        """Deux minutes après : ceux qui y restent."""
+        aside, self.later[:] = list(self.later), []
+        return [os.path.basename(p) for p in fileops.let_go(Job("", None), aside)]
+
+    def test_merged(self):
+        """Fusionné avec celui du NAS : ses sous-dossiers nouveaux là-bas partent chacun d'un bloc, le reste un par un."""
+        files = ["Photos/a", "Photos/2025/b", "Photos/2026/Noël/c", "Photos/2026/d"]
+        for f in files:
+            write(f"{self.d}/{f}", f)
+        write(f"{self.nas}/Photos/2025/z", "là-bas")
+        before = tree(self.d)
+        self.move("Photos")
+        self.assertEqual((tree(self.d), SAID), ({}, []))
+        self.assertEqual(self.waiting(), {"a": files[0], "b": files[1], "2026/Noël/c": files[2], "2026/d": files[3]})
+        self.assertEqual((self.let_go(), self.waiting()), ([], {}))
+        self.w.undo()
+        self.assertEqual((tree(self.d), tree(self.nas)), (before, {"Photos/2025/z": "là-bas"}))
+
+    def test_undo_and_redo(self):
+        """Pareil quand c'est Ctrl+Z ou Ctrl+Maj+Z qui envoie au NAS."""
+        write(f"{self.nas}/Films/x", "x")
+        self.w.run_transfer([f"{self.nas}/Films"], self.d, move=True)
+        self.assertEqual(self.later, [])                          # vers ce PC : rien à attendre
+        self.w.undo()
+        self.assertEqual((tree(self.d), tree(self.nas), self.waiting()), ({}, {"Films/x": "x"}, {"Films/x": "x"}))
+        self.assertEqual((self.let_go(), self.waiting()), ([], {}))
+        write(f"{self.d}/doc", "doc")
+        self.move("doc")
+        self.w.undo()                                             # avant la fin des deux minutes
+        self.assertEqual((read(f"{self.d}/doc"), self.waiting()), ("doc", {"doc": "doc"}))
+        self.assertEqual((self.let_go(), self.waiting()), ([], {}))
+        self.w.redo()
+        self.assertEqual((read(f"{self.nas}/doc"), self.waiting()), ("doc", {"doc": "doc"}))
+        self.assertEqual((self.let_go(), self.waiting()), ([], {}))
+
+    def test_what_it_lost(self):
+        """Ce que laisse une coupure de courant : la copie manque, elle est vide, coupée, ou pleine de zéros à la bonne taille.
+        La même chose pour ce PC, quand il n'a pas de corbeille et qu'il attend lui-même."""
+        data, size = os.urandom(200_000), 200_000
+        ways = {"rien": None, "manque": os.remove, "vide": lambda p: os.truncate(p, 0), "coupée": lambda p: os.truncate(p, 150_000)}
+        for way, at in ("début", 0), ("fin", size - 1000):
+            def zeros(p, at=at):
+                with open(p, "r+b") as f:
+                    f.seek(at)
+                    f.write(bytes(1000))
+            ways["zéros, " + way] = zeros
+        refuse = GLib.Error.new_literal(Gio.io_error_quark(), "pas de corbeille", Gio.IOErrorEnum.NOT_SUPPORTED)
+        for way, spoil in ways.items():
+            for trash in (True, False):
+                with self.subTest(way, trash=trash):
+                    with open(f"{self.d}/film", "wb") as f:
+                        f.write(data)
+                    seal = os.stat(f"{self.d}/film")
+
+                    def outwait(_job):
+                        if spoil:
+                            spoil(f"{self.nas}/film")
+                            if os.path.exists(f"{self.nas}/film"):
+                                os.utime(f"{self.nas}/film", ns=(seal.st_atime_ns, seal.st_mtime_ns))
+                    if trash:
+                        self.move("film")
+                        outwait(None)
+                        self.assertEqual(self.let_go(), ["film"] if spoil else [])
+                    else:
+                        with mock.patch.object(fileops, "outwait", outwait), \
+                                mock.patch.object(fileops, "_to_trash", side_effect=refuse), \
+                                mock.patch.object(fileops, "_trust", lambda _p: "loose"):
+                            self.move("film")
+                        self.assertEqual(os.path.exists(f"{self.d}/film"), bool(spoil))
+                    shutil.rmtree(self.nas), os.mkdir(self.nas)
+
+    def test_never_copied(self):
+        """Un téléchargement arrive dans le dossier à l'instant où il part ; un programme enregistre encore dans un fichier qu'il
+        tenait ouvert ; un sous-dossier ne se laisse pas lire. Le serveur n'en a rien : ils partaient avec le reste."""
+        write(f"{self.d}/Dossier/a", "a"), write(f"{self.d}/doc", "doc"), write(f"{self.d}/Autre/fermé/secret", "secret")
+        real = fileops._to_trash
+
+        def arriving(place):
+            if place.endswith("/Dossier"):
+                write(f"{place}/film.part", "jamais copié")
+            real(place)
+        with open(f"{self.d}/doc", "a") as editor, mock.patch.object(fileops, "_to_trash", arriving):
+            self.move("Dossier", "doc")
+            editor.write(", et la suite")
+        self.assertEqual(self.let_go(), ["Dossier", "doc"])
+        self.assertEqual(self.waiting(), {"Dossier/a": "a", "Dossier/film.part": "jamais copié", "doc": "doc, et la suite"})
+        os.chmod(f"{self.d}/Autre/fermé", 0)
+        with no_privilege():
+            self.move("Autre")
+        os.chmod(f"{self.d}/Autre/fermé", 0o700)
+        self.assertEqual((self.let_go(), read(f"{self.d}/Autre/fermé/secret")), ([], "secret"))
+
+    def test_folder_that_cannot_leave(self):
+        """Rangé dans un dossier en lecture seule : lui reste, et c'est dit ; ce qu'il contient part."""
+        write(f"{self.d}/Fermé/Dossier/a", "a")
+        os.chmod(f"{self.d}/Fermé", 0o555)
+        with no_privilege():
+            self.move("Fermé/Dossier")
+        os.chmod(f"{self.d}/Fermé", 0o755)
+        self.assertEqual((tree(self.d), self.waiting(), len(SAID)), ({"Fermé/Dossier": ""}, {"a": "a"}, 1))
+        self.assertEqual((self.let_go(), self.waiting()), ([], {}))
+
+    def test_no_trash(self):
+        """Téléphone, autre NAS, disque plein : c'est l'opération qui attend, une fois pour tous, puis regarde encore."""
+        for code in (Gio.IOErrorEnum.NOT_SUPPORTED, Gio.IOErrorEnum.NO_SPACE):
+            for lost in (False, True):
+                with self.subTest(code, lost=lost):
+                    SAID.clear()
+                    write(f"{self.d}/Dossier/Sous/a", "a"), write(f"{self.d}/Dossier/b", "b"), write(f"{self.d}/doc", "doc")
+                    waited = []
+
+                    def outwait(_job):
+                        waited.append(sorted(tree(self.d)))
+                        if lost:
+                            write(f"{self.nas}/Dossier/b", "")          # il a redémarré : il n'en a que le nom
+
+                    def refuse(_place):
+                        raise GLib.Error.new_literal(Gio.io_error_quark(), "pas de corbeille", code)
+                    with mock.patch.object(fileops, "outwait", outwait), mock.patch.object(fileops, "_to_trash", refuse):
+                        self.move("Dossier", "doc")
+                    self.assertEqual((waited, self.later), ([["Dossier/Sous/a", "Dossier/b", "doc"]], []))
+                    self.assertEqual((tree(self.d), len(SAID)), ({"Dossier/b": "b"}, 1) if lost else ({}, 0))
+                    shutil.rmtree(self.nas), os.mkdir(self.nas)
+
+    def test_stopped_while_waiting(self):
+        """« Annuler » pendant cette attente : les originaux restent, leurs copies aussi, et c'est dit."""
+        write(f"{self.d}/doc", "doc")
+        refuse = GLib.Error.new_literal(Gio.io_error_quark(), "pas de corbeille", Gio.IOErrorEnum.NOT_SUPPORTED)
+        with mock.patch.object(fileops, "_to_trash", side_effect=refuse), \
+                mock.patch.object(fileops, "ntr", side_effect=lambda one, *_n: af.manager.current.cancel() or one):
+            self.move("doc")
+        self.assertEqual((tree(self.d), tree(self.nas), len(SAID)), ({"doc": "doc"}, {"doc": "doc"}, 1))
+        self.assertEqual(cases.LOG[-1][1], "cancelled")
+
+    def test_put_elsewhere_there(self):
+        """Renommées par nous sur le NAS pendant ces deux minutes, les copies sont suivies."""
+        write(f"{self.d}/Vacances/a", "a"), write(f"{self.d}/Vacances/b", "b")
+        self.move("Vacances")
+        folder_prefs.followed.append([copies for *_who, copies in self.later])
+        self.addCleanup(folder_prefs.followed.clear)
+        for old, new in (("Vacances", "Été"), ("Été/a", "Été/c")):
+            os.rename(f"{self.nas}/{old}", f"{self.nas}/{new}")
+            folder_prefs.follow([(f"{self.nas}/{old}", f"{self.nas}/{new}")])
+        self.assertEqual((self.let_go(), self.waiting()), ([], {}))
+
+    def test_silent_server(self):
+        """Il ne répond plus : tout reste, sans l'attendre pour chacun."""
+        for n in "abc":
+            write(f"{self.d}/{n}", n)
+        self.move("a", "b", "c")
+        mute = GLib.Error.new_literal(Gio.io_error_quark(), "", Gio.IOErrorEnum.CANCELLED)
+        with mock.patch.object(fileops, "really_there", side_effect=mute) as asked:
+            self.assertEqual(self.let_go(), ["a", "b", "c"])
+        self.assertEqual((asked.call_count, len(self.waiting())), (1, 3))
+
+    def test_thrown_again_by_the_user(self):
+        """Sorti de la corbeille, puis jeté de nouveau par l'utilisateur, à la même adresse : c'est à lui d'en décider."""
+        write(f"{self.d}/doc", "doc")
+        self.move("doc")
+        time.sleep(1.1)                                           # la corbeille note l'heure à la seconde
+        fileops.restore_from_trash(Job("", None), [uri for _place, uri, *_rest in self.later])
+        self.assertEqual(read(f"{self.d}/doc"), "doc")
+        fileops.trash(Job("", None), [f"{self.d}/doc"])
+        self.assertEqual((self.let_go(), self.waiting()), ([], {"doc": "doc"}))
+
+
 class ExtractionTest(_Quiet):
     """Extraire avec « Remplacer » : l'ancien était supprimé pour de bon, et Ctrl+Z défaisait l'opération d'avant."""
 
@@ -2506,7 +2710,8 @@ class Marathon:
     trash=False : comme sur un partage réseau, ce qu'on remplace est perdu — la question l'a donc montré, ou « Appliquer à
     tous » portait sur des conflits pareils, d'éléments qui étaient déjà là. plain : simple utilisateur, que les dossiers
     en lecture seule arrêtent
-    (`no_privilege`) ; un refus est permis, mais dit. like : le dernier disque passe pour un NAS ou une clé (`taken_for`).
+    (`no_privilege`) ; un refus est permis, mais dit. like : le dernier disque passe pour un NAS ou une clé (`taken_for`) ;
+    « barre » : les originaux déplacés là-bas attendent à la corbeille, et en sortent un peu plus tard (do_let_go).
     Limites connues, là : un élément choisi, échangé pendant une question sur un AUTRE, part à la place du premier (sauf
     pour supprimer) ; clé seulement : un vieux document rangé après « pour tous », dans un autre dossier que celui de la
     question, ne se voit pas."""
@@ -2522,6 +2727,8 @@ class Marathon:
         self.w._ask_conflict = self.ask
         self.other._ask_conflict = lambda _c: ("skip", False)
         self.w._offer_delete = lambda left: SAID.append(f"supprimer ? {left}")
+        self.w._let_go_later = self.other._let_go_later = self.put_off
+        self.later: list = []            # originaux à la corbeille, NAS de la barre latérale : (Result.aside, leurs copies)
         self.known: set = set()          # tous les documents, sauf ceux qu'on a détruits exprès
         self.fixed: dict = {}            # document -> (où quelqu'un d'autre l'a posé, en combien d'exemplaires)
         self.log: list = []
@@ -2702,8 +2909,8 @@ class Marathon:
         if len(self.paths()) < 20:
             self.fill()
         rnd, paths = self.rnd, self.paths()
-        kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract", "compress", "replace", "chmod"],
-                           [10, 3, 1, 5, 2, 1, 3, 3, 3, 2])[0]
+        kind = rnd.choices(["move", "copy", "trash", "undo", "redo", "delete", "extract", "compress", "replace", "chmod", "let_go"],
+                           [10, 3, 1, 5, 2, 1, 3, 3, 3, 2, 5 * bool(self.later)])[0]
         self.busy, self.said, self.all, self.fixed = rnd.random() < 0.6, [], [], {}
         dest = rnd.choice(self.paths(folders=True))
         kinds: dict = {}
@@ -2713,13 +2920,16 @@ class Marathon:
         before, state, stack = self.everything(), self.state(), len(self.w.undo_stack)
         self.before, self.dest, self.gone, self.given = before, dest, set(), self.contents(self.chosen)
         self.sources = set(self.docs(*self.chosen))
-        held = {doc: os.stat(path).st_ino for path, doc in self.everything(trash=True).items()}
+        held: dict = {}                                 # celui de l'arbre d'abord, pas son double à la corbeille
+        for path, doc in self.everything(trash=True).items():
+            held.setdefault(doc, os.stat(path).st_ino)
         self.log = [kind if kind in ("undo", "redo") else
                     f"{kind} {[self.short(p) for p in self.chosen]} -> {self.short(dest)}"]
         SAID.clear()
         DONE[kind] += 1
         with mock.patch.object(fileops, "_retire", fileops._retire if self.trash else lambda _place: False), \
                 mock.patch.object(fileops, "throw", fileops.throw if self.trash else lambda _j, paths: list(paths)), \
+                mock.patch.object(fileops, "set_aside", fileops.set_aside if self.trash else lambda *_args: False), \
                 self.maybe_stopped(kind):
             getattr(self, "do_" + kind)(dest)
         problem = self.check()
@@ -2738,7 +2948,7 @@ class Marathon:
     @contextlib.contextmanager
     def maybe_stopped(self, what: str):
         """« Annuler », une fois sur cinq, n'importe où."""
-        stop = 0 if self.busy or self.rnd.random() < 0.8 else self.rnd.randint(1, 12)
+        stop = 0 if self.busy or what == "let_go" or self.rnd.random() < 0.8 else self.rnd.randint(1, 12)
         cases.LOG.clear()
         with stopped_at(stop):
             yield
@@ -2773,9 +2983,13 @@ class Marathon:
         return path.startswith(into) and os.path.lexists(f"{path}/{path[len(into):].split('/')[0]}")
 
     def renumber(self, held: dict):
-        """Une copie est un document de plus : avec le même contenu, sa perte ne se verrait pas."""
+        """Une copie est un document de plus : avec le même contenu, sa perte ne se verrait pas. Sauf celle dont l'original
+        attend à la corbeille : il faut toujours l'un ou l'autre."""
+        pairs = {p for _aside, copies in self.later for some in copies for p in some if os.path.isfile(p)}
         for doc, places in self.docs(*self.roots, *self.trashes).items():
-            for path in sorted(places, key=lambda p: os.stat(p).st_ino != held.get(doc))[1:]:       # l'original d'abord
+            places.sort(key=lambda p: os.stat(p).st_ino != held.get(doc))                           # l'original d'abord
+            thrown = {p for p in places if p.startswith(tuple(self.trashes))}
+            for path in [p for p in places if p not in pairs | thrown] if thrown and pairs.intersection(places) else places[1:]:
                 self.new(path)
 
     def do_move(self, dest):
@@ -2826,6 +3040,19 @@ class Marathon:
         if o.delete_after and not self.trash:            # l'archive en garde la seule copie : pas d'annulation
             self.gone = {"", *self.docs(*self.chosen)}
         self.w._run_create(self.chosen, f"{dest}/lot.{o.fmt}", o, each)
+
+    def put_off(self, aside: list):
+        self.later.append((aside, [copies for *_who, copies in aside]))
+        folder_prefs.followed.append(self.later[-1][1])
+
+    def do_let_go(self, _dest):
+        """Les deux minutes sont passées pour l'un de ces déplacements."""
+        aside, copies = self.later.pop(self.rnd.randrange(len(self.later)))
+        folder_prefs.followed[:] = [c for c in folder_prefs.followed if c is not copies]
+        left = fileops.let_go(Job("", None), aside)
+        DONE["sortis"] += len(aside) - len(left)
+        DONE["gardés"] += len(left)
+        self.log[0] += f" {[self.short(place) for place, *_rest in aside]}, gardés {[self.short(p) for p in left]}"
 
     def do_replace(self, _dest):
         old, new = self.rnd.sample(".:", 2)
@@ -2880,7 +3107,8 @@ class MarathonTest(_Quiet):
         for at, (second, trash, plain, like, link) in enumerate((
                 (False, True, False, "", False), (True, True, False, "", False), (False, False, False, "", False),
                 (False, True, True, "", False), (True, False, True, "", False), (True, True, False, "cifs", True),
-                (True, False, False, "cifs", False), (False, True, False, "vfat", True))):
+                (True, False, False, "cifs", False), (False, True, False, "vfat", True), (True, True, False, "barre", False),
+                (True, False, False, "barre", False))):
             disk, top = f"{self.d}/disque{at}", tempfile.mkdtemp(dir=self.d)
             disk = disk if second and real_disk(self, disk) else ""
             with no_privilege() if plain else taken_for(like, disk or top) if like else contextlib.nullcontext():
@@ -2890,6 +3118,7 @@ class MarathonTest(_Quiet):
                 for i in range(self.STEPS):
                     problem = world.step()
                     self.assertFalse(problem, f"graine {self.SEED + at}, pas {i} : {problem}")
+                folder_prefs.followed.clear()
 
 
 if __name__ == "__main__":

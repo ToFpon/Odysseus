@@ -117,8 +117,10 @@ pendant() {      # pendant TYPE Mo PROGRAMME… : le courant saute quand tant de
 apres() {        # apres TYPE SECONDES [ext4|btrfs] PROGRAMME… : le courant saute après la fin d'un déplacement
   local type=$1 after=$2 fs=ext4 prog; shift 2; case $1 in ext4 | btrfs) fs=$1; shift;; esac
   for prog in "$@"; do
-    server $type $fs; $trial prepare 40 1000000 1 62914560; sleep 6; through /mnt/coup $prog > /tmp/dit; sleep "$after"
-    echo "== $type ($fs), $prog : courant du NAS coupé $after s après la fin"; power_cut; cat /tmp/dit; kept
+    server $type $fs; $trial prepare 40 1000000 1 62914560; sleep 6; rm -f /tmp/{deplace,revenu,fini}
+    (through /mnt/coup $prog > /tmp/dit; touch /tmp/fini) & until [ -e /tmp/deplace ] || [ -e /tmp/fini ]; do sleep 0.1; done
+    sleep "$after"; echo "== $type ($fs), $prog : courant du NAS coupé $after s après la fin"; power_cut; touch /tmp/revenu
+    until [ -e /tmp/fini ]; do sleep 0.2; done; cat /tmp/dit; kept
   done; off
 }
 echange() {      # echange PROGRAMME… : NFS ; on déplace vers ici un film, huit documents, un film. Pendant le premier film, un

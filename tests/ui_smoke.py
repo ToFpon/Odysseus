@@ -7050,7 +7050,8 @@ def colonnes_glisser_deposer(win):
 @step
 def originaux_a_la_corbeille(win):
     """Déplacer vers un NAS de la barre latérale : il garde un moment en mémoire ce qu'il reçoit. Les originaux attendent à la
-    corbeille ; ses copies toujours là, ils en sortent seuls, sinon ils y restent, et c'est dit."""
+    corbeille ; ses copies toujours là, même rangées ailleurs par nous, ils en sortent seuls ; sinon ils y restent, et c'est
+    dit. Ctrl+Q entre-temps : Odysseus finit d'abord."""
     from odysseus.backend import fileops, fsinfo
     from odysseus.ui import actions_files
     if GVFSD is None or not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
@@ -7061,14 +7062,17 @@ def originaux_a_la_corbeille(win):
     fsinfo.unsure, fileops.ASIDE_S = lambda path: path.startswith(nas), 2
     thrown, toasts, toast = os.path.join(GLib.get_user_data_dir(), "Trash", "files"), [], actions_files.toast
     actions_files.toast = lambda _w, text, *a_, **k: toasts.append(text)
+
+    def pack(name):
+        base = tempfile.mkdtemp(dir=D, prefix="serveur ")
+        os.mkdir(os.path.join(base, name))
+        for n in ("a.txt", "b.txt"):
+            with open(os.path.join(base, name, n), "w", encoding="utf-8") as f:
+                f.write(n * 100)
+        return base
     try:
-        for lost in (False, True):
-            base = tempfile.mkdtemp(dir=D, prefix="serveur ")
-            os.mkdir(os.path.join(base, "Rapports"))
-            for n in ("a.txt", "b.txt"):
-                with open(os.path.join(base, "Rapports", n), "w", encoding="utf-8") as f:
-                    f.write(n * 100)
-            before = Gtk.Window.list_toplevels()
+        for copy in ("là", "rangée ailleurs", "disparue"):
+            lost, base, before = copy == "disparue", pack("Rapports"), Gtk.Window.list_toplevels()
             win.run_transfer([os.path.join(base, "Rapports")], nas, move=True)
             yield wait_jobs()
             check(os.listdir(base) == [] and sorted(os.listdir(nas + "/Rapports")) == ["a.txt", "b.txt"], "déplacé sur le NAS")
@@ -7078,17 +7082,59 @@ def originaux_a_la_corbeille(win):
                   f"l'original attend à la corbeille, et c'est dit ({toasts})")
             if lost:
                 shutil.rmtree(nas + "/Rapports")
+            elif copy != "là":
+                os.mkdir(nas + "/Archives")
+                win.run_transfer([nas + "/Rapports"], nas + "/Archives", move=True)
+                yield wait_jobs()
             yield Wait(8, until=lambda: "Rapports" not in os.listdir(thrown) or [
                 w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)])
             alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
             told = [(w.get_heading(), w.get_body()) for w in alerts]
-            check(("Rapports" in os.listdir(thrown)) == lost == bool(told) and all("Rapports" in b for _h, b in told),
-                  f"{'copie disparue : il y reste, et c est dit' if lost else 'copie bien là : il en est sorti tout seul'} ({told})")
+            check(("Rapports" in os.listdir(thrown)) == lost and [h for h, _b in told] == [
+                ntr("Votre original est resté à la corbeille", "Vos originaux sont restés à la corbeille", 1)] * lost
+                  and all("Rapports" in b for _h, b in told), f"copie {copy} : l'original "
+                  + ("reste à la corbeille, et c'est dit" if lost else "en est sorti tout seul") + f" ({told})")
             for w in alerts:
                 w.close()
             toasts.clear()
-            if not lost:
-                shutil.rmtree(nas + "/Rapports")
+            shutil.rmtree(nas + "/Rapports", ignore_errors=True)
+        child = """if 1:
+            import os, sys, time
+            sys.path.insert(0, sys.argv[1])
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gio, GLib
+            from odysseus.app import OdysseusApp
+            from odysseus.backend import fileops, fsinfo
+            here, nas, thrown = sys.argv[2:]
+            fsinfo.unsure, fileops.ASIDE_S = lambda path: path.startswith(nas), 3
+            app, said = OdysseusApp(), []
+            app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
+
+            def start():
+                app._window().run_transfer([here + "/Comptes"], nas, move=True)
+                GLib.timeout_add(50, leave)
+
+            def leave():
+                if os.path.exists(here + "/Comptes") or app._held:
+                    return True
+                said.extend(["Comptes" in os.listdir(thrown), time.monotonic()])
+                app._quit()
+                said.append(len(app.get_windows()))
+            app.connect("window-added", lambda _a, _w: GLib.timeout_add(300, start) if not said else None)
+            app.run(["odysseus", here])
+            waiting, since, windows = said
+            print(waiting, windows, time.monotonic() - since > 2, "Comptes" in os.listdir(thrown))
+        """
+        got = []
+        threading.Thread(target=lambda: got.append(subprocess.run(
+            [sys.executable, "-c", child, ROOT, pack("Comptes"), nas, thrown], capture_output=True, text=True, timeout=40)),
+            daemon=True).start()
+        yield Wait(45, until=lambda: got)
+        out = got[0].stdout.strip().splitlines()[-1:] if got else []
+        check(out == ["True 0 True False"] and "CRITICAL" not in got[0].stderr,
+              f"Ctrl+Q : plus de fenêtre, il reste le temps qu'il faut, puis s'arrête ({out}, {got and got[0].stderr[-300:]})")
     finally:
         fsinfo.unsure, fileops.ASIDE_S = real, delay
         actions_files.toast = toast

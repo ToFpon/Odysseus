@@ -52,8 +52,12 @@ class JobManager(GObject.Object):
         def finished(j: Job):
             self.emit("changed")
             self.emit("job-finished", j)
-            if on_done:
-                on_done(j)
+            try:
+                if on_done:
+                    on_done(j)
+            finally:
+                j.closed = True
+                self.emit("changed")
             return False
 
         job.subscribe(notify)

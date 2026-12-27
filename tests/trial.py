@@ -48,6 +48,12 @@ def move(code: str, to: str, how: str = ""):
     done = job.result or job.partial
     said = {job.error, *(m for _p, m in done.errors if done)} - {""}
     print(f"  Odysseus : {job.state}, {len(done.errors) if done else 0} erreurs", *sorted(said)[:2], getattr(done, "liar", "") or "")
+    if aside := getattr(done, "aside", None):            # NAS de la barre latérale : « deux minutes » après, il a redémarré
+        pathlib.Path("/tmp/deplace").touch()
+        while not os.path.exists("/tmp/revenu"):
+            time.sleep(0.2)
+        left = [os.path.basename(p) for p in fileops.let_go(Job("", None), aside)]
+        print(f"  deux minutes après : {len(aside) - len(left)} originaux sortis de la corbeille, gardés : {left}")
 
 
 def pack(code: str, to: str, how: str = ""):
