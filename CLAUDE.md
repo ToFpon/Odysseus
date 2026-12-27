@@ -377,6 +377,12 @@ seulement pour ce qui était là à la question (`told`, `_later` : date de modi
 depuis par un autre programme, même pendant la copie, la question est reposée pour lui — sur un partage sans corbeille, la
 version d'un collègue était perdue. Redit « pour tous » : plus rien n'est demandé, sinon une question par fichier quand une
 autre copie arrive au même endroit. `test_saved_after_the_answer`, `test_saved_by_someone_else` (vrais WebDAV et SFTP).
+Ni pour ce que contient un dossier arrivé, ou touché, depuis (`entered` : dossier où l'on verse, y compris pendant sa propre
+question), ni pour ce qu'un autre met à la place d'un homonyme que nous venions de poser (`ours` : son état en le posant).
+Dossier d'arrivée ou de fusion échangé contre un autre entre deux de ses fichiers (`homes`) : tout s'arrête, et c'est dit (NAS :
+la question est reposée, sauf dans un dossier fusionné, limite). Trouvés par le marathon « barre » sans corbeille, où c'était perdu
+(3.0.0 et avant ; un pas sur mille). `test_folder_arrived_after_the_answer`, `test_folder_swapped_while_it_fills`,
+`test_saved_over_a_namesake`.
 Avant (2.9.17) : dit pour deux fichiers, il emportait tout un DOSSIER du même nom, sans le montrer — perdu pour de bon sur un
 partage ou à l'extraction ; et de deux homonymes choisis ensemble (résultats de recherche), le second remplaçait le premier.
 La question sur un DOSSIER à remplacer le dit (« effacer tous les fichiers dans ce dossier », libellé de Nautilus). `AllTest`.
@@ -412,11 +418,11 @@ tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre 
 lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question
 reposée : remplacé ; clé, NAS : les éléments choisis suivants n'y sont pas vérifiés, et un FICHIER de NAS ne se reconnaît qu'à sa
-taille et à sa date (« pour tous », clé comprise : un vieux fichier rangé entre-temps dans un AUTRE dossier que celui de la
-question, sauf en NFS, ou de mêmes taille et date ; une date à la minute près sur FTP) ; fichier tout neuf posé là où un autre
-programme vient d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur
-nom ; dossier versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais
-Ctrl+Z ne range pas tout.
+taille et à sa date (« pour tous », clé comprise : un vieux fichier, ou un dossier entier, rangé entre-temps dans un AUTRE dossier
+que celui de la question, sauf un fichier en NFS, ou de mêmes taille et date ; une date à la minute près sur FTP) ; fichier tout
+neuf posé là où un autre programme vient d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées
+sont désignées par leur nom ; dossier versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi
+aussi : rien de perdu, mais Ctrl+Z ne range pas tout.
 CTRL+Z APRÈS UN OUTIL (compresser, extraire, PDF, images, son, liste de lecture, « Restaurer » ; demande de Tof, décembre 2026 ;
 `ToolTest` de question_cases, `annuler_outils` d'ui_smoke). Avant, rien n'était noté : Ctrl+Z défaisait l'opération d'AVANT, sans
 un mot. RÈGLE : un outil qui écrit passe par `FileActions.run_tool` (ou `_run`), jamais par `manager.submit`, et note au fur et à

@@ -1176,6 +1176,8 @@ class _Copier:
         self.sticky: dict = {}       # décision « pour tous » par type de conflit (voir decide)
         self.told: dict = {}         # « Remplacer » pour tous : date de la question ; 0, redit malgré un changement
         self.listed: dict = {}       # … dossier -> ce qu'il contenait alors (`_around`), sur une clé ou un NAS
+        self.entered: dict = {}      # … dossier où l'on verse -> quand ; 0, rien n'y avait changé depuis cette date
+        self.ours: dict = {}         # … posé par nous depuis cette date -> son `_state` : homonymes choisis ensemble
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
@@ -1255,11 +1257,14 @@ class _Copier:
         """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous :
         d'après ce que contenait alors le dossier, sinon d'après sa date. FAT la tient à 2 secondes près, un partage à la
         seconde, et l'horloge d'un NAS n'est pas la nôtre : à venir, elle ne dit rien."""
+        trust, margin = _trust(dst), 2 * 10**9
+        if dst in self.ours:
+            return self.ours[dst] not in (None, _state(dst, trust))
         fsinfo.ask_server(dst)
-        s, trust, margin = os.lstat(dst), _trust(dst), 2 * 10**9
+        s = os.lstat(dst)
         if (then := self.listed.get(os.path.dirname(dst))) is not None:
             return then.get(os.path.basename(dst)) != (s.st_size, s.st_mtime_ns)
-        changed = s.st_ctime_ns if trust != "loose" and s.st_nlink == 1 else 0
+        changed = s.st_ctime_ns if trust != "loose" and (s.st_nlink == 1 or st.S_ISDIR(s.st_mode)) else 0
         since, until = told - (0 if trust == "firm" else margin), time.time_ns() + margin
         return any(since < date < until for date in (s.st_mtime_ns, changed))
 
@@ -1275,10 +1280,12 @@ class _Copier:
         # pour tout un dossier, ni pour un élément choisi que cette opération vient d'y poser (homonymes)
         alike = c.src_is_dir, c.dst_is_dir, any(p in self.made for p in _ancestors(c.dst))
         told = self.told.get(alike)
+        if kind == "dir" and (c.again or c.dst not in self.entered):       # nous n'y avons encore rien mis
+            self.entered[c.dst] = when if c.again or any(t and self._later(c.dst, t) for t in self.told.values()) else 0
         if not answer or answer[1] is None:
             choice, there = self.sticky.get(alike) or self.sticky.get(kind), None
-            if choice == "replace" and told and not alike[2]:
-                if c.again or self._later(c.dst, told):
+            if choice == "replace" and told:
+                if c.again or self._later(c.dst, told) or any(self.entered.get(up, 0) > told for up in _ancestors(c.dst)):
                     choice, c.again = None, c.again or 2       # elle ne valait pas pour ce qui n'existait pas encore
                 else:
                     there = _seen(c.dst, self.homes)
@@ -1294,17 +1301,22 @@ class _Copier:
             self.waited += time.monotonic() - start
             self.exposed = len(self.copied)
             answer = (choice, me, there)
+            self.homes.update(homes)
         choice, me, there = answer
         if choice == "cancel":
             raise Cancelled()
-        if me is None:
-            return answer
-        for place in (there, me):
+        for place in filter(None, (there, me)):
             try:
                 check_home(place)
             except OSError as e:
                 self.stopped.append((os.path.dirname(place), e.strerror or str(e)))
                 raise Cancelled() from None
+        if choice == "merge":                                  # c'est celui-là qu'on remplit, pas un autre du même nom
+            if c.again:
+                self._another(c.dst)
+            _home(os.path.join(c.dst, "."), self.homes)
+        if me is None:
+            return answer
         changed = _moved_on(there, choice == "replace") if choice in ("replace", "merge") else 0
         if choice != "skip" and me.ident is None:
             changed = changed or _moved_on(me)
@@ -1465,7 +1477,20 @@ class _Copier:
         # vient de B y retourne, même si le dossier d'arrivée est à nous
         if os.path.dirname(dst) not in self.made or (up is not None and up.folder is not None):
             self.roots.append((src, placed(dst, self.homes)))      # l'identité maintenant : une question peut suivre
+        self.put(src, dst)
+
+    def put(self, src: str, dst: str):
+        """src est posé en dst."""
         self.made[dst] = src
+        self._another(dst)
+        if any(self.told.values()):
+            with contextlib.suppress(OSError):           # téléphone, WebDAV : une requête par fichier, on s'en passe
+                self.ours[dst] = None if self.gio_device else _state(dst, _trust(dst))
+
+    def _another(self, folder: str):
+        """Ce dossier n'est plus celui que nous connaissions sous ce nom, ses sous-dossiers non plus."""
+        if folder in self.homes:
+            self.homes = {up: home for up, home in self.homes.items() if folder not in _ancestors(up)}
 
     def _created(self, dst: str):
         self.created_here.add(dst.casefold())
@@ -2916,7 +2941,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
             res.errors.append((src, e.strerror or str(e)))
             return
         folder_prefs.moved(src, dst)
-        copier.made[dst] = src
+        copier.put(src, dst)
         res.moved.append((src, dst))
         res.created.append(dst)
         direct.append((src, placed(dst, copier.homes)))

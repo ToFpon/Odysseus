@@ -651,22 +651,23 @@ class AllTest(_Quiet):
     l'autre, sans un mot ; sans corbeille (partage réseau), pour de bon."""
     WAYS = [{"move": move, "trash": trash} for move in (True, False) for trash in (True, False)]
 
-    def go(self, files: list, chosen: list, answers: list, move=True, trash=True, meanwhile=lambda: None) -> list:
+    def go(self, files: list, chosen: list, answers: list, move=True, trash=True, meanwhile=lambda: None, during=1,
+           said=0) -> list:
         """files, chacun contenant son chemin ; chosen va dans B. Rend les destinations des questions posées. meanwhile :
-        ce qui se passe pendant la première."""
+        ce qui se passe pendant la première (during : la deuxième…). said : ce qui est dit à la fin, combien de fois."""
         self.d, self.w, asked = tempfile.mkdtemp(dir=self.d), Window(), []
         for f in files:
             write(f"{self.d}/{f}", f)
 
         def ask(c):
             asked.append(os.path.relpath(c.dst, self.d))
-            if len(asked) == 1:
+            if len(asked) == during:
                 meanwhile()
             return answers[len(asked) - 1]
         self.w._ask_conflict = ask
         with mock.patch.object(fileops, "_retire", fileops._retire if trash else lambda _place: False):
             self.w.run_transfer([f"{self.d}/{c}" for c in chosen], f"{self.d}/B", move=move)
-        self.assertEqual(SAID, [])
+        self.assertEqual(len(SAID), said, SAID)
         return asked
 
     def held(self, *places) -> list:
@@ -705,6 +706,28 @@ class AllTest(_Quiet):
                 asked = self.go(files, ["A/note", "A/P", "C/P"], [yes, ("merge", True), no], **how)
                 self.assertEqual(asked, ["B/note", "B/P", "B/P/doc"])
                 self.assertEqual(self.held("B/P/doc", "C/P/doc"), ["A/P/doc", "C/P/doc"])
+
+    def test_saved_over_a_namesake(self):
+        """« Remplacer » pour tous, dit d'homonymes choisis ensemble : il vaut pour ceux que cette opération pose, pas pour ce
+        qu'un autre programme enregistre à leur place, pendant la question ou plus tard. Avant, perdu sans corbeille."""
+        real = fileops._Copier.decide
+        for how in self.WAYS:
+            for during in (True, False):
+                for again, last in (("skip", False), "enregistré"), (("replace", True), "E/doc"):
+                    def saved():
+                        time.sleep(0.02)                 # le noyau date à 4 ou 10 ms près
+                        write(f"{self.d}/B/doc", "enregistré")
+
+                    def decide(copier, c, *more):
+                        if not during and c.src.endswith("E/doc") and not c.again:
+                            saved()
+                        return real(copier, c, *more)
+                    with self.subTest(during=during, again=again, **how), mock.patch.object(fileops._Copier, "decide", decide):
+                        asked = self.go(["A/note", "A/doc", "C/note", "C/doc", "E/doc", "B/autre"],
+                                        ["A/note", "A/doc", "C/note", "C/doc", "E/doc"], [("replace", True), again, again],
+                                        **how, meanwhile=saved if during else lambda: None)
+                        self.assertEqual(asked, ["B/note", "B/doc"] + ["B/doc"] * (during and not again[1]))
+                        self.assertEqual(self.held("B/note", "B/doc"), ["C/note", last])
 
     def test_nothing_to_lose(self):
         """« Ignorer », « Garder les deux » : dit une fois, pour tous les fichiers, quoi qu'il y ait en face."""
@@ -757,6 +780,47 @@ class AllTest(_Quiet):
                                 meanwhile=lambda: write(f"{self.d}/B/deux", "enregistré"))
                 self.assertEqual(asked, ["B/un", "B/deux"])
                 self.assertEqual(self.held("B/un", "B/deux", "B/trois"), ["A/un", "enregistré", "A/trois"])
+
+    def test_folder_arrived_after_the_answer(self):
+        """« Remplacer » pour tous ; puis un autre dossier, rempli de longue date, prend la place de celui où l'on va verser :
+        avant son tour, ou pendant sa propre question. Ce qu'il contient n'a jamais été montré : c'est demandé, et une seule
+        fois si l'on redit « pour tous ». Avant, perdu pour de bon là où il n'y a pas de corbeille."""
+        def swap():
+            time.sleep(0.02)                         # le noyau date à 4 ou 10 ms près
+            os.rename(f"{self.d}/B/P", f"{self.d}/D")
+            os.rename(f"{self.d}/C", f"{self.d}/B/P")
+        files, merge = ["A/note", "A/P/doc", "A/P/Q/un", "B/note", "B/P/doc", "C/doc", "C/Q/un"], ("merge", True)
+        inside = "B/P/doc", "B/P/Q/un"
+        for how in self.WAYS:
+            for during, before in (1, ["B/note", "B/P"]), (2, ["B/note", "B/P", "B/P"]):
+                for again, held in (("skip", False), ["C/doc", "C/Q/un"]), (("replace", True), ["A/P/doc", "A/P/Q/un"]):
+                    with self.subTest(during=during, again=again, **how):
+                        asked = self.go(files, ["A/note", "A/P"], [("replace", True), *[merge] * (len(before) - 1), again, again],
+                                        **how, meanwhile=swap, during=during)
+                        self.assertEqual(asked[:-1 if again[1] else -2], before)
+                        self.assertLessEqual(set(asked[len(before):]), set(inside))           # dans l'ordre du disque
+                        self.assertEqual(self.held("B/note", *inside), ["A/note", *held])
+
+    def test_folder_swapped_while_it_fills(self):
+        """« Remplacer » pour tous ; puis le dossier où l'on verse, celui d'arrivée ou un dossier fusionné, est échangé contre
+        un autre entre deux de ses fichiers. Ce que contient cet autre n'a jamais été montré : tout s'arrête, et c'est dit. Sur
+        un NAS, où aucun numéro ne dure, la question est reposée ; dans un dossier fusionné, rien ne le dit (limite)."""
+        real, firm = fileops._Copier.decide, fsinfo.trust(self.d) == "firm"
+        for how in self.WAYS:
+            for folder, chosen, answers in [("B", "A/doc", []), ("B/P", "A/P", [("merge", True)])][:1 + firm]:
+                def decide(copier, c, *more):
+                    if c.dst.endswith("/doc") and not os.path.lexists(f"{self.d}/D"):
+                        os.rename(f"{self.d}/{folder}", f"{self.d}/D")
+                        os.rename(f"{self.d}/C", f"{self.d}/{folder}")
+                    return real(copier, c, *more)
+                doc = "P/doc" if answers else "doc"
+                with self.subTest(folder=folder, **how), mock.patch.object(fileops._Copier, "decide", decide):
+                    asked = self.go(["A/note", f"A/{doc}", "B/note", f"B/{doc}", "C/doc"], ["A/note", chosen],
+                                    [("replace", True), *answers, ("skip", False)], **how, said=int(firm))
+                    self.assertEqual(asked, ["B/note", *["B/P"] * len(answers), *[f"B/{doc}"] * (not firm)])
+                    self.assertEqual(self.held(f"{folder}/doc", "D/doc", f"A/{doc}"), ["C/doc", f"B/{doc}", f"A/{doc}"])
+                    if firm:
+                        self.assertIn(tr("Le dossier « {0} » n'est plus le même : laissé en place").format(folder[-1]), SAID.pop())
 
     def test_saved_while_its_copy_goes_on(self):
         """La copie d'un gros fichier dure : l'existant, enregistré pendant ce temps, n'est pas échangé sans un mot."""
