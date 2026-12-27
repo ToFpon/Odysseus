@@ -76,16 +76,19 @@ def nautilus(to: str):
 def count(to: str):
     with open(BEFORE, encoding="utf-8") as f:
         before = json.load(f)
-    here, there = set(digests(HERE).values()), digests(to)
+    here, there, thrown = set(digests(HERE).values()), digests(to), set()
+    for folder in [os.path.expanduser("~/.local/share/Trash/files"), *glob.glob("/.Trash-*/files")]:
+        thrown |= set(digests(folder).values())
     if os.path.exists(to + "/tout.7z"):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["7z", "x", "-bso0", "-bse0", "-o" + d, to + "/tout.7z"])
             there |= digests(d)
     names, whole = {n for n, d in before.items() if there.get(n) == d}, set(there.values())
     hidden = [n for n, d in before.items() if n not in names and d in whole]
-    lost = [n for n, d in before.items() if d not in here and d not in whole]
-    print(f"  {len(before)} fichiers : {sum(d in here for d in before.values())} encore ici, {len(names)} là-bas, {len(hidden)} "
-          f"là-bas sous un nom caché, PERDUS : {len(lost)}")
+    lost = [n for n, d in before.items() if d not in here | whole | thrown]
+    print(f"  {len(before)} fichiers : {sum(d in here for d in before.values())} encore ici, "
+          f"{sum(d in thrown for d in before.values())} à la corbeille, {len(names)} là-bas, {len(hidden)} là-bas sous un nom caché, "
+          f"PERDUS : {len(lost)}")
 
 
 if __name__ == "__main__":
