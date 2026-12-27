@@ -81,7 +81,7 @@ Every destructive operation is tested on throwaway trees, next to a “precious�
 - **A move only removes what was copied**: skipped, failed or cancelled items stay at the source, between disks too.
 - **A question stands for what it shows**: if the file changes while “Replace?” is open, you are asked again; “Apply to all” only covers items like the one shown.
 - **Shared NAS understood**: a file that someone saves from another PC while you copy, replace or delete is noticed, not overwritten. A NAS that is off or asleep does not freeze the window, even behind a symbolic link.
-- **USB keys understood**: FAT, exFAT, NTFS — forbidden characters cleaned, case clashes renamed, files over 4 GB refused before writing.
+- **USB keys understood**: FAT, exFAT, NTFS — forbidden characters cleaned, case clashes renamed, files over 4 GB refused before writing. “Done” means written on the key itself: pulled out the next second, it has everything.
 - **A lying key gets caught**: fake USB keys (sold as 64 GB, holding 8) and worn-out ones answer “written” and keep nothing. What you move there is read back from the key itself before a single original is removed; one difference, and they all stay. A plain copy, an archive or a rotated photo gets a half-second check.
 - **Nothing left behind, hidden**: an operation cut short (power cut, key pulled out, closed session) is tidied up at the next start: the unfinished piece goes to the trash, a complete file gets its name back.
 - **Nothing is overwritten silently**: archives, PDF outputs, backups get “name (2)”.
@@ -250,7 +250,7 @@ Chaque opération destructrice est testée sur des arborescences jetables, à c�
 - **Un déplacement ne supprime que ce qui a été copié** : les éléments ignorés, en échec ou annulés restent à la source, entre deux disques aussi.
 - **Une question ne vaut que pour ce qu'elle montre** : si le fichier change pendant que « Remplacer ? » est ouverte, elle est posée de nouveau ; « Appliquer à tous » ne vaut que pour des éléments pareils à celui montré.
 - **NAS partagés compris** : un fichier que quelqu'un enregistre depuis un autre PC pendant que tu copies, remplaces ou supprimes est vu, pas écrasé. Un NAS éteint ou endormi ne fige pas la fenêtre, même derrière un raccourci.
-- **Clés USB comprises** : FAT, exFAT, NTFS — caractères interdits nettoyés, conflits de casse renommés, fichiers de plus de 4 Go refusés avant d'écrire.
+- **Clés USB comprises** : FAT, exFAT, NTFS — caractères interdits nettoyés, conflits de casse renommés, fichiers de plus de 4 Go refusés avant d'écrire. « Terminé » veut dire écrit sur la clé elle-même : retirée la seconde d'après, elle a tout.
 - **Une clé qui ment est démasquée** : les fausses clés USB (vendues 64 Go, qui en tiennent 8) et celles en fin de vie répondent « écrit » et ne gardent rien. Ce que tu y déplaces est relu sur la clé elle-même avant qu'un seul original soit retiré ; une différence, et ils restent tous. Une simple copie, une archive, une photo pivotée : une demi-seconde de contrôle.
 - **Rien d'oublié, rien de caché** : une opération coupée net (courant, clé arrachée, session fermée) est rangée au démarrage suivant : le morceau inachevé va à la corbeille, un fichier complet retrouve son nom.
 - **Rien n'est écrasé en silence** : archives, PDF produits, sauvegardes reçoivent « nom (2) ».
