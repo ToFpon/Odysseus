@@ -5,6 +5,14 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
 
 ## Règles
 
+- **« J'ADMETS UN DÉFAUT, JAMAIS UNE PERTE. »** (Tof et Codex, décembre 2026) Elle passe avant toutes les autres :
+  - dans le doute (est-ce le même fichier ? est-il vraiment arrivé ?), GARDER LES DEUX et le dire. Un « (2) » de trop, une question
+    reposée, une opération refusée ou plus lente se pardonnent ; un fichier disparu sans un mot, non ;
+  - rien n'est retiré ni remplacé avant que ce qui en tient lieu soit PROUVÉ là-bas : complet, mis sur le disque, et relu quand le
+    support ment peut-être (« SUPPORTS QUI MENTENT ») ;
+  - ce qui dépend d'autrui (noyau, serveur, clé) est vérifié si l'on peut, sinon écrit ici comme limite : ne jamais annoncer une
+    vérification qui n'en est pas une ;
+  - une perte corrigée = un essai qui échoue sur l'ancien code.
 - Le principe : l'utilisateur doit avoir l'impression d'utiliser Nautilus, sans ses lacunes. Même
   apparence, mêmes gestes, mêmes libellés ; ce qui manque à Nautilus (double panneau, archives qu'on
   parcourt et dont on glisse le contenu, tri dans le menu du fond…) s'ajoute sans le dépayser.
@@ -155,7 +163,7 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
 Le `python3` du bac à sable n'a pas `gi` : utiliser `python3.12`.
 
 ```sh
-python3.12 -m unittest discover -s tests            # moteur (sans GTK)
+dbus-run-session -- python3.12 -m unittest discover -s tests   # moteur (sans GTK) ; sans session, les essais de corbeille SAUTENT
 xvfb-run -a python3.12 tests/ui_smoke.py            # interface : doit finir par « Aucune erreur. »
 LANGUAGE=en xvfb-run -a python3.12 tests/ui_smoke.py
 LANGUAGE=de xvfb-run -a python3.12 tests/ui_smoke.py
@@ -192,7 +200,8 @@ d'OpenSSH derrière `relay` ; `refuse(2, 3)` refuse les 2e et 3e renommages (sau
 Vrai noyau (`tests/kernel_vm.sh`, qui dit tout en tête ; `on_support.py`) : celui d'Ubuntu 24.04 dans QEMU, prêt en 20 s, avec un
 vrai Samba et un vrai NFS montés comme par fstab, et de vraies clés FAT, exFAT, NTFS — le bac à sable n'a aucun de ces modules.
 NOYAU=linux-image-generic-hwe-24.04, dans un BANC à lui : le noyau des systèmes à jour. LES DEUX, à chaque fois : en NFS, l'un perd
-ce que l'autre garde.
+ce que l'autre garde. Un noyau qu'Ubuntu n'a pas encore : linux-image-unsigned et linux-modules de kernel.ubuntu.com/mainline
+décompressés dans BANC/noyau, usr/lib/modules déplacé en lib/modules, `depmod -b`, puis start (7.4, décembre 2026 : tout passe).
 `test cifs question_cases.ToolTest`, `marathon vfat 1000 60 --seul`, et SIMPLE=1 devant : en simple utilisateur, comme chez tout le
 monde (root passe outre la lecture seule et peut tout étiqueter) ; LIEN=1 : par un raccourci ; `--pertes --collegue` : l'autre
 programme est sur un autre PC, avec sa propre vue du NAS. À sortir pour tout ce qui touche un NAS monté ou une clé : treize
@@ -202,6 +211,8 @@ QuestionTest (un fichier échangé, ou enregistré, fait reposer la question au 
 suivants), AllTest sur une clé (homonymes : « (2) » sans question ; même taille, même date à 2 secondes près), RefusedTest (pas de
 dossier en lecture seule sur une clé), UndoAuditTest (liens, inodes). Rapide, sans machine : `question_cases.py … --comme=cifs`
 (ou vfat : `taken_for`), et `SupportTest`, qui rejoue ici ces défauts.
+`epreuve` (trials.sh, joué dans la machine ; fake_key.py, trial.py) : des fichiers déplacés, une panne, puis combien il en reste —
+clé qui ment, disque arraché, NAS qui perd le courant ; par mv, Nautilus, cette version ou une autre (ANCIEN=son dossier).
 Avec un dock (`ODYSSEUS_DOCK=1` devant test_questions, test_undo_audit ou un marathon) : trash:/// surveillée, comme sur tout bureau
 GNOME. GVfs s'y conduit autrement (plus bas) ; tous les essais d'avant décembre 2026 se passaient sans.
 
@@ -366,6 +377,12 @@ seulement pour ce qui était là à la question (`told`, `_later` : date de modi
 depuis par un autre programme, même pendant la copie, la question est reposée pour lui — sur un partage sans corbeille, la
 version d'un collègue était perdue. Redit « pour tous » : plus rien n'est demandé, sinon une question par fichier quand une
 autre copie arrive au même endroit. `test_saved_after_the_answer`, `test_saved_by_someone_else` (vrais WebDAV et SFTP).
+Ni pour ce que contient un dossier arrivé, ou touché, depuis (`entered` : dossier où l'on verse, y compris pendant sa propre
+question), ni pour ce qu'un autre met à la place d'un homonyme que nous venions de poser (`ours` : son état en le posant).
+Dossier d'arrivée ou de fusion échangé contre un autre entre deux de ses fichiers (`homes`) : tout s'arrête, et c'est dit (NAS :
+la question est reposée, sauf dans un dossier fusionné, limite). Trouvés par le marathon « barre » sans corbeille, où c'était perdu
+(3.0.0 et avant ; un pas sur mille). `test_folder_arrived_after_the_answer`, `test_folder_swapped_while_it_fills`,
+`test_saved_over_a_namesake`.
 Avant (2.9.17) : dit pour deux fichiers, il emportait tout un DOSSIER du même nom, sans le montrer — perdu pour de bon sur un
 partage ou à l'extraction ; et de deux homonymes choisis ensemble (résultats de recherche), le second remplaçait le premier.
 La question sur un DOSSIER à remplacer le dit (« effacer tous les fichiers dans ce dossier », libellé de Nautilus). `AllTest`.
@@ -395,16 +412,17 @@ Marathon (`MarathonTest`) : copier, déplacer, extraire, compresser, jeter, supp
 « Annuler » en route compris, pendant qu'un « autre programme » enregistre, échange ou emporte les fichiers des questions
 ouvertes, avec et sans second disque (ext4 monté, root), avec et sans corbeille ; aucun contenu ne doit disparaître sans qu'on
 l'ait demandé. À la main :
-`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple] [--lien]`. La 2.9.16 y
+`dbus-run-session -- python3.12 tests/question_cases.py GRAINE SECONDES [--disque] [--sans-corbeille] [--simple] [--lien]
+[--comme=cifs|vfat|barre]` (barre : le second disque est un NAS de la barre latérale, `let_go` compris). La 2.9.16 y
 tombe tous les 12 pas. `--simple` (`no_privilege` : root privé de passer outre les droits, 7-Zip compris) : les dossiers en
 lecture seule y arrêtent comme tout le monde ; un refus y est permis, s'il est dit. PIÈGE : `question_cases` et `undo_audit_cases` dans des processus séparés (le second supprime son dossier personnel).
 LIMITES : un dossier est reconnu, son contenu n'est pas surveillé ; fichier enregistré encore une fois pendant la question
 reposée : remplacé ; clé, NAS : les éléments choisis suivants n'y sont pas vérifiés, et un FICHIER de NAS ne se reconnaît qu'à sa
-taille et à sa date (« pour tous », clé comprise : un vieux fichier rangé entre-temps dans un AUTRE dossier que celui de la
-question, sauf en NFS, ou de mêmes taille et date ; une date à la minute près sur FTP) ; fichier tout neuf posé là où un autre
-programme vient d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées sont désignées par leur
-nom ; dossier versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi aussi : rien de perdu, mais
-Ctrl+Z ne range pas tout.
+taille et à sa date (« pour tous », clé comprise : un vieux fichier, ou un dossier entier, rangé entre-temps dans un AUTRE dossier
+que celui de la question, sauf un fichier en NFS, ou de mêmes taille et date ; une date à la minute près sur FTP) ; fichier tout
+neuf posé là où un autre programme vient d'emporter l'élément choisi : pris pour lui (sauf pour supprimer) ; archives : les entrées
+sont désignées par leur nom ; dossier versé dans celui qui le contient (« P/P/P »), ou versé puis remplacé par un fichier choisi
+aussi : rien de perdu, mais Ctrl+Z ne range pas tout.
 CTRL+Z APRÈS UN OUTIL (compresser, extraire, PDF, images, son, liste de lecture, « Restaurer » ; demande de Tof, décembre 2026 ;
 `ToolTest` de question_cases, `annuler_outils` d'ui_smoke). Avant, rien n'était noté : Ctrl+Z défaisait l'opération d'AVANT, sans
 un mot. RÈGLE : un outil qui écrit passe par `FileActions.run_tool` (ou `_run`), jamais par `manager.submit`, et note au fur et à
@@ -485,6 +503,21 @@ renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué so
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),
 sources retirées par `archive._delete_sources_after` une fois l'archive en place. `KilledTest` tue
 un vrai processus au pire moment.
+CE QUI RESTE D'UNE OPÉRATION COUPÉE NET (accord de Tof, décembre 2026 ; `backend/unfinished.py`). Avant (3.0.0) : des
+« .odysseus-copie-… » que rien ne montrait, parfois des gigaoctets ; 140 arrêts sur 213, dont 5 où le fichier de l'utilisateur
+lui-même, pris au vol par un renommage, restait sous un nom caché. RÈGLE : un nom caché est noté AVANT de servir —
+`fileops.hidden`, `hidden_folder`, `work_name`, `workshop`, jamais `_tmp_name` seul à côté d'un fichier de l'utilisateur. Carnet :
+~/.cache/odysseus/en-cours, un par Odysseus qui tourne, tenu par `flock` (celui que personne ne tient est à un mort). `PIECE` :
+morceau à nous → « film (inachevé).mkv », à la corbeille, supprimé là où il n'y en a pas. `WHOLE` : entier, peut-être à
+l'utilisateur → jamais jeté : sa place, sinon l'autre nom, sinon « (2) ». `TREE` : un dossier qu'on remplit ; ses petits fichiers
+(8 Mio au plus) portent la marque `SMALL` et ne sont pas notés un par un (10 000 fichiers : pas plus lent qu'avant).
+`tidy` range au premier affichage d'une fenêtre et au retour d'un disque. SEULS les noms du carnet sont touchés : sur un NAS, les
+autres sont à un autre PC qui copie en ce moment. Disque absent, NAS éteint (un dossier illisible n'est pas vide) : une autre
+fois, un an au plus. Travail hors d'une tâche (`Job`) : l'entourer de `unfinished.task()`, sinon le carnet reste ouvert
+(`images.write_safely`). Nouvelle opération qui pose un nom caché → l'ajouter à `tests/killed_cases.py`, qui tue Odysseus
+(strace) à CHAQUE étape de chacune : 14 opérations, plus de 300 arrêts, une minute. Anciens restes, chez quelqu'un d'une version
+d'avant : `find ~ -name '.odysseus-*'`, à regarder à la main. Une opération qui dure retient aussi la veille et la fermeture de la
+session, comme Nautilus (`app._stay_awake`).
 Coupure de courant (le cache du noyau est perdu, pas seulement le processus) : un original n'est
 supprimé qu'après `fileops.flush_to_disk` (syncfs du disque de destination) — déplacement vers un
 autre disque (par lots de 64 éléments : un syncfs par élément coûtait cher sur une clé), « supprimer
@@ -494,6 +527,76 @@ Si l’ouverture du dossier ou syncfs échoue, conserver les originaux. Seule l�
 justifie le repli sur sync(), qui ne rapporte pas les erreurs. Dans `_transfer.settle`, détacher le lot
 avant la synchronisation : une erreur différée peut ne remonter qu’une fois et le finally rejouait
 le lot de 64, supprimant les sources au second passage (`PowerLossOrderTest`).
+
+SUPPORTS QUI MENTENT (étude demandée par Tof et Codex, décembre 2026, tous les chiffres dans `docs/etude-transferts.md` ;
+`LiarTest`, `support_menteur` d'ui_smoke). Fausse clé USB (64 Go annoncés, 8 en vrai : le reste est jeté, ou réécrit par-dessus le
+début), clé ou disque en fin de vie : « écrit », et rien n'est gardé. Clé simulée, vraie pour le noyau, 43 fichiers déplacés :
+`mv`, Nautilus 46.4 et Odysseus 3.0.0 en perdent jusqu'à 43, « terminé ». RÈGLE : sur un support USB (`fsinfo.may_lie` : « /usb » dans /sys, carte SD, clé chiffrée d'après ce qu'il y a
+dessous), rien n'est retiré ni remplacé avant d'avoir été RELU LÀ-BAS.
+- Déplacer (`_Copier.read_back`, `move_new`) : tout, à l'octet près, contre l'original encore là — plus sûr qu'une empreinte, et
+  plus simple. À la TOUTE fin : une fausse clé détruit en route ce qu'elle avait bien gardé. Un seul mensonge → AUCUN original ne
+  part, même ceux bien rendus : elle écrase aussi son propre sommaire (trié fichier par fichier : 1 perdu). « Annuler » : rien ne part.
+- Partout ailleurs, une centaine de morceaux (`probe`), une demi-seconde : `must_hold` avant de retirer ou de remplacer (F8, photos,
+  étiquettes, archives, Drive → clé), `liar` à la fin d'un outil (`landed`), `sound` après une simple copie. Comparés à l'original, sinon à ce
+  que le PC a encore en mémoire. Nouvel outil : `swap_in` / `swap_out` s'en chargent ; sinon `must_hold` après `flush_to_disk`.
+- `fsinfo.straight` : O_DIRECT, sinon c'est la mémoire du PC qui répond. DÈS l'ouverture : posé après par fcntl, SMB rend « Invalid
+  argument » à chaque lecture. Bloc aligné (`mmap`), pas de lecture après la fin.
+- PAS SUR UN NAS : tout relire par le réseau ne prouve rien. Essayé, disque de serveur usé, SMB et NFS : « 0 erreur », et 43 perdus
+  sur 43 ; c'est la mémoire du serveur qui répond, pour deux fois le temps et deux fois le trafic. Ni par ntfs-3g (disque NTFS
+  débranché sans être éjecté ; Ubuntu prend ntfs3 d'abord) : il garde tout dans la mémoire du noyau, que seul root peut vider.
+  Arraché une seconde après la fin, rien n'y était perdu (mv : 1 fichier sur 41, Nautilus : 2).
+- LIMITES : ce qu'une opération PRÉCÉDENTE avait mis sur une fausse clé, et que celle-ci écrase ; une clé qui déborde de moins que
+  son sommaire (quelques Mo) ; la mémoire de la clé elle-même ; un nom rangé dans un dossier qu'elle ne garde pas (le contenu est
+  relu, pas le dossier). Une fausse clé ne se formate pas en NTFS : le pilote échoue tout de suite.
+
+NAS QUI PERD LE COURANT, PUIS REDÉMARRE (même étude ; vrai Samba dont on coupe le disque et le réseau, `kernel_vm.sh epreuve
+pendant` et `apres` ; `RestartedServerTest`). Ce qu'il n'avait encore qu'en mémoire (jusqu'à 35 s d'écritures) est perdu. SMB
+monté par fstab : le noyau refait la connexion, écrit la suite, et n'en dit rien à personne. Trois pertes, « terminé », sans
+une erreur (3.0.0 et avant) :
+- AU MILIEU d'une copie (`mv` aussi) : un film troué, de la bonne taille, l'original retiré. Seule trace, les « reconnects » de
+  /proc/fs/cifs/Stats (`fsinfo.connections`, lisible par tous). Ils ont changé pendant la copie d'un fichier → il est relu
+  là-bas (`copy_file`) ; pendant un outil → aucun original ne part (`away`, compté depuis le début de la tâche).
+- JUSTE APRÈS la fin : le dernier fichier sous son nom caché. Ni syncfs ni fsync d'un dossier ne demandent rien au serveur →
+  `keep_names`, à la fin de `flush_to_disk` : un fichier vide mis sur son disque y met tous les noms donnés avant (ext4, XFS,
+  btrfs, ZFS). À côté de ce qu'on vient de poser, pas dedans : un dossier déplacé en perdrait sa date. sshfs aussi (essayé). Le
+  courant coupé dans les secondes qui suivent, ce fichier vide, `.odysseus-noms-…`, peut y rester : rien à faire, sans gravité.
+- APRÈS UN OUTIL : l'archive vide, les originaux à la corbeille (partis pour de bon, là où il n'y en a pas). fsync ne demande rien
+  non plus pour un fichier ouvert en LECTURE, et dit que c'est fait (parfois, par chance, le noyau le tient encore ouvert en écriture : une seconde, si le serveur accorde des
+  « leases ») → `fsinfo.fsync`, et `must_hold` pour tout ce que l'outil a écrit. Tout nouvel outil passe donc sa tâche :
+  `must_hold(…, job)`, après `flush_to_disk`.
+NFS n'a aucun des trois (essayé) : il ne répond qu'une fois les noms sur son disque, et le noyau renvoie ce qui s'est perdu.
+NAS DE LA BARRE LATÉRALE (smb://, sftp://, ftp://… de GVfs) : ni lui ni la bibliothèque de Samba ne savent demander au serveur
+d'écrire sur son disque. Coupure une seconde après la fin, 41 perdus sur 41, 40 au bout de dix, aucun au bout de quarante (ext4,
+btrfs) ; Nautilus, pareil. Donc (`fsinfo.unsure`, choix de Tof : « corbeille deux minutes ») les originaux d'un DÉPLACEMENT vont à
+la corbeille (`set_aside`), d'un bloc pour tout dossier copié vers un nouveau, notés dans `Result.aside` ; `ASIDE_S` (120 s) plus
+tard, `fileops.let_go` les en sort, à deux conditions, sinon ils y restent, et c'est dit :
+- le serveur a toujours la copie (`really_there` : sa taille, son début et sa fin, lus pour de vrai). Courant coupé, elle manque,
+  elle est vide, coupée, ou pleine de zéros à la bonne taille (Windows) ; et d'un FTP, GVfs redit les tailles qu'il connaissait tant
+  qu'on ne relit pas le dossier. Il ne répond plus : tout reste, sans l'attendre pour chacun ;
+- il n'y a rien de plus dans l'original (`snapshot`) : un fichier déposé dans le dossier à l'instant où il partait, un autre
+  enregistré ensuite par un programme qui le tenait ouvert n'ont pas de copie, et partaient avec le reste.
+Copie rangée ailleurs par nous entre-temps : suivie (`folder_prefs.followed`). Fenêtres fermées, Ctrl+Q : Odysseus reste jusque-là,
+puis s'arrête ; session fermée : ils restent à la corbeille. Sorti de là ou jeté de nouveau, un élément n'est plus à nous (`_label` :
+sa fiche .trashinfo, lue par nous ; avec un dock, GVfs redit un moment l'ancienne).
+Pas de corbeille ici (téléphone, autre NAS, disque plein), ou depuis Google Drive, où supprimé veut dire pour de bon : c'est
+l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; « Annuler », ou une panne
+imprévue (`test_by_its_address`), garde tout, des deux côtés. Pendant ce temps, la barre avance et dit le vrai temps restant
+(`Job.left` ; estimé d'après elle, c'était « ≈ 4 s »). Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la corbeille ; sans
+corbeille, ou depuis Drive, ils n'attendent pas.
+« SUPPRIMER APRÈS » (compresser, extraire) quand l'original est lui-même sur un tel NAS, donc sans corbeille : il partait pour de
+bon alors que l'archive n'était encore que dans la mémoire du serveur. `for_good` note ce qu'il faudra retirer, `leave` (fin de
+`run_tool`) attend, une fois pour toute la tâche, relit (`_marks`) et retire. Tout outil qui supprime pour de bon passe par là
+(`test_tool_deletes_last`, `test_delete_after` ; vrai Samba, `epreuve … smb-archive`).
+D'UN NAS À UN AUTRE, D'UN TÉLÉPHONE À UN NAS : gvfsd-fuse n'est qu'un montage, tout y a le même st_dev. Un fichier choisi seul
+passait donc pour un simple renommage, que GVfs mène en copiant puis en supprimant aussitôt l'original : ni contrôle, ni attente,
+ni avancement, ni « Annuler » (3.0.0 et avant ; un dossier passait bien par notre copie) → `fsinfo.apart` : traités comme deux
+disques dès `_transfer`, et `_rename_new` refuse (EXDEV), pour Ctrl+Z (`test_to_another_nas`). Jamais `st_dev` seul.
+Ce que ça se voit : le compteur de la corbeille monte deux minutes, la place ne se libère qu'après, et éjecter la clé d'où l'on
+déplaçait pose la question de la corbeille. Testé : `SidebarNasTest`, `test_originals_*` (vrais WebDAV, FTP, SFTP),
+`test_to_a_sidebar_nas` (Drive), `originaux_a_la_corbeille` d'ui_smoke, marathon `--comme=barre`, `epreuve apres … smb` (vrai Samba,
+fin des deux minutes comprise : coupure 1 et 10 s après, 0 perdu, tout reste à la corbeille ; 45 s après, tout en sort).
+LIMITES, rien à faire d'ici : ce qu'on RÉÉCRIT sur un tel NAS (photo pivotée…) ; un NAS réglé pour ne pas obéir (« strict sync =
+no », NFS « async ») ; davfs2 et rclone, qui envoient plus tard.
 
 Copie vers une clé / un disque externe / le réseau (`fsinfo.is_removable_or_slow` : /media, /run/media,
 FAT / exFAT / NTFS, réseau) : `_Copier.stream` — chaque bloc de 8 Mo part vers le support (sync_file_range WRITE)
@@ -509,6 +612,13 @@ chemin FUSE de GVfs (`fsinfo.is_gvfs_device` : …/gvfs/mtp:…, gphoto2:, afc:)
 GIO directement sous le vrai nom, comme Nautilus (le MTP d'un recovery refusait le renommage du nom caché :
 « Erreur d'entrée/sortie » à la fin) ; annulé ou interrompu → fichier retiré de l'appareil ; « Remplacer » un
 fichier = GIO avec OVERWRITE. Testé : `SlowDeviceCopyTest` (pas de vraie clé lente ni de vrai téléphone ici).
+« TERMINÉ » VEUT DIRE ÉCRIT LÀ-BAS, noms compris (`written` ; décembre 2026, vraie clé sous le vrai noyau, `epreuve arrache`,
+`test_finished_means_written`). fdatasync met sur la clé le contenu d'un fichier, pas le nom qu'on lui donne ensuite : 41 fichiers
+COPIÉS, clé retirée une seconde après, sans l'éjecter → FAT32, AUCUN n'y était (cp, si : udisks y monte la FAT avec « flush »),
+exFAT, 40 et un caché ; après un outil, rien n'était attendu, l'archive manquait (3.0.0 et avant). NTFS (ntfs3) : restée « en cours
+d'usage », la clé ne se remontait même plus ; un syncfs le lui retire. Toute copie, tout outil finit donc par un syncfs, une fois ;
+« Annuler » ne l'attend pas (une clé lente en a parfois pour des minutes). Une nouvelle opération qui écrit finit par
+`landed(res, job)` : ce qu'elle a posé, remplacé, réécrit, et `liar`.
 Échec GIO avant le premier octet : la source peut avoir disparu avant même que GIO vérifie la destination.
 Ne pas effacer un homonyme concurrent. Comparer la progression au début du fichier, pas au début du lot
 (`SlowDeviceCopyTest.test_gio_source_gone_keeps_concurrent_file`).
@@ -722,7 +832,8 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   jeter). Sinon « n'est plus dans la corbeille » au second Ctrl+Z, ou au second fichier remplacé dans les mêmes 2 secondes.
   FANTÔMES, même cause, même sur un disque ordinaire (4 ms avant Linux 6.13) : GVfs relit avant CHAQUE suppression ; deux dans la même
   graduation, il garde le dernier parti, et le même nom jeté ensuite reste invisible → toute suppression dans la corbeille passe par
-  `fileops.expunge`. Laissés par un autre programme, ou GVfs qui a perdu un disque : `trashed_uris` et `look_in_trash` ne trouvent pas
+  `fileops.expunge` (un simple fichier en sort directement, `_unlink_trashed` : GVfs relisait tout avant chacun, 4 000 demandaient
+  50 s sans dock, 5 maintenant, « Vider la corbeille » compris). Laissés par un autre programme, ou GVfs qui a perdu un disque : `trashed_uris` et `look_in_trash` ne trouvent pas
   → `trashwatch.wake` le relance et cherche de nouveau. `test_ghosts_in_the_trash`.
   AVEC UN DOCK (Zorin, Ubuntu), c'est l'inverse : trash:/// surveillée, GVfs ne relit plus rien et n'apprend une arrivée que par inotify,
   souvent 0,1 s après. Cherchée tout de suite, elle manquait : Ctrl+Z ne rendait pas toujours ce qu'on venait de remplacer (une fois
@@ -736,6 +847,13 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
 - Samba note « caché » pour Windows ce qui a porté un instant un nom en point : `_tmp_name(lent=True)` pour un élément prêté. Et le
   noyau le réécrit quand un fichier passe en lecture seule sous un nom à nous (document protégé, réécrit ou rendu par Ctrl+Z) →
   `_rename_new` finit par `_unhide`, qui regarde et corrige (`test_protected_but_not_hidden`).
+- DOCUMENT EN LECTURE SEULE, SMB (décembre 2026 ; `test_protected_he_sees`, `test_protected_file_rewritten` : ils échouent sans, sur
+  6.8 et 7.0). La lecture seule posée juste après l'écriture lui faisait reprendre la date du jour, une seconde plus tard
+  (shutil.copy2 aussi) → sa date EN DERNIER, `fsinfo.keep_date`. Le noyau ne transmet rien, et ne le dit pas, quand il croit la
+  lecture seule déjà posée ou déjà retirée ; ce qu'il croit date d'une seconde → `fsinfo.chmod`, qui redemande d'abord. Un fichier
+  noté « caché » ne se laisse plus vider (ouverture « w », exiv2 : la position de la photo n'était pas retirée) → une copie de
+  travail (`work_copy`) n'est JAMAIS en lecture seule ; `normal_mode` la lui donne au moment de l'échange. Reste : ce que 7-Zip
+  extrait directement sur le NAS, daté du jour quand c'est protégé.
 - « Supprimer définitivement ? » (tout NAS sans corbeille) : `shown` note taille et date, strict comme ailleurs. Un dossier :
   sa date, qui dit qu'on y a rangé quelque chose depuis, ou que c'en est un autre (`_shown_state` ; « Remplacer le dossier »
   aussi, `test_folder_touched_meanwhile`).
@@ -744,7 +862,7 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   « Remplacer ? », « Supprimer définitivement ? », « supprimer après », F8, déplacement (2.9.19 : 25 échecs sur un vrai NFS) →
   `fsinfo.ask_server` (statx FORCE_SYNC) avant TOUT contrôle « est-ce encore lui ? », « ce nom est-il libre ? » : `_state`,
   `Original.read`, `_later`, `Backups.stamp`, `_source_state`, `_rename_new`. Un nouveau contrôle doit y passer aussi. Pas
-  `_look` : l'état d'une source est celui du fichier OUVERT (fstat), que le serveur vient de donner.
+  `_look` : l'état d'une source est celui du fichier OUVERT (fstat), que le serveur vient de donner ; ouvert par `fsinfo.reading`.
   En NFS, un dossier est désigné par un NUMÉRO, qu'il garde quand on le range ailleurs : le collègue déplaçait « E », et
   « Remplacer » vidait « E/P » à sa nouvelle place. `ask_server` redemande donc tous les dossiers du chemin, de la racine du
   NAS vers le bas, une fois par rafale (0,1 s) ; SMB, lui, désigne tout par son chemin. Trouvé par `marathon nfs … --collegue`.
@@ -754,7 +872,9 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   copier en SMB. Demandé à chaque regard, c'était dix : recompter après tout changement.
   « Remplacer » pour tous : un document qu'on dépose garde sa date d'origine, et Samba donne cette date-là pour le changement
   aussi → `_around` relève le dossier au moment de la question (`test_old_version_put_back`).
-  Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien.
+  Limite : SMB garde ouvert une seconde un fichier que nous venons de lire (closetimeo), et répond pour l'ancien. Le PC du
+  collègue aussi, s'il a un Linux récent (7.0, 7.4) : le serveur donne alors l'ancienne date de ce qu'il vient d'enregistrer, mais
+  refuse qu'on le remplace (« Input/output error ») : rien de perdu.
   sshfs : vingt secondes de mémoire, que seule l'ouverture du fichier renouvelle (`test_sshfs_is_asked_again`, vrai sshfs).
 - UN DOSSIER ÉCHANGÉ CONTRE UN AUTRE pendant une question (défi lancé à Codex, qui a donné la piste). Ce que vaut la référence
   tenue, mesuré sur onze situations, noyaux 6.8 et 7.0 : FAT, exFAT, NTFS, toujours juste ; SMB, juste pour ce qui est fait d'ici,
@@ -768,6 +888,23 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   déplacer, fusionner, Ctrl+Z ou « supprimer après » le supprimait pour de bon, sans un mot (3.0.0 et avant, tous noyaux ; trouvé
   par `marathon nfs 87500 60 --collegue`). JAMAIS `os.rmdir` sur un dossier de l'utilisateur : `fsinfo.rmdir` (deux requêtes).
   SMB refuse de lui-même. `test_folder_replaced_by_a_file`.
+- UN FICHIER ÉCHANGÉ JUSTE AVANT QU'ON L'OUVRE, en NFS 4 (trouvé par `marathon nfs 91000 --pertes --collegue`, décembre 2026 ;
+  `test_original_to_come`, `ViewerTest`). Le collègue range « note » ailleurs (bien des logiciels gardent ainsi la version d'avant)
+  et met la sienne à sa place. Le noyau, de mémoire, ouvre l'ancienne, par son numéro ; le serveur la CONFIE à ce PC (délégation
+  de lecture), et le noyau tient dès lors ce nom pour garanti, FORCE_SYNC ou pas, des minutes durant. L'ancienne était copiée, la
+  nouvelle effacée, sans un mot (3.0.0 et avant) ; de même pour « Supprimer définitivement », « Remplacer », « supprimer après »,
+  F8, Ctrl+Z, dès qu'un programme d'ici (visionneuse, nos miniatures) avait ouvert le fichier entre-temps. Deux parades :
+  `fsinfo.reading` ouvre un original sans qu'il soit confié (O_DIRECT, retiré aussitôt) ; `ask_server` LIT LE DOSSIER du fichier,
+  qui dit toujours vrai, et détrompe le noyau : une fois par rafale, un dixième du temps au plus ; encore après une question ou un
+  outil, s'il a changé (`look_again`), un tiers du temps au plus : F8 dans dix mille fichiers d'un même dossier le relisait dix
+  mille fois. Tout nouvel outil qui laisse un autre programme lire un original passe par `look_again` avant de contrôler.
+  Le défaut est dans Linux : commit 0f900f11002f (novembre 2025), repris dans les 6.12 et dans les noyaux d'Ubuntu 24.04
+  (6.8.0-155 et 7.0.0-44 essayés). « mv » seul, sans délégation de dossiers : 6.18 d'origine, sain ; ces deux-là, 6.19 et 7.4
+  d'origine, 8 documents sur 8 supprimés qu'il n'a jamais lus (à ne pas faire écrire à l'instant par le collègue de l'essai : ils lui
+  sont encore confiés, et rien ne se voit). Pas signalé. Épreuve « echange » du banc : 8 perdus sur 8 en 3.0.0, aucun depuis ; mv et
+  Nautilus y échappent, ils retirent chaque original aussitôt copié, ce qui détrompe le noyau.
+  LIMITE gardée, comme sur tout NAS : même taille et même date, à la nanoseconde. Le ctime la lèverait, mais il bouge tout seul :
+  Linux 7.0, fichier enregistré d'ici puis daté (cp -p, `settle_date`), 23 ms de moins une seconde après.
 - NFS DEPUIS LINUX 6.19 (« directory delegations » ; déjà le noyau d'une Ubuntu 24.04 à jour, il faut aussi un serveur récent) :
   d'un dossier que le serveur lui CONFIE (`fsinfo.delegates`), le noyau (1) tient le nom pour bon même rangé ailleurs par un
   collègue, un autre à sa place, FORCE_SYNC ou pas : seule la lecture du dossier qui le contient le détrompe →
@@ -778,6 +915,11 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   n'accuser personne à tort : partage monté dedans, nom que le serveur cache (« .zfs »), serveur qui ignore majuscules et formes
   d'accents (TrueNAS partagé aussi avec des Windows) : `test_names`, et de vrais ZFS et btrfs. Samba 4.22 et suivants confie aussi
   des dossiers : essayé (4.23 d'Ubuntu 26.04, tiré par mmdebstrap, en chroot dans la machine), aucun défaut.
+  OÙ EN EST LINUX (26/12/2026, noyaux 6.8 à 7.4 essayés) : (1) 6.18 sain, 6.19 atteint, et pire en 7.4 :
+  même sans l'option de montage `noac`, le nom reste faux plus d'une minute, au lieu de 30 s → signalé par Tof
+  (https://bugs.launchpad.net/bugs/2194227, script et piste de correction joints ; `rmdir`, ci-dessus, y est aussi), voisin du bug
+  2178273, dont le correctif n'y change rien ; (2) corrigé en 7.1 et 7.2 ; dates d'origine, ci-dessous : signalé le 13/12/2026,
+  correctif en discussion. Nos précautions restent : ces noyaux-là serviront des années.
 - DATE D'ORIGINE, NFS, PC et serveur récents (« delegated timestamps », vu dès 6.17) : un FICHIER qu'on écrit est confié aussi ;
   une date ancienne posée dessus reste sur ce PC, puis tout prend la date du jour au bout d'une minute ou deux. cp -p, mv, touch -d,
   Nautilus : de même, c'est un défaut de Linux. Nos copies y échappent : ouvertes par `fsinfo.create` (O_DIRECT, retiré avant
@@ -910,7 +1052,8 @@ JSON abîmé (y compris une racine autre qu’un objet) gardé en `settings.json
 pris, réserver un `settings.json-….bad` distinct dans le même dossier. Un second incident écrasait
 la première copie récupérable (`MiscTest.test_settings_preserve_bad_files`).
 Une opération en cours garde l'application en vie (`app._sync_hold` : fermer la
-fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait) ; hôte caché des Propriétés
+fenêtre principale puis l'archive, ou des Propriétés venues du bureau, la tuait), et jusqu'à ce que sa fin soit
+traitée (`Job.closed`) : « Quitter » pendant une copie, ce qui restait n'était jamais dit ; hôte caché des Propriétés
 partagé et compté (`_prop_users`), jamais pris pour « dernier emplacement » ni montré par le dock
 (`app._window(visible_only=True)`) ; dossier ouvert depuis une autre application = nouvel onglet ; automontage
 systemd : la ligne du DESSUS de mountinfo gagne (`fsinfo.mounts`, table relue seulement quand le noyau prévient d'un
@@ -1467,7 +1610,7 @@ caractères (lintian).
   chemin absolu (un « x:y.png » relatif = format « x »). `-auto-orient` d'abord (photos de téléphone).
   Sortie sous un nom caché puis `place_new` ; « remplacer » : la nouvelle image complète et mise sur disque, l'original
   part à la corbeille (même format : `fileops.swap_out` ; autre format : `throw`, une fois la nouvelle posée à côté).
-  `keep._fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
+  `fsinfo.fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
   conserver l’original et passer à l’image suivante (`test_replace_fsync_error_preserves_original`).
   Vérifier l’annulation après synchronisation, juste avant le remplacement, la création ou la mise
   à la corbeille. Si la conversion est déjà en place, garder les deux fichiers. Nettoyer le temporaire
@@ -1819,6 +1962,8 @@ caractères (lintian).
   plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
   gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.
   `fsinfo.mount_point(URI)` = le service : un nom demandé à Google (`bounded`) rendait muets les dossiers du disque en attendant.
+  Vieux nom, pas en UTF-8, par GIO : il arrêtait toute l'opération. Vers un NAS, tel quel, comme Nautilus (`child_named`) ; chez
+  Google et OneDrive, dont les titres sont toujours en UTF-8, « caf�.txt » (`valid_name`), et Ctrl+Z rend le vrai (`test_old_name`).
   Testé : `test_drive`, `google_drive` d'ui_smoke, `GioOnlyTest` ; VALIDÉ chez Tof sur un vrai compte Google, avant la 2.9.14
   (« ça fonctionne parfaitement »).
   OneDrive (vrai gvfsd, faux serveur ; jamais essayé sur un vrai compte) : ses adresses portent de vrais noms. « Photo.jpg » et

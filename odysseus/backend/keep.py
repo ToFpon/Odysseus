@@ -37,14 +37,6 @@ class MultipleLinks(OSError):
     pass
 
 
-def _fsync(path: str):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def real(path: str) -> str:
     return os.path.realpath(path)
 
@@ -82,9 +74,8 @@ def rewrite(path: str, edit: Callable[[str], None], job: Optional[Job] = None) -
         raise MultipleLinks(0, tr("Ce fichier a plusieurs liens durs : le modifier les séparerait"))
     tmp = fileops.work_copy(target, "edit", job)
     try:
-        os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)     # photo / morceau en lecture seule : copie modifiable
         edit(tmp)
-        _fsync(tmp)
+        fsinfo.fsync(tmp)
         fileops.swap_in(tmp, original, path, job)
         fileops._fsync_dir(os.path.dirname(target))
         return target
@@ -111,10 +102,10 @@ def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
             raise OSError(0, tr("Modifié depuis : laissé tel quel"))
     target = original.target if original else real(path)
     folder = os.path.dirname(target)
-    tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(target, "edit") + os.path.splitext(target)[1].lower()
     try:
         fileops.copy2(backup, tmp)
-        _fsync(tmp)
+        fsinfo.fsync(tmp)
         if original:
             fileops.swap_in(tmp, original, path)
         else:
@@ -215,7 +206,7 @@ def _bak(bak: str, before: str, redo: bool) -> str:
     (comparé, elle peut avoir servi à autre chose). « Rétablir » la refait."""
     with contextlib.suppress(OSError):
         if redo:
-            tmp = fileops.work_name(os.path.dirname(bak), "remplacer")
+            tmp = fileops.work_name(bak, "remplacer")
             fileops.copy2(before, tmp)
             return fileops.place_new(tmp, bak)
         if filecmp.cmp(bak, before, shallow=False):

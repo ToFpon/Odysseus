@@ -683,6 +683,27 @@ msgid_plural "{0} éléments déplacés"
 msgstr[0] "{0} item moved"
 msgstr[1] "{0} items moved"
 
+msgid "{0} élément déplacé ; son original attend deux minutes à la corbeille"
+msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille"
+msgstr[0] "{0} item moved; its original waits in the trash for two minutes"
+msgstr[1] "{0} items moved; their originals wait in the trash for two minutes"
+
+msgid "Le serveur finit d'écrire"
+msgstr "The server is still writing"
+
+msgid "Les originaux attendent que tout soit sur son disque"
+msgstr "The originals wait until everything is on its disk"
+
+msgid "Votre original est resté à la corbeille"
+msgid_plural "Vos originaux sont restés à la corbeille"
+msgstr[0] "Your original is still in the trash"
+msgstr[1] "Your originals are still in the trash"
+
+msgid "Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a changé depuis."
+msgid_plural "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, ou des fichiers ont changé depuis."
+msgstr[0] "The server does not have an exact copy of it: it restarted, is no longer connected, or one of the two has changed since."
+msgstr[1] "The server does not have exact copies of them: it restarted, is no longer connected, or some files have changed since."
+
 #: odysseus/backend/fileops.py:1275
 msgid "{0} élément restauré"
 msgid_plural "{0} éléments restaurés"
@@ -6218,3 +6239,48 @@ msgstr[1] "{0} files changed again"
 
 msgid "OneDrive a refusé de le supprimer"
 msgstr "OneDrive refused to delete it"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » est à la corbeille"
+msgstr "Operation interrupted: the unfinished part of “{0}” is in the trash"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » a été supprimé"
+msgstr "Operation interrupted: the unfinished part of “{0}” has been deleted"
+
+msgid "Opération interrompue au milieu : vérifiez « {0} »"
+msgstr "Operation interrupted halfway: please check “{0}”"
+
+msgid "{0} (inachevé)"
+msgstr "{0} (unfinished)"
+
+msgid "Vérification du support…"
+msgstr "Checking the drive…"
+
+msgid "Tout est relu sur le support avant de retirer les originaux"
+msgstr "Everything is read back from the drive before the originals are removed"
+
+msgid "Relue sur le support, sa copie n'est pas la même"
+msgstr "Read back from the drive, its copy is not the same"
+
+msgid "Vérification — {0} sur {1}"
+msgstr "Verifying — {0} of {1}"
+
+msgid "« {0} » ne garde pas ce qu'on lui confie"
+msgstr "“{0}” does not keep what it is given"
+
+msgid "Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. Vos originaux sont tous restés à leur place."
+msgstr "Odysseus read back what it had just written there, and it is no longer the same. This drive is faulty, or smaller than it claims: do not trust it with anything else, and check what was already on it. Your originals are all still in place."
+
+msgid "Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"
+msgstr "Cancelled before everything was verified: the originals were kept, along with their copies"
+
+msgid "(aucune)"
+msgstr "(none)"
+
+msgid "Le serveur s'est absenté un instant"
+msgstr "The server went away for a moment"
+
+msgid "Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"
+msgstr "The server went away during the copy, and did not keep everything"
+
+msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
+msgstr "The server went away while this was being written, and may not have kept everything"

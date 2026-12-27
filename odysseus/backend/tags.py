@@ -513,7 +513,7 @@ def _mkv_apply(target: str, title=KEEP, tags: Optional[dict] = None):
 
 
 def _write_mkv(path: str, changes: dict, job=None) -> str:
-    from . import keep
+    from . import fsinfo, keep
     if not mkvtoolnix():
         return _ffmpeg_rewrite(path, changes, job)
     title = KEEP
@@ -525,6 +525,7 @@ def _write_mkv(path: str, changes: dict, job=None) -> str:
     target = keep.real(path)
     _check_links(target)
     _mkv_apply(target, title, tags)
+    fsinfo.fsync(target)
     return target
 
 
@@ -532,13 +533,13 @@ def _ffmpeg_rewrite(path: str, changes: dict, job=None) -> str:
     """MKV sans mkvtoolnix, MOV : copie du film sans réencoder (toutes les pistes, chapitres, pièces jointes)
     avec les nouvelles étiquettes, sous un nom caché, mise sur disque, puis échange d'un coup (l'original reste
     intact en cas d'échec)."""
-    from . import fileops, keep
+    from . import fileops, fsinfo
     from .engine import Original
     original = Original.read(path)
     target = original.target
     _check_links(target)
     folder = os.path.dirname(target)
-    tmp = fileops.work_name(folder, "edit") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(target, "edit") + os.path.splitext(target)[1].lower()
     args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", target, "-map", "0", "-c", "copy",
             "-map_metadata", "0"]
     if is_mov(target):
@@ -555,7 +556,7 @@ def _ffmpeg_rewrite(path: str, changes: dict, job=None) -> str:
         r = _run(args, timeout=None)
         if r.returncode != 0:
             raise OSError(0, r.stderr.decode("utf-8", "replace").strip()[-300:] or "ffmpeg")
-        keep._fsync(tmp)
+        fsinfo.fsync(tmp)
         fileops.swap_in(tmp, original, path, job)
         fileops._fsync_dir(folder)
         return target

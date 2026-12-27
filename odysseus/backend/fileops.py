@@ -13,7 +13,9 @@ import contextlib
 import ctypes
 import errno
 import functools
+import hashlib
 import itertools
+import mmap
 import os
 import secrets
 import shutil
@@ -24,12 +26,12 @@ import time
 import unicodedata
 import weakref
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
-from . import folder_prefs, fsinfo, trashwatch
+from . import folder_prefs, fsinfo, trashwatch, unfinished
 from .engine import UMASK, Cancelled, Job, Original, ToolError, human_size, normal_mode
 from .scanner import trash_orig_path
 
@@ -87,6 +89,8 @@ class Result:
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
     # arrêtée en route par « Annuler », ce qu'il lui restait à faire : chemins, (ancien, nouveau), (place, URI trash:///)
     left: list = field(default_factory=list)
+    liar: str = ""                                   # clé, disque USB qui n'a pas rendu ce qu'on lui avait confié
+    aside: list = field(default_factory=list)        # originaux à la corbeille, le temps que le serveur ait tout écrit (`let_go`)
 
 
 def trail(job: Job) -> Result:
@@ -458,6 +462,7 @@ def only_ours(paths: list, res: "Result", exact: bool = False) -> list:
     de bon — un document tout neuf ressemble à celui qu'un éditeur vient d'enregistrer (`check_ours`), donc ni l'un ni
     l'autre."""
     out = []
+    fsinfo.look_again()
     for p in paths:
         try:
             changed = exact and (replaced(p) or getattr(p, "state", None) and os.path.lexists(p) and _moved_on(p, True))
@@ -625,6 +630,10 @@ LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "
                  "standard::symlink-target", *DATES))
 GONE = (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY)
 VERIFY_S = 20                 # relire des copies : ce temps au plus, en tout
+READ_BACK = 0.75              # ce que prend la copie dans la barre ; le reste, à tout relire (`_Copier.read_back`), à attendre
+SPOT, SPOTS = 64 * 1024, 100  # ou seulement ces morceaux-là (`probe`)
+ASIDE_S = 120                 # ce que met un serveur, largement, à écrire sur son disque ce qu'il a en mémoire (`let_go`)
+NO_TRASH = (Gio.IOErrorEnum.NOT_SUPPORTED, Gio.IOErrorEnum.NO_SPACE, Gio.IOErrorEnum.FILENAME_TOO_LONG)
 CUT_S = 10                    # opération annulée : laisser finir l'envoi en cours, ce temps au plus
 ANSWER_S = 120                # attendre une réponse : un serveur modeste met longtemps à lister un grand dossier
 SMALL = 1024 * 1024
@@ -640,6 +649,7 @@ class _Copied:
     folder: Optional[Place] = None        # dossier fusionné : de quoi le recréer (folder_place)
     ident: Optional[tuple] = None         # identité de la source (_ident), si elle est sûre
     told: bool = False                    # déplacement déjà annoncé à GVfs (couleur, emblèmes)
+    bad: bool = False                     # relue, son support ne rend pas ce qu'on lui avait confié (`read_back`)
     over: bool = False                    # a remplacé un élément pour de bon (support sans corbeille)
 
 
@@ -775,11 +785,221 @@ class Listing(dict):
         super().__init__(states)
         self._plain = {unicodedata.normalize("NFC", name): state for name, state in self.items()}
 
+    @classmethod
+    def read(cls, folder: str, seconds: float) -> Listing:
+        """Tout le dossier : d'un FTP, GVfs redit sinon les tailles qu'il connaissait."""
+        return cls({info.get_name(): gio_state(info) for info in children(_gio(folder + "/"), seconds)})
+
     def __missing__(self, name: str) -> tuple:
         state = self._plain.get(unicodedata.normalize("NFC", name))
         if state is None:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
         return state
+
+
+def reads_back(origin: str, copy: str, block: mmap.mmap, told: Callable[[int], None]) -> bool:
+    """La copie, telle que son support la rend maintenant (`fsinfo.straight`), est-elle l'original, à l'octet près ?"""
+    with fsinfo.reading(origin) as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
+        size, at = os.fstat(one.fileno()).st_size, 0
+        if os.fstat(two.fileno()).st_size != size:
+            return False
+        while at < size:
+            # des pages entières, mais pas plus que le fichier : le noyau viderait tout le reste du bloc, à chaque petit fichier
+            room = -(-min(CHUNK, size - at) // mmap.PAGESIZE) * mmap.PAGESIZE
+            n = two.readinto(memoryview(block)[:room])
+            if not n or block[:n] != one.read(n):
+                return False
+            at += n
+            told(n)
+    return True
+
+
+def probe(pairs: list, check: Callable[[], None] = lambda: None) -> list:
+    """Ce qu'on vient d'écrire sur un support qui ment peut-être (`fsinfo.may_lie`) : [(fichier, son original, ou lui-même : ce
+    que le PC en a encore en mémoire)]. Une centaine de morceaux, pris partout, et toujours la fin, qui dépasse d'une fausse
+    clé : en une demi-seconde, elle est démasquée. Renvoie les paires dont un morceau n'est pas le bon."""
+    def look(pair) -> list:
+        return [(s.st_mode, s.st_size, s.st_mtime_ns) for s in map(os.lstat, pair)]
+    files = []
+    for pair in pairs:
+        with contextlib.suppress(OSError):
+            if st.S_ISREG((seen := look(pair))[0][0]):
+                files.append((pair, seen, seen[0][1]))
+    step, block = max(sum(size for *_rest, size in files) // SPOTS, SPOT), mmap.mmap(-1, SPOT)
+    at, bad = 0, []                      # at : le prochain morceau à lire, compté depuis le début de ce fichier-ci
+    for i, (pair, seen, size) in enumerate(files):
+        check()
+        spots = set(range(at, size, step))
+        at += len(spots) * step - size
+        if i == len(files) - 1 or len(files) <= SPOTS:       # peu de fichiers : la fin de chacun
+            spots.add(max(size - 1, 0))
+        with contextlib.suppress(OSError):
+            if spots and not _same_spots(*pair, sorted({x // SPOT * SPOT for x in spots}), block) and look(pair) == seen:
+                bad.append(pair)         # et non pas enregistré à l'instant par quelqu'un
+    return bad
+
+
+def _same_spots(path: str, model: str, spots: list, block: mmap.mmap) -> bool:
+    with fsinfo.reading(model) as f:     # d'abord : c'est peut-être le même, et `straight` prie le noyau de l'oublier
+        wanted = [os.pread(f.fileno(), SPOT, at) for at in spots]
+    with open(fsinfo.straight(path), "rb", buffering=0) as f:
+        for at, want in zip(spots, wanted):
+            try:
+                n = os.preadv(f.fileno(), [block], at)
+            except OSError:
+                return False             # illisible
+            if block[:n] != want:
+                return False
+    return True
+
+
+def liar(made: Iterable[str]) -> str:
+    """Le nom du support, s'il n'a pas gardé ce qu'on vient d'y écrire (fichiers, dossiers)."""
+    made = [p for p in made if os.path.lexists(p)]
+    if not made or not fsinfo.may_lie(os.path.dirname(made[0]) + "/"):
+        return ""
+    return _volume_name(made[0]) if probe([(f, f) for f in _files(made)]) else ""
+
+
+def written(folder: str, job: Job):
+    """Clé, disque externe, NAS monté : « terminé » veut dire que c'est écrit là-bas, noms compris. Avant, débranchée aussitôt,
+    une clé n'avait pas l'archive qu'on venait d'y créer, et le dernier fichier copié y était sous un nom caché ; un dessin
+    enregistré sur un NAS n'y était plus après une coupure. Une clé lente en a parfois pour des minutes : « Annuler » n'attend
+    pas."""
+    there = folder + "/"
+    if fsinfo.is_gvfs(there) or not (fsinfo.is_removable_or_slow(there) or fsinfo.may_lie(there)):       # USB, dans fstab
+        return
+    job.progress(None, tr("Écriture des données sur {0}").format(_volume_name(folder)))
+    said: list = []
+
+    def flush():
+        try:
+            flush_to_disk(folder)
+        except OSError as e:
+            said.append(e)
+    work = threading.Thread(target=flush, daemon=True)
+    work.start()
+    while work.is_alive():
+        job.check_cancel()
+        work.join(0.1)
+    if said:
+        raise said[0]
+
+
+def landed(done: Result, job: Job):
+    """Un outil a fini : ce qu'il a posé, remplacé ou réécrit est là-bas (`written`), et son support l'a gardé (`liar`)."""
+    folders = {os.path.dirname(p) for p in (*done.new_items, *(p for p, *_ in (*done.replaced, *done.kept)))}
+    for folder in {fsinfo.mount_point(f + "/"): f for f in folders}.values():
+        written(folder, job)
+    done.liar = liar(done.new_items)
+
+
+def _files(made: Iterable[str]) -> Iterator[str]:
+    """Chacun, et tout ce que contiennent les dossiers."""
+    for p in made:
+        if fsinfo.is_real_folder(p):
+            yield from (os.path.join(root, name) for root, _dirs, names in fsinfo.walk(p) for name in names)
+        else:
+            yield p
+
+
+def must_hold(made: Iterable[str], job: Optional[Job] = None):
+    """Un original va partir, ou être remplacé, parce que made vient d'être écrit par un outil : pas si son support ne l'a pas
+    gardé. NAS Windows (SMB) : 7-Zip et les autres n'y mettent rien sur le disque du serveur, qui le fait quand il veut, une
+    demi-minute plus tard ; courant coupé là-bas, l'archive était vide, et les originaux supprimés."""
+    made = list(made)
+    if name := liar(made):
+        raise OSError(0, tr("« {0} » ne garde pas ce qu'on lui confie").format(name))
+    if made and fsinfo.is_mounted_samba(os.path.dirname(made[0]) + "/"):
+        if job is not None:
+            job.progress(None, tr("Vérification du support…"))
+        for p in _files(made):
+            if job is not None:
+                job.check_cancel()
+            if st.S_ISREG(os.lstat(p).st_mode):
+                fsinfo.fsync(p)
+    if said := away(made, job):
+        raise OSError(0, said)
+
+
+def for_good(job: Job, made: Iterable[str], remove: Callable[[], None]):
+    """remove() supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
+    Sur un NAS de la barre latérale, qui ne l'a peut-être encore qu'en mémoire (`fsinfo.unsure`) : à la fin de la tâche, une
+    fois pour toutes ses étapes (`leave`)."""
+    made = list(_files(made))
+    if made and fsinfo.unsure(made[0]):
+        job.shared.setdefault("leaving", []).append((_marks(job, made), remove))
+    else:
+        remove()
+
+
+def leave(job: Job):
+    """Un outil a fini : on attend que le serveur ait tout écrit (`outwait`), et ces originaux partent si tout ce qu'on en a
+    tiré est toujours là, relu pour de vrai."""
+    leaving = job.shared.pop("leaving", ())
+    if leaving:
+        outwait(job)
+        job.progress(None, tr("Vérification des copies…"))
+    try:
+        kept = all(_marks(job, made) == made for made, _remove in leaving)
+    except OSError:                              # disparu, ou le serveur ne répond plus
+        kept = False
+    if not kept:
+        raise OSError(0, tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé") + "\n"
+                      + tr("Rien n'a été supprimé."))
+    for _made, remove in leaving:
+        remove()
+
+
+def _marks(job: Job, paths: Iterable[str]) -> dict:
+    """{fichier : sa taille, et le début et la fin de son contenu}, lus pour de vrai sur le serveur. Absent, ou il ne répond
+    plus : OSError."""
+    out, lists = {}, {}
+    try:
+        for p in paths:
+            job.check_cancel()
+            folder, name = os.path.split(p)
+            if folder not in lists:
+                lists[folder] = Listing.read(folder, ANSWER_S)
+            out[p] = lists[folder][name][:2]
+            if out[p][:1] == ("fichier",):
+                with Patience(ANSWER_S) as cancel:
+                    out[p] += tuple(hashlib.blake2b(data).digest() for data in ends(_gio(p), out[p][1], cancel))
+    except GLib.Error as e:
+        raise OSError(0, why(e)) from None
+    return out
+
+
+def ends(f: Gio.File, size: int, cancel: Gio.Cancellable) -> list:
+    """Le début et la fin d'un fichier de cette taille ; le début seulement, là où l'on ne sait pas s'y déplacer (FTP)."""
+    stream, out = f.read(cancel), []
+    try:
+        for at in (0, size - SPOT) if size > SPOT and stream.can_seek() else (0,):
+            if at:
+                stream.seek(at, GLib.SeekType.SET, cancel)
+            data = b""
+            while len(data) < SPOT and (more := stream.read_bytes(SPOT - len(data), cancel).get_data()):
+                data += more                     # un flux rend ce qu'il a
+            out.append(data)
+    finally:
+        with contextlib.suppress(GLib.Error):
+            stream.close(cancel)
+    return out
+
+
+def away(made: list, job: Optional[Job]) -> str:
+    """made vient d'être écrit sur un NAS (SMB) par un outil. La connexion a été refaite depuis le début de cette tâche, ou
+    depuis la dernière question : son serveur a pu redémarrer, et perdre ce qu'il n'avait pas encore mis sur son disque."""
+    if job is None or not made or not fsinfo.is_mounted_samba(os.path.dirname(made[0]) + "/"):
+        return ""
+    before, job.shared["connections"] = job.shared.get("connections"), fsinfo.connections()
+    if before in (None, job.shared["connections"]):
+        return ""
+    return tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé")
+
+
+def _volume_name(path: str) -> str:
+    return os.path.basename(fsinfo.mount_point(path)) or path
 
 
 def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> bool:
@@ -1027,11 +1247,13 @@ class _Copier:
         self.sticky: dict = {}       # décision « pour tous » par type de conflit (voir decide)
         self.told: dict = {}         # « Remplacer » pour tous : date de la question ; 0, redit malgré un changement
         self.listed: dict = {}       # … dossier -> ce qu'il contenait alors (`_around`), sur une clé ou un NAS
+        self.entered: dict = {}      # … dossier où l'on verse -> quand ; 0, rien n'y avait changé depuis cette date
+        self.ours: dict = {}         # … posé par nous depuis cette date -> son `_state` : homonymes choisis ensemble
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
         self.errors: list = []
-        self.started = time.monotonic()
+        self.started, self.began = time.monotonic(), time.time()
         self._last = 0.0
         self.current = ""
         self.copied: dict = {}       # sources copiées avec succès -> _Copied, dossier avant son contenu
@@ -1046,7 +1268,13 @@ class _Copier:
         self.fat = False             # FAT32 : 4 Go maximum par fichier
         self.sync = False            # fsync de chaque fichier (remplacement : rien de « vide » après)
         self.staged: Optional[str] = None    # nom caché sous lequel on copie un élément entier (voir copy_file)
+        self.filling = False         # dans un dossier noté en entier (`unfinished.fill`)
         self.stream = False          # clé, disque externe, réseau : écrire au rythme du support (_flush_range)
+        self.doubt = False           # clé, carte, disque USB : à relire avant de retirer un original (`read_back`)
+        self.unsure = False          # serveur qui peut encore tout perdre : les originaux attendent (`set_aside`, `outwait`)
+        self.waits = False           # … ici même, dans l'opération : un téléphone, un autre NAS n'ont pas de corbeille
+        self.outlived = False        # … et ont attendu : a-t-il toujours les copies ?
+        self.aside: list = []        # voir Result.aside
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
         self.late = False            # FTP… : par GIO aussi, mais sous un nom caché (voir fsinfo.answers_late)
         self._names: dict = {}       # FAT… : dossier -> {nom, exact ou sans la casse : nom réel}, voir _existing()
@@ -1077,7 +1305,7 @@ class _Copier:
             status += tr(" · fichier {0} sur {1}").format(min(self.done_files + 1, self.files), self.files)
         if speed > 0 and elapsed > 1:
             status += f" · {human_size(speed)}/s"
-        self.job.progress(self.done / self.total, status)
+        self.job.progress(self.done / self.total * (READ_BACK if self.doubt or self.unsure and self.waits else 1), status)
 
     def _around(self, dst: str) -> Callable[[], Optional[dict]]:
         """Question sur dst : ce que contient alors son dossier, {nom : (taille, date)}. Clé, NAS : un document qu'on y
@@ -1101,11 +1329,14 @@ class _Copier:
         """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous :
         d'après ce que contenait alors le dossier, sinon d'après sa date. FAT la tient à 2 secondes près, un partage à la
         seconde, et l'horloge d'un NAS n'est pas la nôtre : à venir, elle ne dit rien."""
+        trust, margin = _trust(dst), 2 * 10**9
+        if dst in self.ours:
+            return self.ours[dst] not in (None, _state(dst, trust))
         fsinfo.ask_server(dst)
-        s, trust, margin = os.lstat(dst), _trust(dst), 2 * 10**9
+        s = os.lstat(dst)
         if (then := self.listed.get(os.path.dirname(dst))) is not None:
             return then.get(os.path.basename(dst)) != (s.st_size, s.st_mtime_ns)
-        changed = s.st_ctime_ns if trust != "loose" and s.st_nlink == 1 else 0
+        changed = s.st_ctime_ns if trust != "loose" and (s.st_nlink == 1 or st.S_ISDIR(s.st_mode)) else 0
         since, until = told - (0 if trust == "firm" else margin), time.time_ns() + margin
         return any(since < date < until for date in (s.st_mtime_ns, changed))
 
@@ -1121,10 +1352,12 @@ class _Copier:
         # pour tout un dossier, ni pour un élément choisi que cette opération vient d'y poser (homonymes)
         alike = c.src_is_dir, c.dst_is_dir, any(p in self.made for p in _ancestors(c.dst))
         told = self.told.get(alike)
+        if kind == "dir" and (c.again or c.dst not in self.entered):       # nous n'y avons encore rien mis
+            self.entered[c.dst] = when if c.again or any(t and self._later(c.dst, t) for t in self.told.values()) else 0
         if not answer or answer[1] is None:
             choice, there = self.sticky.get(alike) or self.sticky.get(kind), None
-            if choice == "replace" and told and not alike[2]:
-                if c.again or self._later(c.dst, told):
+            if choice == "replace" and told:
+                if c.again or self._later(c.dst, told) or any(self.entered.get(up, 0) > told for up in _ancestors(c.dst)):
                     choice, c.again = None, c.again or 2       # elle ne valait pas pour ce qui n'existait pas encore
                 else:
                     there = _seen(c.dst, self.homes)
@@ -1136,20 +1369,26 @@ class _Copier:
             self.waiting = []
             around, start = self._around(c.dst), time.monotonic()
             choice, for_all = self.ask(c)
+            fsinfo.look_again()
             self.waited += time.monotonic() - start
             self.exposed = len(self.copied)
             answer = (choice, me, there)
+            self.homes.update(homes)
         choice, me, there = answer
         if choice == "cancel":
             raise Cancelled()
-        if me is None:
-            return answer
-        for place in (there, me):
+        for place in filter(None, (there, me)):
             try:
                 check_home(place)
             except OSError as e:
                 self.stopped.append((os.path.dirname(place), e.strerror or str(e)))
                 raise Cancelled() from None
+        if choice == "merge":                                  # c'est celui-là qu'on remplit, pas un autre du même nom
+            if c.again:
+                self._another(c.dst)
+            _home(os.path.join(c.dst, "."), self.homes)
+        if me is None:
+            return answer
         changed = _moved_on(there, choice == "replace") if choice in ("replace", "merge") else 0
         if choice != "skip" and me.ident is None:
             changed = changed or _moved_on(me)
@@ -1203,8 +1442,7 @@ class _Copier:
         try:
             if folder not in self.lists:
                 self.lists[folder] = Listing()
-                self.lists[folder] = Listing({info.get_name(): gio_state(info) for info in
-                                              children(_gio(folder + "/"), self.answer)})
+                self.lists[folder] = Listing.read(folder, self.answer)
             state = self.lists[folder][name]
             return ask_state(_gio(c.dst)) if fresh else state
         except GLib.Error as e:
@@ -1236,9 +1474,66 @@ class _Copier:
                     break
         self.lists.clear()
 
+    def verifying(self, total: int, why: str, start: Optional[float] = None) -> Callable[[int], None]:
+        """À appeler avec ce qu'on vient de relire : « Annuler », et de quoi patienter. start : où en est la barre."""
+        done, last = 0, 0.0
+
+        def told(n: int):
+            nonlocal done, last
+            self.job.check_cancel()
+            done += n
+            if time.monotonic() - last > 0.1:
+                last = time.monotonic()
+                self.job.progress(None if start is None else start + (1 - start) * min(done / max(total, 1), 1),
+                                  tr("Vérification — {0} sur {1}").format(human_size(done), human_size(total)) + "\n" + why)
+        return told
+
+    def read_back(self) -> bool:
+        """Clé, carte, disque USB : chaque copie est relue sur son support et comparée à l'original, avant d'en retirer un
+        seul. À la toute fin : une fausse clé réécrit par-dessus ce qu'elle avait bien gardé jusque-là. Faux : annulé."""
+        todo, total, block = [], 0, mmap.mmap(-1, CHUNK)
+        for path, c in self.copied.items():
+            with contextlib.suppress(OSError):   # parti entre-temps : rien à retirer
+                if st.S_ISREG((s := os.lstat(path)).st_mode):
+                    todo.append((path, c))
+                    total += s.st_size
+        told = self.verifying(total, tr("Tout est relu sur le support avant de retirer les originaux"), READ_BACK)
+        try:
+            told(0)
+            for path, c in todo:
+                try:
+                    fine = reads_back(path, c.dst, block, told)
+                except FileNotFoundError:
+                    continue                     # rangée ailleurs entre-temps : dit au moment de retirer l'original
+                except OSError:
+                    fine = False                 # illisible
+                if not fine:                     # l'un des deux enregistré depuis ? Ce n'est pas la faute du support
+                    with contextlib.suppress(OSError):
+                        c.bad = c.src_state is None or \
+                            same_state(path, c.src_state) and sealed(self._now(c, True), c.seal)
+        except Cancelled:
+            return False
+        self.doubt = False
+        return True
+
+    def sound(self) -> list:
+        """Copie simple vers une clé, une carte, un disque USB : les originaux restent, mais on les effacera peut-être, confiant.
+        Renvoie ceux dont la copie n'est pas la bonne (`probe`) ; un original modifié depuis ne prouve rien."""
+        pairs = []
+        for path, c in self.copied.items():
+            with contextlib.suppress(OSError):
+                s, copy = os.lstat(path), os.lstat(c.dst)
+                if st.S_ISREG(s.st_mode) and s.st_size == copy.st_size and s.st_mtime < self.began and \
+                        abs(s.st_mtime - copy.st_mtime) <= 2:
+                    pairs.append((c.dst, path))
+        return [path for _copy, path in probe(pairs, self.job.check_cancel)]
+
     def arrived(self, path: str) -> Optional[tuple]:
         c = self.copied[path]
-        return arrived(path, c.dst, lambda fresh: self._now(c, fresh), c.seal, c.trust, self.patience)
+        there = arrived(path, c.dst, lambda fresh: self._now(c, fresh), c.seal, c.trust, self.patience)
+        if self.outlived and there and there[0] == "fichier" and not really_there(c.dst, path, c.src_state[1][1], there[1]):
+            return None
+        return there
 
     def _note(self, src: str, dst: str, look: Optional[tuple], seal: tuple, trust: str = "", **more):
         """Le fichier ou le lien src est copié en dst."""
@@ -1253,7 +1548,20 @@ class _Copier:
         # vient de B y retourne, même si le dossier d'arrivée est à nous
         if os.path.dirname(dst) not in self.made or (up is not None and up.folder is not None):
             self.roots.append((src, placed(dst, self.homes)))      # l'identité maintenant : une question peut suivre
+        self.put(src, dst)
+
+    def put(self, src: str, dst: str):
+        """src est posé en dst."""
         self.made[dst] = src
+        self._another(dst)
+        if any(self.told.values()):
+            with contextlib.suppress(OSError):           # téléphone, WebDAV : une requête par fichier, on s'en passe
+                self.ours[dst] = None if self.gio_device else _state(dst, _trust(dst))
+
+    def _another(self, folder: str):
+        """Ce dossier n'est plus celui que nous connaissions sous ce nom, ses sous-dossiers non plus."""
+        if folder in self.homes:
+            self.homes = {up: home for up, home in self.homes.items() if folder not in _ancestors(up)}
 
     def _created(self, dst: str):
         self.created_here.add(dst.casefold())
@@ -1292,9 +1600,11 @@ class _Copier:
                 self._discs[s.st_dev] = bool(os.statvfs(src).f_flag & os.ST_RDONLY)
             if self._discs[s.st_dev]:
                 plain = 0o777 if st.S_ISDIR(s.st_mode) else 0o666 | s.st_mode & 0o111        # un programme le reste
-                os.chmod(dst, plain & ~UMASK)
+                fsinfo.chmod(dst, plain & ~UMASK)
             if src in self.back:
-                os.chmod(dst, self.back[src][1])
+                fsinfo.chmod(dst, self.back[src][1])
+            if not s.st_mode & st.S_IWUSR:
+                fsinfo.keep_date(dst, s)
 
     def copy_file(self, src: str, dst: str, s: os.stat_result):
         self.current = os.path.basename(src)
@@ -1319,10 +1629,16 @@ class _Copier:
                 raise _Taken(dst) from None
         # déjà sous notre nom caché : pas un second. Passé d'un nom caché à un autre, Samba le note « caché », et il le
         # restait sous son vrai nom (fichier remplacé sur un NAS : introuvable depuis un PC Windows).
-        tmp = dst if dst == self.staged else _tmp_name(os.path.dirname(dst) or ".", "copie")
-        tmp_created = False
+        if dst == self.staged:
+            tmp = dst
+        elif self.filling and s.st_size <= CHUNK:        # noté avec son dossier
+            tmp = _tmp_name(os.path.dirname(dst), unfinished.SMALL)
+        else:
+            tmp = hidden(dst, "copie")
+        tmp_created, nas = False, fsinfo.is_mounted_samba(os.path.dirname(tmp) + "/")
+        connections = nas and fsinfo.connections()
         try:
-            with open(src, "rb") as fin:
+            with fsinfo.reading(src) as fin:
                 src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
                 fd = fsinfo.create(tmp, st.S_IMODE(s.st_mode) | 0o200)
                 tmp_created = True
@@ -1373,6 +1689,11 @@ class _Copier:
                         os.fdatasync(fd)   # le dernier bloc : « terminé » = sur la clé, pas en cache
                 finally:
                     os.close(fd)
+            if nas and fsinfo.connections() != connections and not reads_back(
+                    src, tmp, mmap.mmap(-1, CHUNK), self.verifying(written, tr("Le serveur s'est absenté un instant"))):
+                # il a redémarré, et le début, qui n'était que dans sa mémoire, y est resté : la suite s'est écrite, la
+                # taille est la bonne, et le fichier est troué. Personne ne l'a dit
+                raise OSError(errno.EIO, tr("Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"))
             self._attributes(src, tmp, s)
             trust, seen = self._look(tmp) or ("", OTHER)
             self.job.check_cancel()        # annulé pendant la mise sur disque : rien n'est posé
@@ -1383,12 +1704,16 @@ class _Copier:
                 raise _Taken(dst) from None
             tmp_created = False
         except BaseException:
-            # annulation, disque plein, clé retirée, nom pris… : pas de fichier à moitié copié
+            # annulation, disque plein, nom pris… : pas de fichier à moitié copié. Clé retirée : `unfinished` s'en souvient
             if tmp_created:
                 try:
                     os.remove(tmp)
+                    unfinished.forget(tmp)
                 except OSError:
-                    pass
+                    if tmp != dst:
+                        unfinished.stuck(tmp, os.path.basename(dst))
+            elif tmp != dst:
+                unfinished.forget(tmp)
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust)
 
@@ -1423,7 +1748,7 @@ class _Copier:
 
     def by_hidden_name(self, src: str, dst: str, put=None):
         """Envoi par GIO sous un nom caché, puis dst d'un coup, sans écraser (ou par `put`, os.replace)."""
-        tmp, src_state = _tmp_name(os.path.dirname(dst), "envoi"), self._look(src)
+        tmp, src_state = hidden(dst, "envoi"), self._look(src)
         try:
             self.send(src, tmp)
             trust, seen = self._look(tmp) or ("", OTHER)
@@ -1432,6 +1757,7 @@ class _Copier:
         except BaseException:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
+                unfinished.forget(tmp)
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust)
 
@@ -1487,14 +1813,22 @@ class _Copier:
                     self._made(src, dst)
                 with os.scandir(src) as it:
                     children = [e.name for e in it]
-                for name in children:
-                    child = os.path.join(src, name)
-                    if child in self.back:
-                        name = self.back[child][0]
-                    # dossier créé à l'instant (en exclusif) : rien n'y est encore, sauf une copie lancée en
-                    # même temps — sa création exclusive refuse alors le nom (_Taken) et place revérifie
-                    self.place(child, os.path.join(dst, fsinfo.safe_name(name) if self.windows else name), nested=True,
-                               known_free=not existed and not self.windows)
+                top, self.filling = not self.filling, True
+                if top:
+                    unfinished.fill(dst)
+                try:
+                    for name in children:
+                        child = os.path.join(src, name)
+                        if child in self.back:
+                            name = self.back[child][0]
+                        # dossier créé à l'instant (en exclusif) : rien n'y est encore, sauf une copie lancée en
+                        # même temps — sa création exclusive refuse alors le nom (_Taken) et place revérifie
+                        self.place(child, os.path.join(dst, fsinfo.safe_name(name) if self.windows else name),
+                                   nested=True, known_free=not existed and not self.windows)
+                finally:
+                    self.filling = not top
+                if top:
+                    unfinished.filled(dst)
                 if not existed:          # fusion : le dossier déjà là garde ses droits et sa date
                     self._attributes(src, dst, s)
             elif st.S_ISREG(s.st_mode):
@@ -1581,7 +1915,7 @@ class _Copier:
                 self.errors.append((src, e.strerror or str(e)))
                 return None
             return dst
-        tmp = _tmp_name(os.path.dirname(dst), "copie")
+        tmp = hidden(dst, "copie")
         before = len(self.errors)
         roots_before = len(self.roots)
         copied_before = len(self.copied)
@@ -1635,6 +1969,7 @@ class _Copier:
         """new, complet et à côté, prend la place de dst, qui part à la corbeille (keep : pour que Ctrl+Z l'en sorte), et
         en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé."""
         old = placed(dst, self.homes)
+        unfinished.note(new, os.path.basename(dst), unfinished.WHOLE)       # arrêté là, il prend quand même sa place
         if not _retire(old):
             if fsinfo.is_real_folder(dst) and not os.access(dst, os.W_OK, effective_ids=True):
                 raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), dst)     # protégé : la corbeille le refuse
@@ -1688,6 +2023,7 @@ class _Copier:
         try:
             if os.path.lexists(tmp):
                 discard(tmp)
+                unfinished.forget(tmp)
         except OSError as e:
             self.errors.append((tmp, e.strerror or str(e)))
 
@@ -1739,15 +2075,29 @@ class _Copier:
         del self.roots[roots_before:]
 
 
+_serial = itertools.count()
+
+
 def _tmp_name(folder: str, tag: str, lent: bool = False) -> str:
     """Nom temporaire court et unique dans folder. Il reprenait le nom du fichier : avec un nom
     de 250 octets, il dépassait la limite de 255 (ENAMETOOLONG). lent : prêté un instant à un élément de l'utilisateur ;
     sans point devant sur un partage Windows, où Samba noterait « caché » sur l'élément, même rendu à son vrai nom."""
     dot = "" if lent and fsinfo.is_samba(folder + "/") else "."
-    while True:
-        p = os.path.join(folder, f"{dot}odysseus-{tag}-{os.getpid()}-{secrets.token_hex(4)}")
-        if not os.path.lexists(p):
-            return p
+    return os.path.join(folder, f"{dot}odysseus-{tag}-{unfinished.RUN}-{next(_serial):x}")
+
+
+def hidden(dst: str, tag: str, lent: bool = False, other: str = "") -> str:
+    """Nom caché à côté de dst, noté AVANT de servir (`unfinished`) : à écrire dst, ou (lent) à le cacher un instant."""
+    folder, slash, name = dst.rpartition("/")
+    kind = unfinished.WHOLE if lent else unfinished.PIECE
+    return unfinished.note(_tmp_name(folder or slash or ".", tag, lent), name, kind, other)
+
+
+def hidden_folder(dst: str, tag: str) -> str:
+    """Dossier caché, lisible de nous seuls, à côté de dst (`hidden`)."""
+    tmp = hidden(dst, tag)
+    os.mkdir(tmp, 0o700)
+    return tmp
 
 
 _sfr = None
@@ -1858,7 +2208,9 @@ def _rename_new(src: str, dst: str):
     """os.rename qui n'écrase jamais : FileExistsError si dst existe, même apparu à l'instant (renameat2
     RENAME_NOREPLACE). Là où ce n'est pas géré (NFS, FUSE), vérification juste avant ; et pour un fichier à nous, un
     second nom, que le serveur refuse si celui-ci est pris : deux PC copient au même endroit en même temps."""
-    if fsinfo.is_gvfs_device(dst) and fsinfo.volume_key(src) == fsinfo.volume_key(dst):
+    if fsinfo.apart(src, dst):
+        raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), src)
+    if fsinfo.is_gvfs_device(dst):
         return _rename_on_device(src, dst)
     if not _rename2(src, dst, _RENAME_NOREPLACE) and not (
             os.path.basename(src).startswith(".odysseus-") and _second_name(src, dst)):
@@ -1866,8 +2218,9 @@ def _rename_new(src: str, dst: str):
         if os.path.lexists(dst):
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
         os.rename(src, dst)
+    unfinished.forget(src)
     if os.path.basename(src).startswith(".") and not os.path.basename(dst).startswith(".") and \
-            fsinfo.is_samba(dst) and not fsinfo.is_gvfs(dst):
+            fsinfo.fs_type(dst) in ("cifs", "smb3"):
         _unhide(dst)
 
 
@@ -1910,7 +2263,8 @@ def flush_to_disk(path: str):
     """Force sur le disque tout ce qui a été écrit sur le système de fichiers de path (syncfs), à
     appeler AVANT de supprimer un original (déplacement vers un autre disque, « supprimer après »).
     Sans ça, une coupure de courant pouvait laisser la suppression écrite et la copie encore dans
-    le cache du noyau : ni l'original ni la copie. Un seul appel par élément, pas par fichier."""
+    le cache du noyau : ni l'original ni la copie. Un seul appel par élément, pas par fichier.
+    Puis `must_hold` : un support USB l'a-t-il gardé ?"""
     global _syncfs
     if _syncfs is None:
         try:
@@ -1932,6 +2286,27 @@ def flush_to_disk(path: str):
                 raise OSError(err, os.strerror(err), path)
     finally:
         os.close(fd)
+    if fsinfo.late_names(folder + "/"):
+        beside = os.path.dirname(path.rstrip("/"))       # pas dans le dossier qu'on vient d'y poser : il en perdrait sa date
+        if fsinfo.mount_point(beside + "/") == fsinfo.mount_point(folder + "/"):
+            with contextlib.suppress(PermissionError):
+                return keep_names(beside)
+        keep_names(folder)
+
+
+def keep_names(folder: str):
+    """NAS (SMB, sshfs) : le nom qu'un fichier vient d'y recevoir n'est encore que dans la mémoire du serveur. syncfs ne lui
+    demande rien, fsync d'un dossier non plus (`cifs_dir_fsync` ne fait rien) : courant coupé là-bas dans les secondes
+    suivantes, le dernier déplacé y restait sous son nom caché, l'original déjà parti. Un fichier mis sur le disque, même
+    vide, y met tout ce qui l'a précédé."""
+    tmp = hidden(os.path.join(folder, "noms"), "noms")
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+        os.remove(tmp)
+        unfinished.forget(tmp)
 
 
 WORK_DIR = os.path.join(GLib.get_user_cache_dir(), "odysseus", "travail")
@@ -1952,9 +2327,22 @@ def work_dir(folder: str, big: bool = False) -> str:
     return own_work_dir() if fsinfo.answers_late(real) or fsinfo.is_gvfs(real) and not big else folder
 
 
-def work_name(folder: str, tag: str, big: bool = False) -> str:
-    """Nom caché d'une sortie, posée ensuite par `place_new`, `pose` ou `swap_in` (voir `work_dir`)."""
-    return _tmp_name(work_dir(folder, big), tag)
+def work_name(dst: str, tag: str, big: bool = False) -> str:
+    """Nom caché où écrire dst, posé ensuite par `place_new`, `pose` ou `swap_in` (voir `work_dir`)."""
+    folder = os.path.dirname(os.path.abspath(dst))
+    there = work_dir(folder, big)
+    return _tmp_name(there, tag) if there == WORK_DIR else hidden(os.path.join(there, os.path.basename(dst)), tag)
+
+
+@contextlib.contextmanager
+def workshop(dst: str, tag: str):
+    """Dossier de travail caché, le temps de préparer de quoi faire dst (voir `work_dir`)."""
+    tmp = work_name(dst, tag)
+    os.mkdir(tmp, 0o700)
+    try:
+        yield tmp
+    finally:
+        discard(tmp)
 
 
 def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_Copier]:
@@ -1967,11 +2355,17 @@ def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_C
 
 
 def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
-    """Copie de travail d'un fichier (même extension), à modifier puis à remettre à sa place par `swap_in`."""
-    tmp = work_name(os.path.dirname(src), tag) + os.path.splitext(src)[1].lower()
+    """Copie de travail d'un fichier (même extension), à modifier puis à remettre à sa place par `swap_in`, qui lui donne les
+    droits et les étiquettes de l'original. D'ici là, elle est à nous seuls et s'écrit : passée en lecture seule sous un nom
+    caché, un NAS Windows la noterait « cachée », et refuserait qu'un outil la vide pour la récrire."""
+    tmp = work_name(src, tag) + os.path.splitext(src)[1].lower()
     copier = _carrier(tmp, src, os.stat(src).st_size, job)
     try:
-        copier.send(src, tmp) if copier else shutil.copy2(src, tmp)
+        if copier:
+            copier.send(src, tmp)
+            os.chmod(tmp, 0o600)
+        else:
+            copy2(src, tmp, bare=True)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp)
@@ -1979,11 +2373,13 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
     return tmp
 
 
-def copy2(src: str, tmp: str):
-    """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`)."""
-    with open(src, "rb") as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
+def copy2(src: str, tmp: str, bare: bool = False):
+    """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`). bare : sans ses droits ni ses étiquettes."""
+    with fsinfo.reading(src) as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
         shutil.copyfileobj(fin, out, CHUNK)
-    shutil.copystat(src, tmp)
+    if not bare:
+        shutil.copystat(src, tmp)
+    fsinfo.keep_date(tmp, os.stat(src))
 
 
 def pose(tmp: str, dst: str, job: Optional[Job] = None):
@@ -2008,6 +2404,7 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     Seul le contenu change : la sortie prend le groupe, les droits et les étiquettes de l'original."""
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
     if not device:
+        must_hold([tmp], job)                # d'abord : un fichier en lecture seule ne se vide plus sur le disque d'un NAS
         normal_mode(tmp, like=dst)
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
 
@@ -2056,9 +2453,9 @@ def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
         swap_in(tmp, original, path, job)
         done.replaced.append((old, None))
     else:
+        fsinfo.fsync(tmp)                    # l'ancien ne sera plus là pour le remplacer après une coupure
+        must_hold([tmp], job)
         normal_mode(tmp, like=dst)
-        with open(tmp, "rb") as fh:
-            os.fsync(fh.fileno())            # l'ancien ne sera plus là pour le remplacer après une coupure
         original.check(path)
         job.check_cancel()
         copier = _Copier(job, _refuse, 0, 0, False)
@@ -2136,9 +2533,10 @@ def _copy_whole(src: str, tmp: str, size: int, files: int, job: Optional[Job], b
     return copier
 
 
-def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict] = None) -> Optional[dict]:
+def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict] = None,
+             aside: Optional[list] = None) -> Optional[dict]:
     """Déplace src vers dst (autre disque compris) sans jamais écraser : FileExistsError sinon. back : il revient d'une
-    clé, d'un NAS (`_Copier.way_back`) ; renvoie de quoi en revenir, dans l'autre sens."""
+    clé, d'un NAS (`_Copier.way_back`) ; renvoie de quoi en revenir, dans l'autre sens. aside : voir Result.aside."""
     try:
         _rename_new(src, dst)
         folder_prefs.moved(src, dst)
@@ -2150,12 +2548,13 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
         # autre disque (annuler / rétablir un déplacement) : copie complète sous un nom caché, mise
         # sur disque, pose sans écraser, puis seulement l'original retiré. shutil.move écrivait sous
         # le vrai nom (fichier tronqué si le disque est plein) et supprimait sans mise sur disque.
-        tmp = _tmp_name(os.path.dirname(dst) or ".", "copie")
+        tmp = hidden(dst, "copie")
         src = src.rstrip("/")
         before = snapshot(src)
         trust, patience = _trust(tmp), Patience()
 
         def unchanged():
+            fsinfo.look_again(listed=False)
             if snapshot(src) != before:
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"))
 
@@ -2167,12 +2566,20 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
             copier = _copy_whole(src, tmp, sum(sizes), len(sizes), job, back)
             source = {c.dst[len(tmp):]: path for path, c in copier.copied.items()}      # une clé change des noms
             flush_to_disk(tmp)
+            if fsinfo.may_lie(tmp):
+                if not copier.read_back():
+                    raise Cancelled
+                unchanged()
+                if any(c.bad for c in copier.copied.values()):
+                    raise OSError(0, tr("{0} : original gardé").format(
+                        tr("Relue sur le support, sa copie n'est pas la même")))
             unchanged()
             posed = snapshot(tmp)
             _rename_new(tmp, dst)
         except BaseException:
             if os.path.lexists(tmp):
                 discard(tmp)
+                unfinished.forget(tmp)
             raise
         posed[""] = seal(dst, trust, posed[""])
         flush_to_disk(dst)
@@ -2182,7 +2589,10 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
         tracked = []
         if _known and _trust(src) == "firm":
             tracked = [(who, dst + key) for key, path in source.items() if (who := _known.get(_ident(path)))]
-        discard(src)
+        kept = aside is not None and fsinfo.unsure(dst) and set_aside(
+            aside, src, {dst + key: (path, (_trust(src), before[path[len(src):]])) for key, path in source.items()})
+        if not kept:
+            discard(src)
         for who, new in tracked:
             renewed(who, new)
         folder_prefs.moved(src, dst)
@@ -2310,11 +2720,15 @@ def _swap_into(new: str, dst: str):
     new_is_dir = fsinfo.is_real_folder(new)
     if not old_is_dir and not new_is_dir and not fsinfo.removes_first(dst):
         os.replace(new, dst)
+        unfinished.forget(new)
         return
+    folder, name = os.path.split(dst)
+    unfinished.note(new, name, unfinished.WHOLE, sure=True)      # le nouveau, puis l'ancien dès qu'ils sont échangés
     if _exchange(new, dst):
         discard(new)
+        unfinished.forget(new)
         return
-    aside, there = _tmp_name(os.path.dirname(dst), "ancien"), False
+    aside, there = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True), False
     try:
         try:
             _rename_new(dst, aside)
@@ -2326,6 +2740,7 @@ def _swap_into(new: str, dst: str):
         _rename_new(new, dst)
         there = True
         discard(aside)
+        unfinished.forget(aside)
     except OSError as e:
         back = not (there and old_is_dir)    # dossier peut-être à moitié retiré : le nouveau reste
         try:
@@ -2385,11 +2800,43 @@ def _prune_moved(copier: "_Copier", src: str) -> list:
             kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
         else:
             try:
-                os.remove(path)
+                if not copier.unsure:
+                    os.remove(path)
+                elif not to_trash([path]):
+                    return remove(path)
             except PermissionError as e:             # dossier en lecture seule : les autres partent quand même
                 kept.append((path, e.strerror or str(e)))
             else:
                 left(path)
+
+    def to_trash(items: list) -> bool:
+        """items : un élément, et tout ce qu'il contient. Pas de corbeille ici : l'opération attend elle-même, une fois ;
+        faux, et tout est à regarder de nouveau."""
+        if set_aside(copier.aside, items[0], {copied[p].dst: (p, copied[p].src_state) for p in items}):
+            return True
+        outwait(copier.job)
+        copier.unsure, copier.outlived = False, True
+        copier.lists.clear()
+        return False
+
+    def at_once(top: str) -> bool:
+        """Un dossier dont tout a été copié, vers un nouveau : à la corbeille d'un bloc, pas fichier par fichier."""
+        items, closed = [top], []
+        for root, dirs, files in fsinfo.walk(top, onerror=closed.append) if copied.get(top) and not copied[top].folder else ():
+            items += [os.path.join(root, n) for n in dirs + files]
+        for p in items:
+            c = copied.get(p)
+            if closed or c is None or c.folder is not None or not (
+                    fsinfo.is_real_folder(p) or c.src_state and copier.arrived(p) and same_state(p, c.src_state)):
+                return False         # illisible, ignoré, en erreur, nouveau, enregistré depuis, fusionné : au cas par cas
+        try:
+            if not to_trash(items):
+                return False
+        except PermissionError:                  # il ne peut pas sortir de son dossier ; ce qu'il contient, peut-être
+            return False
+        for p in reversed(items):
+            left(p)
+        return True
 
     def rmdir(path: str):
         """Seulement s'il est vide : rien d'ignoré dedans, rien de nouveau."""
@@ -2410,6 +2857,10 @@ def _prune_moved(copier: "_Copier", src: str) -> list:
             if src in copied and os.path.lexists(src):
                 remove(src)
             return kept
+        if copier.unsure and at_once(src):
+            return kept
+        for root, dirs, _files in fsinfo.walk(src) if copier.unsure else ():
+            dirs[:] = [d for d in dirs if not (copier.unsure and at_once(os.path.join(root, d)))]
         for root, dirs, files in fsinfo.walk(src, topdown=False):
             for name in files:
                 p = os.path.join(root, name)
@@ -2563,7 +3014,7 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
             res.errors.append((src, e.strerror or str(e)))
             return
         folder_prefs.moved(src, dst)
-        copier.made[dst] = src
+        copier.put(src, dst)
         res.moved.append((src, dst))
         res.created.append(dst)
         direct.append((src, placed(dst, copier.homes)))
@@ -2743,6 +3194,9 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
     copier.nocase, copier.late = fsinfo.is_samba(there), fsinfo.answers_late(there)
     copier.modes = None if not move or fsinfo.keeps_rights(there) else {}
     copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(there)
+    copier.doubt = move and fsinfo.may_lie(there)
+    copier.unsure, copier.aside = move and fsinfo.unsure(there), res.aside
+    copier.waits = any(map(fsinfo.is_gvfs, sources))
     copier.waiting = sources
 
     def ours(src: str) -> bool:
@@ -2765,7 +3219,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             if not ours(src):
                 continue
             try:
-                same = os.lstat(src).st_dev == dest_dev
+                same = os.lstat(src).st_dev == dest_dev and not fsinfo.apart(src, there)
             except OSError as e:
                 res.errors.append((src, e.strerror or str(e)))
                 continue
@@ -2788,6 +3242,10 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         # clé ou un disque lent quand on déplace des centaines de fichiers choisis un à un.
         pending: list = []
 
+        def lied(bad: list):
+            res.liar = _volume_name(there)
+            copier.errors.extend((path, tr("Relue sur le support, sa copie n'est pas la même")) for path in bad)
+
         def settle():
             if not pending:
                 return
@@ -2795,6 +3253,10 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             # dans le finally si la synchronisation échoue.
             batch = pending.copy()
             pending.clear()
+            unread = (dest_dir, tr("Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"))
+            if copier.doubt and job.cancelled:
+                copier.errors.append(unread)
+                return
             if not copier.gio_device:        # par GIO, tout est déjà parti : rien dans le cache du noyau
                 try:
                     flush_to_disk(batch[-1][1])
@@ -2805,8 +3267,20 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                         raise
                     flush_to_disk(batch[-1][1])
             copier.read_again()
-            for s_, _final in batch:
-                copier.errors.extend(_prune_moved(copier, s_))
+            if copier.doubt and not copier.read_back():
+                copier.errors.append(unread)
+                return
+            if bad := [path for path, c in copier.copied.items() if c.bad]:
+                # il a menti une fois : aucun original ne part. Une fausse clé écrase aussi son propre sommaire, et même ce
+                # qu'elle vient de bien rendre ne se retrouverait plus une fois rebranchée
+                lied(bad)
+                return
+            fsinfo.look_again(listed=False)
+            try:
+                for s_, _final in batch:
+                    copier.errors.extend(_prune_moved(copier, s_))
+            except Cancelled:                    # pendant `outwait`
+                copier.errors.append(unread)
         try:
             for src, dst, answer in to_copy:
                 job.check_cancel()
@@ -2823,11 +3297,22 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                 res.created.append(final)
                 if move:
                     pending.append((src, final))
-                    # téléphone, serveur : tout à la fin, un dossier n'est ainsi relu qu'une fois
-                    if len(pending) >= 64 and not copier.gio_device:
+                    # téléphone, serveur : tout à la fin, un dossier n'est ainsi relu, et l'attente faite, qu'une fois
+                    if len(pending) >= 64 and not (copier.gio_device or copier.doubt or copier.unsure):
                         settle()
         finally:
             settle()          # annulation, erreur : les éléments entièrement copiés sont bien déplacés
+            find_aside(job, res)
+        if not move and copier.copied:
+            try:
+                written(dest_dir, job)
+                if fsinfo.may_lie(there):
+                    job.progress(1.0, tr("Vérification du support…"))
+                    if bad := copier.sound():
+                        lied(bad)
+            except OSError as e:
+                if not copier.errors:            # sinon, l'échec déjà dit d'un fichier, qui ressort ici
+                    copier.errors.append((dest_dir, why(e)))
         copier.tick(force=True)
 
 
@@ -2924,10 +3409,41 @@ def trash_items(job: Job) -> list[Gio.File]:
     return out
 
 
-def _trash_folder(info: Optional[Gio.FileInfo]) -> str:
-    """Le dossier « files » de la corbeille où est rangé cet élément."""
-    uri = info and info.get_attribute_string("standard::target-uri")
-    return os.path.dirname(uri and Gio.File.new_for_uri(uri).get_path() or "")
+def _in_trash(info: Optional[Gio.FileInfo], uri: str = "") -> tuple[str, str]:
+    """Où cet élément de la corbeille est rangé sur le disque, et sa fiche (« » : pas dans une corbeille à nous)."""
+    uri = info and info.get_attribute_string("standard::target-uri") or uri
+    real = uri and Gio.File.new_for_uri(uri).get_path() or ""
+    folder, name = os.path.split(real)
+    note = os.path.join(os.path.dirname(folder), "info", name + ".trashinfo")
+    return real, note if os.path.basename(folder) == "files" and os.path.isfile(note) else ""
+
+
+def _label(info: Gio.FileInfo, uri: str) -> bytes:
+    """Sa fiche : d'où il vient, et quand il a été jeté. Lue sur le disque : avec un dock, GVfs redit un moment l'ancienne d'un
+    élément sorti de la corbeille, puis jeté de nouveau."""
+    with contextlib.suppress(OSError), open(_in_trash(info, uri)[1], "rb") as f:
+        return f.read()
+    return b""
+
+
+def _same_there(real: str, info: Gio.FileInfo) -> bool:
+    """Faux : un autre, jeté depuis, a pris ce nom dans la corbeille."""
+    return fsinfo.trust(real) != "firm" or os.lstat(real).st_ino == info.get_attribute_uint64("unix::inode")
+
+
+def _unlink_trashed(info: Optional[Gio.FileInfo]) -> bool:
+    """Un simple fichier sort directement, et pour de bon : GVfs relit la corbeille entière avant chacun, 4000 demandaient
+    50 s (sans dock). Faux : un dossier, ou pas possible d'ici ; c'est à GVfs."""
+    try:
+        real, note = _in_trash(info)
+        if not note or fsinfo.is_real_folder(real) or not _same_there(real, info):
+            return False
+        os.remove(real)
+    except OSError:
+        return False
+    with contextlib.suppress(OSError):
+        os.remove(note)
+    return True
 
 
 def expunge(job: Job, items: list, check: Callable[[Gio.File], None] = lambda _f: None, status: str = "") -> list:
@@ -2935,9 +3451,9 @@ def expunge(job: Job, items: list, check: Callable[[Gio.File], None] = lambda _f
     touche à leur contenu. Rend ceux qui restent [(Gio.File, erreur)]. GVfs relit la corbeille avant chaque départ, mais
     seulement si sa date a changé : toutes les 4 ms au mieux (avant Linux 6.13), toutes les 2 s sur une clé. Il gardait
     un fantôme du dernier parti, et le même nom jeté de nouveau restait invisible (page Corbeille, Ctrl+Z)."""
-    last, left = {_trash_folder(info): i for i, (info, _f) in enumerate(items)}, []
+    last, left = {os.path.dirname(_in_trash(info)[0]): i for i, (info, _f) in enumerate(items)}, []
     try:
-        for i, (_info, f) in enumerate(items):
+        for i, (info, f) in enumerate(items):
             job.check_cancel()
             if status:
                 job.progress(i / len(items), status)
@@ -2945,7 +3461,8 @@ def expunge(job: Job, items: list, check: Callable[[Gio.File], None] = lambda _f
                 time.sleep(0.005)
             try:
                 check(f)
-                f.delete(None)
+                if not _unlink_trashed(info):
+                    f.delete(None)
             except (OSError, GLib.Error) as e:
                 left.append((f, e))
     finally:
@@ -2959,6 +3476,108 @@ def empty_trash(job: Job) -> list:
     """Vide la corbeille. Rend ce qui n'a pas pu partir [(nom, message)]."""
     return [(f.get_basename(), e.message) for f, e in expunge(job, trash_items(job), status=tr("Vidage de la corbeille…"))
             if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)]
+
+
+def set_aside(aside: list, path: str, copies: dict) -> bool:
+    """L'original path, copié sur un serveur qui n'a peut-être encore rien écrit (`fsinfo.unsure`), va à la corbeille, d'où
+    `let_go` le sortira. copies : {copie : (fichier, son état quand on l'a lu)}. Faux : pas de corbeille ici (`outwait`)."""
+    place = Place(path.rstrip("/"))              # sans la fiche de l'original : elle suit sa copie
+    try:
+        _to_trash(place)
+    except GLib.Error as e:
+        if any(e.matches(Gio.io_error_quark(), code) for code in NO_TRASH):
+            return False
+        raise PermissionError(errno.EACCES, why(e)) from None
+    aside.append((place, copies))
+    return True
+
+
+def find_aside(job: Job, res: Result):
+    """Où sont, dans la corbeille, les originaux que `set_aside` y a mis : en une lecture, à la fin."""
+    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(job.started))
+    uris = trashed_uris(job, [place for place, _copies in res.aside], since)
+    infos = {f.get_uri(): info for info, f in (trash_items(job) if res.aside else ())}
+    res.aside[:] = [(place, uri, label, copies) for (place, copies), uri in zip(res.aside, uris)
+                    if uri in infos and (label := _label(infos[uri], uri))]
+
+
+def outwait(job: Job):
+    """Pas de corbeille où garder les originaux (téléphone, autre NAS, disque plein) : c'est l'opération qui attend que le
+    serveur ait tout écrit. « Annuler » : ils restent."""
+    # Traducteurs : court, « ≈ 1 min 55 s restantes » suit. Le serveur (NAS) a tout reçu, mais pas encore tout écrit
+    start, status = job.fraction, tr("Le serveur finit d'écrire")
+    status += "\n" + tr("Les originaux attendent que tout soit sur son disque")
+    for left in range(ASIDE_S, 0, -1):
+        job.progress(1 - (1 - start) * left / ASIDE_S, status, left)
+        if job._cancel.wait(1):
+            raise Cancelled
+
+
+def let_go(job: Job, aside: list) -> list:
+    """`ASIDE_S` après un déplacement (`set_aside`) : les originaux dont le serveur a toujours les copies quittent la corbeille,
+    ceux que Ctrl+Z a ramenés aussi. Rend les autres : ils y restent. Sorti de là entre-temps, même s'il y est revenu, un
+    élément n'est plus à nous."""
+    infos, lists, go, lost = look_in_trash(uri for _place, uri, *_rest in aside), {}, [], []
+    ours = [(place, uri, copies) for place, uri, label, copies in aside if uri in infos and _label(infos[uri], uri) == label]
+
+    def there(copy: str, origin: str, state: tuple) -> bool:
+        """copy est-elle encore ce qu'était origin (state) ? Lève une erreur si le serveur ne répond plus."""
+        folder, name = os.path.split(copy)
+        try:
+            if not fsinfo.is_gvfs(copy):
+                now = _state(copy, "")
+            else:
+                if folder not in lists:
+                    lists[folder] = Listing.read(folder, ANSWER_S)
+                now = lists[folder][name]
+        except (OSError, GLib.Error) as e:
+            if _io_code(e) in GONE:
+                return False
+            raise
+        return state[0] == "lien" or now[0] == state[0] and (
+            state[0] != "fichier" or really_there(copy, origin, state[1], now[1]))
+    for n, (place, uri, copies) in enumerate(ours):
+        top = _in_trash(infos[uri], uri)[0]
+        was = {path[len(place):]: (look[1] if look else FOLDER, copy, path) for copy, (path, look) in copies.items()}
+        try:
+            now = snapshot(top)
+        except OSError:
+            now = {}
+        # un fichier déposé dans ce dossier à l'instant où il partait, un autre enregistré depuis par un programme qui le tenait
+        # ouvert n'ont pas de copie. Pas son ctime : le mettre à la corbeille l'a changé
+        safe = now.keys() == was.keys() and all(now[key][:4] == state[:4] for key, (state, *_where) in was.items())
+        try:
+            safe = safe and all(there(copy, top + key, state) or there(path, top + key, state)
+                                for key, (state, copy, path) in was.items())
+        except (OSError, GLib.Error):            # inutile de lui demander les autres, un par un
+            lost += [place for place, *_rest in ours[n:]]
+            break
+        if safe:
+            go.append((infos[uri], Gio.File.new_for_uri(uri)))
+        else:
+            lost.append(place)
+    expunge(job, go)
+    return lost
+
+
+def really_there(copy, origin, size: int, said: int) -> bool:
+    """La copie d'un fichier (chemins, ou Gio.File) en a-t-elle le début et la fin ? Lue pour de vrai sur son serveur : le courant
+    coupé avant qu'elle soit sur le disque, elle est vide, ou pleine de zéros. size : la taille de l'original ; said : celle
+    que le serveur annonce, tout ce qu'on sait de la fin sur un FTP. Google Drive : l'original n'y est relu que s'il le faut.
+    Lève une erreur si le serveur ne répond plus."""
+    copy, origin = (_gio(f) if isinstance(f, str) else f for f in (copy, origin))
+    try:
+        with Patience(ANSWER_S) as cancel:
+            seen = ends(copy, size, cancel)
+            if size > SPOT and len(seen) < 2 and said != size:
+                return False
+            if not origin.is_native() and all(map(any, seen)):
+                return True
+            return all(one == two for one, two in zip(seen, ends(origin, size, cancel)))
+    except GLib.Error as e:
+        if _io_code(e) in (*GONE, Gio.IOErrorEnum.PERMISSION_DENIED, Gio.IOErrorEnum.IS_DIRECTORY):
+            return False
+        raise
 
 
 def look_in_trash(uris) -> dict:
@@ -2985,14 +3604,11 @@ def still_thrown(items: list) -> list:
 def _leave_trash(uri: str, info: Gio.FileInfo, target: str):
     """Sort un élément de la corbeille vers target, sans rien écraser. Directement sur le disque : par GVfs, ses réglages
     (couleur, emblèmes, tri d'un dossier et de ses sous-dossiers) y restaient."""
-    real = Gio.File.new_for_uri(info.get_attribute_string("standard::target-uri") or uri).get_path() or ""
-    folder, name = os.path.split(real)
-    note = os.path.join(os.path.dirname(folder), "info", name + ".trashinfo")
-    ours = os.path.basename(folder) == "files" and os.path.isfile(note)
-    if ours and fsinfo.trust(real) == "firm" and os.lstat(real).st_ino != info.get_attribute_uint64("unix::inode"):
-        raise OSError(0, tr("n'est plus dans la corbeille"))                  # un autre, jeté depuis, a ce nom
+    real, note = _in_trash(info, uri)
+    if note and not _same_there(real, info):
+        raise OSError(0, tr("n'est plus dans la corbeille"))
     try:
-        if not ours:
+        if not note:
             raise OSError(errno.ENOENT, os.strerror(errno.ENOENT))
         _rename_new(real, target)
         os.remove(note)
@@ -3003,7 +3619,7 @@ def _leave_trash(uri: str, info: Gio.FileInfo, target: str):
             Gio.File.new_for_uri(uri).move(Gio.File.new_for_path(target), Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,
                                            None, None, None)
     if real:
-        _look_again(folder)
+        _look_again(os.path.dirname(real))
         folder_prefs.moved(real, target)
 
 
@@ -3107,7 +3723,7 @@ def make_file(folder: str, name: str, template: str = "") -> str:
 
 def _rename_case_only(src: str, dst: str):
     """Passer par un nom libre et rendre le nom initial si la deuxième étape échoue."""
-    tmp = _tmp_name(os.path.dirname(src), "casse", lent=True)
+    tmp = hidden(src, "casse", lent=True)
     _rename_new(src, tmp)
     try:
         _rename_new(tmp, dst)
@@ -3173,7 +3789,11 @@ def describe_result(res: Result) -> str:
         return ntr("{0} élément mis à la corbeille", "{0} éléments mis à la corbeille", n).format(n)
     if res.kind == "delete":
         return ntr("{0} élément supprimé", "{0} éléments supprimés", n).format(n)
-    if res.kind == "move":
+    if res.kind == "move" and (res.new_moves or not res.new_items):      # sinon, aucun original n'a pu partir
+        if res.aside:
+            # Traducteurs : déplacés vers un NAS, qui n'a peut-être pas encore tout écrit sur son disque
+            return ntr("{0} élément déplacé ; son original attend deux minutes à la corbeille",
+                       "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille", n).format(n)
         return ntr("{0} élément déplacé", "{0} éléments déplacés", n).format(n)
     if res.kind == "restore":
         return ntr("{0} élément restauré", "{0} éléments restaurés", n).format(n)

@@ -1,6 +1,7 @@
 """Partages réseau de GVfs (WebDAV, FTP, SFTP) : de vrais démons devant un serveur d'essai (`fake_share`). Ce que le
 serveur refuse ne doit jamais coûter un original. Lancé par test_shares.py dans un processus à part, avec son bus."""
 
+import contextlib
 import functools
 import os
 import shutil
@@ -11,6 +12,7 @@ import threading
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 BASE = tempfile.mkdtemp(prefix="odysseus-partage-")
 os.environ["HOME"] = os.path.join(BASE, "home")
@@ -22,7 +24,7 @@ import fake_share  # noqa: E402
 
 GVFSD = fake_share.prepare(BASE)
 
-from odysseus.backend import archive, fileops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
+from odysseus.backend import archive, fileops, gioops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
 from odysseus.backend.engine import Job, Original  # noqa: E402
 
 BIG = 1500000               # plus que ce que le serveur accepte quand il a peu de place
@@ -143,6 +145,111 @@ class OnShare:
             time.sleep(3)
             steps = [keep.replay(step, redo, keep.Backups("essai")) for step in steps]
             self.assertEqual(content(), wanted)
+
+
+    def test_originals_wait_in_the_trash(self, lost=()):
+        """Ce serveur garde une demi-minute en mémoire ce qu'on lui envoie, et rien ne peut lui demander de l'écrire : courant
+        coupé là-bas, tout ce qu'on venait d'y déplacer était perdu. Les originaux attendent à la corbeille, d'un bloc."""
+        old = os.fsdecode(b"caf\xe9.txt")                    # un nom d'avant l'UTF-8
+        for name in ("Photos/a.jpg", "Photos/Été/b.jpg", f"Photos/{old}", "film.mkv", old):
+            write(f"{self.here}/{name}", os.fsencode(name) * 10_000)
+        res = self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/{n}" for n in ("Photos", "film.mkv", old)], self.far,
+                                                      lambda c: ("skip", True), True)).result
+        self.assertEqual((res.errors, os.listdir(self.here), len(self.tree())), ([], [], 5))
+        uris = [uri for _place, uri, *_rest in res.aside]
+        self.assertEqual(sorted(os.path.basename(i.get_attribute_as_string("trash::orig-path"))
+                                for i in fileops.look_in_trash(uris).values()), ["Photos", r"caf\xe9.txt", "film.mkv"])
+        for name, spoil in lost:
+            spoil(f"{self.there}/{name}")
+        kept = [os.path.basename(p) for p in fileops.let_go(Job("", None), res.aside)]
+        self.assertEqual((kept, len(fileops.look_in_trash(uris))), ([name for name, _how in lost], len(lost)))
+
+    def test_originals_stay_in_the_trash(self):
+        """Il a perdu le courant avant : ce qu'il n'a plus reste à la corbeille."""
+        self.test_originals_wait_in_the_trash([("Photos", shutil.rmtree)])
+
+    def test_originals_cut_short_there(self):
+        """La fin du film n'était pas encore sur son disque. D'un FTP, GVfs annonce toujours l'ancienne taille."""
+        self.test_originals_wait_in_the_trash([("film.mkv", lambda p: os.truncate(p, 70_000))])
+
+
+    def test_to_another_nas(self):
+        """D'un NAS à un autre, d'un téléphone à un NAS : un seul « disque » pour le noyau. Un fichier choisi seul passait pour
+        un simple renommage : GVfs le copiait, et supprimait aussitôt l'original. Pareil pour Ctrl+Z."""
+        other = fake_share.Share("ftp", tempfile.mkdtemp(dir=BASE))
+        other.mount()
+        self.addCleanup(other.shutdown)
+        for name in ("Lot/a", "film", "note"):
+            write(f"{self.there}/{name}", name.encode() * 1000)
+        write(f"{other.root}/note", b"ancienne")
+        waited, real = [], fileops._copy_whole
+        with mock.patch.object(fileops, "outwait", lambda _job: waited.append(sorted(self.tree()))):
+            res = self.run_job(lambda j: fileops.transfer(j, [f"{self.far}/{n}" for n in ("Lot", "film", "note")], other.path,
+                                                          lambda c: ("replace", False), True)).result
+        self.assertEqual((res.errors, waited, self.tree(), sorted(os.listdir(other.root)), os.path.getsize(f"{other.root}/note")),
+                         ([], [["Lot/a", "film", "note"]], {}, ["Lot", "film", "note"], 4000))
+        with mock.patch.object(fileops, "_copy_whole", side_effect=real) as ours:
+            self.run_job(lambda j: fileops.move_new(f"{other.path}/film", f"{self.far}/film", j))
+        self.assertEqual((ours.call_count, self.tree(), sorted(os.listdir(other.root))), (1, {"film": 4000}, ["Lot", "note"]))
+
+    def test_delete_after(self):
+        """Compresser ou extraire sur le serveur en supprimant l'original, qui y est aussi, sans corbeille : il attend que ce
+        qu'on en a tiré soit vraiment écrit, et reste s'il en manque."""
+        if self.kind == "ftp":
+            self.skipTest("rangés sur un FTP, 7-Zip ne sait pas les lire")
+        cases = [(tool, *how) for tool in ("compresser", "extraire")
+                 for how in (("gardé", None), ("coupé", lambda p: os.truncate(p, 100)), ("perdu", os.remove))]
+        for tool, what, _spoil in cases:         # avant que GVfs ne lise le dossier : il en garde la liste
+            folder = tempfile.mkdtemp(dir=self.here) if tool == "extraire" else f"{self.there}/{tool} {what}"
+            for name in ("note", "P/doc"):
+                write(f"{folder}/{name}", os.urandom(90_000))
+            if tool == "extraire":
+                os.mkdir(f"{self.there}/{tool} {what}")
+                shutil.make_archive(f"{self.there}/{tool} {what}/x", "zip", folder)
+        for tool, what, spoil in cases:
+            there, far, waited = f"{self.there}/{tool} {what}", f"{self.far}/{tool} {what}", []
+            originals, made = ({"P", "note"}, "x.zip") if tool == "compresser" else ({"x.zip"}, "note")
+
+            def outwait(_job):
+                waited.append(sorted(os.listdir(there)))
+                with contextlib.suppress(OSError), open("/proc/sys/vm/drop_caches", "w", encoding="ascii") as f:
+                    f.write("2")                 # deux minutes après, le chemin FUSE a oublié ses inodes
+                if spoil:
+                    spoil(f"{there}/{made}")
+
+            def work(job):
+                if tool == "compresser":
+                    archive.create(job, [f"{far}/note", f"{far}/P"], f"{far}/x.zip",
+                                   archive.CreateOptions(fmt="zip", delete_after=True))
+                else:
+                    archive.extract(job, f"{far}/x.zip",
+                                    archive.ExtractOptions(dest=far, subfolder="never", delete_after=True))
+                fileops.leave(job)
+            with self.subTest(tool, what=what), mock.patch.object(fileops, "outwait", outwait):
+                said = self.run_job(work, "failed" if spoil else "done").error
+                self.assertEqual((waited, originals & set(os.listdir(there)), "Rien n'a été supprimé" in said),
+                                 ([["P", "note", "x.zip"]], originals if spoil else set(), bool(spoil)))
+
+    def test_by_its_address(self):
+        """Par GIO (NAS ouvert sans chemin FUSE, éléments venus de Drive) : un vieux nom, pas en UTF-8, arrêtait tout, et ce
+        qu'on avait copié avant était retiré d'ici sans laisser au serveur le temps d'écrire ; une panne imprévue, pareil."""
+        names, waited, real = ["a.txt", os.fsdecode(b"caf\xe9.txt"), "c.txt"], [], gioops._copy_tree
+        for breaks in (False, True):
+            here = tempfile.mkdtemp(dir=self.here)
+            for name in names:
+                write(f"{here}/{name}", os.fsencode(name) * 100)
+
+            def copy(job, src, *rest):
+                if breaks and src.get_basename() == "c.txt":
+                    raise RuntimeError("panne")
+                return real(job, src, *rest)
+            with self.subTest(breaks), mock.patch.object(gioops, "_copy_tree", copy), \
+                    mock.patch.object(gioops, "outwait", lambda _job: waited.append(sorted(os.listdir(here)))):
+                job = Job("essai", lambda j: gioops.transfer(j, [f"{here}/{n}" for n in names], self.share.uri.rstrip("/")
+                                                             + "/" + self._testMethodName, True)).run_sync()
+                self.assertEqual((job.state, sorted(os.listdir(here)), waited),
+                                 ("failed" if breaks else "done", sorted(names) if breaks else [], [sorted(names)]))
+                self.assertEqual(len(self.tree()), 5 if breaks else 3)
 
 
 class AnswersLate(OnShare):

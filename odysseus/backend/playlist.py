@@ -129,7 +129,7 @@ def create(job: Job, tracks: list[str], dest: str) -> str:
         raise ToolError(tr("Aucun morceau de musique dans la sélection"))
     folder = os.path.dirname(dest)
     body = "#EXTM3U\n" + "\n".join(_lines(job, tracks, folder)) + "\n"
-    tmp = work_name(folder, "liste")
+    tmp = work_name(dest, "liste")
     try:
         _write(tmp, body)
         job.check_cancel()
@@ -190,7 +190,7 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     else:
         lines = _lines(job, new, folder) if body.startswith("#EXTM3U") else [_entry(t, folder) for t in new]
     text = old + ("" if old.endswith(("\r", "\n")) else eol) + eol.join(lines) + eol
-    tmp = work_name(folder, "liste")
+    tmp = work_name(original.target, "liste")
     try:
         _write(tmp, text)
         swap_in(tmp, original, playlist, job)        # le lien éventuel reste, sa cible change

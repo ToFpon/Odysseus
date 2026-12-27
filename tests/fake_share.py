@@ -75,7 +75,7 @@ class Share(socketserver.ThreadingMixIn, socketserver.TCPServer):
         self.path = Gio.File.new_for_uri(self.uri).get_path()
 
     def place(self, path: str) -> str:
-        return os.path.join(self.root, urllib.parse.unquote(path).strip("/"))
+        return os.path.join(self.root, urllib.parse.unquote(path, errors="surrogateescape").strip("/"))
 
     def handle_error(self, *_args):
         pass                    # connexion coupée : c'est ce que fait une annulation
@@ -190,7 +190,7 @@ class Dav(http.server.BaseHTTPRequestHandler):
         out = []
         for place in places:
             st, folder = os.stat(place), os.path.isdir(place)
-            href = "/" + urllib.parse.quote(os.path.relpath(place, self.server.root).removeprefix("."))
+            href = "/" + urllib.parse.quote(os.fsencode(os.path.relpath(place, self.server.root).removeprefix(".")))
             href += "/" if folder and href != "/" else ""
             out.append(f"<D:response><D:href>{escape(href)}</D:href><D:propstat><D:prop>"
                        f"<D:resourcetype>{'<D:collection/>' if folder else ''}</D:resourcetype>"

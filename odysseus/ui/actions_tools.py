@@ -150,6 +150,7 @@ class ToolActions:
                     res.count += 1
                 except Exception as e:  # noqa: BLE001 — un fichier en échec n'arrête pas les autres
                     res.errors.append((p, getattr(e, "strerror", None) or str(e)))
+            fileops.landed(res, job)
             job.progress(1.0, "")
             return res
         self._run(ntr("Étiquettes de {0} fichier", "Étiquettes de {0} fichiers", n).format(n), work,
@@ -188,6 +189,7 @@ class ToolActions:
                         out = photometa.write(p, dest=photometa.copy_name(p, copy_suffix),
                                               job=job.part(i / max(n, 1), 0), **opts)
                         res.created.append(out)
+                        res.new_items.append(out)
                     else:
                         before = backups.keep(p)
                         # fichiers XMP posés à côté : ils perdent aussi la position, Ctrl+Z doit les rendre
@@ -205,6 +207,7 @@ class ToolActions:
                     res.count += 1
                 except Exception as e:  # noqa: BLE001 — une photo en échec n'arrête pas les autres
                     res.errors.append((p, getattr(e, "strerror", None) or str(e)))
+            fileops.landed(res, job)
             job.progress(1.0, "")
             return res
 

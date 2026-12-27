@@ -690,6 +690,27 @@ msgid_plural "{0} éléments déplacés"
 msgstr[0] "{0} Objekt verschoben"
 msgstr[1] "{0} Objekte verschoben"
 
+msgid "{0} élément déplacé ; son original attend deux minutes à la corbeille"
+msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille"
+msgstr[0] "{0} Objekt verschoben; das Original bleibt zwei Minuten im Papierkorb"
+msgstr[1] "{0} Objekte verschoben; die Originale bleiben zwei Minuten im Papierkorb"
+
+msgid "Le serveur finit d'écrire"
+msgstr "Der Server schreibt noch"
+
+msgid "Les originaux attendent que tout soit sur son disque"
+msgstr "Die Originale warten, bis alles auf seiner Festplatte ist"
+
+msgid "Votre original est resté à la corbeille"
+msgid_plural "Vos originaux sont restés à la corbeille"
+msgstr[0] "Ihr Original ist im Papierkorb geblieben"
+msgstr[1] "Ihre Originale sind im Papierkorb geblieben"
+
+msgid "Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a changé depuis."
+msgid_plural "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, ou des fichiers ont changé depuis."
+msgstr[0] "Der Server hat keine genaue Kopie davon: Er wurde neu gestartet, ist nicht mehr verbunden, oder eines der beiden wurde seitdem geändert."
+msgstr[1] "Der Server hat keine genauen Kopien davon: Er wurde neu gestartet, ist nicht mehr verbunden, oder einige Dateien wurden seitdem geändert."
+
 #: odysseus/backend/fileops.py:1275
 msgid "{0} élément restauré"
 msgid_plural "{0} éléments restaurés"
@@ -6277,3 +6298,48 @@ msgstr[1] "{0} Dateien erneut geändert"
 
 msgid "OneDrive a refusé de le supprimer"
 msgstr "OneDrive hat das Löschen verweigert"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » est à la corbeille"
+msgstr "Vorgang unterbrochen: Das unfertige Stück von „{0}“ liegt im Papierkorb"
+
+msgid "Opération interrompue : le morceau inachevé de « {0} » a été supprimé"
+msgstr "Vorgang unterbrochen: Das unfertige Stück von „{0}“ wurde gelöscht"
+
+msgid "Opération interrompue au milieu : vérifiez « {0} »"
+msgstr "Vorgang mittendrin unterbrochen: Bitte „{0}“ überprüfen"
+
+msgid "{0} (inachevé)"
+msgstr "{0} (unfertig)"
+
+msgid "Vérification du support…"
+msgstr "Datenträger wird geprüft …"
+
+msgid "Tout est relu sur le support avant de retirer les originaux"
+msgstr "Alles wird vom Datenträger zurückgelesen, bevor die Originale entfernt werden"
+
+msgid "Relue sur le support, sa copie n'est pas la même"
+msgstr "Vom Datenträger zurückgelesen ist die Kopie nicht dieselbe"
+
+msgid "Vérification — {0} sur {1}"
+msgstr "Überprüfung — {0} von {1}"
+
+msgid "« {0} » ne garde pas ce qu'on lui confie"
+msgstr "„{0}“ behält nicht, was man ihm anvertraut"
+
+msgid "Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. Vos originaux sont tous restés à leur place."
+msgstr "Odysseus hat zurückgelesen, was es gerade dorthin geschrieben hatte: Es ist nicht mehr dasselbe. Dieser Datenträger ist defekt oder kleiner, als er angibt: Vertrauen Sie ihm nichts mehr an und prüfen Sie, was bereits darauf war. Ihre Originale sind alle noch an ihrem Platz."
+
+msgid "Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies"
+msgstr "Abgebrochen, bevor alles überprüft war: Die Originale sind geblieben, ebenso ihre Kopien"
+
+msgid "(aucune)"
+msgstr "(keine)"
+
+msgid "Le serveur s'est absenté un instant"
+msgstr "Der Server war einen Moment lang nicht erreichbar"
+
+msgid "Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"
+msgstr "Der Server war während des Kopierens nicht erreichbar und hat nicht alles behalten"
+
+msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
+msgstr "Der Server war während des Schreibens nicht erreichbar und hat vielleicht nicht alles behalten"

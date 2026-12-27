@@ -408,7 +408,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 left = fileops.vacant(str(old), homes)
                 # jamais par-dessus un élément arrivé entre-temps
                 step, back_as = job.part(i / len(items), 1 / len(items)), getattr(old, "back", None)
-                way = fileops.move_new(here, str(new), step, back_as)
+                way = fileops.move_new(here, str(new), step, back_as, res.aside)
                 del todo[id(pair)]
                 with contextlib.suppress(OSError):      # dossier créé là-bas, resté : un lien n'avait pas pu l'y suivre
                     folder = os.path.dirname(here)
@@ -453,6 +453,7 @@ def _replay_moves(job, res, pairs: list, back: bool, guard=lambda: None, replace
                 job.check_cancel()
                 put_back(where)
     finally:
+        fileops.find_aside(job, res)
         res.left, res.replaced = list(todo.values()), list(thrown.values())
         if replaced:
             trashwatch.settle()
@@ -1026,6 +1027,8 @@ class FileActions:
     def _run(self, title: str, func, refresh_dir: Optional[str] = None, on_done=None, undo=None,
              on_failure=None):
         def done(job):
+            if aside := getattr(job.result if job.state == "done" else job.partial, "aside", None):
+                self._let_go_later(aside)
             self._refresh_devices()      # même annulée ou en erreur : une partie a peut-être changé
             self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant (« Remplacer » compris)
             if job.state != "done" and isinstance(job.partial, fileops.Result):
@@ -1052,7 +1055,8 @@ class FileActions:
                     msg = fileops.describe_result(res)
                     if res.errors:
                         msg += " — " + ntr("{0} erreur", "{0} erreurs", len(res.errors)).format(len(res.errors))
-                        self._show_errors(job.title, res.errors)
+                    if res.errors or res.liar:
+                        self._show_errors(job.title, res.errors, liar=res.liar)
                     # « Annuler » seulement si une entrée vient d'être posée : sinon il annulerait
                     # l'opération d'avant (étiquettes toutes en échec, sauvegarde impossible…)
                     if res.kind in ("trash", "move", "rename", "tags", "photo", "chmod") and pushed:
@@ -1090,12 +1094,50 @@ class FileActions:
         self._watch_progress(job)
         return job
 
+    def _let_go_later(self, aside: list):
+        """Déplacés vers un NAS de la barre latérale : dans deux minutes, leurs originaux quittent la corbeille, s'il a toujours
+        les copies (`fileops.let_go`), même rangées ailleurs par nous entre-temps. Toutes les fenêtres fermées, Odysseus reste
+        jusque-là ; la session aussi fermée, les originaux restent à la corbeille."""
+        app, copies = Gio.Application.get_default(), [c for *_who, c in aside]
+        app.hold()
+        folder_prefs.followed.append(copies)
+
+        def start() -> bool:
+            folder_prefs.followed[:] = [c for c in folder_prefs.followed if c is not copies]
+            threading.Thread(target=work, daemon=True).start()
+            return False
+
+        def work():
+            lost = [place for place, *_rest in aside]
+            try:
+                lost = fileops.let_go(Job("", None), aside)
+            finally:
+                GLib.idle_add(told, lost)
+
+        def told(lost) -> bool:
+            n = len(lost)
+            if lost:
+                # Traducteurs : fichiers et dossiers déplacés vers un NAS, qui a peut-être perdu le courant juste après
+                alert(self.live(), ntr("Votre original est resté à la corbeille", "Vos originaux sont restés à la corbeille", n),
+                      ntr("Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a "
+                          "changé depuis.", "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, "
+                          "ou des fichiers ont changé depuis.", n) + "\n\n" + describe_paths(lost))
+            app.release()
+            return False
+        GLib.timeout_add_seconds(fileops.ASIDE_S, start)
+
     def run_tool(self, kind: str, title: str, func, done, watch: bool = True) -> Job:
         """Un outil (archive, PDF, son, liste de lecture, F8) : ce qu'il laisse (`fileops.trail`), arrêté en route ou en
         échec compris, s'annule par Ctrl+Z. Avant, c'est l'opération d'AVANT qui était défaite, sans un mot."""
         def work(job):
+            left = fileops.trail(job)
             try:
-                return func(job)
+                result = func(job)
+                fileops.landed(left, job)
+                if said := fileops.away(left.new_items, job):
+                    left.errors = [(p, said) for p in left.new_items]
+                fileops.leave(job)
+                return result
             finally:
                 fileops.find_thrown(job)
 
@@ -1110,6 +1152,8 @@ class FileActions:
             self._refresh_devices()
             self.sidebar.refresh_trash_count()
             done(job)
+            if left.liar or left.errors:
+                self._show_errors(job.title, left.errors, liar=left.liar)
         job = manager.submit(title, work, finished)
         if watch:
             self._watch_progress(job)
@@ -1146,11 +1190,16 @@ class FileActions:
         self._run(title, work, undo=lambda r: ("rename", *r.moved[0]) if old else ("create", list(r.created)),
                   on_done=select)
 
-    def _show_errors(self, title, errors, heading=""):
+    def _show_errors(self, title, errors, heading="", liar=""):
         text = "\n".join(f"{item_name(p)} : {m}" for p, m in errors[:15])
+        if liar:                                 # clé, disque USB : fausse, ou en fin de vie
+            heading = tr("« {0} » ne garde pas ce qu'on lui confie").format(liar)
+            text = tr("Odysseus a relu ce qu'il venait d'y écrire : ce n'est plus la même chose. Ce support est défectueux, "
+                      "ou plus petit que ce qu'il annonce : ne lui confiez plus rien, et vérifiez ce qu'il contenait déjà. "
+                      "Vos originaux sont tous restés à leur place.") + ("\n\n" + text if text else "")
         if len(errors) > 15:
             text += "\n" + ntr("… et {0} autre", "… et {0} autres", len(errors) - 15).format(len(errors) - 15)
-        alert(self, heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
+        alert(self.live(), heading or tr("{0} : certains éléments n'ont pas pu être traités").format(title), text)
 
     def _follow_moves(self, res: fileops.Result, since: float = float("inf")):
         folders = [(s, d) for s, d in res.new_moves if getattr(s, "folder", None)]

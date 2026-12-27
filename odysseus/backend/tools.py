@@ -309,6 +309,8 @@ def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool =
     total = sum(os.path.getsize(f) for f in files) * max(1, passes) or 1
     done = 0
     for f in files:
+        fsinfo.look_again()
+        fsinfo.ask_server(f)                # NAS : ce qu'un collègue vient de ranger ailleurs serait écrasé là-bas
         size = os.path.getsize(f)
         # O_NOFOLLOW : un lien (choisi tel quel ou apparu depuis le listage) ne doit pas faire écraser sa cible
         try:
@@ -451,7 +453,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
             except OSError:
                 pass
     try:
-        with open(path, "rb") as fin:
+        with fsinfo.reading(path) as fin:
             i = 1
             while True:
                 job.check_cancel()
@@ -459,7 +461,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                     break
                 name = f"{base}.{i:03d}"
                 written, start = 0, done
-                work = work_name(out_dir, "volume", big=True) if here else name
+                work = work_name(name, "volume", big=True) if here else name
                 with open(work, "xb") as fout:
                     ours = os.fstat(fout.fileno())
                     created.append((work, ours.st_dev, ours.st_ino))
@@ -496,7 +498,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         raise
     check_free(f"{base}.{len(parts) + 1:03d}")
     if sha:
-        work = work_name(out_dir, "sha256", big=True) if here else base + ".sha256"
+        work = work_name(base + ".sha256", "sha256", big=True) if here else base + ".sha256"
         with open(work, "x", encoding="utf-8", errors="surrogateescape") as fh:
             ours = os.fstat(fh.fileno())
             created.append((work, ours.st_dev, ours.st_ino))
@@ -505,8 +507,9 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
             pose(work, base + ".sha256")
     if original is not None:
         try:
-            from .fileops import flush_to_disk
+            from .fileops import flush_to_disk, must_hold
             flush_to_disk(parts[0] if parts else path)     # volumes sur le disque avant de retirer l'original
+            must_hold(parts, job)
             # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
             for name, expected in zip(parts, signatures, strict=True):
                 job.check_cancel()
@@ -544,7 +547,7 @@ def join_files(job: Job, first: str, out: str = "") -> str:
         raise ToolError(tr('Le fichier existe déjà : {out}').format(out=out))
     total = sum(os.path.getsize(v) for v in vols) or 1
     done = 0
-    part = work_name(os.path.dirname(os.path.abspath(out)), "volumes", big=True)   # jamais un « X.part » existant
+    part = work_name(out, "volumes", big=True)   # jamais un « X.part » existant
     try:
         with open(part, "wb") as fout:
             for v in vols:

@@ -52,8 +52,12 @@ class JobManager(GObject.Object):
         def finished(j: Job):
             self.emit("changed")
             self.emit("job-finished", j)
-            if on_done:
-                on_done(j)
+            try:
+                if on_done:
+                    on_done(j)
+            finally:
+                j.closed = True
+                self.emit("changed")
             return False
 
         job.subscribe(notify)
@@ -118,15 +122,16 @@ class JobRow(Gtk.ListBoxRow):
         j = self.job
         self.icon.set_from_icon_name(STATE_ICONS.get(j.state, "emblem-default-symbolic"))
         status = j.status.partition("\n")[0]        # une ligne : l'alerte de fin dit le reste
-        if j.state == "running" and j.fraction > 0.01 and j.started:
+        if j.state == "running" and (j.left or j.fraction > 0.01 and j.started):
             elapsed = time.time() - j.started
-            remaining = elapsed / j.fraction - elapsed
+            remaining = j.left or elapsed / j.fraction - elapsed
             if remaining > 2:
                 m, s = divmod(int(remaining), 60)
                 status += tr('  ·  ≈ {m} min {s:02d} s restantes').format(m=m, s=s) if m else tr('  ·  ≈ {s} s restantes').format(s=s)
         elif j.state in ("done", "failed", "cancelled") and j.finished and j.started:
             status += tr('  ·  {0:.1f} s').format(j.finished - j.started)
         self.status.set_text(shown(status))
+        self.status.set_tooltip_text(shown(j.status))        # en entier
         self.bar.set_fraction(j.fraction)
         self.bar.set_visible(j.state in ("pending", "running"))
         self.cancel_btn.set_visible(j.state in ("pending", "running"))
@@ -147,7 +152,7 @@ class JobRow(Gtk.ListBoxRow):
 
     def _show_log(self, *_):
         j = self.job
-        text = tr("Commandes :\n") + ("\n".join("$ " + c for c in j.commands) or "(aucune)")
+        text = tr("Commandes :\n") + ("\n".join("$ " + c for c in j.commands) or tr("(aucune)"))
         if j.error:
             text += tr('\n\nErreur : {0}').format(j.error)
         if j.log:

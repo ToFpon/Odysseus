@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import stat
 import re
 import shlex
 import shutil
@@ -14,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
-from . import fsinfo
+from . import fsinfo, unfinished
 from ..i18n import decimal, tr
 
 _PERCENT_RE = re.compile(r"(\d{1,3})%")
@@ -40,6 +39,7 @@ class Original:
         return cls(target, st.st_dev, ino, st.st_size, st.st_mtime_ns, ctime)
 
     def check(self, path: str) -> None:
+        fsinfo.look_again()
         if Original.read(path) != self:
             raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
 
@@ -74,8 +74,9 @@ def normal_mode(path: str, is_dir: bool = False, like: Optional[str] = None):
                     os.chown(path, uid, gid)
             with contextlib.suppress(OSError):
                 shutil.copystat(like, path)              # une étiquette refusée n'empêche pas le reste
-            os.utime(path, ns=(new.st_atime_ns, new.st_mtime_ns))
-            os.chmod(path, stat.S_IMODE(old.st_mode))
+            with contextlib.suppress(OSError):
+                fsinfo.chmod(path, old.st_mode)
+            fsinfo.keep_date(path, new)
         else:
             os.chmod(path, (0o777 if is_dir else 0o666) & ~UMASK)
     except OSError:
@@ -174,6 +175,7 @@ class Job:
     closed: bool = False            # la fenêtre en a tiré les conséquences : piles, panneaux… (FileActions._run)
     shared: dict = field(default_factory=dict)      # commun à ses étapes : ce qu'elle laisse (fileops.trail)
     entry: Optional[tuple] = None   # son entrée d'annulation (FileActions.run_tool)
+    left: Optional[int] = None      # secondes restantes, si on les connaît ; sinon la fenêtre les estime
 
     # -- notifications ---------------------------------------------------
     def subscribe(self, cb: Callable[["Job"], None]):
@@ -186,11 +188,12 @@ class Job:
             except Exception:
                 pass
 
-    def progress(self, fraction: Optional[float] = None, status: Optional[str] = None):
+    def progress(self, fraction: Optional[float] = None, status: Optional[str] = None, left: Optional[int] = None):
         if fraction is not None:
             self.fraction = max(0.0, min(1.0, fraction))
         if status is not None:
             self.status = status
+        self.left = left
         self._notify()
 
     def check_cancel(self):
@@ -226,7 +229,7 @@ class Job:
         step = Job(self.title, self.func)
         for name in ("_cancel", "_on_cancel", "_procs", "commands", "log", "shared"):
             setattr(step, name, getattr(self, name))
-        step.subscribe(lambda s: self.progress(start + span * s.fraction, prefix + s.status))
+        step.subscribe(lambda s: self.progress(start + span * s.fraction, prefix + s.status, s.left))
         return step
 
     # -- exécution -------------------------------------------------------
@@ -242,8 +245,10 @@ class Job:
         self.state = "running"
         self.started = time.time()
         self.progress(0.0, tr("Démarrage…"))
+        self.shared["connections"] = fsinfo.connections()
         try:
-            self.result = self.func(self)
+            with unfinished.task():
+                self.result = self.func(self)
             if self._cancel.is_set():
                 raise Cancelled()
             self.state = "done"

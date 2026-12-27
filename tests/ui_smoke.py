@@ -119,8 +119,16 @@ def pretend(folder, kind):
     return back
 
 
+def _over(_manager, job):
+    job.over = True
+
+
+manager.connect("job-finished", _over)
+
+
 def wait_jobs(timeout=20):
-    return Wait(timeout, until=lambda: not manager.running)
+    """Toutes finies, et la fenêtre l'a su : machine chargée, Ctrl+Z partait avant que l'opération soit dans l'historique."""
+    return Wait(timeout, until=lambda: all(hasattr(j, "over") for j in manager.jobs))
 
 
 # Les « Gtk-CRITICAL » (widget ajouté deux fois…) ne lèvent pas d'exception Python : on relit
@@ -153,6 +161,7 @@ def check(cond, msg):
 def run_all(win):
     def driver():
         for fn in steps:
+            del win.undo_stack[:-10]           # il en garde 30 : à sa limite, compter ses entrées ne dit plus rien
             log.append(fn.__name__)
             gen = fn(win)
             if gen is not None and hasattr(gen, "__next__"):
@@ -497,7 +506,6 @@ def copie(win):
 
 @step
 def annuler_retablir(win):
-    p = win.pane
     src, dst = os.path.join(D, "fichier 7.txt"), os.path.join(D, "dossier B", "fichier 7.txt")
     win.run_transfer([src], os.path.join(D, "dossier B"), move=True)
     yield wait_jobs()
@@ -2072,7 +2080,8 @@ def espace_sous_le_dernier(win):
             while c is not None:
                 walk(c)
                 c = c.get_next_sibling()
-        walk(p)
+        # en colonnes : celle de ce dossier, pas /tmp, plus longue, où d'autres programmes écrivent au même moment
+        walk(p.miller.columns[-1] if mode == "columns" else p)
         sw = max(sws, key=lambda w: w.get_vadjustment().get_upper())
         adj = sw.get_vadjustment()
         adj.set_value(adj.get_upper() - adj.get_page_size())
@@ -5183,32 +5192,38 @@ def ctrl_z_impatient(win):
 
     def where(name="film"):
         return "".join(f for f in "ABC" if os.path.exists(f"{top}/{f}/{name}"))
-    real = fileops.move_new
+    real, gate = fileops.move_new, threading.Event()
 
     def slow(src, *args, **kw):
-        time.sleep(0.8 if src.endswith("film") else 0)
+        src.endswith("film") and gate.wait(20)              # le temps qu'on ait fini d'appuyer
         return real(src, *args, **kw)
     fileops.move_new = slow
     try:
         for action, places in (("undo", "BA"), ("redo", "BC")):
             for place in places:
+                gate.clear()
                 for _n in range(3):
                     win.activate_action(f"win.{action}", None)
                     yield pump(0.15)
+                gate.set()
                 yield wait_jobs()
                 yield pump(0.2)
                 check(where() == place, f"{action} pressé trois fois : un seul pas ({where()})")
         # une opération faite entre-temps, elle, s'annule tout de suite
+        gate.clear()
         win.activate_action("win.undo", None)
         yield pump(0.1)
+        done = len(win.undo_stack)
         win.run_transfer([f"{top}/A/note"], f"{top}/C", move=True)
-        yield pump(0.2)
+        yield Wait(10, until=lambda: len(win.undo_stack) > done)
         win.activate_action("win.undo", None)
-        yield pump(0.2)
+        yield Wait(10, until=lambda: where("note") == "A")
         check(where("note") == "A" and where() == "C",
               f"faite pendant ce temps : annulée tout de suite ({where('note')})")
+        yield pump(0.2)
         win.activate_action("win.undo", None)
         win._undo_entry(win.undo_stack[-1])                 # bouton « Annuler » de la notification d'avant
+        gate.set()
         yield wait_jobs()
         yield pump(0.2)
         check(where() == "B" and len(win.undo_stack) == len(before) + 1, f"et le film est revenu d'un pas ({where()})")
@@ -7031,6 +7046,241 @@ def colonnes_glisser_deposer(win):
         w2.close()
         yield pump(0.3)
         shutil.rmtree(base, ignore_errors=True)
+
+
+@step
+def originaux_a_la_corbeille(win):
+    """Déplacer vers un NAS de la barre latérale : il garde un moment en mémoire ce qu'il reçoit. Les originaux attendent à la
+    corbeille ; ses copies toujours là, même rangées ailleurs par nous, ils en sortent seuls ; sinon ils y restent, et c'est
+    dit. Ctrl+Q entre-temps : Odysseus finit d'abord."""
+    from odysseus.backend import fileops, fsinfo
+    from odysseus.backend.engine import Job
+    from odysseus.ui import actions_files
+    from odysseus.ui.jobs import JobRow
+    if GVFSD is None or not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
+        print("- pas de trash:/// (ODYSSEUS_UI_GVFS=1) ou pas de second disque : étape sautée")
+        return
+    real, delay = fsinfo.unsure, fileops.ASIDE_S
+    nas = tempfile.mkdtemp(dir="/dev/shm")
+    fsinfo.unsure, fileops.ASIDE_S = lambda path: path.startswith(nas), 2
+    thrown, toasts, toast = os.path.join(GLib.get_user_data_dir(), "Trash", "files"), [], actions_files.toast
+    actions_files.toast = lambda _w, text, *a_, **k: toasts.append(text)
+    job = Job("", None)
+    job.state, job.started = "running", time.time() - 4
+    job.progress(0.9, "ça écrit", 115)
+    check("1 min 55 s" in (text := JobRow(job).status.get_text()), f"pas de corbeille, l'opération attend : le vrai temps restant ({text})")
+
+    def pack(name):
+        base = tempfile.mkdtemp(dir=D, prefix="serveur ")
+        os.mkdir(os.path.join(base, name))
+        for n in ("a.txt", "b.txt"):
+            with open(os.path.join(base, name, n), "w", encoding="utf-8") as f:
+                f.write(n * 100)
+        return base
+    try:
+        for copy in ("là", "rangée ailleurs", "disparue"):
+            lost, base, before = copy == "disparue", pack("Rapports"), Gtk.Window.list_toplevels()
+            win.run_transfer([os.path.join(base, "Rapports")], nas, move=True)
+            yield wait_jobs()
+            check(os.listdir(base) == [] and sorted(os.listdir(nas + "/Rapports")) == ["a.txt", "b.txt"], "déplacé sur le NAS")
+            check("Rapports" in os.listdir(thrown) and toasts == [ntr(
+                "{0} élément déplacé ; son original attend deux minutes à la corbeille",
+                "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille", 1).format(1)],
+                  f"l'original attend à la corbeille, et c'est dit ({toasts})")
+            if lost:
+                shutil.rmtree(nas + "/Rapports")
+            elif copy != "là":
+                os.mkdir(nas + "/Archives")
+                win.run_transfer([nas + "/Rapports"], nas + "/Archives", move=True)
+                yield wait_jobs()
+            yield Wait(8, until=lambda: "Rapports" not in os.listdir(thrown) or [
+                w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)])
+            alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+            told = [(w.get_heading(), w.get_body()) for w in alerts]
+            check(("Rapports" in os.listdir(thrown)) == lost and [h for h, _b in told] == [
+                ntr("Votre original est resté à la corbeille", "Vos originaux sont restés à la corbeille", 1)] * lost
+                  and all("Rapports" in b for _h, b in told), f"copie {copy} : l'original "
+                  + ("reste à la corbeille, et c'est dit" if lost else "en est sorti tout seul") + f" ({told})")
+            for w in alerts:
+                w.close()
+            toasts.clear()
+            shutil.rmtree(nas + "/Rapports", ignore_errors=True)
+        child = """if 1:
+            import os, sys, time
+            sys.path.insert(0, sys.argv[1])
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gio, GLib
+            from odysseus.app import OdysseusApp
+            from odysseus.backend import fileops, fsinfo
+            here, nas, thrown = sys.argv[2:]
+            fsinfo.unsure, fileops.ASIDE_S = lambda path: path.startswith(nas), 3
+            app, said = OdysseusApp(), []
+            app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
+
+            def start():
+                app._window().run_transfer([here + "/Comptes"], nas, move=True)
+                GLib.timeout_add(50, leave)
+
+            def leave():
+                if os.path.exists(here + "/Comptes") or app._held:
+                    return True
+                said.extend(["Comptes" in os.listdir(thrown), time.monotonic()])
+                app._quit()
+                said.append(len(app.get_windows()))
+            app.connect("window-added", lambda _a, _w: GLib.timeout_add(300, start) if not said else None)
+            app.run(["odysseus", here])
+            waiting, since, windows = said
+            print(waiting, windows, time.monotonic() - since > 2, "Comptes" in os.listdir(thrown))
+        """
+        got = []
+        threading.Thread(target=lambda: got.append(subprocess.run(
+            [sys.executable, "-c", child, ROOT, pack("Comptes"), nas, thrown], capture_output=True, text=True, timeout=40)),
+            daemon=True).start()
+        yield Wait(45, until=lambda: got)
+        out = got[0].stdout.strip().splitlines()[-1:] if got else []
+        said = [line for r in got for line in r.stderr.splitlines() if "CRITICAL" in line and "accessibility bus" not in line]
+        check(out == ["True 0 True False"] and not said,
+              f"Ctrl+Q : plus de fenêtre, il reste le temps qu'il faut, puis s'arrête ({out}, {said})")
+    finally:
+        fsinfo.unsure, fileops.ASIDE_S = real, delay
+        actions_files.toast = toast
+        shutil.rmtree(nas, True)
+
+
+@step
+def support_menteur(win):
+    """Déplacer vers une fausse clé USB : relue, elle n'a pas tout gardé. Aucun original ne part, la fenêtre de progression
+    disait ce qu'elle faisait, une seule alerte explique tout, et Ctrl+Z retire les copies. Une bonne clé : rien de tout ça."""
+    from odysseus.backend import archive, fsinfo
+    if not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
+        print("- pas de second disque : étape sautée")
+        return
+    base, key = tempfile.mkdtemp(dir=D, prefix="menteur "), tempfile.mkdtemp(dir="/dev/shm")
+    names, real, run, jobs = ["a.jpg", "b.jpg", "c.jpg"], (fsinfo.may_lie, fsinfo.straight), win._run, []
+    for n in names:
+        with open(os.path.join(base, n), "wb") as f:
+            f.write(os.urandom(9 << 20))
+
+    def zeros(path):
+        with tempfile.TemporaryFile() as f:
+            f.truncate(os.path.getsize(path))
+            return os.dup(f.fileno())
+    fsinfo.may_lie = lambda path: path.startswith(key)
+    win._run = lambda *a_, **k: jobs.append(run(*a_, **k))
+    try:
+        for liar in (True, False):
+            fsinfo.straight = lambda path: zeros(path) if liar and path.endswith("/b.jpg") else real[1](path)
+            before, size, said = Gtk.Window.list_toplevels(), len(win.undo_stack), []
+            win.run_transfer([os.path.join(base, n) for n in names], key, move=True)
+            jobs[-1].subscribe(lambda j: said.append(j.status))
+            yield wait_jobs()
+            yield pump(0.5)
+            alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+            told = [(w.get_heading(), w.get_body()) for w in alerts]
+            check(any(x.endswith(tr("Tout est relu sur le support avant de retirer les originaux")) for x in said),
+                  f"support relu, et la fenêtre de progression le dit ({said[-3:]})")
+            check(sorted(os.listdir(base)) == (names if liar else []) and sorted(os.listdir(key)) == names,
+                  f"{'fausse' if liar else 'bonne'} clé : originaux {'gardés' if liar else 'partis'} ({os.listdir(base)})")
+            check(len(win.undo_stack) == size + 1, "une entrée d'annulation")
+            if liar:
+                check(len(told) == 1 and told[0][0] == tr("« {0} » ne garde pas ce qu'on lui confie").format(
+                    os.path.basename(fsinfo.mount_point(key))) and told[0][1].count("b.jpg") == 1,
+                    f"fausse clé : une alerte claire ({told})")
+                for w in alerts:
+                    w.close()
+                win.activate_action("win.undo", None)
+                yield wait_jobs()
+                yield Wait(5, until=lambda: [w for w in Gtk.Window.list_toplevels()        # pas de corbeille là-bas
+                                             if w not in before and isinstance(w, Adw.MessageDialog) and not w.response("delete")])
+                yield Wait(5, until=lambda: not os.listdir(key))
+                check(sorted(os.listdir(base)) == names and not os.listdir(key),
+                      f"fausse clé : Ctrl+Z retire les copies ({os.listdir(key)})")
+            else:
+                check(not told, f"bonne clé : aucune alerte ({told})")
+        # un outil, sans rien à supprimer après : elle est démasquée quand même
+        fsinfo.straight = zeros
+        before = Gtk.Window.list_toplevels()
+        win.run_tool("compress", "Archive", lambda j: archive.create(j, [os.path.join(key, n) for n in names], key + "/x.7z",
+                                                                     archive.CreateOptions(fmt="7z", level=1)), lambda j: None)
+        yield wait_jobs()
+        yield pump(0.5)
+        alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+        check([w.get_heading() for w in alerts] == [tr("« {0} » ne garde pas ce qu'on lui confie").format(
+            os.path.basename(fsinfo.mount_point(key)))], f"fausse clé : une archive la démasque aussi ({len(alerts)})")
+        for w in alerts:
+            w.close()
+    finally:
+        fsinfo.may_lie, fsinfo.straight = real
+        del win._run
+        shutil.rmtree(key, ignore_errors=True)
+    yield pump(0.3)
+
+
+@step
+def operation_interrompue(win):
+    """Odysseus tué net au milieu d'une copie, puis d'un renommage : au démarrage suivant, le morceau inachevé est à la
+    corbeille, le fichier a retrouvé son nom, et c'est dit. Une opération qui dure : ni veille, ni fermeture de session."""
+    from odysseus.backend import unfinished
+    d = os.path.join(TMP, "home", "Interrompu")
+    os.makedirs(os.path.join(d, "arrivée"))
+    for name in ("film.mkv", "Photo.JPG"):
+        with open(os.path.join(d, name), "wb") as f:
+            f.write(os.urandom(20 << 20))
+    die = ("import os, signal, sys\n"
+           f"sys.path.insert(0, {ROOT!r})\n"
+           "from odysseus.backend import fileops\n"
+           "from odysseus.backend.engine import Job\n"
+           "def die(*a, **k):\n    os.kill(os.getpid(), signal.SIGKILL)\n")
+    copy = ("fileops._Copier.tick = lambda self, force=False: self.done > (8 << 20) and die()\n"
+            f"Job('t', lambda j: fileops.transfer(j, [{d + '/film.mkv'!r}], {d + '/arrivée'!r}, None)).run_sync()\n")
+    rename = ("real = fileops._rename_new\n"
+              "fileops._rename_new = lambda a, b: die() if 'casse' in a else real(a, b)\n"
+              f"fileops.rename({d + '/Photo.JPG'!r}, 'photo.jpg')\n")
+    for what in (copy, rename):
+        subprocess.run([sys.executable, "-c", die + what], capture_output=True, timeout=60)
+    left = [n for root, _dirs, names in os.walk(d) for n in names if "odysseus-" in n]
+    check(len(left) == 2 and not os.path.exists(os.path.join(d, "Photo.JPG")),
+          f"interrompu : un morceau et un fichier de l'utilisateur sous un nom caché ({left})")
+    titles, real_add = [], win.toast_overlay.add_toast
+    win.toast_overlay.add_toast = lambda t: (titles.append(t.get_title()), t.set_timeout(1), real_add(t))
+    held, real = [], (app.inhibit, app.uninhibit)
+    app.inhibit = lambda _w, flags, why: held.append((flags, why)) or 7
+    app.uninhibit = held.append
+    gate = threading.Event()
+    try:
+        win.pane.open(d)
+        app._tidy()
+        yield Wait(10, until=lambda: len(titles) == 2)
+        check(titles == [tr("Opération interrompue au milieu : vérifiez « {0} »").format("Photo.JPG"),
+                         tr("Opération interrompue : le morceau inachevé de « {0} » est à la corbeille").format("film.mkv")],
+              f"interrompu : rangé, et dit ({titles})")
+        check(sorted(os.listdir(d)) == ["Photo.JPG", "arrivée", "film.mkv"] and not os.listdir(d + "/arrivée"),
+              f"interrompu : plus rien de caché, le fichier a retrouvé son nom ({os.listdir(d)})")
+        piece = os.path.join(os.environ["XDG_DATA_HOME"], "Trash", "files", tr("{0} (inachevé)").format("film") + ".mkv")
+        check(os.path.isfile(piece) and 0 < os.path.getsize(piece) < 20 << 20, "interrompu : son morceau est à la corbeille")
+        books = os.listdir(unfinished.FOLDER) if os.path.isdir(unfinished.FOLDER) else []
+        check(not books, f"interrompu : carnet vide ({books}, {[n.line for n in unfinished._notes.values()]})")
+        manager.submit("courte", lambda j: None)
+        yield Wait(1.4)
+        check(not held, "une opération courte ne retient pas la session")
+        manager.submit("longue", lambda j: gate.wait(20))
+        yield Wait(5, until=lambda: held)
+        flags = Gtk.ApplicationInhibitFlags
+        check(held == [(flags.LOGOUT | flags.SUSPEND, tr("Des opérations sont en cours"))],
+              f"une opération qui dure retient la veille et la session ({held})")
+        gate.set()
+        yield wait_jobs()
+        yield Wait(3, until=lambda: len(held) == 2)
+        check(held[1:] == [7], "opération finie : la session n'est plus retenue")
+    finally:
+        gate.set()
+        win.toast_overlay.add_toast = real_add
+        app.inhibit, app.uninhibit = real
+        win.pane.open(D)
+        yield Wait(5, until=lambda: not win.pane.model.loading)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def on_window(_a, w):

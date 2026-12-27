@@ -501,6 +501,7 @@ def _source_state(st, firm):
 def _source_snapshot(job, sources):
     """Inventaire avant compression, sans suivre les liens. Si incomplet, garder les sources."""
     states = {}
+    fsinfo.look_again()                  # 7-Zip vient peut-être de tout lire
     todo = [(os.path.abspath(s), fsinfo.trust(s) == "firm") for s in sources]
     try:
         while todo:
@@ -528,8 +529,8 @@ def _remove_sources(sources, states):
         expected = states[path]
         key = expected[:2] if firm else path
         expected = updated.get(key, expected)
-        fsinfo.ask_server(path)
         try:
+            fsinfo.ask_server(path)
             current = _source_state(os.lstat(name, dir_fd=fd), firm)
             if stat.S_ISDIR(expected[2]):
                 # Retirer les enfants change les dates du dossier. Vérifier son identité.
@@ -665,7 +666,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # nom final, une autre compression lancée en même temps vers ce nom y AJOUTAIT ses fichiers
         # (« a » met à jour une archive existante). Volumes (.001…) : nommés par 7-Zip, à part.
         fresh = o.update_mode == "new" and (here or not o.volume_size)
-        target = work_name(folder, "archive", big=True) + split_ext(out)[1] if fresh else out
+        target = work_name(out, "archive", big=True) + split_ext(out)[1] if fresh else out
         update = not fresh and os.path.exists(target)       # mise à jour voulue d'une archive existante
         # restes d'une autre série de volumes (« nom.005 ») : pas à nous
         stale = set(glob.glob(glob.escape(out) + ".*")) if o.volume_size and not fresh else ()
@@ -691,7 +692,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         _delete_sources_after(job, sources, o, out, states, parts)
         return out
 
-    tmp_out = work_name(folder, "archive", big=True)   # jamais un « X.part » existant
+    tmp_out = work_name(out, "archive", big=True)   # jamais un « X.part » existant
     total = total_size(sources)
     try:
         if fmt.engine == "tar":
@@ -809,6 +810,7 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         settle_date(p)
     outputs = {p: Original.read(p) for p in (parts or [out])}
     fileops.flush_to_disk(out)
+    fileops.must_hold(outputs, job)
     job.check_cancel()
     if states is None or _source_snapshot(job, sources) != states:
         job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
@@ -822,9 +824,12 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         job.sources_kept_reason = f"{os.path.basename(e.filename)} : {e.strerror}"
         return
     job.sources_kept = False
-    if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
+
+    def remove():
         fileops.trail(job).thrown += [(fileops.placed(s), None) for s in left]
         _remove_sources(left, states)
+    if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
+        fileops.for_good(job, outputs, remove)
 
 
 def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) -> list[str]:
@@ -1154,9 +1159,10 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
     Extraction dans un dossier temporaire caché à côté, puis rangement : un seul élément à la racine
     va à côté de l'archive, plusieurs vont dans un dossier au nom de l'archive. Une annulation ou
     une erreur ne laisse rien derrière elle."""
+    from .fileops import hidden_folder
     parent = o.dest or os.path.dirname(os.path.abspath(archive))
     os.makedirs(parent, exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix=".odysseus-extract-", dir=parent)
+    tmp = hidden_folder(os.path.join(parent, det.base_name or "archive"), "extract")
     try:
         _extract_into(job, archive, det, o, tmp)
         job.check_cancel()
@@ -1215,6 +1221,7 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
 
 
 def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Original]) -> str:
+    from .fileops import hidden_folder
     det = formats.detect(archive)
     if job.extract_copier.windows:
         det = replace(det, base_name=_there(det.base_name), inner_name=_there(det.inner_name))
@@ -1229,7 +1236,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         os.makedirs(dest, exist_ok=True)
         if created:
             job.extract_copier._made("", dest)       # pour Ctrl+Z : ce dossier entier
-        tmp = tempfile.mkdtemp(prefix=".odysseus-extract-", dir=dest)
+        tmp = hidden_folder(os.path.join(dest, det.base_name or "archive"), "extract")
         try:
             _extract_into(job, archive, det, o, tmp)
             job.check_cancel()
@@ -1250,8 +1257,9 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         if getattr(job, "extract_skipped", False) or getattr(job, "skipped_links", []):
             job.archive_kept = True     # éléments ignorés ou liens que l'on n'a pas pu recréer
         else:
-            from .fileops import flush_to_disk, placed, throw, trail
+            from .fileops import flush_to_disk, for_good, must_hold, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
+            must_hold((place for _src, place in job.extract_copier.roots), job)
             # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
             job.check_cancel()
             if volume_set(archive) != list(originals):
@@ -1260,9 +1268,16 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
                 original.check(v)
             job.check_cancel()
             # à la corbeille, d'où Ctrl+Z la sort ; toujours NOTRE archive (pas un élément extrait à sa place)
-            for v in throw(job, [v for v in originals if _protected(v)]):
-                trail(job).thrown.append((placed(v), None))          # partage réseau : supprimée
-                os.remove(v)
+            left = throw(job, [v for v in originals if _protected(v)])
+
+            def remove():
+                for v in left:           # l'attente a pu être longue
+                    originals[v].check(v)
+                for v in left:
+                    trail(job).thrown.append((placed(v), None))
+                    os.remove(v)
+            if left:                     # partage réseau : supprimée
+                for_good(job, [place for _src, place in job.extract_copier.roots], remove)
     return dest
 
 
@@ -1447,7 +1462,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
       vraie archive restait telle quelle) ;
     - droits d'origine gardés, dès l'écriture (umask) : une archive privée devenait lisible par tous.
     command(chemin réel) rend les arguments ; un « -t » y est ajouté si le vrai nom n'a pas la même extension."""
-    from .fileops import _fsync_dir, _tmp_name, placed, swap_in, trail
+    from .fileops import _fsync_dir, hidden, placed, swap_in, trail
     original = Original.read(archive)
     real, folder = original.target, os.path.dirname(original.target)
     mode = stat.S_IMODE(os.stat(real).st_mode)
@@ -1465,11 +1480,10 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
         return step.run_tool(argv, cwd=cwd, label=label, umask=0o777 & ~mode)
     if fsinfo.answers_late(real):
         return _on_copy(job, archive, run)         # WebDAV, FTP : un envoi refusé ne se saurait pas
-    new = _tmp_name(folder, "archive") + ("." + ext if ext else "")
+    new = hidden(real, "archive") + ("." + ext if ext else "")
     try:
         text = run(job, real, new)
-        with open(new, "rb") as fh:
-            os.fsync(fh.fileno())
+        fsinfo.fsync(new)
         swap_in(new, original, archive, job)
         trail(job).replaced.append((placed(real), None))      # Ctrl+Z le dira : l'ancienne n'est pas gardée
         _fsync_dir(folder)
@@ -1486,8 +1500,7 @@ def _on_copy(job: Job, archive: str, change: Callable[[Job, str], str]) -> str:
     tmp = work_copy(original.target, "archive", job.part(0, 0.3))
     try:
         text = change(job.part(0.3, 0.3), tmp)
-        with open(tmp, "rb") as fh:
-            os.fsync(fh.fileno())
+        fsinfo.fsync(tmp)
         swap_in(tmp, original, archive, job.part(0.6, 0.4))
         trail(job).replaced.append((placed(original.target), None))
         _fsync_dir(os.path.dirname(original.target))
@@ -1536,9 +1549,8 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
         return
     # 7-Zip n'a pas d'option « ajouter dans un sous-dossier » : on prépare l'arborescence, à côté de l'archive
     # (même disque : liens durs, rien n'est copié ; jamais dans /tmp, parfois en mémoire)
-    from .fileops import work_dir
-    near = work_dir(os.path.dirname(os.path.realpath(archive)))
-    with tempfile.TemporaryDirectory(prefix=".odysseus-stage-", dir=near) as tmp:
+    from .fileops import workshop
+    with workshop(os.path.realpath(archive), "stage") as tmp:
         stage = os.path.join(tmp, inner_dir)
         os.makedirs(stage, exist_ok=True)
         for f in files:
@@ -1611,9 +1623,8 @@ def new_folder_in_archive(job: Job, archive: str, inner_path: str, password: str
 
 def convert(job: Job, archive: str, out: str, o: CreateOptions, password: str = "") -> str:
     """Convertit une archive vers un autre format (extraction temporaire puis recompression)."""
-    from .fileops import work_dir
-    near = work_dir(os.path.dirname(os.path.abspath(out)))
-    with tempfile.TemporaryDirectory(prefix=".odysseus-conv-", dir=near) as tmp:
+    from .fileops import workshop
+    with workshop(out, "conv") as tmp:
         step = job.part(0, 0.5, "1/2 ")
         step.shared = {}                     # rien à annuler là-dedans : ce dossier est à nous, et s'en va
         extract(step, archive, ExtractOptions(dest=tmp, password=password, subfolder="never", overwrite="overwrite"))

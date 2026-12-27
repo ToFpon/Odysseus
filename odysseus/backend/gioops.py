@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import os
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -18,10 +19,10 @@ from gi.repository import Gio, GLib
 from ..i18n import tr
 from . import fsinfo, scanner
 from .engine import Cancelled, Job
-from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      _io_code, _real_location, _state, _trust, arrived, ask_state, check_ours, children, flush_to_disk,
-                      gio_state, interruption, placed as marked, remake_home, same_state, seal, snapshot, split_ext,
-                      take_back, untouched, vacant, why)
+from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
+                      _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children, flush_to_disk,
+                      gio_state, interruption, landed, must_hold, outwait, placed as marked, really_there, remake_home,
+                      same_state, seal, snapshot, split_ext, take_back, untouched, vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
@@ -99,8 +100,11 @@ def valid_name(name: str, folder: Gio.File) -> str:
     """Un titre Google Drive / OneDrive peut contenir « / » (« Budget 2025/2026.ods ») ou valoir « .. » :
     pris tel quel comme nom, la copie partait dans un sous-dossier ou AU-DESSUS de la destination (un
     dossier partagé hostile pouvait écrire n'importe où dans le dossier personnel). « / » → « _ »,
-    « . » / « .. » / vide → « _ » ; FAT / NTFS : caractères interdits remplacés (fsinfo.safe_name)."""
+    « . » / « .. » / vide → « _ » ; FAT / NTFS : caractères interdits remplacés (fsinfo.safe_name). Vers Drive, un vieux
+    nom qui n'est pas en UTF-8 : « caf�.txt », leurs titres le sont toujours."""
     name = name.replace("/", "_").replace("\0", "_")
+    if fsinfo.is_gio_only_uri(folder.get_uri()):
+        name = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     if name in ("", ".", ".."):
         name = "_"
     path = folder.get_path()
@@ -116,7 +120,7 @@ def child_named(folder: Gio.File, name: str) -> Gio.File:
         return folder.get_child(name)
     try:
         return folder.get_child_for_display_name(name)
-    except GLib.Error:
+    except (GLib.Error, UnicodeError):            # pas en UTF-8 : tel quel, comme Nautilus
         return folder.get_child(name)
 
 
@@ -329,15 +333,19 @@ def _looker(dst: Gio.File, seconds: float = ANSWER_S):
 
 
 def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, before: dict,
-                   patience: Patience) -> tuple[list, list]:
+                   patience: Patience, outlived: bool = False) -> tuple[list, list]:
     """Déplacement par copie : retire ce qui a été COPIÉ, contenu avant dossier, si la source est restée la même
     (`before`) et sa copie aussi (`placed` : chemin relatif -> `_Placed`). Un fichier
     arrivé entre-temps dans le dossier n'a pas été copié : il reste, son dossier aussi. Renvoie (déplacés,
     erreurs) ; déplacés : (ancien, nouveau) des éléments les plus hauts vraiment partis, comme
-    `fileops._follow_copied`. Lève une erreur, sans avoir rien retiré, si la source ou la destination ne répond plus."""
+    `fileops._follow_copied`. Lève une erreur, sans avoir rien retiré, si la source ou la destination ne répond plus.
+    outlived : on a attendu (`outwait`), chaque copie est relue pour de vrai."""
     errors, gone, blocked, look = [], set(), set(), _looker(dst)
     there = {rel: arrived(p.origin, p.copy, lambda fresh: look(p, fresh), p.seal, p.trust, patience)
              for rel, p in placed.items()}
+    for rel, now in there.items() if outlived else ():
+        if now and now[0] == "fichier" and not really_there(placed[rel].copy, placed[rel].origin, now[1], now[1]):
+            there[rel] = None
     now = _look(src)                      # en dernier : relire une copie a pu prendre du temps
 
     def keep(child, rel, message):
@@ -482,7 +490,7 @@ def delete_tree(f: Gio.File):
 
 def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title: str = "") -> Result:
     """Copie ou déplace (chemins ou URI) dans dest (chemin ou URI). En cas de nom déjà pris :
-    « nom (copie) », jamais d'écrasement. title : le nom à lui donner là-bas, sinon le sien."""
+    « nom (copie) », jamais d'écrasement. title : un seul élément, le nom à lui donner là-bas (`replay`)."""
     res = job.partial = Result("move" if move else "copy")      # annulé : ce qui a déjà été fait est suivi
     folder = _real(gfile(dest))         # dossier créé à l'instant dans la boîte de choix : connu par son seul titre
     here, wanted = _where(folder, resolve=True), sources
@@ -506,6 +514,55 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
     if not move:
         return _copy_all(job, sources, folder, _Progress(job), res)
     patience, taken = Patience(), _taken(folder)
+    # déplacés vers un NAS de la barre latérale : les originaux attendent, une fois pour tous, qu'il ait tout écrit. Pas pour
+    # Ctrl+Z, qui les ramène un par un
+    waiting: Optional[list] = [] if fsinfo.unsure(dest) and not title else None
+    silent = ""
+
+    def settle(s, src, dst, name, done, entries, placed, before, missed):
+        """Tout est copié : l'original peut partir. missed : [(emplacement, message)] ; s'il y en a, il reste."""
+        nonlocal silent
+        moved, start = [], time.monotonic()
+        try:
+            if silent and not missed:                 # il ne répond plus : inutile de l'attendre encore, pour chacun
+                missed = [(s, silent)]
+            if not missed:
+                if len(entries) > 1:
+                    job.progress(done if waiting is None else None, tr("Vérification des copies…"))
+                if dst.is_native():
+                    flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
+                    must_hold([dst.get_path()], job)
+                moved, missed = _remove_copied(src, dst, entries, placed, before, patience, waiting is not None)
+        except (OSError, GLib.Error) as e:
+            missed = [(s, tr("{0} : original gardé").format(why(e)))]
+            silent = missed[0][1] if waiting is not None and time.monotonic() - start > CUT_S else ""
+        res.moved.extend(moved)
+        res.errors.extend(missed)
+        res.created.append(place(dst))
+        if not moved:
+            res.new_items.append(place(dst))      # incomplet, l'original est resté : Ctrl+Z retire la copie
+        names, gone = {place(p.origin): rel[-1] for rel, p in placed.items() if rel}, {a for a, _b in moved}
+        res.new_moves.extend((vacant(spot(a, names.get(a, name))), spot(b)) for a, b in moved
+                             if not any(up in gone for up in _above(a)))
+    try:
+        _move_all(job if waiting is None else job.part(0, READ_BACK), sources, folder, title, res, taken,
+                  settle if waiting is None else lambda *item: waiting.append(item))
+        if waiting:
+            outwait(job)
+            with contextlib.suppress(GLib.Error):     # d'un FTP, GVfs redit sinon les tailles qu'il connaissait
+                next(children(folder, ANSWER_S), None)
+    except BaseException:                         # « Annuler », ou une panne imprévue : le serveur n'a pas eu ses deux minutes
+        for item in waiting or ():
+            item[-1].append((item[0], tr("Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies")))
+        raise
+    finally:
+        for item in waiting or ():
+            settle(*item)
+    job.progress(1.0, "")
+    return res
+
+
+def _move_all(job: Job, sources: list[str], folder: Gio.File, title: str, res: Result, taken: Optional[set], settle):
     for i, s in enumerate(sources):
         job.check_cancel()
         src, prog = gfile(s), _Progress(job, (i, len(sources)))
@@ -534,24 +591,8 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
                     job.progress(0.0, tr("Retrait de la copie entamée…"))
                     res.errors.extend(_withdraw(src, placed, before))
                     raise
-                moved, dst = [], placed[()].copy if placed else dst
-                try:
-                    if not missed:
-                        if len(entries) > 1:
-                            job.progress((i + 1) / len(sources), tr("Vérification des copies…"))
-                        if dst.is_native():
-                            flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
-                        moved, missed = _remove_copied(src, dst, entries, placed, before, patience)
-                except (OSError, GLib.Error) as e:
-                    missed = [(s, tr("{0} : original gardé").format(why(e)))]
-                res.moved.extend(moved)
-                res.errors.extend(missed)
-                res.created.append(place(dst))
-                if not moved:
-                    res.new_items.append(place(dst))      # incomplet, l'original est resté : Ctrl+Z retire la copie
-                names, gone = {place(p.origin): rel[-1] for rel, p in placed.items() if rel}, {a for a, _b in moved}
-                res.new_moves.extend((vacant(spot(a, names.get(a, name))), spot(b)) for a, b in moved
-                                     if not any(up in gone for up in _above(a)))
+                settle(s, src, placed[()].copy if placed else dst, name, (i + 1) / len(sources), entries, placed, before,
+                       missed)
                 continue
             res.created.append(place(_real(dst)))
             res.moved.append((s, res.created[-1]))
@@ -559,8 +600,6 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
         except GLib.Error as e:
             job.check_cancel()
             res.errors.append((s, e.message))
-    job.progress(1.0, "")
-    return res
 
 
 def replay(job: Job, res: Result, pairs: list, back: bool):
@@ -626,6 +665,10 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
                 res.created.append(place(placed[()].copy))
                 res.new_items.append(res.created[-1])
             res.errors.extend(missed)
+    if folder.is_native():
+        landed(res, job)
+        if said := away(res.new_items, job):
+            res.errors.extend((p, said) for p in res.new_items)
     job.progress(1.0, "")
     return res
 

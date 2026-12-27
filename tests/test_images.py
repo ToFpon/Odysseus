@@ -227,7 +227,7 @@ class ImagesTest(unittest.TestCase):
         """Annuler pendant la synchronisation doit protéger l'original, même après conversion."""
         from unittest.mock import patch
 
-        for name, fmt, stage in (("taille", "png", "_fsync"), ("format", "jpg", "_fsync"),
+        for name, fmt, stage in (("taille", "png", "fsync"), ("format", "jpg", "fsync"),
                                  ("disque", "jpg", "flush_to_disk")):
             with self.subTest(name=name):
                 src = self.make(name + ".png")
@@ -238,7 +238,7 @@ class ImagesTest(unittest.TestCase):
                 marks = []
                 job = Job("test", lambda j: images.process(j, [src], options,
                                                            on_file=lambda i, ok: marks.append((i, ok))))
-                module = images.keep if stage == "_fsync" else fileops
+                module = images.fsinfo if stage == "fsync" else fileops
                 sync = getattr(module, stage)
 
                 def cancel_on_sync(path):
@@ -332,7 +332,7 @@ class ImagesTest(unittest.TestCase):
                 options = images.Options(fmt=fmt, resize="scale", scale=25, replace=True)
                 marks = []
                 late = name == "disque"
-                module, stage = (fileops, "flush_to_disk") if late else (images.keep, "_fsync")
+                module, stage = (fileops, "flush_to_disk") if late else (images.fsinfo, "fsync")
                 sync = getattr(module, stage)
 
                 def save_on_sync(path):

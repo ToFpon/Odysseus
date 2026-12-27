@@ -318,7 +318,7 @@ def apply(pairs: list[tuple[str, str]], progress: Optional[Callable[[int, int], 
             break
         # uniquement des cycles : on en sort un sous un nom temporaire, la suite se débloque
         t = todo[0]
-        tmp = fileops._tmp_name(os.path.dirname(t[0]), "renommage", lent=True)
+        tmp = fileops.hidden(t[0], "renommage", lent=True, other=os.path.basename(t[1]))
         try:
             fileops._rename_new(t[0], tmp)
         except OSError as e:

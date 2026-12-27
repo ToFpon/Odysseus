@@ -106,8 +106,10 @@ def test(kind: str, where: str, names: list) -> int:
         return out
     @contextlib.contextmanager
     def colleague(path):
+        """SMB : son PC garde ouvert, une seconde encore, ce qu'il vient d'enregistrer ; le serveur dit l'ancienne date."""
         time.sleep(1.3 if kind == "cifs" else 0.15)
         yield from_afar(kind, path)
+        time.sleep(1.2 if kind == "cifs" else 0)
     module.colleague, module.remembering = colleague, lambda _where: contextlib.nullcontext()
     base.setUp, module.write, module.tree, Original.read = there, settled, settled_tree, staticmethod(first_seen)
     suite = unittest.defaultTestLoader.loadTestsFromNames(names)

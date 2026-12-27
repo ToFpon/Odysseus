@@ -19,7 +19,7 @@ from gi.repository import GdkPixbuf, GLib
 
 from .. import features
 from ..i18n import tr
-from . import fileops, keep
+from . import fileops, fsinfo, keep, unfinished
 from .engine import Cancelled, Job, Original, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
@@ -51,6 +51,7 @@ def source_format(name: str) -> str:
     return READABLE.get(ext_of(name), "")
 
 
+@unfinished.task()               # Annoter n'en est pas une
 def write_safely(path: str, write: Callable[[str], None], original: Optional[Original] = None) -> tuple:
     """Écrit une image par `write(copie)` sous un nom caché à côté de `path` (cible réelle d'un lien), puis la
     pose d'un coup : l'original reste intact si l'écriture échoue. `original` : relevé à l'ouverture de l'image
@@ -58,11 +59,11 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
     Renvoie de quoi l'annuler par Ctrl+Z : l'image d'avant est gardée (`keep`)."""
     target = original.target if original else path
     folder = os.path.dirname(target) or "."
-    tmp = fileops.work_name(folder, "image") + os.path.splitext(target)[1].lower()
+    tmp = fileops.work_name(target, "image") + os.path.splitext(target)[1].lower()
     versions, before = keep.Backups("image"), ""
     try:
         write(tmp)
-        keep._fsync(tmp)
+        fsinfo.fsync(tmp)
         if original:
             before, original = versions.take(path, original)
             fileops.swap_in(tmp, original, path)
@@ -72,7 +73,6 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
             except FileExistsError:
                 raise ToolError(tr("« {0} » existe déjà").format(os.path.basename(path))) from None
         fileops._fsync_dir(folder)
-        return ("kept", [(path, before, "", versions.stamp(path))]) if original else ("create", [fileops.placed(path)])
     except BaseException:
         versions.drop(before)
         try:
@@ -80,6 +80,8 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
         except OSError:
             pass
         raise
+    fileops.written(folder, Job("", write))      # refusé : c'est dit, et l'image d'avant reste gardée
+    return ("kept", [(path, before, "", versions.stamp(path))]) if original else ("create", [fileops.placed(path)])
 
 
 @dataclass
@@ -195,7 +197,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
             folder = o.dest_dir if (o.dest_dir and not o.replace) else os.path.dirname(src)
             name = output_name(src, o)
             dst = os.path.join(folder, name)
-            tmp = fileops.work_name(folder, "image")
+            tmp = fileops.work_name(dst, "image")
             im_src, im_out = src, tmp
             if "%" in src or "%" in tmp:
                 # ImageMagick lit « %d », « %o », « %x »… d'un chemin comme un gabarit, à l'entrée comme à la
@@ -222,11 +224,11 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     text = tr("Décodeur HEIC absent. Installez-le avec :\n{0}").format(
                         "sudo apt install libheif-plugin-libde265")
                 raise OSError(0, text)
-            keep._fsync(tmp)
             if original and os.path.abspath(dst) == os.path.abspath(src):
                 final = fileops.swap_out(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu
                 res.created.append(src if final == requested else final)
             else:
+                fsinfo.fsync(tmp)
                 if original:
                     original.check(requested)
                 job.check_cancel()
@@ -236,7 +238,8 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 if original:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
                     fileops._fsync_dir(folder)
-                    fileops.flush_to_disk(folder)
+                    fileops.flush_to_disk(final)
+                    fileops.must_hold([final], job)
                     original.check(requested)
                     if fileops.throw(job, [src]):
                         raise OSError(0, tr("Ce support n'a pas de corbeille."))        # partage réseau : il reste à côté
@@ -258,6 +261,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 shutil.rmtree(safe, ignore_errors=True)
         if on_file:
             on_file(i, ok)
+    fileops.landed(res, job)
     job.progress(1.0)
     if sources and not res.created:
         raise ToolError(tr("Aucune image n'a pu être traitée") + "\n\n" +
