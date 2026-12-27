@@ -82,13 +82,31 @@ def sync_service(enabled: bool):
         return
     text = f"{MARK}\n[D-BUS Service]\nName={NAME}\nExec={command}\n"
     try:
+        with open(SERVICE_FILE, encoding="utf-8") as fh:
+            if fh.read() == text:
+                return
+    except (OSError, ValueError):
+        pass
+    try:
         os.makedirs(SERVICE_DIR, exist_ok=True)
         tmp = SERVICE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(text)
         os.replace(tmp, SERVICE_FILE)
     except OSError:
-        pass
+        return
+    _tell_the_bus()
+
+
+def _tell_the_bus():
+    """Le bus (dbus-daemon, dbus-broker d'Arch) ne surveille que les dossiers de services déjà là à l'ouverture de la
+    session : sur un compte tout neuf, Nautilus continuait de répondre jusqu'à la reconnexion."""
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig",
+            None, None, Gio.DBusCallFlags.NONE, 5000, None, None)
+    except GLib.Error:
+        pass                    # pas de bus de session
 
 
 def _location_uri(pane) -> str:

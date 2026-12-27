@@ -1,0 +1,61 @@
+# Maintainer: Tof <https://github.com/ToFpon>
+#
+# Arch Linux, Manjaro. The ready-made package is attached to every release (.github/workflows/release-deb.yml);
+# to build it yourself: makepkg -si. The name "odysseus" is already taken in the AUR, by a Web browser.
+pkgname=odysseus-file-manager
+pkgver=3.0.1
+pkgrel=1
+pkgdesc='File manager in the style of GNOME Files, with dual pane, archives and PDF tools'
+arch=('any')
+url='https://github.com/ToFpon/Odysseus'
+license=('GPL-3.0-or-later')
+depends=('7zip'
+         'glib2'
+         'gtk4'
+         'gvfs'
+         'hicolor-icon-theme'
+         'libadwaita'
+         'python'
+         'python-cairo'
+         'python-gobject')
+optdepends=('brotli: .tar.br archives'
+            'ffmpeg: video to audio, thumbnails and duration of videos'
+            'ffmpegthumbnailer: faster thumbnails of videos'
+            'ghostscript: compress PDF files'
+            'gvfs-afc: iPhone and iPad'
+            'gvfs-gphoto2: cameras'
+            'gvfs-mtp: Android phones'
+            'gvfs-onedrive: OneDrive'
+            'gvfs-smb: Windows and Samba shares'
+            'imagemagick: resize, rotate and convert images'
+            'libgexiv2: metadata of photos'
+            'libheif: HEIC photos'
+            'lz4: .tar.lz4 archives'
+            'mkvtoolnix-cli: tags of MKV files'
+            'pigz: faster .tar.gz archives'
+            'poppler-glib: preview and thumbnails of PDF files'
+            'python-mutagen: tags of music and videos'
+            'python-pypdf: pages of PDF files, when qpdf is missing'
+            'qpdf: merge PDF files, watermark, pages'
+            'ripgrep: faster search in file contents'
+            'samba: share a folder on the local network'
+            'sushi: quick look with the space bar'
+            'tinysparql: starred files, shared with GNOME Files'
+            'xdg-utils: send files by e-mail'
+            'zstd: .tar.zst archives')
+source=("Odysseus-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "Odysseus-$pkgver"
+  install -d "$pkgdir/usr/share/odysseus"
+  cp -r odysseus data "$pkgdir/usr/share/odysseus/"
+  python -m compileall -q -s "$pkgdir" "$pkgdir/usr/share/odysseus/odysseus"
+  install -Dm755 debian/bin/odysseus -t "$pkgdir/usr/bin"
+  install -Dm644 debian/io.github.odysseus.Odysseus.service -t "$pkgdir/usr/share/dbus-1/services"
+  install -Dm644 debian/odysseus.1 -t "$pkgdir/usr/share/man/man1"
+  install -Dm644 data/io.github.odysseus.Odysseus.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 data/io.github.odysseus.Odysseus.metainfo.xml -t "$pkgdir/usr/share/metainfo"
+  install -Dm644 data/icons/hicolor/scalable/apps/io.github.odysseus.Odysseus.svg \
+    -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+}

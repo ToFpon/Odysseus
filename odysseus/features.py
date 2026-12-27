@@ -7,6 +7,7 @@ fusionnés (Archive Browser + Extract Here, Hidden Dim icon/all…).
 
 from __future__ import annotations
 
+import glob
 import shutil
 from dataclasses import dataclass, field
 
@@ -93,7 +94,7 @@ FEATURES = [
             "security-high-symbolic", "files"),
     Feature("progress_window", tr("Fenêtre de progression"),
             tr("Une fenêtre suit les copies et déplacements longs ; les opérations courtes restent discrètes"),
-            "emblem-synchronizing-symbolic", "files"),
+            "view-refresh-symbolic", "files"),
     Feature("pdf_compress", tr("Compresser un PDF"),
             tr("Réduire la taille des PDF avec Ghostscript, comparaison avant / après"),
             "x-office-document-symbolic", "pdf",
@@ -171,7 +172,7 @@ FEATURES = [
     Feature("deb_installer", tr("Installateur de paquets .deb"),
             tr("Installer un paquet .deb avec contrôle des dépendances et suivi en direct"),
             "system-software-install-symbolic", "system",
-            tools=(("dpkg-deb",), ("pkexec",)), packages="policykit-1"),
+            tools=(("dpkg-deb",), ("apt-get",), ("pkexec",)), packages="policykit-1"),
 ]
 
 BY_ID = {f.id: f for f in FEATURES}
@@ -196,26 +197,37 @@ PACKAGE_OF = {"7zz": "7zip", "7z": "7zip", "7za": "7zip", "gs": "ghostscript", "
               "qpdf": "qpdf", "ffmpeg": "ffmpeg", "magick": "imagemagick", "convert": "imagemagick",
               "lib:heif-libde265": "libheif-plugin-libde265", "lib:sushi": "gnome-sushi", "net": "samba", "lib:smbd": "samba", "lib:7zip-rar": "7zip-rar", "ffprobe": "ffmpeg", "ffmpegthumbnailer": "ffmpegthumbnailer",
               "rg": "ripgrep", "grep": "grep", "pdftoppm": "poppler-utils", "zstd": "zstd", "brotli": "brotli",
-              "lz4": "lz4", "dpkg-deb": "dpkg", "pkexec": "pkexec", "py:pypdf": "python3-pypdf",
+              "lz4": "lz4", "dpkg-deb": "dpkg", "apt-get": "apt", "pkexec": "pkexec", "py:pypdf": "python3-pypdf",
               "py:cairo": "python3-cairo python3-gi-cairo", "py:mutagen": "python3-mutagen", "gir:Poppler": "gir1.2-poppler-0.18",
               "gir:Tracker": "gir1.2-tracker-3.0", "gir:Tsparql": "gir1.2-tracker-3.0",
               "gir:GExiv2": "gir1.2-gexiv2-0.10",
               "moly": "moly", "ithaca": "ithaca", "nausicaa": "nausicaa"}
 
 
-# greffons de bibliothèques (pas de programme à chercher dans le PATH) : fichier installé par le paquet
-LIBS = {"lib:heif-libde265": "/usr/lib/*/libheif/plugins/libheif-libde265.so",
+# Arch et Manjaro : le même, sous un autre nom ; vide : pas dans leurs dépôts
+ARCH_NAMES = {"7zip-rar": "7zip", "poppler-utils": "poppler", "gir1.2-poppler-0.18": "poppler-glib", "gnome-sushi": "sushi",
+              "libheif-plugin-libde265": "libheif", "gir1.2-gexiv2-0.10": "libgexiv2", "gir1.2-tracker-3.0": "tinysparql",
+              "python3-cairo": "python-cairo", "python3-gi-cairo": "python-gobject", "python3-mutagen": "python-mutagen",
+              "python3-pypdf": "python-pypdf", "mkvtoolnix": "mkvtoolnix-cli", "gvfs-backends": "gvfs", "pkexec": "polkit", "policykit-1": "polkit",
+              "dpkg": "", "apt": "", "moly": "", "ithaca": "", "nausicaa": ""}
+
+
+# greffons de bibliothèques (pas de programme à chercher dans le PATH) : fichier installé par le paquet. Arch : libheif est
+# lié à libde265, sans greffon à part
+LIBS = {"lib:heif-libde265": "/usr/lib/*/libheif/plugins/libheif-libde265.so /usr/lib/libde265.so.0",
         "lib:sushi": "/usr/share/dbus-1/services/org.gnome.NautilusPreviewer.service",
         "lib:smbd": "/usr/sbin/smbd",           # serveur Samba (paquet samba), pas seulement « net »
         # décodeur RAR de 7-Zip : retiré du paquet 7zip de Debian / Ubuntu (licence non libre), fourni par
         # 7zip-rar (multiverse) ou p7zip-rar ; sans lui, liste lisible mais « Unsupported Method » à
-        # l'extraction des fichiers compressés. 7zz (7-Zip officiel) l'a déjà.
+        # l'extraction des fichiers compressés. 7-Zip officiel et celui d'Arch l'ont déjà (`engine.rar_codec`).
         "lib:7zip-rar": "/usr/lib/*7zip/Codecs/Rar.so"}
 
 
 def _lib_path(name: str) -> str:
-    import glob
-    found = glob.glob(LIBS.get(name, ""))
+    found = [path for pattern in LIBS.get(name, "").split() for path in glob.glob(pattern)]
+    if not found and name == "lib:7zip-rar":
+        from .backend.engine import rar_codec, sevenzip_path
+        return (sevenzip_path() or "") if rar_codec() else ""
     return found[0] if found else ""
 
 
@@ -257,17 +269,25 @@ def missing_tools(fid: str) -> list[str]:
 
 
 def install_command(fid: str) -> str:
-    """« sudo apt install … » pour ce qui manque à cette fonctionnalité (vide si rien ne manque)."""
-    return apt_command(pkg for _name, pkg in _missing(fid))
+    """La commande pour ce qui manque à cette fonctionnalité (vide si rien ne manque)."""
+    return install_line(*(pkg for _name, pkg in _missing(fid)))
 
 
-def apt_command(packages) -> str:
-    pkgs = []
-    for p in packages:
-        for one in p.split():
-            if one not in pkgs:
-                pkgs.append(one)
-    return "sudo apt install " + " ".join(pkgs) if pkgs else ""
+def on_arch() -> bool:
+    return bool(shutil.which("pacman")) and not shutil.which("apt-get")
+
+
+def packages_here(*packages) -> str:
+    """Ces paquets (noms d'Ubuntu) tels qu'ils s'appellent ici, sans doublon."""
+    arch = on_arch()
+    names = [ARCH_NAMES.get(p, p) if arch else p for group in packages for p in group.split()]
+    return " ".join(dict.fromkeys(name for name in names if name))
+
+
+def install_line(*packages) -> str:
+    """« sudo apt install … », ou « sudo pacman -S … » sous Arch et Manjaro."""
+    names = packages_here(*packages)
+    return ("sudo pacman -S " if on_arch() else "sudo apt install ") + names if names else ""
 
 
 # Onglet « Composants » des préférences : programmes externes, groupés par usage.
@@ -275,7 +295,7 @@ def apt_command(packages) -> str:
 COMPONENTS = [
     (tr("Archives"), [
         ("7-Zip", ("7zz", "7z", "7za"), tr("Compresser, extraire et parcourir les archives (indispensable)")),
-        ("RAR", ("lib:7zip-rar", "7zz"), tr("Extraire les archives RAR")),
+        ("RAR", ("lib:7zip-rar",), tr("Extraire les archives RAR")),
         ("Zstandard", ("zstd",), tr("Archives .tar.zst")),
         ("Brotli", ("brotli",), tr("Archives .tar.br")),
         ("LZ4", ("lz4",), tr("Archives .tar.lz4")),

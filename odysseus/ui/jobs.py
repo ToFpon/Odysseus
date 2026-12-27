@@ -120,7 +120,7 @@ class JobRow(Gtk.ListBoxRow):
 
     def update(self):
         j = self.job
-        self.icon.set_from_icon_name(STATE_ICONS.get(j.state, "emblem-default-symbolic"))
+        self.icon.set_from_icon_name(STATE_ICONS.get(j.state, STATE_ICONS["pending"]))
         status = j.status.partition("\n")[0]        # une ligne : l'alerte de fin dit le reste
         if j.state == "running" and (j.left or j.fraction > 0.01 and j.started):
             elapsed = time.time() - j.started

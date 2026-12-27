@@ -73,6 +73,7 @@ python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw'
 if [ -n "$missing" ]; then
     echo "Dépendances manquantes :$missing"
     echo "Debian/Ubuntu/Zorin : sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1"
+    echo "Arch/Manjaro : sudo pacman -S python-gobject gtk4 libadwaita"
     exit 1
 fi
 
@@ -82,7 +83,7 @@ for prog in 7z:7zip lbzip2:lbzip2 pigz:pigz gs:ghostscript qpdf:qpdf ffmpeg:ffmp
     command -v "${prog%%:*}" >/dev/null 2>&1 || optional="$optional ${prog#*:}"
 done
 # décodeur RAR de 7-Zip (retiré du paquet 7zip pour sa licence ; Debian : section non-free)
-command -v 7zz >/dev/null 2>&1 || ls /usr/lib/*7zip/Codecs/Rar.so >/dev/null 2>&1 || optional="$optional 7zip-rar"
+{ 7zz i || 7z i; } 2>/dev/null | grep -q " 40305 " || optional="$optional 7zip-rar"
 python3 -c "import cairo" 2>/dev/null || optional="$optional python3-cairo python3-gi-cairo"
 python3 -c "import mutagen" 2>/dev/null || optional="$optional python3-mutagen"     # étiquettes audio
 command -v mkvpropedit >/dev/null || optional="$optional mkvtoolnix"                  # étiquettes des MKV, sur place
@@ -122,6 +123,10 @@ fi
 
 echo "Odysseus est installé. Lancez-le depuis le menu des applications ou avec : odysseus"
 if [ -n "$optional" ]; then
-    echo "Pour profiter de toutes les fonctionnalités : sudo apt install$optional"
+    # les noms de paquets de ce système : ceux d'Ubuntu, ou d'Arch et Manjaro (sudo pacman -S …)
+    line=$(PYTHONPATH="$APPDIR" PYTHONDONTWRITEBYTECODE=1 python3 -c "import sys
+from odysseus.features import install_line
+print(install_line(*sys.argv[1:]))" $optional 2>/dev/null) || line="sudo apt install$optional"
+    echo "Pour profiter de toutes les fonctionnalités : $line"
 fi
 case ":$PATH:" in *":$PREFIX/bin:"*) ;; *) echo "Astuce : ajoutez $PREFIX/bin à votre PATH." ;; esac

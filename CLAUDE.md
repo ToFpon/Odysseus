@@ -28,6 +28,16 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   (Adwaita sombre ; libadwaita ne suit pas le thème KDE, seulement clair / sombre) — vidéo d'un utilisateur.
   Pop!_OS 24.04 sous COSMIC 1.11 (base Ubuntu 24.04, PPA noble) : fonctionne, premier retour d'utilisateur
   (pas tout essayé).
+  Arch / Manjaro GNOME (demande de Tof pour un ami, décembre 2026) : essayé en entier sur un Arch à jour (`tests/arch.sh` :
+  GTK 4.24, libadwaita 1.10, GNOME 51, Python 3.14, 7-Zip 26 ; X11 et Wayland). À rejouer avant chaque version : le README le
+  promet, et Arch montre avant les autres ce que casseront les prochaines Ubuntu et Debian (les liens des archives, plus bas).
+  AUR : fermé aux nouveaux comptes depuis l'été 2026 (vagues de paquets piégés), « when it's ready » (rapport d'Arch de
+  novembre). Donc le robot GitHub pose dans chaque Release le paquet d'Arch et odysseus.db, qui fait de la dernière Release un
+  dépôt pacman (`packaging/arch/`, trois lignes de /etc/pacman.conf dans le README). PIÈGE : une Release sans odysseus.db
+  bloquerait « pacman -Syu » de TOUT le système chez ceux qui l'ont ajouté → tout est construit avant de publier. Nom du paquet :
+  « odysseus » est pris sur l'AUR par un navigateur Web, que yay ou pamac prendraient pour notre mise à jour →
+  `odysseus-file-manager`. Le jour où l'AUR rouvre : compte et clé SSH de Tof, ce PKGBUILD avec la vraie empreinte, .SRCINFO,
+  LICENSE 0BSD (celle de la recette).
   PPA : `tools/ppa.sh` envoie la même entrée du changelog pour noble (24.04) puis resolute (26.04,
   version « X~resolute1 », réécrite dans une copie) ; le changelog du dépôt ne vise que noble.
   Jamais de « à » en FIN de ligne du changelog (octets C3 A0) : sur resolute, A0 est pris pour une espace
@@ -36,8 +46,11 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   Commit « Version X » poussé sur main (debian/changelog change) : `.github/workflows/release-deb.yml` construit le
   .deb sur ubuntu-24.04 (version « X~deb1 », plus ancienne que « X~noble1 » : le PPA prend le relais) et le
   publie dans les Releases (`odysseus_X_all.deb`, notes en anglais tirées de la fiche AppStream). Aussi
-  lançable à la main (workflow_dispatch). Pour Debian 13, PCLinuxOS Debian… L'étiquette `vX` est créée par
+  lançable à la main (workflow_dispatch) ; depuis une autre branche que main, il construit tout et ne publie rien. Pour
+  Debian 13, PCLinuxOS Debian… L'étiquette `vX` est créée par
   la publication (`gh release create --target`) : le clone HTTPS de Tof n'a pas d'identifiants pour pousser.
+  La version est écrite à six endroits (`VersionTest` les compare) : `odysseus/__init__.py`, debian/changelog, debian/odysseus.1,
+  fiche AppStream, `site/index.html`, `packaging/arch/PKGBUILD`.
 - Suivre le thème GTK du système : `data/base.css` ne fait que de la mise en page, aucune couleur fixe.
   La zone des fichiers utilise le fond / texte de la fenêtre (pas `view`), classe `nautilus-list-view`,
   lignes de liste compactes (~35 px).
@@ -213,6 +226,9 @@ dossier en lecture seule sur une clé), UndoAuditTest (liens, inodes). Rapide, s
 (ou vfat : `taken_for`), et `SupportTest`, qui rejoue ici ces défauts.
 `epreuve` (trials.sh, joué dans la machine ; fake_key.py, trial.py) : des fichiers déplacés, une panne, puis combien il en reste —
 clé qui ment, disque arraché, NAS qui perd le courant ; par mv, Nautilus, cette version ou une autre (ANCIEN=son dossier).
+Arch à jour (`tests/arch.sh`, qui dit tout en tête) : `prepare` une fois, puis `moteur`, `ui`, `wayland`, `paquet` (le paquet construit
+comme par GitHub, installé dans un Arch vierge avec ses seules dépendances obligatoires, et `tests/tour.py` : ce qui manque est dit,
+rien ne lève). Un lien posé par un autre 7-Zip s'essaie aussi ici : `tests/recent_7zip.py` imite les récents devant celui d'ici.
 Avec un dock (`ODYSSEUS_DOCK=1` devant test_questions, test_undo_audit ou un marathon) : trash:/// surveillée, comme sur tout bureau
 GNOME. GVfs s'y conduit autrement (plus bas) ; tous les essais d'avant décembre 2026 se passaient sans.
 
@@ -661,6 +677,12 @@ ne peut être écrit à travers) ; cible absolue ou qui sort : toujours refusé 
 (`test_inner_relative_dir_links_restored`). Il réécrit aussi les liens
 absolus d'un tar vers l'intérieur du dossier de sortie (notre dossier temporaire caché) :
 `_restore_absolute_links` leur rend leur cible une fois l'extraction finie.
+7-ZIP RÉCENT (25.01 et suivants : Debian 13, Ubuntu 26.04, Arch ; trouvé en essayant Arch, décembre 2026 ; `RecentLinksTest`,
+`RecentTrappedArchiveTest`, vrais 25.01, 26.00 et 26.06). Il pose les liens après coup : en attendant, un FICHIER VIDE tient leur
+place, et y reste si le lien est refusé. Et il refuse, « Dangerous link via another link was ignored », tout lien qui en croise un
+autre : une simple chaîne libx.so → libx.so.1 → libx.so.1.0 suffisait à ne RIEN extraire (« Échec », 3.0.1 et avant). →
+`_restore_inner_links` lève le fichier vide et refait ce qui reste dans l'extraction ; `_true_targets` relit les cibles qu'il tait ou
+abrège (« / » de tête perdu) en extrayant ces seuls liens à part. Ce qui sort reste refusé, et dit, sans fichier vide.
 Toute extraction passe par un dossier temporaire caché dans la destination, puis est rangée par
 nous (`_merge_into`, `_put` : un lien déjà présent à destination n'est jamais suivi ; 7-Zip, lui, écrivait à
 travers). Choix « Remplacer » sur un fichier déjà là : le nouveau est posé à côté, puis l'ancien va à la corbeille, jamais
@@ -1441,7 +1463,9 @@ caractères (lintian).
 - « Afficher dans le dossier » (org.freedesktop.FileManager1, option `dbus_file_manager`) : Odysseus
   fermé, le bus lançait Nautilus (son service dans /usr/share). Option active, `dbus.sync_service`
   écrit le nôtre dans ~/.local/share/dbus-1/services (prioritaire, 1re ligne `# Odysseus`) ; option
-  coupée, il est retiré et le nom rendu, sans redémarrage. Un fichier qui n'est pas à nous : jamais touché.
+  coupée, il est retiré et le nom rendu, sans redémarrage. Un fichier qui n'est pas à nous : jamais touché. Le bus (dbus-daemon,
+  dbus-broker d'Arch) ne surveille que les dossiers de services déjà là à l'ouverture de la session : sur un compte tout neuf,
+  Nautilus répondait encore jusqu'à la reconnexion → ReloadConfig après l'écriture (`_tell_the_bus`, `test_bus_sees_it_at_once`).
   `ShowItemProperties` (« Propriétés » du bureau DING, Zorin et Debian) : seule la fenêtre des propriétés,
   comme Nautilus (`FileManager1.show_properties`, sans parent, rattachée à l'application) ; Odysseus fermé :
   MainWindow CACHÉE comme hôte, détruite avec elle sauf si « Ouvrir le dossier parent » l'a montrée. Avant,
@@ -1915,12 +1939,16 @@ caractères (lintian).
   (« (Lecture de la base… 45% ») écartées (`debpkg.is_progress_line`).
 - RAR : le 7z d'Ubuntu / Debian n'a pas le décodeur RAR (licence) — la liste se lit, l'extraction des
   fichiers compressés dit « Unsupported Method » (les fichiers « stockés » passent : tester avec
-  `rar a -m5`). Il vient de `7zip-rar` (multiverse ; Debian non-free) ou p7zip-rar, 7zz l'a déjà
-  (`engine.rar_codec`). Sans lui : message avec `sudo apt install 7zip-rar` (`raise_for_7z`),
+  `rar a -m5`). Il vient de `7zip-rar` (multiverse ; Debian non-free) ou p7zip-rar ; 7zz et celui d'Arch l'ont déjà
+  (`engine.rar_codec` le demande à `7z i`). Sans lui : message avec `sudo apt install 7zip-rar` (`raise_for_7z`),
   composant « RAR » (`lib:7zip-rar`), Recommends du paquet, suggéré par install.sh. Les extensions de
   Tof passaient par `unrar`.
   Ouvrir une archive (double-clic, « Ouvrir », chemin saisi) : `features.available("archives")`, jamais `enabled` —
   interrupteur actif mais 7-Zip absent, l'archive reste un fichier ordinaire (issue ToFpon/Odysseus#83).
+- Commande d'installation montrée à l'utilisateur : toujours `features.install_line(*paquets)`, avec les noms d'Ubuntu ; sous Arch
+  et Manjaro elle devient « sudo pacman -S … » (`ARCH_NAMES`, noms vérifiés un par un ; `PackagesHereTest`).
+- `emblem-ok-symbolic` (la coche de « Terminé ») n'est plus dans Adwaita depuis GNOME 50 : la nôtre, dans data/icons, prend le relais.
+  Fiche AppStream : `xml:lang` sur chaque `<li>`, jamais sur `<ul>` (refusé par les versions récentes).
 - Ghostscript `pdfimage24` : `-sCompression=JPEG` en majuscules.
 - `view-column-symbolic` n'existe pas dans Adwaita : `icons.first_icon` avec repli.
 - Partage réseau (fonctionnalité `samba_share`, comme nautilus-share) : `backend/usershare.py` (`net usershare`

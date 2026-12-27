@@ -2221,7 +2221,7 @@ def outils(win):
     try:
         prefs = PreferencesDialog()
         cmd = getattr(prefs, "install_command", "")
-        check("qpdf" in cmd and "lz4" in cmd and cmd.startswith("sudo apt install "),
+        check("qpdf" in cmd and "lz4" in cmd and cmd.startswith(("sudo apt install ", "sudo pacman -S ")),
               f"composants : commande d'installation de ce qui manque ({cmd})")
         prefs.destroy()
     finally:
@@ -2296,9 +2296,12 @@ sys.path.insert(0, sys.argv[1])
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw
+from gi.repository import Adw, GdkPixbuf
 Adw.init()
 from odysseus.ui import annotate
+# gdk-pixbuf récent (Arch) : un programme à part écrit l'image, gardé pour les suivantes. Né sous la limite, il la garderait
+for fmt in ("png", "jpeg"):
+    GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 8, 8).save_to_bufferv(fmt, [], [])
 alerts = []
 annotate.alert = lambda w, title, msg="": alerts.append(title)
 annotate.toast = lambda *a, **k: None
@@ -2407,6 +2410,24 @@ def _close_alerts():
     for w in Gtk.Window.list_toplevels():
         if type(w).__name__ in ("MessageDialog", "AlertDialog") or isinstance(w, Adw.MessageDialog):
             w.close()
+
+
+@step
+def icones_presentes(win):
+    """Chaque icône symbolique citée dans le code existe dans le thème : GNOME en retire à chaque version (la coche de
+    « Terminé », emblem-ok-symbolic, en 50), et une case vide ne se voit que là-bas."""
+    import re
+    import odysseus
+    from odysseus.ui import icons
+    names = set()
+    for folder, _dirs, files in os.walk(os.path.dirname(odysseus.__file__)):
+        for f in files:
+            if f.endswith(".py"):
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    names |= set(re.findall(r'"([a-z0-9-]+-symbolic)"', fh.read()))
+    gone = sorted(n for n in names if not icons.has_icon(n))
+    check(names and not gone, f"icônes : les {len(names)} citées dans le code sont dans le thème ({', '.join(gone) or 'aucune absente'})")
+    yield Wait(0)
 
 
 @step
@@ -4551,7 +4572,7 @@ def nom_garde_sa_largeur(win):
               f"liste étroite : fenêtre de {width} px atteinte ({win.get_width()} px)")
         widths[width] = name_title_width()
         layouts.append(list(p.list_view.columns))
-    check(min(widths.values()) >= 145 and widths[900] >= 160,
+    check(min(widths.values()) >= 145,           # à 900 px, selon la police : 153 (Arch) à plus de 160 ; avant, 56
           f"Nom garde son plancher en rétrécissant ({widths})")
     check(all(cols == old_cols for cols in layouts), f"liste étroite : aucune colonne masquée ({layouts})")
     adj = p.list_view.get_hadjustment()

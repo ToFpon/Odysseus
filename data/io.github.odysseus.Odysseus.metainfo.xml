@@ -40,38 +40,30 @@
     </p>
     <ul>
       <li>Dual panel, column view, preview panel and tabs</li>
+      <li xml:lang="fr">Double panneau, vue en colonnes, panneau d'aperçu et onglets</li>
+      <li xml:lang="de">Zwei Fenster, Spaltenansicht, Vorschaubereich und Reiter</li>
+      <li xml:lang="pt_BR">Painel duplo, visão em colunas, painel de pré-visualização e abas</li>
+      <li xml:lang="pt_PT">Painel duplo, vista em colunas, painel de antevisão e separadores</li>
       <li>Archives with the 7-Zip engine: browse, extract, compress, split</li>
+      <li xml:lang="fr">Archives avec le moteur de 7-Zip : parcourir, extraire, compresser, découper</li>
+      <li xml:lang="de">Archive mit der 7-Zip-Engine: durchsuchen, entpacken, erstellen, aufteilen</li>
+      <li xml:lang="pt_BR">Arquivos compactados com o mecanismo do 7-Zip: navegar, extrair, compactar, dividir</li>
+      <li xml:lang="pt_PT">Arquivos com o motor do 7-Zip: explorar, extrair, comprimir, dividir</li>
       <li>PDF tools: compress, merge, watermark, pages</li>
+      <li xml:lang="fr">Outils PDF : compresser, fusionner, filigrane, pages</li>
+      <li xml:lang="de">PDF-Werkzeuge: komprimieren, zusammenführen, Wasserzeichen, Seiten</li>
+      <li xml:lang="pt_BR">Ferramentas de PDF: comprimir, juntar, marca-d’água, páginas</li>
+      <li xml:lang="pt_PT">Ferramentas de PDF: comprimir, unir, marca de água, páginas</li>
       <li>Video to audio, playlists, image annotation, checksums, search in file contents</li>
+      <li xml:lang="fr">Vidéo vers audio, listes de lecture, annotation d'images, sommes de contrôle, recherche dans le contenu</li>
+      <li xml:lang="de">Video zu Audio, Wiedergabelisten, Bild bearbeiten, Prüfsummen, Suche in Dateiinhalten</li>
+      <li xml:lang="pt_BR">Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo</li>
+      <li xml:lang="pt_PT">Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo dos ficheiros</li>
       <li>Safe file operations: originals are removed only once copies are on disk</li>
-    </ul>
-    <ul xml:lang="fr">
-      <li>Double panneau, vue en colonnes, panneau d'aperçu et onglets</li>
-      <li>Archives avec le moteur de 7-Zip : parcourir, extraire, compresser, découper</li>
-      <li>Outils PDF : compresser, fusionner, filigrane, pages</li>
-      <li>Vidéo vers audio, listes de lecture, annotation d'images, sommes de contrôle, recherche dans le contenu</li>
-      <li>Opérations sûres : un original n'est supprimé qu'une fois sa copie sur le disque</li>
-    </ul>
-    <ul xml:lang="de">
-      <li>Zwei Fenster, Spaltenansicht, Vorschaubereich und Reiter</li>
-      <li>Archive mit der 7-Zip-Engine: durchsuchen, entpacken, erstellen, aufteilen</li>
-      <li>PDF-Werkzeuge: komprimieren, zusammenführen, Wasserzeichen, Seiten</li>
-      <li>Video zu Audio, Wiedergabelisten, Bild bearbeiten, Prüfsummen, Suche in Dateiinhalten</li>
-      <li>Sichere Dateivorgänge: Originale werden erst gelöscht, wenn die Kopien auf dem Datenträger sind</li>
-    </ul>
-    <ul xml:lang="pt_BR">
-      <li>Painel duplo, visão em colunas, painel de pré-visualização e abas</li>
-      <li>Arquivos compactados com o mecanismo do 7-Zip: navegar, extrair, compactar, dividir</li>
-      <li>Ferramentas de PDF: comprimir, juntar, marca-d’água, páginas</li>
-      <li>Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo</li>
-      <li>Operações seguras: um original só é removido depois que a cópia está no disco</li>
-    </ul>
-    <ul xml:lang="pt_PT">
-      <li>Painel duplo, vista em colunas, painel de antevisão e separadores</li>
-      <li>Arquivos com o motor do 7-Zip: explorar, extrair, comprimir, dividir</li>
-      <li>Ferramentas de PDF: comprimir, unir, marca de água, páginas</li>
-      <li>Vídeo para áudio, listas de reprodução, anotação de imagens, somas de verificação, pesquisa no conteúdo dos ficheiros</li>
-      <li>Operações seguras: um original só é removido depois de as cópias estarem no disco</li>
+      <li xml:lang="fr">Opérations sûres : un original n'est supprimé qu'une fois sa copie sur le disque</li>
+      <li xml:lang="de">Sichere Dateivorgänge: Originale werden erst gelöscht, wenn die Kopien auf dem Datenträger sind</li>
+      <li xml:lang="pt_BR">Operações seguras: um original só é removido depois que a cópia está no disco</li>
+      <li xml:lang="pt_PT">Operações seguras: um original só é removido depois de as cópias estarem no disco</li>
     </ul>
   </description>
   <url type="homepage">https://github.com/ToFpon/Odysseus</url>

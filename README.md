@@ -119,13 +119,27 @@ sudo apt update && sudo apt install odysseus
 
 Other Debian-based distributions (Debian 13, PCLinuxOS Debian…): download `odysseus_<version>_all.deb` from the [Releases page](https://github.com/ToFpon/Odysseus/releases), then `sudo apt install ./odysseus_<version>_all.deb` (dependencies come with it).
 
+Arch Linux and Manjaro: add this at the end of `/etc/pacman.conf`, updates then come with the system's:
+
+```ini
+[odysseus]
+SigLevel = Optional TrustAll
+Server = https://github.com/ToFpon/Odysseus/releases/latest/download
+```
+
+```sh
+sudo pacman -Syu odysseus-file-manager
+```
+
+Or, without adding anything, download `odysseus-file-manager-<version>-1-any.pkg.tar.zst` from the [Releases page](https://github.com/ToFpon/Odysseus/releases), then `sudo pacman -U ./odysseus-file-manager-<version>-1-any.pkg.tar.zst`. The package only brings what Odysseus cannot do without: **Preferences → Components** lists the rest (PDF, video, images…), with the command that installs it. Every version is tried on an up-to-date Arch, with GNOME and Wayland.
+
 To make Odysseus the default file manager, turn on **Preferences → General → Default file manager**: folders opened from the desktop, the dock and other applications, and “Show in folder” (Firefox, downloads…) then open Odysseus; turn it off and Nautilus takes over again. For folders, it does the same as:
 
 ```sh
 xdg-mime default io.github.odysseus.Odysseus.desktop inode/directory
 ```
 
-> ⚠️ **Before removing the package** (`sudo apt remove odysseus`), turn **Default file manager** off first. A package cannot clean your home folder: the small file that makes Odysseus answer “Show in folder” would stay behind, and “Show in folder” (Firefox, the dock…) would do nothing until it is removed. Already removed? Run:
+> ⚠️ **Before removing the package** (`sudo apt remove odysseus`, `sudo pacman -Rs odysseus-file-manager`), turn **Default file manager** off first. A package cannot clean your home folder: the small file that makes Odysseus answer “Show in folder” would stay behind, and “Show in folder” (Firefox, the dock…) would do nothing until it is removed. Already removed? Run:
 >
 > ```sh
 > rm ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service
@@ -289,13 +303,27 @@ sudo apt update && sudo apt install odysseus
 
 Autres distributions basées sur Debian (Debian 13, PCLinuxOS Debian…) : téléchargez `odysseus_<version>_all.deb` sur la [page Releases](https://github.com/ToFpon/Odysseus/releases), puis `sudo apt install ./odysseus_<version>_all.deb` (les dépendances suivent).
 
+Arch Linux et Manjaro : ajoutez ceci à la fin de `/etc/pacman.conf`, les mises à jour arrivent alors avec celles du système :
+
+```ini
+[odysseus]
+SigLevel = Optional TrustAll
+Server = https://github.com/ToFpon/Odysseus/releases/latest/download
+```
+
+```sh
+sudo pacman -Syu odysseus-file-manager
+```
+
+Ou, sans rien ajouter, téléchargez `odysseus-file-manager-<version>-1-any.pkg.tar.zst` sur la [page Releases](https://github.com/ToFpon/Odysseus/releases), puis `sudo pacman -U ./odysseus-file-manager-<version>-1-any.pkg.tar.zst`. Le paquet n'apporte que l'indispensable : **Préférences → Composants** donne la liste du reste (PDF, vidéo, images…), avec la commande qui l'installe. Chaque version est essayée sur un Arch à jour, avec GNOME et Wayland.
+
 Pour faire d'Odysseus le gestionnaire de fichiers par défaut, activez **Préférences → Général → Gestionnaire de fichiers par défaut** : les dossiers ouverts depuis le bureau, le dock et les autres applications, et « Afficher dans le dossier » (Firefox, téléchargements…) ouvrent alors Odysseus ; coupé, Nautilus reprend la main. Pour les dossiers, c'est l'équivalent de :
 
 ```sh
 xdg-mime default io.github.odysseus.Odysseus.desktop inode/directory
 ```
 
-> ⚠️ **Avant de désinstaller le paquet** (`sudo apt remove odysseus`), coupez d'abord **Gestionnaire de fichiers par défaut**. Un paquet ne peut pas faire le ménage dans votre dossier personnel : le petit fichier qui fait répondre Odysseus à « Afficher dans le dossier » resterait, et « Afficher dans le dossier » (Firefox, le dock…) ne ferait plus rien tant qu'il est là. Déjà désinstallé ? Lancez :
+> ⚠️ **Avant de désinstaller le paquet** (`sudo apt remove odysseus`, `sudo pacman -Rs odysseus-file-manager`), coupez d'abord **Gestionnaire de fichiers par défaut**. Un paquet ne peut pas faire le ménage dans votre dossier personnel : le petit fichier qui fait répondre Odysseus à « Afficher dans le dossier » resterait, et « Afficher dans le dossier » (Firefox, le dock…) ne ferait plus rien tant qu'il est là. Déjà désinstallé ? Lancez :
 >
 > ```sh
 > rm ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service

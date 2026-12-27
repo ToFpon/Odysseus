@@ -1002,8 +1002,8 @@ msgid "Le PDF produit est vide ou incomplet"
 msgstr "O PDF gerado está vazio ou incompleto"
 
 #: odysseus/backend/pdf.py:241
-msgid "Ghostscript est introuvable (sudo apt install ghostscript)"
-msgstr "O Ghostscript não foi encontrado (sudo apt install ghostscript)"
+msgid "Ghostscript est introuvable ({0})"
+msgstr "O Ghostscript não foi encontrado ({0})"
 
 #: odysseus/backend/pdf.py:288
 msgid "Aucun fichier à fusionner"
@@ -1038,16 +1038,16 @@ msgid "Application sur {0} pages…"
 msgstr "Aplicando em {0} páginas…"
 
 #: odysseus/backend/pdf.py:507
-msgid "Installez qpdf pour appliquer un filigrane (sudo apt install qpdf)"
-msgstr "Instale o qpdf para aplicar uma marca-d’água (sudo apt install qpdf)"
+msgid "Installez qpdf pour appliquer un filigrane ({0})"
+msgstr "Instale o qpdf para aplicar uma marca-d’água ({0})"
 
 #: odysseus/backend/pdf.py:511
-msgid "L'aplatissement demande Ghostscript (sudo apt install ghostscript)"
-msgstr "O achatamento requer o Ghostscript (sudo apt install ghostscript)"
+msgid "L'aplatissement demande Ghostscript ({0})"
+msgstr "O achatamento requer o Ghostscript ({0})"
 
 #: odysseus/backend/pdf.py:564 odysseus/backend/pdf.py:596
-msgid "Installez qpdf (sudo apt install qpdf)"
-msgstr "Instale o qpdf (sudo apt install qpdf)"
+msgid "Installez qpdf ({0})"
+msgstr "Instale o qpdf ({0})"
 
 #: odysseus/backend/pdf.py:111
 msgid "tout"
@@ -1070,8 +1070,8 @@ msgid "Fusion"
 msgstr "Junção"
 
 #: odysseus/backend/pdf.py:328
-msgid "Installez qpdf pour fusionner des PDF (sudo apt install qpdf)"
-msgstr "Instale o qpdf para juntar PDFs (sudo apt install qpdf)"
+msgid "Installez qpdf pour fusionner des PDF ({0})"
+msgstr "Instale o qpdf para juntar PDFs ({0})"
 
 #: odysseus/backend/pdf.py:124
 msgid "« {0} » n'est pas un numéro de page"
@@ -1082,8 +1082,8 @@ msgid "page {0} sur {1}"
 msgstr "página {0} de {1}"
 
 #: odysseus/backend/pdf.py:322
-msgid "Le choix des pages demande qpdf ou pypdf (sudo apt install qpdf)"
-msgstr "A escolha de páginas requer qpdf ou pypdf (sudo apt install qpdf)"
+msgid "Le choix des pages demande qpdf ou pypdf ({0})"
+msgstr "A escolha de páginas requer qpdf ou pypdf ({0})"
 
 #: odysseus/backend/photometa.py:401
 msgid "position GPS"
@@ -2232,8 +2232,8 @@ msgid "Courriel impossible"
 msgstr "Não foi possível enviar e-mail"
 
 #: odysseus/ui/actions_files.py:1952
-msgid "Installez xdg-utils (sudo apt install xdg-utils)."
-msgstr "Instale o xdg-utils (sudo apt install xdg-utils)."
+msgid "Installez xdg-utils ({0})."
+msgstr "Instale o xdg-utils ({0})."
 
 #: odysseus/ui/actions_files.py:2009
 msgid "Impossible de lancer Moly"

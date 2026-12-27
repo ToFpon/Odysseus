@@ -355,7 +355,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
         missing = [alts[0] for _cat, comps in features.COMPONENTS for _n, alts, _u in comps
                    if not features.component_path(alts)]
         if missing:
-            cmd = features.apt_command(features.PACKAGE_OF.get(m, m) for m in missing)
+            cmd = features.install_line(*(features.PACKAGE_OF.get(m, m) for m in missing))
             g = Adw.PreferencesGroup(title=tr("Installer ce qui manque"),
                                      description=tr("À copier dans un terminal (mot de passe administrateur demandé)"))
             row = Adw.ActionRow(title=cmd, title_selectable=True)
@@ -373,7 +373,7 @@ class PreferencesDialog(Adw.PreferencesWindow):
                 path = features.component_path(alts)
                 ver = sevenzip_version() if name == "7-Zip" and path else ""
                 state = (ver + " — " if ver else "") + path if path else \
-                    tr("non installé — paquet {0}").format(features.PACKAGE_OF.get(alts[0], alts[0]))
+                    tr("non installé — paquet {0}").format(features.packages_here(features.PACKAGE_OF.get(alts[0], alts[0])))
                 r = Adw.ActionRow(title=name, subtitle=usage + "\n" + state)
                 img = Gtk.Image.new_from_icon_name("emblem-ok-symbolic" if path else "dialog-warning-symbolic")
                 img.add_css_class("success" if path else "warning")

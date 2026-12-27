@@ -341,6 +341,10 @@ def _process_name(name: str):
 
 
 def main(argv=None) -> int:
+    argv = sys.argv if argv is None else argv
+    if argv[1:] in (["--version"], ["-v"]):        # sans écran aussi (ssh) : GTK n'y démarre pas
+        print(f"{APP_NAME} {VERSION}")
+        return 0
     _process_name("odysseus")
     # En cas de plantage natif (GTK, GLib, Poppler…), afficher la pile Python de chaque fil
     import faulthandler
@@ -354,4 +358,4 @@ def main(argv=None) -> int:
     # préfixe des messages GTK) ; comme Nautilus (org.gnome.Nautilus), l'identifiant de l'application
     GLib.set_prgname(APP_ID)
     app = OdysseusApp()
-    return app.run(argv if argv is not None else sys.argv)
+    return app.run(argv)

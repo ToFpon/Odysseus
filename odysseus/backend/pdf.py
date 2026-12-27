@@ -21,6 +21,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Optional
 
+from ..features import install_line
 from ..i18n import tr
 from . import fileops
 from .engine import Job, Original, ToolError, normal_mode
@@ -236,7 +237,7 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
              keep_if_bigger: bool = True, base=(0.0, 1.0)) -> CompressResult:
     exe = gs()
     if not exe:
-        raise ToolError(tr("Ghostscript est introuvable (sudo apt install ghostscript)"))
+        raise ToolError(tr("Ghostscript est introuvable ({0})").format(install_line("ghostscript")))
     original = _original(src, dst)
     if not is_pdf(src):
         raise ToolError(tr("« {0} » n'est pas un PDF valide").format(os.path.basename(src)))
@@ -317,13 +318,13 @@ def merge(job: Job, items: list[tuple[str, str]], dst: str) -> str:
                 w.write(fh)
         elif gs():
             if any(idx != list(range(n)) for _p, idx, n in selections):
-                raise ToolError(tr("Le choix des pages demande qpdf ou pypdf (sudo apt install qpdf)"))
+                raise ToolError(tr("Le choix des pages demande qpdf ou pypdf ({0})").format(install_line("qpdf")))
             total = sum(n for _p, _i, n in selections)
             _run(job, [gs(), "-sDEVICE=pdfwrite", "-dNOPAUSE", "-dBATCH", "-dPDFSETTINGS=/default",
                        _gs_output(tmp)] + [p for p, _i, _n in selections], tr("Fusion"), total)
             _check_output(tmp, total)
         else:
-            raise ToolError(tr("Installez qpdf pour fusionner des PDF (sudo apt install qpdf)"))
+            raise ToolError(tr("Installez qpdf pour fusionner des PDF ({0})").format(install_line("qpdf")))
         return _finish(job, tmp, dst)
     except BaseException:
         if os.path.exists(tmp):
@@ -502,11 +503,11 @@ def watermark(job: Job, src: str, dst: str, o: WatermarkOptions) -> str:
             with open(tmp, "wb") as fh:
                 w.write(fh)
         else:
-            raise ToolError(tr("Installez qpdf pour appliquer un filigrane (sudo apt install qpdf)"))
+            raise ToolError(tr("Installez qpdf pour appliquer un filigrane ({0})").format(install_line("qpdf")))
         if o.flatten:
             exe = gs()
             if not exe:
-                raise ToolError(tr("L'aplatissement demande Ghostscript (sudo apt install ghostscript)"))
+                raise ToolError(tr("L'aplatissement demande Ghostscript ({0})").format(install_line("ghostscript")))
             _run(job, [exe, "-sDEVICE=pdfimage24", f"-r{int(o.dpi)}", "-sCompression=JPEG", "-dJPEGQ=90",
                        "-dNOPAUSE", "-dBATCH", _gs_output(flat), tmp], tr("Aplatissement"), n, (0.5, 0.5))
             _check_output(flat, n)
@@ -562,7 +563,7 @@ def _select(job: Job, src: str, idx: list[int], dst: str, original: Optional[Ori
             with open(tmp, "wb") as fh:
                 w.write(fh)
         else:
-            raise ToolError(tr("Installez qpdf (sudo apt install qpdf)"))
+            raise ToolError(tr("Installez qpdf ({0})").format(install_line("qpdf")))
         return _finish(job, tmp, dst, original)
     except BaseException:
         if os.path.exists(tmp):
@@ -594,7 +595,7 @@ def rotate_pages(job: Job, src: str, ranges: str, angle: int, dst: str) -> str:
             with open(tmp, "wb") as fh:
                 w.write(fh)
         else:
-            raise ToolError(tr("Installez qpdf (sudo apt install qpdf)"))
+            raise ToolError(tr("Installez qpdf ({0})").format(install_line("qpdf")))
         return _finish(job, tmp, dst, original)
     except BaseException:
         if os.path.exists(tmp):

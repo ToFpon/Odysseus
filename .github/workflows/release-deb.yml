@@ -1,11 +1,16 @@
-# Paquet .deb publié sur la page « Releases » de GitHub, pour les distributions basées sur Debian qui
-# n'utilisent pas le PPA (Debian 13, PCLinuxOS Debian…). Déclenché quand debian/changelog change sur
-# main (commit « Version X ») ; l'étiquette vX est créée par la publication. Aussi à la main (onglet
-# Actions → Run workflow). Rien à envoyer depuis le poste de Tof (pas d'identifiants GitHub en HTTPS).
+# Paquets publiés sur la page « Releases » de GitHub : le .deb, pour les distributions basées sur Debian qui
+# n'utilisent pas le PPA (Debian 13, PCLinuxOS Debian…), et celui d'Arch Linux et Manjaro. Déclenché quand
+# debian/changelog change sur main (commit « Version X ») ; l'étiquette vX est créée par la publication. Aussi à
+# la main (onglet Actions → Run workflow) ; depuis une autre branche, c'est un essai : tout est construit, rien
+# n'est publié. Rien à envoyer depuis le poste de Tof (pas d'identifiants GitHub en HTTPS).
 #
 # Version du paquet : « X~deb1 » (le changelog vise noble, « X~noble1 ») ; « ~deb1 » est plus ancien
 # que « ~noble1 » pour apt, donc quelqu'un qui ajoute ensuite le PPA passe à son paquet sans rien faire.
-name: Paquet .deb (GitHub)
+#
+# Arch : odysseus.db fait de la dernière Release un dépôt pacman, les mises à jour arrivent avec celles du système.
+# S'il manquait un jour, « pacman -Syu » échouerait pour TOUT le système de ceux qui l'ont ajouté : tout est donc
+# construit avant de publier, et posé d'un coup.
+name: Paquets (GitHub)
 
 on:
   push:
@@ -41,10 +46,22 @@ jobs:
           lintian ../odysseus_*_all.deb || true
           cp ../odysseus_*_all.deb "odysseus_${BASE}_all.deb"
 
+      - name: Paquet pour Arch et Manjaro
+        run: |
+          mkdir arch
+          git archive --format=tar.gz --prefix="Odysseus-$BASE/" -o "arch/Odysseus-$BASE.tar.gz" HEAD
+          sed "s/^pkgver=.*/pkgver=$BASE/" packaging/arch/PKGBUILD > arch/PKGBUILD
+          cp packaging/arch/build.sh arch/
+          docker run --rm -v "$PWD/arch:/arch" -w /arch archlinux:base-devel sh build.sh
+          mkdir paquets
+          mv "odysseus_${BASE}_all.deb" paquets/
+          cp -L arch/odysseus.db arch/odysseus.files arch/*-any.pkg.tar.zst paquets/
+          ls -l paquets
+
       - name: Notes (fiche AppStream, en anglais)
         run: |
           python3 - <<'PY' > notes.md
-          import os, xml.etree.ElementTree as ET
+          import glob, os, xml.etree.ElementTree as ET
           base = os.environ["BASE"]
           root = ET.parse("data/io.github.odysseus.Odysseus.metainfo.xml").getroot()
           rel = next((r for r in root.iter("release") if r.get("version") == base), None)
@@ -56,17 +73,33 @@ jobs:
           print("```\nsudo add-apt-repository ppa:nourpon/odysseus\nsudo apt update && sudo apt install odysseus\n```")
           print("**Other Debian-based distributions (Debian 13…):** download the .deb below, then:")
           print(f"```\nsudo apt install ./odysseus_{base}_all.deb\n```")
+          print("**Arch Linux, Manjaro:** add this at the end of `/etc/pacman.conf`, updates then come with the system's:")
+          print("```\n[odysseus]\nSigLevel = Optional TrustAll\n"
+                "Server = https://github.com/ToFpon/Odysseus/releases/latest/download\n```")
+          print("then `sudo pacman -Syu odysseus-file-manager`. Without adding anything: download the .pkg.tar.zst "
+                "below, then:")
+          print(f"```\nsudo pacman -U ./{os.path.basename(glob.glob('paquets/*.pkg.tar.zst')[0])}\n```")
           PY
           cat notes.md
 
+      - name: Essai (autre branche que main) — à télécharger depuis la page du passage
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paquets
+          path: |
+            paquets/
+            notes.md
+
       - name: Publication
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$BASE"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "odysseus_${BASE}_all.deb" --clobber
+            gh release upload "$TAG" paquets/* --clobber
           else
-            gh release create "$TAG" "odysseus_${BASE}_all.deb" --target "$GITHUB_SHA" \
+            gh release create "$TAG" paquets/* --target "$GITHUB_SHA" \
               --title "Odysseus $BASE" --notes-file notes.md
           fi

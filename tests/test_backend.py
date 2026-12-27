@@ -1,6 +1,7 @@
 """Tests du moteur d'Odysseus (sans interface)."""
 import itertools
 import shutil
+import subprocess
 import os
 import sys
 import tempfile
@@ -41,7 +42,8 @@ class ContentTypeTest(unittest.TestCase):
                 gio = Gio.File.new_for_path(os.path.join(d, n)).query_info(
                     "standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type()
                 self.assertEqual(recs[n].content_type, gio, n)
-            self.assertEqual(recs["spotlight.sh.bck1"].content_type, "application/x-shellscript")
+            # nom changé dans les bases de types récentes (Arch, décembre 2026)
+            self.assertIn(recs["spotlight.sh.bck1"].content_type, ("application/x-shellscript", "text/x-shellscript"))
             self.assertEqual(recs["vide.tmp"].content_type, "application/x-zerosize")
 
 
@@ -94,7 +96,7 @@ class ScannerTest(unittest.TestCase):
             self.assertLess(time.monotonic() - begun, 5)
             self.assertEqual({n: (recs[n].is_dir, recs[n].is_broken_link) for n in ("Vidéos", "film.mkv", "b.txt")},
                              {"Vidéos": (True, False), "film.mkv": (False, False), "b.txt": (False, False)})
-            self.assertEqual(recs["film.mkv"].content_type, "video/x-matroska")
+            self.assertIn(recs["film.mkv"].content_type, ("video/x-matroska", "video/matroska"))
             back.set()                                                   # rallumé
             fsinfo._stalled[nas].join(5)
             recs = {n: scanner.rec_for_path(os.path.join(self.d, n)) for n in ("Vidéos", "parti")}
@@ -264,6 +266,7 @@ class RarCodecTest(unittest.TestCase):
     (archive d'un utilisateur). Message : le paquet à installer, pas l'erreur brute."""
 
     def test_message(self):
+        from odysseus import features
         from odysseus.backend import engine
         out = "ERROR: Unsupported Method : game/call screens.rpy\n\nSub items Errors: 1\n"
         old = engine.rar_codec
@@ -271,13 +274,81 @@ class RarCodecTest(unittest.TestCase):
             engine.rar_codec = lambda: False
             with self.assertRaises(engine.ToolError) as cm:
                 engine.raise_for_7z(out, 2)
-            self.assertIn("sudo apt install 7zip-rar", str(cm.exception))
+            self.assertIn(features.install_line("7zip-rar") or "7zip-rar", str(cm.exception))
             engine.rar_codec = lambda: True        # décodeur présent : autre cause, message de 7-Zip
             with self.assertRaises(engine.ToolError) as cm:
                 engine.raise_for_7z(out, 2)
             self.assertIn("Unsupported Method", str(cm.exception))
         finally:
             engine.rar_codec = old
+
+    def test_seven_zip_says_it_itself(self):
+        """Greffon d'Ubuntu, 7-Zip officiel, celui d'Arch qui l'a déjà : « 7z i » les dit tous pareil."""
+        from unittest import mock
+        from odysseus import features
+        from odysseus.backend import engine
+        reads = "Codecs:\n 1   D     40303 Rar3\n 1   D     40305 Rar5\n"
+        lists_only = "Formats:\n 0  ...F..................  Rar5     rar r00       R a r ! 1A 07 01 00\nCodecs:\n"
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(features.glob, "glob", return_value=[]):
+            for said, expected in ((reads, True), (lists_only, False)):
+                exe = os.path.join(d, "7z")
+                with open(exe, "w") as f:
+                    f.write(f"#!/bin/sh\ncat <<'FIN'\n{said}FIN\n")
+                os.chmod(exe, 0o755)
+                with mock.patch.object(engine, "sevenzip_path", return_value=exe):
+                    self.assertEqual(engine.rar_codec(), expected)
+                    self.assertEqual(features.component_path(("lib:7zip-rar",)), exe if expected else "")
+
+
+class VersionTest(unittest.TestCase):
+    def test_same_everywhere(self):
+        """Écrite à six endroits : en oublier un ne se voyait qu'une fois la version publiée."""
+        import re
+        from odysseus import VERSION
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for path, pattern in (("debian/changelog", r"\Aodysseus \(([\d.]+)~"),
+                              ("debian/odysseus.1", r'"Odysseus ([\d.]+)"'),
+                              ("data/io.github.odysseus.Odysseus.metainfo.xml", r'<release version="([\d.]+)"'),
+                              ("site/index.html", r"Version ([\d.]+) is out\."),
+                              ("packaging/arch/PKGBUILD", r"(?m)^pkgver=([\d.]+)$")):
+            with self.subTest(path), open(os.path.join(root, path), encoding="utf-8") as f:
+                self.assertEqual(re.search(pattern, f.read())[1], VERSION)
+
+    def test_without_a_screen(self):
+        """« odysseus --version » par ssh : GTK ne démarre pas sans écran, des erreurs s'affichaient avant la version."""
+        from odysseus import APP_NAME, VERSION
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        r = subprocess.run([sys.executable, os.path.join(root, "bin", "odysseus"), "--version"], env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.stdout, r.stderr, r.returncode), (f"{APP_NAME} {VERSION}\n", "", 0))
+
+
+class PackagesHereTest(unittest.TestCase):
+    """La commande à copier porte les noms de paquets du système : sous Arch et Manjaro, « sudo apt install … » n'existe pas."""
+
+    def line(self, *packages, present=()):
+        from unittest import mock
+        from odysseus import features
+        with mock.patch.object(features.shutil, "which", side_effect=lambda n: "/usr/bin/" + n if n in present else None):
+            return features.install_line(*packages)
+
+    def test_arch(self):
+        names = ("python3-cairo python3-gi-cairo", "7zip-rar", "7zip", "gir1.2-poppler-0.18", "qpdf")
+        self.assertEqual(self.line(*names, present=("pacman",)),
+                         "sudo pacman -S python-cairo python-gobject 7zip poppler-glib qpdf")
+        self.assertEqual(self.line("ithaca", "dpkg", present=("pacman",)), "", "absents de leurs dépôts")
+
+    def test_ubuntu(self):
+        for present in (("apt-get",), ("apt-get", "pacman"), ()):          # pacman s'installe aussi sur Ubuntu
+            self.assertEqual(self.line("7zip-rar", "qpdf", "qpdf", present=present), "sudo apt install 7zip-rar qpdf")
+        self.assertEqual(self.line(present=("apt-get",)), "")
+
+    def test_every_package_known(self):
+        from odysseus import features
+        needed = {p for group in features.PACKAGE_OF.values() for p in group.split()}
+        self.assertFalse([p for p in features.ARCH_NAMES if p not in needed | {"gvfs-backends", "policykit-1", "mkvtoolnix"}])
+        self.assertFalse([p for p in needed if p.startswith(("gir1.2-", "python3-", "lib")) and p not in features.ARCH_NAMES])
 
 
 class StarredTest(unittest.TestCase):
@@ -1315,6 +1386,43 @@ class FileManager1ServiceTest(unittest.TestCase):
                 dbus.sync_service(False)
                 with open(svc) as f:
                     self.assertIn("Exec=autre", f.read())
+
+    @unittest.skipUnless(shutil.which("dbus-run-session"), "dbus-run-session absent")
+    def test_bus_sees_it_at_once(self):
+        """Compte tout neuf : ~/.local/share/dbus-1/services n'existait pas à l'ouverture de la session, le bus ne le
+        surveille pas. Avant (3.0.1), Nautilus continuait de répondre à « Afficher dans le dossier » jusqu'à la reconnexion."""
+        code = """
+import os, sys, time
+root, ours = sys.argv[1:]
+sys.path.insert(0, root)
+from gi.repository import Gio, GLib
+from odysseus import dbus
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+dbus.sync_service(True)
+end = time.monotonic() + 3
+while not os.path.exists(ours) and time.monotonic() < end:
+    GLib.MainContext.default().iteration(False)
+    try:
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "StartServiceByName",
+                      GLib.Variant("(su)", (dbus.NAME, 0)), None, 0, 2000, None)
+    except GLib.Error:                       # ce faux Odysseus ne prend pas le nom
+        time.sleep(0.05)
+print(os.path.exists(ours))
+"""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as d:
+            ours, fake = os.path.join(d, "odysseus lancé"), os.path.join(d, "odysseus")
+            with open(fake, "w") as f:
+                f.write(f"#!/bin/sh\n: > '{ours}'\n")
+            os.chmod(fake, 0o755)
+            services = os.path.join(d, "système", "dbus-1", "services")
+            os.makedirs(services)
+            with open(os.path.join(services, "io.github.odysseus.Odysseus.service"), "w") as f:
+                f.write(f"[D-BUS Service]\nName=io.github.odysseus.Odysseus\nExec={fake} --gapplication-service\n")
+            env = dict(os.environ, HOME=d, XDG_DATA_HOME=os.path.join(d, "neuf"), XDG_DATA_DIRS=os.path.join(d, "système"))
+            r = subprocess.run(["dbus-run-session", "--", sys.executable, "-c", code, root, ours], env=env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), "True", r.stderr)
 
 
 class ChecksumTest(unittest.TestCase):

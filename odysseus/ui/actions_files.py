@@ -2403,7 +2403,8 @@ class FileActions:
 
         def launch(argv):
             if argv[0] == "xdg-email" and not shutil.which("xdg-email"):
-                alert(self, tr("Courriel impossible"), tr("Installez xdg-utils (sudo apt install xdg-utils)."))
+                alert(self, tr("Courriel impossible"), tr("Installez xdg-utils ({0}).").format(
+                    features.install_line("xdg-utils")))
                 return False
             try:
                 subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL,

@@ -222,7 +222,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 if ext_of(src) in ("heic", "heif") and not features.present("lib:heif-libde265"):
                     # Ubuntu 24.04 : le décodeur HEIC n'est que « suggéré » par libheif
                     text = tr("Décodeur HEIC absent. Installez-le avec :\n{0}").format(
-                        "sudo apt install libheif-plugin-libde265")
+                        features.install_line("libheif-plugin-libde265"))
                 raise OSError(0, text)
             if original and os.path.abspath(dst) == os.path.abspath(src):
                 final = fileops.swap_out(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu
