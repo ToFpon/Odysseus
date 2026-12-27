@@ -119,8 +119,16 @@ def pretend(folder, kind):
     return back
 
 
+def _over(_manager, job):
+    job.over = True
+
+
+manager.connect("job-finished", _over)
+
+
 def wait_jobs(timeout=20):
-    return Wait(timeout, until=lambda: not manager.running)
+    """Toutes finies, et la fenêtre l'a su : machine chargée, Ctrl+Z partait avant que l'opération soit dans l'historique."""
+    return Wait(timeout, until=lambda: all(hasattr(j, "over") for j in manager.jobs))
 
 
 # Les « Gtk-CRITICAL » (widget ajouté deux fois…) ne lèvent pas d'exception Python : on relit
