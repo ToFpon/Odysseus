@@ -1,7 +1,8 @@
 # Épreuves jouées dans la machine de kernel_vm.sh (« epreuve ») : un support ment, un NAS perd le courant. Que reste-t-il des
-# fichiers déplacés ? Programmes : mv, nautilus, odysseus, ancien (ANCIEN=/le/code d'une autre version) ; archive,
-# ancienne-archive : compressés, puis supprimés ; smb, nautilus-smb : le même NAS, ouvert par la barre latérale (GVfs) au lieu
-# de fstab. SMB="smb2 leases = no" : un réglage de Samba.
+# fichiers déplacés ? Programmes : mv, nautilus, odysseus, ancien (ANCIEN=/le/code d'une autre version) ; cp, nautilus-copie,
+# copie, ancienne-copie : copiés seulement ; archive, ancienne-archive : compressés, puis supprimés (archive-seule : gardés) ;
+# smb, nautilus-smb : le même NAS, ouvert par la barre latérale (GVfs) au lieu de fstab. SMB="smb2 leases = no" : un réglage
+# de Samba.
 export DM_DISABLE_UDEV=1 GSK_RENDERER=cairo GDK_BACKEND=x11 LANGUAGE=fr
 trial="python3.12 -W ignore $CODE/tests/trial.py"
 
@@ -11,11 +12,17 @@ through() {      # through OÙ PROGRAMME : tout /srv/ici/essai y va
     printf '[D-BUS Service]\nName=org.freedesktop.%s\nExec=/bin/false\n' $s > $quiet/org.freedesktop.$s.service; done
   case $2 in
     mv) mv /srv/ici/essai/* "$1/" && echo "  mv : terminé";;
+    cp) cp -r /srv/ici/essai/* "$1/" && echo "  cp : terminé";;
     nautilus) $bus $trial nautilus "$1";;
+    nautilus-copie) $bus $trial nautilus "$1" copie;;
     odysseus) $bus $trial move "$CODE" "$1";;
+    copie) $bus $trial move "$CODE" "$1" copie;;
     ancien) $bus $trial move "$ANCIEN" "$1";;
+    ancienne-copie) $bus $trial move "$ANCIEN" "$1" copie;;
     archive) $bus $trial pack "$CODE" "$1";;
+    archive-seule) $bus $trial pack "$CODE" "$1" garder;;
     ancienne-archive) $bus $trial pack "$ANCIEN" "$1";;
+    ancienne-archive-seule) $bus $trial pack "$ANCIEN" "$1" garder;;
     smb) $bus bash -c "$gvfs $trial move $CODE \"\$there\"" _ "$1";;
     nautilus-smb) $bus bash -c "$gvfs $trial nautilus \"\$there\"" _ "$1";;
   esac 2>&1 | grep -E '^  |^mv:'
@@ -60,7 +67,8 @@ arrache() {      # arrache TYPE SECONDES PROGRAMME… : disque débranché (ou c
     $trial prepare 40 1000000 1 62914560; sleep 6; echo "== $fs, $prog : débranché $after s après la fin"; through $to $prog; sleep "$after"
     turn arrache error; pkill -9 -x ntfs-3g; for _i in $(seq 60); do umount $to 2> /dev/null; mountpoint -q $to || break; sleep 0.1; done
     blockdev --flushbufs $dev 2> /dev/null; echo 3 > /proc/sys/vm/drop_caches; sleep 1; turn arrache "linear $L 0"
-    plug $fs $dev; $trial count $to; umount $to; dmsetup remove arrache; losetup -d "$L"
+    plug $fs $dev 2> /dev/null || { echo "  la clé ne se remonte pas : elle est restée marquée « en cours d'usage »"; mount -o force $dev $to; }
+    $trial count $to; umount $to; dmsetup remove arrache; losetup -d "$L"
   done
 }
 turn() { dmsetup suspend --noflush --nolockfs $1; echo "0 $N $2" | dmsetup reload $1; dmsetup resume $1; }

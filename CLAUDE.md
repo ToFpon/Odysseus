@@ -552,8 +552,8 @@ une erreur (3.0.0 et avant) :
 - JUSTE APRÈS la fin : le dernier fichier sous son nom caché. Ni syncfs ni fsync d'un dossier ne demandent rien au serveur →
   `keep_names`, à la fin de `flush_to_disk` : un fichier vide mis sur son disque y met tous les noms donnés avant (ext4, XFS,
   btrfs, ZFS). À côté de ce qu'on vient de poser, pas dedans : un dossier déplacé en perdrait sa date. sshfs aussi.
-- APRÈS UN OUTIL : l'archive vide, les originaux partis. fsync ne demande rien non plus pour un fichier ouvert en LECTURE, et dit
-  que c'est fait (parfois, par chance, le noyau le tient encore ouvert en écriture : une seconde, si le serveur accorde des
+- APRÈS UN OUTIL : l'archive vide, les originaux à la corbeille (partis pour de bon, là où il n'y en a pas). fsync ne demande rien
+  non plus pour un fichier ouvert en LECTURE, et dit que c'est fait (parfois, par chance, le noyau le tient encore ouvert en écriture : une seconde, si le serveur accorde des
   « leases ») → `fsinfo.fsync`, et `must_hold` pour tout ce que l'outil a écrit. Tout nouvel outil passe donc sa tâche :
   `must_hold(…, job)`, après `flush_to_disk`.
 NFS n'a aucun des trois (essayé) : il ne répond qu'une fois les noms sur son disque, et le noyau renvoie ce qui s'est perdu.
@@ -579,9 +579,10 @@ fichier = GIO avec OVERWRITE. Testé : `SlowDeviceCopyTest` (pas de vraie clé l
 « TERMINÉ » VEUT DIRE ÉCRIT LÀ-BAS, noms compris (`written` ; décembre 2026, vraie clé sous le vrai noyau, `epreuve arrache`,
 `test_finished_means_written`). fdatasync met sur la clé le contenu d'un fichier, pas le nom qu'on lui donne ensuite : 41 fichiers
 COPIÉS, clé retirée une seconde après, sans l'éjecter → FAT32, AUCUN n'y était (cp, si : udisks y monte la FAT avec « flush »),
-exFAT, 40 et un caché ; après un outil, rien n'était attendu, l'archive manquait (3.0.0 et avant). Toute copie, tout outil finit
-donc par un syncfs, une fois ; « Annuler » ne l'attend pas (une clé lente en a parfois pour des minutes). Une nouvelle opération qui
-écrit finit par `landed(res, job)` : ce qu'elle a posé, remplacé, réécrit, et `liar`.
+exFAT, 40 et un caché ; après un outil, rien n'était attendu, l'archive manquait (3.0.0 et avant). NTFS (ntfs3) : restée « en cours
+d'usage », la clé ne se remontait même plus ; un syncfs le lui retire. Toute copie, tout outil finit donc par un syncfs, une fois ;
+« Annuler » ne l'attend pas (une clé lente en a parfois pour des minutes). Une nouvelle opération qui écrit finit par
+`landed(res, job)` : ce qu'elle a posé, remplacé, réécrit, et `liar`.
 Échec GIO avant le premier octet : la source peut avoir disparu avant même que GIO vérifie la destination.
 Ne pas effacer un homonyme concurrent. Comparer la progression au début du fichier, pas au début du lot
 (`SlowDeviceCopyTest.test_gio_source_gone_keeps_concurrent_file`).

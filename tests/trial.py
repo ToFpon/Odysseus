@@ -1,5 +1,5 @@
-"""Les fichiers des épreuves de trials.sh. trial.py prepare PHOTOS TAILLE FILMS TAILLE | move CODE OÙ | pack CODE OÙ |
-nautilus OÙ | count OÙ"""
+"""Les fichiers des épreuves de trials.sh. trial.py prepare PHOTOS TAILLE FILMS TAILLE | move CODE OÙ [copie] |
+pack CODE OÙ [garder] | nautilus OÙ [copie] | count OÙ"""
 
 import glob
 import hashlib
@@ -39,34 +39,40 @@ def prepare(photos: int, size: int, films: int, big: int):
         json.dump(digests(HERE), f)
 
 
-def move(code: str, to: str):
+def move(code: str, to: str, how: str = ""):
     sys.path.insert(0, code)
     from odysseus.backend import fileops
     from odysseus.backend.engine import Job
     items = sorted(glob.glob(HERE + "/*"))
-    job = Job("déplacement", lambda j: fileops.transfer(j, items, to, lambda _c: ("skip", True), move=True)).run_sync()
+    job = Job("déplacement", lambda j: fileops.transfer(j, items, to, lambda _c: ("skip", True), move=not how)).run_sync()
     done = job.result or job.partial
     said = {job.error, *(m for _p, m in done.errors if done)} - {""}
     print(f"  Odysseus : {job.state}, {len(done.errors) if done else 0} erreurs", *sorted(said)[:2], getattr(done, "liar", "") or "")
 
 
-def pack(code: str, to: str):
+def pack(code: str, to: str, how: str = ""):
     sys.path.insert(0, code)
-    from odysseus.backend import archive
+    from odysseus.backend import archive, fileops
     from odysseus.backend.engine import Job
-    o = archive.CreateOptions(fmt="7z", level=0, delete_after=True)
-    job = Job("compression", lambda j: archive.create(j, sorted(glob.glob(HERE + "/*")), to + "/tout.7z", o)).run_sync()
+    o = archive.CreateOptions(fmt="7z", level=0, delete_after=not how)
+
+    def work(job):                   # comme FileActions.run_tool
+        made = fileops.Result("compress", new_items=[archive.create(job, sorted(glob.glob(HERE + "/*")), to + "/tout.7z", o)])
+        if hasattr(fileops, "landed"):
+            fileops.landed(made, job)
+    job = Job("compression", work).run_sync()
     print(f"  Odysseus, compresser et supprimer : {job.state}", job.error or "")
 
 
-def nautilus(to: str):
+def nautilus(to: str, how: str = ""):
     from gi.repository import Gio, GLib
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     items = [p.as_uri() for p in sorted(pathlib.Path(HERE).iterdir())]
-    bus.call_sync("org.gnome.Nautilus", "/org/gnome/Nautilus/FileOperations2", "org.gnome.Nautilus.FileOperations2", "MoveURIs",
-                  GLib.Variant("(assa{sv})", (items, pathlib.Path(to).as_uri(), {})), None, 0, 90000, None)
+    bus.call_sync("org.gnome.Nautilus", "/org/gnome/Nautilus/FileOperations2", "org.gnome.Nautilus.FileOperations2",
+                  "CopyURIs" if how else "MoveURIs", GLib.Variant("(assa{sv})", (items, pathlib.Path(to).as_uri(), {})), None, 0,
+                  90000, None)
     for _i in range(1200):
-        if not os.listdir(HERE):
+        if digests(to).items() >= digests(HERE).items() if how else not os.listdir(HERE):
             print("  Nautilus : terminé")
             return
         time.sleep(0.1)
@@ -77,8 +83,9 @@ def count(to: str):
     with open(BEFORE, encoding="utf-8") as f:
         before = json.load(f)
     here, there, thrown = set(digests(HERE).values()), digests(to), set()
-    for folder in [os.path.expanduser("~/.local/share/Trash/files"), *glob.glob("/.Trash-*/files")]:
-        thrown |= set(digests(folder).values())
+    for trash in ("~/.local/share/Trash", "/.Trash-*", "/srv/ici/.Trash-*"):
+        for folder in glob.glob(os.path.expanduser(trash + "/files")):
+            thrown |= set(digests(folder).values())
     if os.path.exists(to + "/tout.7z"):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["7z", "x", "-bso0", "-bse0", "-o" + d, to + "/tout.7z"])
