@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import os
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -99,8 +100,11 @@ def valid_name(name: str, folder: Gio.File) -> str:
     """Un titre Google Drive / OneDrive peut contenir « / » (« Budget 2025/2026.ods ») ou valoir « .. » :
     pris tel quel comme nom, la copie partait dans un sous-dossier ou AU-DESSUS de la destination (un
     dossier partagé hostile pouvait écrire n'importe où dans le dossier personnel). « / » → « _ »,
-    « . » / « .. » / vide → « _ » ; FAT / NTFS : caractères interdits remplacés (fsinfo.safe_name)."""
+    « . » / « .. » / vide → « _ » ; FAT / NTFS : caractères interdits remplacés (fsinfo.safe_name). Vers Drive, un vieux
+    nom qui n'est pas en UTF-8 : « caf�.txt », leurs titres le sont toujours."""
     name = name.replace("/", "_").replace("\0", "_")
+    if fsinfo.is_gio_only_uri(folder.get_uri()):
+        name = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     if name in ("", ".", ".."):
         name = "_"
     path = folder.get_path()
@@ -116,7 +120,7 @@ def child_named(folder: Gio.File, name: str) -> Gio.File:
         return folder.get_child(name)
     try:
         return folder.get_child_for_display_name(name)
-    except GLib.Error:
+    except (GLib.Error, UnicodeError):            # pas en UTF-8 : tel quel, comme Nautilus
         return folder.get_child(name)
 
 
@@ -518,9 +522,9 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
     def settle(s, src, dst, name, done, entries, placed, before, missed):
         """Tout est copié : l'original peut partir. missed : [(emplacement, message)] ; s'il y en a, il reste."""
         nonlocal silent
-        moved = []
+        moved, start = [], time.monotonic()
         try:
-            if silent and not missed:                 # inutile d'attendre encore sa réponse, pour chacun
+            if silent and not missed:                 # il ne répond plus : inutile de l'attendre encore, pour chacun
                 missed = [(s, silent)]
             if not missed:
                 if len(entries) > 1:
@@ -531,7 +535,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
                 moved, missed = _remove_copied(src, dst, entries, placed, before, patience, waiting is not None)
         except (OSError, GLib.Error) as e:
             missed = [(s, tr("{0} : original gardé").format(why(e)))]
-            silent = missed[0][1] if waiting is not None else ""
+            silent = missed[0][1] if waiting is not None and time.monotonic() - start > CUT_S else ""
         res.moved.extend(moved)
         res.errors.extend(missed)
         res.created.append(place(dst))
@@ -546,7 +550,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
             outwait(job)
             with contextlib.suppress(GLib.Error):     # d'un FTP, GVfs redit sinon les tailles qu'il connaissait
                 next(children(folder, ANSWER_S), None)
-    except Cancelled:
+    except BaseException:                         # « Annuler », ou une panne imprévue : le serveur n'a pas eu ses deux minutes
         for item in waiting or ():
             item[-1].append((item[0], tr("Annulé avant d'avoir tout vérifié : les originaux sont restés, avec leurs copies")))
         raise

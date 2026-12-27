@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 BASE = tempfile.mkdtemp(prefix="odysseus-partage-")
 os.environ["HOME"] = os.path.join(BASE, "home")
@@ -22,7 +23,7 @@ import fake_share  # noqa: E402
 
 GVFSD = fake_share.prepare(BASE)
 
-from odysseus.backend import archive, fileops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
+from odysseus.backend import archive, fileops, gioops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
 from odysseus.backend.engine import Job, Original  # noqa: E402
 
 BIG = 1500000               # plus que ce que le serveur accepte quand il a peu de place
@@ -148,14 +149,15 @@ class OnShare:
     def test_originals_wait_in_the_trash(self, lost=()):
         """Ce serveur garde une demi-minute en mémoire ce qu'on lui envoie, et rien ne peut lui demander de l'écrire : courant
         coupé là-bas, tout ce qu'on venait d'y déplacer était perdu. Les originaux attendent à la corbeille, d'un bloc."""
-        for name in ("Photos/a.jpg", "Photos/Été/b.jpg", "film.mkv"):
-            write(f"{self.here}/{name}", name.encode() * 10_000)
-        res = self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/Photos", f"{self.here}/film.mkv"], self.far,
+        old = os.fsdecode(b"caf\xe9.txt")                    # un nom d'avant l'UTF-8
+        for name in ("Photos/a.jpg", "Photos/Été/b.jpg", f"Photos/{old}", "film.mkv", old):
+            write(f"{self.here}/{name}", os.fsencode(name) * 10_000)
+        res = self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/{n}" for n in ("Photos", "film.mkv", old)], self.far,
                                                       lambda c: ("skip", True), True)).result
-        self.assertEqual((res.errors, os.listdir(self.here), len(self.tree())), ([], [], 3))
+        self.assertEqual((res.errors, os.listdir(self.here), len(self.tree())), ([], [], 5))
         uris = [uri for _place, uri, *_rest in res.aside]
         self.assertEqual(sorted(os.path.basename(i.get_attribute_as_string("trash::orig-path"))
-                                for i in fileops.look_in_trash(uris).values()), ["Photos", "film.mkv"])
+                                for i in fileops.look_in_trash(uris).values()), ["Photos", r"caf\xe9.txt", "film.mkv"])
         for name, spoil in lost:
             spoil(f"{self.there}/{name}")
         kept = [os.path.basename(p) for p in fileops.let_go(Job("", None), res.aside)]
@@ -168,6 +170,28 @@ class OnShare:
     def test_originals_cut_short_there(self):
         """La fin du film n'était pas encore sur son disque. D'un FTP, GVfs annonce toujours l'ancienne taille."""
         self.test_originals_wait_in_the_trash([("film.mkv", lambda p: os.truncate(p, 70_000))])
+
+
+    def test_by_its_address(self):
+        """Par GIO (NAS ouvert sans chemin FUSE, éléments venus de Drive) : un vieux nom, pas en UTF-8, arrêtait tout, et ce
+        qu'on avait copié avant était retiré d'ici sans laisser au serveur le temps d'écrire ; une panne imprévue, pareil."""
+        names, waited, real = ["a.txt", os.fsdecode(b"caf\xe9.txt"), "c.txt"], [], gioops._copy_tree
+        for breaks in (False, True):
+            here = tempfile.mkdtemp(dir=self.here)
+            for name in names:
+                write(f"{here}/{name}", os.fsencode(name) * 100)
+
+            def copy(job, src, *rest):
+                if breaks and src.get_basename() == "c.txt":
+                    raise RuntimeError("panne")
+                return real(job, src, *rest)
+            with self.subTest(breaks), mock.patch.object(gioops, "_copy_tree", copy), \
+                    mock.patch.object(gioops, "outwait", lambda _job: waited.append(sorted(os.listdir(here)))):
+                job = Job("essai", lambda j: gioops.transfer(j, [f"{here}/{n}" for n in names], self.share.uri.rstrip("/")
+                                                             + "/" + self._testMethodName, True)).run_sync()
+                self.assertEqual((job.state, sorted(os.listdir(here)), waited),
+                                 ("failed" if breaks else "done", sorted(names) if breaks else [], [sorted(names)]))
+                self.assertEqual(len(self.tree()), 5 if breaks else 3)
 
 
 class AnswersLate(OnShare):

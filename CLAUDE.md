@@ -579,8 +579,9 @@ Copie rangée ailleurs par nous entre-temps : suivie (`folder_prefs.followed`). 
 puis s'arrête ; session fermée : ils restent à la corbeille. Sorti de là ou jeté de nouveau, un élément n'est plus à nous (`_label` :
 sa fiche .trashinfo, lue par nous ; avec un dock, GVfs redit un moment l'ancienne).
 Pas de corbeille ici (téléphone, autre NAS, disque plein), ou depuis Google Drive, où supprimé veut dire pour de bon : c'est
-l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; « Annuler » garde tout, des deux
-côtés. Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la corbeille ; sans corbeille, ou vers Drive, ils n'attendent pas.
+l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; « Annuler », ou une panne
+imprévue (`test_by_its_address`), garde tout, des deux côtés. Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la
+corbeille ; sans corbeille, ou depuis Drive, ils n'attendent pas.
 Ce que ça se voit : le compteur de la corbeille monte deux minutes, la place ne se libère qu'après, et éjecter la clé d'où l'on
 déplaçait pose la question de la corbeille. Testé : `SidebarNasTest`, `test_originals_*` (vrais WebDAV, FTP, SFTP),
 `test_to_a_sidebar_nas` (Drive), `originaux_a_la_corbeille` d'ui_smoke, marathon `--comme=barre`, `epreuve apres … smb` (vrai Samba,
@@ -1952,6 +1953,8 @@ caractères (lintian).
   plein) ne donne AUCUNE erreur — extraction « réussie », archive supprimée, fichiers vides là-bas (prouvé) ; et une archive ne
   gardait que les identifiants comme noms. `common.refuse_drive` dans les sélecteurs, entrées du menu masquées sans chemin local.
   `fsinfo.mount_point(URI)` = le service : un nom demandé à Google (`bounded`) rendait muets les dossiers du disque en attendant.
+  Vieux nom, pas en UTF-8, par GIO : il arrêtait toute l'opération. Vers un NAS, tel quel, comme Nautilus (`child_named`) ; chez
+  Google et OneDrive, dont les titres sont toujours en UTF-8, « caf�.txt » (`valid_name`), et Ctrl+Z rend le vrai (`test_old_name`).
   Testé : `test_drive`, `google_drive` d'ui_smoke, `GioOnlyTest` ; VALIDÉ chez Tof sur un vrai compte Google, avant la 2.9.14
   (« ça fonctionne parfaitement »).
   OneDrive (vrai gvfsd, faux serveur ; jamais essayé sur un vrai compte) : ses adresses portent de vrais noms. « Photo.jpg » et

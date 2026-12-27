@@ -112,6 +112,16 @@ class DriveTest(unittest.TestCase):
         self.assertEqual([scanner.display_name(u) for u in res.created], ["note (copie).txt"])
         self.assertEqual(self.there(), {"note.txt": b"une", "note (copie).txt": b"une"})
 
+    def test_old_name(self):
+        """Un nom d'avant l'UTF-8 : refusé (« Message Corrupt »), et le reste du lot jamais envoyé. Leurs titres sont toujours en
+        UTF-8 ; Ctrl+Z rend le vrai nom."""
+        files = {os.fsdecode(b"caf\xe9.txt"): b"noir", os.fsdecode(b"Lot/th\xe9.txt"): b"vert", "z.txt": b"z"}
+        _job, res = self.go(self.put(files), self.uri)
+        self.assertEqual((res.errors, self.local()), ([], {}))
+        self.assertEqual(self.there(), {"caf\ufffd.txt": b"noir", "Lot/th\ufffd.txt": b"vert", "z.txt": b"z"})
+        self.assertEqual((self.replay(res.new_moves).errors, self.there()), ([], {}))
+        self.assertEqual({k: v for k, v in self.local().items() if "/" not in k}, {k: v for k, v in files.items() if "/" not in k})
+
     def test_folder_known_by_its_title(self):
         """« Créer un dossier » dans la boîte de choix, puis « Sélectionner » : son adresse est encore son titre."""
         made = Gio.File.new_for_uri(self.uri).get_child_for_display_name("Tout neuf")
