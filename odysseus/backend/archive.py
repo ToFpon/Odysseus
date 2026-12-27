@@ -943,8 +943,10 @@ def _unique_path(path: str) -> str:
 
 
 # « Dangerous link path » ou « Dangerous symbolic link path » (vu chez Tof : thème d'icônes FairyWren, liens de
-# dossiers « symbolic/apps -> ../apps » refusés par 7-Zip 23.01 alors qu'ils restent dans l'archive)
-_DANGEROUS_LINK = re.compile(r"ERROR:\s*Dangerous (?:symbolic )?link path was ignored : (.+?) : (.*)$")
+# dossiers « symbolic/apps -> ../apps » refusés par 7-Zip 23.01 alors qu'ils restent dans l'archive). Depuis la 25.01
+# (Debian 13, Ubuntu 26.04, Arch), « Dangerous link via another link » aussi : une chaîne toute simple, « libx.so ->
+# libx.so.1 -> libx.so.1.0 ». Inconnu, ce refus faisait échouer toute l'extraction.
+_DANGEROUS_LINK = re.compile(r"ERROR:\s*Dangerous (?:symbolic )?link (?:path|via another link) was ignored : (.+?) : (.*)$")
 # un NAS de GVfs refuse les droits (sans conséquence : le fichier y est) et les liens, une clé FAT les liens, comme un NAS
 # monté par fstab (errno 5, vrai noyau : une archive avec un seul lien ne s'y extrayait pas du tout)
 _NO_RIGHTS = re.compile(r"ERROR:\s*Cannot set file attribute : errno=(?:38|95) ")
@@ -998,23 +1000,65 @@ def _restore_absolute_links(out_dir: str, names) -> None:
                 pass
 
 
-def _restore_inner_links(dest: str, links: list) -> list:
+def _empty_file(path: str) -> bool:
+    """Depuis la 25.01, 7-Zip laisse un fichier vide là où il a refusé un lien."""
+    try:
+        state = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(state.st_mode) and not state.st_size
+
+
+def _meets_a_link(folder: str, target: str) -> bool:
+    for part in target.split("/"):
+        folder = os.path.join(folder, part)
+        if os.path.islink(folder):
+            return True
+    return False
+
+
+def _restore_inner_links(dest: str, links: list, flat: bool = False, ask: Callable = lambda names: {}) -> list:
     """Liens refusés par 7-Zip mais qui restent DANS l'extraction (« symbolic/apps -> ../apps », thèmes d'icônes) :
     recréés une fois tout extrait (plus rien ne peut être écrit à travers). Renvoie ceux qui restent refusés
-    (cible absolue, cible qui sort du dossier, place déjà prise)."""
+    (cible absolue, cible qui sort du dossier, place déjà prise).
+    Depuis la 25.01, il dit la cible d'un lien absolu sans son « / » : « usr/bin/x » peut être l'un ou l'autre. Un lien
+    absolu n'est refusé qu'en croisant, depuis la racine de l'archive, un autre lien ; rien de tel : il est relatif.
+    Sinon on ne devine pas, « ask » rend la vraie cible, lue dans l'archive. flat : sans les dossiers de l'archive."""
     root = os.path.realpath(dest)
-    left = []
+    todo, left, doubtful = [], [], []
+
+    def place(name):
+        return os.path.join(dest, os.path.basename(name) if flat else os.path.normpath(name.lstrip("/")))
+
     for name, target in links:
-        rel = os.path.normpath(name.replace("\\", "/").lstrip("/"))
-        link = os.path.join(dest, rel)
-        parent = os.path.dirname(link)
-        ok = (target and not target.startswith("/") and not rel.startswith("..") and os.path.isdir(parent)
-              and not os.path.lexists(link))
-        if ok:
-            real_parent = os.path.realpath(parent)
-            resolved = os.path.normpath(os.path.join(real_parent, target))
-            ok = (real_parent == root or real_parent.startswith(root + "/")) and resolved.startswith(root + "/")
-        if ok:
+        cuts = [(name, target)]
+        while " : " in cuts[-1][1]:             # « : » dans un nom : seul le fichier vide dit où couper
+            more, rest = cuts[-1][1].split(" : ", 1)
+            cuts.append((f"{cuts[-1][0]} : {more}", rest))
+        recent = next((cut for cut in cuts if _empty_file(place(cut[0]))), None)
+        name, target = recent or cuts[0]
+        link = place(name)
+        parent = os.path.realpath(os.path.dirname(link))
+        if not os.path.isdir(parent) or not (parent + "/").startswith(root + "/") or not recent and len(cuts) > 1:
+            left.append((name, target))
+            continue
+        if recent:
+            os.remove(link)
+        if recent and target.split("/")[0] not in (".", "..") and (
+                ".." in target.split("/") or _meets_a_link(dest, target)):
+            doubtful.append((name, target, link, parent))
+        else:
+            todo.append((name, target, link, parent, False))
+    if doubtful:
+        true = ask([name for name, *_ in doubtful])
+        for name, target, link, parent in doubtful:
+            if name in true:
+                todo.append((name, true[name], link, parent, True))
+            else:
+                left.append((name, target))
+    for name, target, link, parent, sure in todo:
+        inside = os.path.normpath(os.path.join(parent, target)).startswith(root + "/")
+        if target and (sure if target.startswith("/") else inside) and not os.path.lexists(link):
             try:
                 os.symlink(target, link)
                 continue
@@ -1022,6 +1066,24 @@ def _restore_inner_links(dest: str, links: list) -> list:
                 pass
         left.append((name, target))
     return left
+
+
+def _true_targets(job: Job, archive: str, det, o: ExtractOptions, names: list, dest: str) -> dict:
+    """Vraies cibles de ces liens : extraits seuls, dans un dossier vide où aucun autre ne les gêne, 7-Zip les pose."""
+    from .fileops import _tmp_name, discard
+    alone = _tmp_name(dest, "liens")
+    os.mkdir(alone, 0o700)
+    try:
+        with contextlib.suppress(ToolError, OSError):
+            _extract_raw(job, archive, det, replace(o, files=names, keep_paths=True, overwrite="overwrite"), alone)
+        found = {}
+        for name in names:
+            with contextlib.suppress(OSError):
+                target = os.readlink(os.path.join(alone, name))
+                found[name] = target[len(alone):] if target.startswith(alone + "/") else target
+        return found
+    finally:
+        discard(alone)
 
 
 def _there(name: str) -> str:
@@ -1090,7 +1152,8 @@ def _extract_into(job: Job, archive: str, det, o: ExtractOptions, dest: str):
             raise_for_7z("\n".join(l for l in e.output.splitlines() if not _NO_RIGHTS.search(l)), e.code)
         # liens refusés par 7-Zip, tout le reste est là : ceux qui restent dans l'extraction sont recréés, les
         # autres signalés
-        links = _restore_inner_links(dest, links)
+        links = _restore_inner_links(dest, links, not o.keep_paths, lambda names: _true_targets(
+            job.part(0.98, 0.02), archive, det, o, names, dest))
         if links:
             job.skipped_links = getattr(job, "skipped_links", []) + links
     if not o.keep_paths and det.kind != "stream":

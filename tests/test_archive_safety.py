@@ -9,18 +9,20 @@ import gzip
 import lzma
 import io
 import os
+import re
 import shutil
 import stat
 import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from odysseus.backend import archive  # noqa: E402
-from odysseus.backend.engine import Job  # noqa: E402
+from odysseus.backend.engine import Job, sevenzip_version  # noqa: E402
 from odysseus.backend.tools import sevenzip_path  # noqa: E402
 
 
@@ -172,6 +174,10 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.d, ignore_errors=True)
 
+    @staticmethod
+    def recent():
+        return int(re.search(r"(\d+)\.\d", sevenzip_version())[1]) >= 25
+
     def run_extract(self, name, data, mode="smart"):
         path = os.path.join(self.d, name)
         with open(path, "wb") as f:
@@ -195,17 +201,17 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
 
     def test_zip_with_one_refused_link_keeps_the_rest(self):
         members = [{"name": "pkg/a.txt", "data": b"a"}, {"name": "pkg/b.txt", "data": b"b"},
-                   {"name": "pkg/zone", "kind": "sym", "target": "/usr/share/zoneinfo"}]
+                   {"name": "pkg/zone", "kind": "sym", "target": "../../zoneinfo"}]
         j = self.run_extract("pkg.zip", zip_bytes(members))
         self.assertEqual(j.state, "done", j.error)
         self.assertEqual(sorted(os.listdir(os.path.join(self.d, "pkg"))), ["a.txt", "b.txt"])
-        self.assertEqual(getattr(j, "skipped_links", []), [("pkg/zone", "/usr/share/zoneinfo")])
+        self.assertEqual(getattr(j, "skipped_links", []), [("pkg/zone", "../../zoneinfo")])
 
     def test_delete_after_keeps_zip_with_refused_link(self):
         from pathlib import Path
 
         data = zip_bytes([{"name": "pkg/a.txt", "data": b"a"},
-                          {"name": "pkg/zone", "kind": "sym", "target": "/usr/share/zoneinfo"}])
+                          {"name": "pkg/zone", "kind": "sym", "target": "../../zoneinfo"}])
         for mode in ("smart", "never"):
             with self.subTest(mode=mode):
                 path = Path(self.d, mode + ".zip")
@@ -215,7 +221,7 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
                 j = Job("x", lambda job: archive.extract(job, str(path), opts)).run_sync()
                 self.assertEqual(j.state, "done", j.error)
                 self.assertEqual((dest / "pkg/a.txt").read_bytes(), b"a")
-                self.assertEqual(j.skipped_links, [("pkg/zone", "/usr/share/zoneinfo")])
+                self.assertEqual(j.skipped_links, [("pkg/zone", "../../zoneinfo")])
                 self.assertTrue(path.exists(), "archive supprimée malgré un lien ignoré")
                 self.assertEqual(path.read_bytes(), data)
                 self.assertTrue(j.archive_kept)
@@ -239,6 +245,75 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
                 self.assertEqual([t for _n, t in getattr(j, "skipped_links", [])], ["../../.."])
                 shutil.rmtree(os.path.join(self.d, "theme"))
 
+    def check_links(self, root, members, job, refused=()):
+        """Chaque lien a la cible écrite dans l'archive, ou manque et c'est dit : jamais un fichier vide, ni une autre cible."""
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(sorted(name for name, _t in getattr(job, "skipped_links", [])), sorted(refused))
+        for m in members:
+            path = os.path.join(root, m["name"])
+            if m["name"] in refused:
+                self.assertFalse(os.path.lexists(path), m["name"])
+            elif m.get("kind") == "sym":
+                self.assertTrue(os.path.islink(path), f"{m['name']} : plus un lien")
+                self.assertEqual(os.readlink(path), m["target"], m["name"])
+        self.assertFalse([n for n in os.listdir(root) if n.startswith(".odysseus")])
+
+    def test_links_through_other_links(self):
+        """Une bibliothèque ordinaire (« libx.so -> libx.so.1 -> libx.so.1.0 ») : depuis la 25.01 (Debian 13, Ubuntu 26.04),
+        7-Zip refuse tout lien qui en croise un autre, et toute l'extraction échouait. Un système entier : la cible
+        absolue, qu'il dit alors sans son « / », est relue dans l'archive."""
+        def links(*pairs):
+            return [{"name": n, "kind": "sym", "target": t} for n, t in pairs]
+        software = [{"name": "app/lib/libx.so.1.0"}, {"name": "app/v2/bin/outil"}, {"name": "app/bin/lisez.txt"}] + links(
+            ("app/lib/libx.so.1", "libx.so.1.0"), ("app/lib/libx.so", "libx.so.1"), ("app/courant", "v2"),
+            ("app/outil", "courant/bin/outil"), ("app/bin/outil", "../outil"), ("app/doc : notice", "outil"),
+            ("app/bin/doc : non", "../outil"), ("app/dehors", "../../ailleurs"))
+        loose = [{"name": "libx.so.1.0"}] + links(("libx.so.1", "libx.so.1.0"), ("libx.so", "libx.so.1"))
+        system = [{"name": "usr/bin/mawk"}, {"name": "usr/sbin/init"}] + links(
+            ("bin", "usr/bin"), ("sbin", "usr/sbin"), ("init", "sbin/init"), ("etc/alternatives/awk", "/usr/bin/mawk"),
+            ("usr/bin/awk", "/etc/alternatives/awk"), ("usr/bin/nawk", "awk"), ("demarrer", "/sbin/init"))
+        # « : » dans le nom d'un lien refusé : l'ancien 7-Zip ne laisse rien qui dise où couper son message
+        unsure = not self.recent()
+        for label, members, kinds in (("app", software, ("tar", "tar.xz", "zip")), ("vrac", loose, ("tar", "tar.xz", "zip")),
+                                      ("systeme", system, ("tar", "tar.xz"))):
+            for kind in kinds:
+                with self.subTest(archive=f"{label}.{kind}"):
+                    data = zip_bytes(members) if kind == "zip" else tar_bytes(members)
+                    path, root = os.path.join(self.d, f"{label}.{kind}"), os.path.join(self.d, f"sortie-{label}-{kind}")
+                    with open(path, "wb") as f:
+                        f.write(lzma.compress(data) if kind == "tar.xz" else data)
+                    j = Job("x", lambda j: archive.extract(j, path, archive.ExtractOptions(
+                        dest=root, subfolder="never"))).run_sync()
+                    there = members
+                    if label == "app" and unsure:
+                        self.assertFalse(os.path.lexists(os.path.join(root, "app/bin/doc")))
+                        j.skipped_links.remove(("app/bin/doc", "non : ../outil"))
+                        there = [m for m in members if m["name"] != "app/bin/doc : non"]
+                    self.check_links(root, there, j, ["app/dehors"] if label == "app" else [])
+
+    def test_links_flat(self):
+        """« Conserver l'arborescence » décoché : pas de fichier vide non plus à la place des liens."""
+        members = [{"name": "a/libx.so.1.0"}, {"name": "a/libx.so.1", "kind": "sym", "target": "libx.so.1.0"},
+                   {"name": "b/libx.so", "kind": "sym", "target": "libx.so.1"},
+                   {"name": "b/haut", "kind": "sym", "target": "../a"}]
+        path, root = os.path.join(self.d, "plat.tar"), os.path.join(self.d, "plat")
+        with open(path, "wb") as f:
+            f.write(tar_bytes(members))
+        j = Job("x", lambda j: archive.extract(j, path, archive.ExtractOptions(
+            dest=root, subfolder="never", keep_paths=False))).run_sync()
+        self.check_links(root, [dict(m, name=os.path.basename(m["name"])) for m in members[:3]], j, ["b/haut"])
+        self.assertEqual(sorted(os.listdir(root)), ["libx.so", "libx.so.1", "libx.so.1.0"])
+
+    def test_delete_after_once_every_link_is_back(self):
+        members = [{"name": "app/libx.so.1.0"}, {"name": "app/libx.so.1", "kind": "sym", "target": "libx.so.1.0"},
+                   {"name": "app/libx.so", "kind": "sym", "target": "libx.so.1"}]
+        path = os.path.join(self.d, "app.zip")
+        with open(path, "wb") as f:
+            f.write(zip_bytes(members))
+        j = Job("x", lambda j: archive.extract(j, path, archive.ExtractOptions(delete_after=True))).run_sync()
+        self.check_links(self.d, members, j)
+        self.assertFalse(os.path.exists(path))
+
     def test_real_error_still_fails(self):
         path = os.path.join(self.d, "casse.zip")
         good = zip_bytes([{"name": "a.txt", "data": b"x" * 5000}])
@@ -246,6 +321,39 @@ class LegitArchiveWithLinksTest(unittest.TestCase):
             f.write(good[:200] + b"\0" * 100 + good[300:])
         j = Job("x", lambda j: archive.extract(j, path, archive.ExtractOptions(subfolder="never"))).run_sync()
         self.assertEqual(j.state, "failed")
+
+
+class _Recent:
+    """Les mêmes essais avec un 7-Zip récent, imité (`recent_7zip.py`) là où il est plus ancien."""
+
+    @classmethod
+    def setUpClass(cls):
+        if LegitArchiveWithLinksTest.recent():
+            raise unittest.SkipTest("7-Zip est déjà récent ici")
+        folder = tempfile.mkdtemp(prefix="odysseus-7zip-")
+        cls.addClassCleanup(shutil.rmtree, folder)
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recent_7zip.py")
+        for name in ("7zz", "7z"):
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(f'#!/bin/sh\nSEVENZIP="{sevenzip_path()}" exec "{sys.executable}" "{script}" "$@"\n')
+            os.chmod(f.name, 0o755)
+        patch = unittest.mock.patch.dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"])
+        patch.start()
+        cls.addClassCleanup(patch.stop)
+
+    @staticmethod
+    def recent():
+        return True
+
+
+@unittest.skipUnless(sevenzip_path(), "7-Zip absent")
+class RecentTrappedArchiveTest(_Recent, TrappedArchiveTest):
+    pass
+
+
+@unittest.skipUnless(sevenzip_path(), "7-Zip absent")
+class RecentLinksTest(_Recent, LegitArchiveWithLinksTest):
+    pass
 
 
 if __name__ == "__main__":
