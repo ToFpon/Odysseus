@@ -13,6 +13,7 @@ import contextlib
 import ctypes
 import errno
 import functools
+import hashlib
 import itertools
 import mmap
 import os
@@ -914,6 +915,71 @@ def must_hold(made: Iterable[str], job: Optional[Job] = None):
                 fsinfo.fsync(p)
     if said := away(made, job):
         raise OSError(0, said)
+
+
+def for_good(job: Job, made: Iterable[str], remove: Callable[[], None]):
+    """remove() supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
+    Sur un NAS de la barre latérale, qui ne l'a peut-être encore qu'en mémoire (`fsinfo.unsure`) : à la fin de la tâche, une
+    fois pour toutes ses étapes (`leave`)."""
+    made = list(_files(made))
+    if made and fsinfo.unsure(made[0]):
+        job.shared.setdefault("leaving", []).append((_marks(job, made), remove))
+    else:
+        remove()
+
+
+def leave(job: Job):
+    """Un outil a fini : on attend que le serveur ait tout écrit (`outwait`), et ces originaux partent si tout ce qu'on en a
+    tiré est toujours là, relu pour de vrai."""
+    leaving = job.shared.pop("leaving", ())
+    if leaving:
+        outwait(job)
+        job.progress(None, tr("Vérification des copies…"))
+    try:
+        kept = all(_marks(job, made) == made for made, _remove in leaving)
+    except FileNotFoundError:
+        kept = False
+    if not kept:
+        raise OSError(0, tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé") + "\n"
+                      + tr("Rien n'a été supprimé."))
+    for _made, remove in leaving:
+        remove()
+
+
+def _marks(job: Job, paths: Iterable[str]) -> dict:
+    """{fichier : sa taille, et le début et la fin de son contenu}, lus pour de vrai sur le serveur. Absent, ou il ne répond
+    plus : OSError."""
+    out, lists = {}, {}
+    try:
+        for p in paths:
+            job.check_cancel()
+            folder, name = os.path.split(p)
+            if folder not in lists:              # tout le dossier : d'un FTP, GVfs redit sinon les tailles qu'il connaissait
+                lists[folder] = Listing({i.get_name(): gio_state(i) for i in children(_gio(folder + "/"), ANSWER_S)})
+            out[p] = lists[folder][name][:2]
+            if out[p][:1] == ("fichier",):
+                with Patience(ANSWER_S) as cancel:
+                    out[p] += tuple(hashlib.blake2b(data).digest() for data in ends(_gio(p), out[p][1], cancel))
+    except GLib.Error as e:
+        raise OSError(0, why(e)) from None
+    return out
+
+
+def ends(f: Gio.File, size: int, cancel: Gio.Cancellable) -> list:
+    """Le début et la fin d'un fichier de cette taille ; le début seulement, là où l'on ne sait pas s'y déplacer (FTP)."""
+    stream, out = f.read(cancel), []
+    try:
+        for at in (0, size - SPOT) if size > SPOT and stream.can_seek() else (0,):
+            if at:
+                stream.seek(at, GLib.SeekType.SET, cancel)
+            data = b""
+            while len(data) < SPOT and (more := stream.read_bytes(SPOT - len(data), cancel).get_data()):
+                data += more                     # un flux rend ce qu'il a
+            out.append(data)
+    finally:
+        with contextlib.suppress(GLib.Error):
+            stream.close(cancel)
+    return out
 
 
 def away(made: list, job: Optional[Job]) -> str:
@@ -3496,29 +3562,14 @@ def really_there(copy, origin, size: int, said: int) -> bool:
     que le serveur annonce, tout ce qu'on sait de la fin sur un FTP. Google Drive : l'original n'y est relu que s'il le faut.
     Lève une erreur si le serveur ne répond plus."""
     copy, origin = (_gio(f) if isinstance(f, str) else f for f in (copy, origin))
-
-    def spots(f: Gio.File) -> list:
-        stream, out = f.read(cancel), []
-        try:
-            for at in (0, size - SPOT) if size > SPOT and stream.can_seek() else (0,):
-                if at:
-                    stream.seek(at, GLib.SeekType.SET, cancel)
-                data = b""
-                while len(data) < SPOT and (more := stream.read_bytes(SPOT - len(data), cancel).get_data()):
-                    data += more                 # un flux rend ce qu'il a
-                out.append(data)
-        finally:
-            with contextlib.suppress(GLib.Error):
-                stream.close(cancel)
-        return out
     try:
         with Patience(ANSWER_S) as cancel:
-            seen = spots(copy)
+            seen = ends(copy, size, cancel)
             if size > SPOT and len(seen) < 2 and said != size:
                 return False
             if not origin.is_native() and all(map(any, seen)):
                 return True
-            return all(one == two for one, two in zip(seen, spots(origin)))
+            return all(one == two for one, two in zip(seen, ends(origin, size, cancel)))
     except GLib.Error as e:
         if _io_code(e) in (*GONE, Gio.IOErrorEnum.PERMISSION_DENIED, Gio.IOErrorEnum.IS_DIRECTORY):
             return False

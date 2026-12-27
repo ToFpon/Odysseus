@@ -1136,6 +1136,7 @@ class FileActions:
                 fileops.landed(left, job)
                 if said := fileops.away(left.new_items, job):
                     left.errors = [(p, said) for p in left.new_items]
+                fileops.leave(job)
                 return result
             finally:
                 fileops.find_thrown(job)

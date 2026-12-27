@@ -583,6 +583,10 @@ l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis r
 imprévue (`test_by_its_address`), garde tout, des deux côtés. Pendant ce temps, la barre avance et dit le vrai temps restant
 (`Job.left` ; estimé d'après elle, c'était « ≈ 4 s »). Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la corbeille ; sans
 corbeille, ou depuis Drive, ils n'attendent pas.
+« SUPPRIMER APRÈS » (compresser, extraire) quand l'original est lui-même sur un tel NAS, donc sans corbeille : il partait pour de
+bon alors que l'archive n'était encore que dans la mémoire du serveur. `for_good` note ce qu'il faudra retirer, `leave` (fin de
+`run_tool`) attend, une fois pour toute la tâche, relit (`_marks`) et retire. Tout outil qui supprime pour de bon passe par là
+(`test_tool_deletes_last`, `test_delete_after`).
 D'UN NAS À UN AUTRE, D'UN TÉLÉPHONE À UN NAS : gvfsd-fuse n'est qu'un montage, tout y a le même st_dev. Un fichier choisi seul
 passait donc pour un simple renommage, que GVfs mène en copiant puis en supprimant aussitôt l'original : ni contrôle, ni attente,
 ni avancement, ni « Annuler » (3.0.0 et avant ; un dossier passait bien par notre copie) → `fsinfo.apart` : traités comme deux

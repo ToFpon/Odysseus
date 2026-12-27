@@ -824,9 +824,12 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         job.sources_kept_reason = f"{os.path.basename(e.filename)} : {e.strerror}"
         return
     job.sources_kept = False
-    if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
+
+    def remove():
         fileops.trail(job).thrown += [(fileops.placed(s), None) for s in left]
         _remove_sources(left, states)
+    if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
+        fileops.for_good(job, outputs, remove)
 
 
 def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) -> list[str]:
@@ -1254,7 +1257,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         if getattr(job, "extract_skipped", False) or getattr(job, "skipped_links", []):
             job.archive_kept = True     # éléments ignorés ou liens que l'on n'a pas pu recréer
         else:
-            from .fileops import flush_to_disk, must_hold, placed, throw, trail
+            from .fileops import flush_to_disk, for_good, must_hold, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
             must_hold((place for _src, place in job.extract_copier.roots), job)
             # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
@@ -1265,9 +1268,16 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
                 original.check(v)
             job.check_cancel()
             # à la corbeille, d'où Ctrl+Z la sort ; toujours NOTRE archive (pas un élément extrait à sa place)
-            for v in throw(job, [v for v in originals if _protected(v)]):
-                trail(job).thrown.append((placed(v), None))          # partage réseau : supprimée
-                os.remove(v)
+            left = throw(job, [v for v in originals if _protected(v)])
+
+            def remove():
+                for v in left:           # l'attente a pu être longue
+                    originals[v].check(v)
+                for v in left:
+                    trail(job).thrown.append((placed(v), None))
+                    os.remove(v)
+            if left:                     # partage réseau : supprimée
+                for_good(job, [place for _src, place in job.extract_copier.roots], remove)
     return dest
 
 

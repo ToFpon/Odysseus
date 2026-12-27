@@ -1980,6 +1980,41 @@ class SidebarNasTest(_Quiet):
         self.assertEqual((tree(self.d), tree(self.nas), len(SAID)), ({"doc": "doc"}, {"doc": "doc"}, 1))
         self.assertEqual(cases.LOG[-1][1], "cancelled")
 
+    def test_tool_deletes_last(self):
+        """Compresser ou extraire sur ce NAS en supprimant l'original, qui y est aussi : pas de corbeille, il partait pour de bon
+        alors que ce qu'on en avait tiré n'était encore que dans la mémoire du serveur. Une seule attente par tâche."""
+        for what in ("gardé", "perdu", "annulé"):
+            for tool in ("compresser", "une par élément", "extraire"):
+                d, waited = tempfile.mkdtemp(dir=self.nas), []
+                for f in ("note", "P/doc"):
+                    write(f"{d}/{f}", f * 50_000)
+                names = [f"{d}/note", f"{d}/P"]
+                if tool == "une par élément":
+                    names.append(f"{d}/P/doc")           # dossier et contenu, choisis ensemble (résultats de recherche)
+                if tool == "extraire":
+                    Host()._run_create(names, f"{d}/x.zip", archive.CreateOptions(fmt="zip", level=1), False)
+                    shutil.rmtree(f"{d}/P"), os.remove(f"{d}/note")
+                before = set(tree(d))
+
+                def outwait(_job):
+                    waited.append(before <= set(tree(d)))
+                    if what == "annulé":
+                        raise fileops.Cancelled
+                    for p in sorted(set(tree(d)) - before)[-1:] if what == "perdu" else ():     # la bonne taille, et rien
+                        size = os.path.getsize(f"{d}/{p}")
+                        with open(f"{d}/{p}", "wb") as f:
+                            f.write(bytes(size))
+                cases.LOG.clear()
+                with self.subTest(what, tool=tool), mock.patch.object(fileops, "outwait", outwait):
+                    if tool == "extraire":
+                        Host()._extract_one(f"{d}/x.zip", archive.ExtractOptions(dest=d, delete_after=True))
+                    else:
+                        Host()._run_create(names, f"{d}/x.zip", archive.CreateOptions(fmt="zip", level=1, delete_after=True),
+                                           tool == "une par élément")
+                    self.assertEqual((waited, before & set(tree(d))), ([True], set() if what == "gardé" else before))
+                    self.assertEqual([e[1] for e in cases.LOG if e[0] == "job"][-1:],
+                                     [{"gardé": "done", "perdu": "failed", "annulé": "cancelled"}[what]])
+
     def test_put_elsewhere_there(self):
         """Renommées par nous sur le NAS pendant ces deux minutes, les copies sont suivies."""
         write(f"{self.d}/Vacances/a", "a"), write(f"{self.d}/Vacances/b", "b")

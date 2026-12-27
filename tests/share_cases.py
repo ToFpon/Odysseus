@@ -191,6 +191,31 @@ class OnShare:
             self.run_job(lambda j: fileops.move_new(f"{other.path}/film", f"{self.far}/film", j))
         self.assertEqual((ours.call_count, self.tree(), sorted(os.listdir(other.root))), (1, {"film": 4000}, ["Lot", "note"]))
 
+    def test_delete_after(self):
+        """Compresser sur le serveur en supprimant l'original, qui y est aussi, sans corbeille : il attend que l'archive soit
+        vraiment écrite, et reste si elle ne l'a pas été."""
+        if self.kind == "ftp":
+            self.skipTest("rangés sur un FTP, 7-Zip ne sait pas les lire")
+        for what in ("gardée", "coupée", "perdue"):
+            for name in ("note", "P/doc"):
+                write(f"{self.there}/{what}/{name}", os.urandom(90_000))
+        for what, spoil in (("gardée", None), ("coupée", lambda p: os.truncate(p, 100)), ("perdue", os.remove)):
+            there, far, waited = f"{self.there}/{what}", f"{self.far}/{what}", []
+
+            def outwait(_job):
+                waited.append(sorted(os.listdir(there)))
+                if spoil:
+                    spoil(f"{there}/x.zip")
+
+            def work(job):
+                archive.create(job, [f"{far}/note", f"{far}/P"], f"{far}/x.zip",
+                               archive.CreateOptions(fmt="zip", delete_after=True))
+                fileops.leave(job)
+            with self.subTest(what), mock.patch.object(fileops, "outwait", outwait):
+                self.run_job(work, "failed" if spoil else "done")
+                self.assertEqual((waited, sorted(set(os.listdir(there)) - {"x.zip"})),
+                                 ([["P", "note", "x.zip"]], ["P", "note"] if spoil else []))
+
     def test_by_its_address(self):
         """Par GIO (NAS ouvert sans chemin FUSE, éléments venus de Drive) : un vieux nom, pas en UTF-8, arrêtait tout, et ce
         qu'on avait copié avant était retiré d'ici sans laisser au serveur le temps d'écrire ; une panne imprévue, pareil."""
