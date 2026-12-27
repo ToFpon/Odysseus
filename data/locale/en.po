@@ -688,10 +688,11 @@ msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes
 msgstr[0] "{0} item moved; its original waits in the trash for two minutes"
 msgstr[1] "{0} items moved; their originals wait in the trash for two minutes"
 
-msgid "Le serveur finit d'écrire sur son disque… encore {0} seconde"
-msgid_plural "Le serveur finit d'écrire sur son disque… encore {0} secondes"
-msgstr[0] "The server is finishing writing to its disk… {0} second left"
-msgstr[1] "The server is finishing writing to its disk… {0} seconds left"
+msgid "Le serveur finit d'écrire"
+msgstr "The server is still writing"
+
+msgid "Les originaux attendent que tout soit sur son disque"
+msgstr "The originals wait until everything is on its disk"
 
 msgid "Votre original est resté à la corbeille"
 msgid_plural "Vos originaux sont restés à la corbeille"

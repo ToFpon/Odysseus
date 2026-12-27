@@ -7053,7 +7053,9 @@ def originaux_a_la_corbeille(win):
     corbeille ; ses copies toujours là, même rangées ailleurs par nous, ils en sortent seuls ; sinon ils y restent, et c'est
     dit. Ctrl+Q entre-temps : Odysseus finit d'abord."""
     from odysseus.backend import fileops, fsinfo
+    from odysseus.backend.engine import Job
     from odysseus.ui import actions_files
+    from odysseus.ui.jobs import JobRow
     if GVFSD is None or not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
         print("- pas de trash:/// (ODYSSEUS_UI_GVFS=1) ou pas de second disque : étape sautée")
         return
@@ -7062,6 +7064,10 @@ def originaux_a_la_corbeille(win):
     fsinfo.unsure, fileops.ASIDE_S = lambda path: path.startswith(nas), 2
     thrown, toasts, toast = os.path.join(GLib.get_user_data_dir(), "Trash", "files"), [], actions_files.toast
     actions_files.toast = lambda _w, text, *a_, **k: toasts.append(text)
+    job = Job("", None)
+    job.state, job.started = "running", time.time() - 4
+    job.progress(0.9, "ça écrit", 115)
+    check("1 min 55 s" in (text := JobRow(job).status.get_text()), f"pas de corbeille, l'opération attend : le vrai temps restant ({text})")
 
     def pack(name):
         base = tempfile.mkdtemp(dir=D, prefix="serveur ")
@@ -7133,8 +7139,9 @@ def originaux_a_la_corbeille(win):
             daemon=True).start()
         yield Wait(45, until=lambda: got)
         out = got[0].stdout.strip().splitlines()[-1:] if got else []
-        check(out == ["True 0 True False"] and "CRITICAL" not in got[0].stderr,
-              f"Ctrl+Q : plus de fenêtre, il reste le temps qu'il faut, puis s'arrête ({out}, {got and got[0].stderr[-300:]})")
+        said = [line for r in got for line in r.stderr.splitlines() if "CRITICAL" in line and "accessibility bus" not in line]
+        check(out == ["True 0 True False"] and not said,
+              f"Ctrl+Q : plus de fenêtre, il reste le temps qu'il faut, puis s'arrête ({out}, {said})")
     finally:
         fsinfo.unsure, fileops.ASIDE_S = real, delay
         actions_files.toast = toast

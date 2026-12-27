@@ -695,10 +695,11 @@ msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes
 msgstr[0] "{0} Objekt verschoben; das Original bleibt zwei Minuten im Papierkorb"
 msgstr[1] "{0} Objekte verschoben; die Originale bleiben zwei Minuten im Papierkorb"
 
-msgid "Le serveur finit d'écrire sur son disque… encore {0} seconde"
-msgid_plural "Le serveur finit d'écrire sur son disque… encore {0} secondes"
-msgstr[0] "Der Server schreibt noch auf seine Festplatte… noch {0} Sekunde"
-msgstr[1] "Der Server schreibt noch auf seine Festplatte… noch {0} Sekunden"
+msgid "Le serveur finit d'écrire"
+msgstr "Der Server schreibt noch"
+
+msgid "Les originaux attendent que tout soit sur son disque"
+msgstr "Die Originale warten, bis alles auf seiner Festplatte ist"
 
 msgid "Votre original est resté à la corbeille"
 msgid_plural "Vos originaux sont restés à la corbeille"

@@ -700,10 +700,11 @@ msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes
 msgstr[0] "{0} item movido; o original espera dois minutos na lixeira"
 msgstr[1] "{0} itens movidos; os originais esperam dois minutos na lixeira"
 
-msgid "Le serveur finit d'écrire sur son disque… encore {0} seconde"
-msgid_plural "Le serveur finit d'écrire sur son disque… encore {0} secondes"
-msgstr[0] "O servidor está terminando de gravar no disco… falta {0} segundo"
-msgstr[1] "O servidor está terminando de gravar no disco… faltam {0} segundos"
+msgid "Le serveur finit d'écrire"
+msgstr "O servidor ainda está gravando"
+
+msgid "Les originaux attendent que tout soit sur son disque"
+msgstr "Os originais aguardam até que tudo esteja no disco dele"
 
 msgid "Votre original est resté à la corbeille"
 msgid_plural "Vos originaux sont restés à la corbeille"

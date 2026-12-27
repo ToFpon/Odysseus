@@ -172,6 +172,25 @@ class OnShare:
         self.test_originals_wait_in_the_trash([("film.mkv", lambda p: os.truncate(p, 70_000))])
 
 
+    def test_to_another_nas(self):
+        """D'un NAS à un autre, d'un téléphone à un NAS : un seul « disque » pour le noyau. Un fichier choisi seul passait pour
+        un simple renommage : GVfs le copiait, et supprimait aussitôt l'original. Pareil pour Ctrl+Z."""
+        other = fake_share.Share("ftp", tempfile.mkdtemp(dir=BASE))
+        other.mount()
+        self.addCleanup(other.shutdown)
+        for name in ("Lot/a", "film", "note"):
+            write(f"{self.there}/{name}", name.encode() * 1000)
+        write(f"{other.root}/note", b"ancienne")
+        waited, real = [], fileops._copy_whole
+        with mock.patch.object(fileops, "outwait", lambda _job: waited.append(sorted(self.tree()))):
+            res = self.run_job(lambda j: fileops.transfer(j, [f"{self.far}/{n}" for n in ("Lot", "film", "note")], other.path,
+                                                          lambda c: ("replace", False), True)).result
+        self.assertEqual((res.errors, waited, self.tree(), sorted(os.listdir(other.root)), os.path.getsize(f"{other.root}/note")),
+                         ([], [["Lot/a", "film", "note"]], {}, ["Lot", "film", "note"], 4000))
+        with mock.patch.object(fileops, "_copy_whole", side_effect=real) as ours:
+            self.run_job(lambda j: fileops.move_new(f"{other.path}/film", f"{self.far}/film", j))
+        self.assertEqual((ours.call_count, self.tree(), sorted(os.listdir(other.root))), (1, {"film": 4000}, ["Lot", "note"]))
+
     def test_by_its_address(self):
         """Par GIO (NAS ouvert sans chemin FUSE, éléments venus de Drive) : un vieux nom, pas en UTF-8, arrêtait tout, et ce
         qu'on avait copié avant était retiré d'ici sans laisser au serveur le temps d'écrire ; une panne imprévue, pareil."""

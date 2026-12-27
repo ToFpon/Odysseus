@@ -1820,6 +1820,19 @@ class SidebarNasTest(_Quiet):
     def move(self, *names):
         self.w.run_transfer([f"{self.d}/{n}" for n in names], self.nas, move=True)
 
+    def test_waiting_is_shown(self):
+        """Deux minutes sans que rien bouge : on croirait Odysseus planté. La barre va au bout, avec le vrai temps restant (il
+        était estimé d'après elle : « ≈ 4 s »)."""
+        job, seen = Job("", None), []
+        job.subscribe(lambda j: seen.append((round(j.fraction, 2), j.left)))
+        step = job.part(0.5, 0.5)
+        step.fraction = 0.5
+        with mock.patch.object(fileops, "ASIDE_S", 4), mock.patch.object(job._cancel, "wait", lambda _s: False):
+            fileops.outwait(step)
+        self.assertEqual(seen, [(0.75, 4), (0.81, 3), (0.88, 2), (0.94, 1)])
+        job.progress(1.0)
+        self.assertIsNone(job.left)
+
     def waiting(self) -> dict:
         """Ce qui attend à la corbeille, sous son nom d'avant (elle numérote les homonymes)."""
         out = {}
@@ -1960,8 +1973,9 @@ class SidebarNasTest(_Quiet):
         """« Annuler » pendant cette attente : les originaux restent, leurs copies aussi, et c'est dit."""
         write(f"{self.d}/doc", "doc")
         refuse = GLib.Error.new_literal(Gio.io_error_quark(), "pas de corbeille", Gio.IOErrorEnum.NOT_SUPPORTED)
+        real = fileops.outwait
         with mock.patch.object(fileops, "_to_trash", side_effect=refuse), \
-                mock.patch.object(fileops, "ntr", side_effect=lambda one, *_n: af.manager.current.cancel() or one):
+                mock.patch.object(fileops, "outwait", lambda job: job.cancel() or real(job)):
             self.move("doc")
         self.assertEqual((tree(self.d), tree(self.nas), len(SAID)), ({"doc": "doc"}, {"doc": "doc"}, 1))
         self.assertEqual(cases.LOG[-1][1], "cancelled")

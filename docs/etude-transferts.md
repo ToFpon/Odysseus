@@ -81,6 +81,10 @@ sont relus là-bas) et s'il n'y a rien de plus dans les originaux. Sinon ils y r
 - Fermer la fenêtre n'y change rien, Odysseus reste jusque-là ; session fermée ou PC éteint, ils restent à la corbeille.
 - Là où il n'y a pas de corbeille (un téléphone, un autre NAS, un disque plein), et depuis Google Drive, où « supprimé » veut dire
   pour de bon, c'est l'opération elle-même qui attend les deux minutes avant de vérifier et de retirer ; « Annuler » garde tout.
+- Un fichier choisi **seul**, déplacé d'un tel NAS à un autre ou d'un téléphone vers un NAS, ne passait pas par la copie
+  d'Odysseus : pour Linux, tout ce qui est dans la barre latérale est sur un même « disque ». GVfs le copiait, puis supprimait
+  aussitôt l'original, sans rien vérifier. Trouvé en regardant la barre d'avancement ; il est maintenant copié, relu et gardé
+  comme le reste.
 - Ce que ça coûte : la place n'est rendue qu'au bout de deux minutes.
 
 ### Odysseus tué net

@@ -580,8 +580,13 @@ puis s'arrête ; session fermée : ils restent à la corbeille. Sorti de là ou 
 sa fiche .trashinfo, lue par nous ; avec un dock, GVfs redit un moment l'ancienne).
 Pas de corbeille ici (téléphone, autre NAS, disque plein), ou depuis Google Drive, où supprimé veut dire pour de bon : c'est
 l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; « Annuler », ou une panne
-imprévue (`test_by_its_address`), garde tout, des deux côtés. Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la
-corbeille ; sans corbeille, ou depuis Drive, ils n'attendent pas.
+imprévue (`test_by_its_address`), garde tout, des deux côtés. Pendant ce temps, la barre avance et dit le vrai temps restant
+(`Job.left` ; estimé d'après elle, c'était « ≈ 4 s »). Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la corbeille ; sans
+corbeille, ou depuis Drive, ils n'attendent pas.
+D'UN NAS À UN AUTRE, D'UN TÉLÉPHONE À UN NAS : gvfsd-fuse n'est qu'un montage, tout y a le même st_dev. Un fichier choisi seul
+passait donc pour un simple renommage, que GVfs mène en copiant puis en supprimant aussitôt l'original : ni contrôle, ni attente,
+ni avancement, ni « Annuler » (3.0.0 et avant ; un dossier passait bien par notre copie) → `fsinfo.apart` : traités comme deux
+disques dès `_transfer`, et `_rename_new` refuse (EXDEV), pour Ctrl+Z (`test_to_another_nas`). Jamais `st_dev` seul.
 Ce que ça se voit : le compteur de la corbeille monte deux minutes, la place ne se libère qu'après, et éjecter la clé d'où l'on
 déplaçait pose la question de la corbeille. Testé : `SidebarNasTest`, `test_originals_*` (vrais WebDAV, FTP, SFTP),
 `test_to_a_sidebar_nas` (Drive), `originaux_a_la_corbeille` d'ui_smoke, marathon `--comme=barre`, `epreuve apres … smb` (vrai Samba,

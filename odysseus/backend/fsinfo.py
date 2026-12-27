@@ -349,6 +349,13 @@ def volume_key(path: str) -> str:
     return point
 
 
+def apart(a: str, b: str) -> bool:
+    """Deux partages, un téléphone et un NAS : un seul « disque » pour le noyau (st_dev de gvfsd-fuse). Renommer un fichier de
+    l'un à l'autre, GVfs le fait en copiant, puis en supprimant aussitôt l'original : sans rien vérifier ni attendre, sans
+    avancement ni « Annuler »."""
+    return is_gvfs(b) and volume_key(a) != volume_key(b)
+
+
 _stalled: dict[str, threading.Thread] = {}     # point de montage → fil resté bloqué dessus
 
 

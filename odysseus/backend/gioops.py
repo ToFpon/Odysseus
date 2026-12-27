@@ -19,7 +19,7 @@ from gi.repository import Gio, GLib
 from ..i18n import tr
 from . import fsinfo, scanner
 from .engine import Cancelled, Job
-from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Place, Result,
+from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
                       _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children, flush_to_disk,
                       gio_state, interruption, landed, must_hold, outwait, placed as marked, really_there, remake_home,
                       same_state, seal, snapshot, split_ext, take_back, untouched, vacant, why)
@@ -528,7 +528,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
                 missed = [(s, silent)]
             if not missed:
                 if len(entries) > 1:
-                    job.progress(done, tr("Vérification des copies…"))
+                    job.progress(done if waiting is None else None, tr("Vérification des copies…"))
                 if dst.is_native():
                     flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
                     must_hold([dst.get_path()], job)
@@ -545,7 +545,8 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
         res.new_moves.extend((vacant(spot(a, names.get(a, name))), spot(b)) for a, b in moved
                              if not any(up in gone for up in _above(a)))
     try:
-        _move_all(job, sources, folder, title, res, taken, settle if waiting is None else lambda *item: waiting.append(item))
+        _move_all(job if waiting is None else job.part(0, READ_BACK), sources, folder, title, res, taken,
+                  settle if waiting is None else lambda *item: waiting.append(item))
         if waiting:
             outwait(job)
             with contextlib.suppress(GLib.Error):     # d'un FTP, GVfs redit sinon les tailles qu'il connaissait

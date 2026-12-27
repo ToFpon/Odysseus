@@ -122,9 +122,9 @@ class JobRow(Gtk.ListBoxRow):
         j = self.job
         self.icon.set_from_icon_name(STATE_ICONS.get(j.state, "emblem-default-symbolic"))
         status = j.status.partition("\n")[0]        # une ligne : l'alerte de fin dit le reste
-        if j.state == "running" and j.fraction > 0.01 and j.started:
+        if j.state == "running" and (j.left or j.fraction > 0.01 and j.started):
             elapsed = time.time() - j.started
-            remaining = elapsed / j.fraction - elapsed
+            remaining = j.left or elapsed / j.fraction - elapsed
             if remaining > 2:
                 m, s = divmod(int(remaining), 60)
                 status += tr('  ·  ≈ {m} min {s:02d} s restantes').format(m=m, s=s) if m else tr('  ·  ≈ {s} s restantes').format(s=s)

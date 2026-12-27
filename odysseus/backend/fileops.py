@@ -629,7 +629,7 @@ LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "
                  "standard::symlink-target", *DATES))
 GONE = (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY)
 VERIFY_S = 20                 # relire des copies : ce temps au plus, en tout
-READ_BACK = 0.75              # ce que prend la copie dans la barre ; le reste, à tout relire (`_Copier.read_back`)
+READ_BACK = 0.75              # ce que prend la copie dans la barre ; le reste, à tout relire (`_Copier.read_back`), à attendre
 SPOT, SPOTS = 64 * 1024, 100  # ou seulement ces morceaux-là (`probe`)
 ASIDE_S = 120                 # ce que met un serveur, largement, à écrire sur son disque ce qu'il a en mémoire (`let_go`)
 NO_TRASH = (Gio.IOErrorEnum.NOT_SUPPORTED, Gio.IOErrorEnum.NO_SPACE, Gio.IOErrorEnum.FILENAME_TOO_LONG)
@@ -1201,6 +1201,7 @@ class _Copier:
         self.stream = False          # clé, disque externe, réseau : écrire au rythme du support (_flush_range)
         self.doubt = False           # clé, carte, disque USB : à relire avant de retirer un original (`read_back`)
         self.unsure = False          # serveur qui peut encore tout perdre : les originaux attendent (`set_aside`, `outwait`)
+        self.waits = False           # … ici même, dans l'opération : un téléphone, un autre NAS n'ont pas de corbeille
         self.outlived = False        # … et ont attendu : a-t-il toujours les copies ?
         self.aside: list = []        # voir Result.aside
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
@@ -1233,7 +1234,7 @@ class _Copier:
             status += tr(" · fichier {0} sur {1}").format(min(self.done_files + 1, self.files), self.files)
         if speed > 0 and elapsed > 1:
             status += f" · {human_size(speed)}/s"
-        self.job.progress(self.done / self.total * (READ_BACK if self.doubt else 1), status)
+        self.job.progress(self.done / self.total * (READ_BACK if self.doubt or self.unsure and self.waits else 1), status)
 
     def _around(self, dst: str) -> Callable[[], Optional[dict]]:
         """Question sur dst : ce que contient alors son dossier, {nom : (taille, date)}. Clé, NAS : un document qu'on y
@@ -2137,7 +2138,9 @@ def _rename_new(src: str, dst: str):
     """os.rename qui n'écrase jamais : FileExistsError si dst existe, même apparu à l'instant (renameat2
     RENAME_NOREPLACE). Là où ce n'est pas géré (NFS, FUSE), vérification juste avant ; et pour un fichier à nous, un
     second nom, que le serveur refuse si celui-ci est pris : deux PC copient au même endroit en même temps."""
-    if fsinfo.is_gvfs_device(dst) and fsinfo.volume_key(src) == fsinfo.volume_key(dst):
+    if fsinfo.apart(src, dst):
+        raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), src)
+    if fsinfo.is_gvfs_device(dst):
         return _rename_on_device(src, dst)
     if not _rename2(src, dst, _RENAME_NOREPLACE) and not (
             os.path.basename(src).startswith(".odysseus-") and _second_name(src, dst)):
@@ -3123,6 +3126,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
     copier.stream = not copier.gio_device and fsinfo.is_removable_or_slow(there)
     copier.doubt = move and fsinfo.may_lie(there)
     copier.unsure, copier.aside = move and fsinfo.unsure(there), res.aside
+    copier.waits = any(map(fsinfo.is_gvfs, sources))
     copier.waiting = sources
 
     def ours(src: str) -> bool:
@@ -3145,7 +3149,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
             if not ours(src):
                 continue
             try:
-                same = os.lstat(src).st_dev == dest_dev
+                same = os.lstat(src).st_dev == dest_dev and not fsinfo.apart(src, there)
             except OSError as e:
                 res.errors.append((src, e.strerror or str(e)))
                 continue
@@ -3430,10 +3434,11 @@ def find_aside(job: Job, res: Result):
 def outwait(job: Job):
     """Pas de corbeille où garder les originaux (téléphone, autre NAS, disque plein) : c'est l'opération qui attend que le
     serveur ait tout écrit. « Annuler » : ils restent."""
+    # Traducteurs : court, « ≈ 1 min 55 s restantes » suit. Le serveur (NAS) a tout reçu, mais pas encore tout écrit
+    start, status = job.fraction, tr("Le serveur finit d'écrire")
+    status += "\n" + tr("Les originaux attendent que tout soit sur son disque")
     for left in range(ASIDE_S, 0, -1):
-        # Traducteurs : le serveur (NAS) finit d'écrire ce qu'on vient d'y déplacer ; ensuite, les originaux seront retirés
-        job.progress(None, ntr("Le serveur finit d'écrire sur son disque… encore {0} seconde",
-                               "Le serveur finit d'écrire sur son disque… encore {0} secondes", left).format(left))
+        job.progress(1 - (1 - start) * left / ASIDE_S, status, left)
         if job._cancel.wait(1):
             raise Cancelled
 

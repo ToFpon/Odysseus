@@ -175,6 +175,7 @@ class Job:
     closed: bool = False            # la fenêtre en a tiré les conséquences : piles, panneaux… (FileActions._run)
     shared: dict = field(default_factory=dict)      # commun à ses étapes : ce qu'elle laisse (fileops.trail)
     entry: Optional[tuple] = None   # son entrée d'annulation (FileActions.run_tool)
+    left: Optional[int] = None      # secondes restantes, si on les connaît ; sinon la fenêtre les estime
 
     # -- notifications ---------------------------------------------------
     def subscribe(self, cb: Callable[["Job"], None]):
@@ -187,11 +188,12 @@ class Job:
             except Exception:
                 pass
 
-    def progress(self, fraction: Optional[float] = None, status: Optional[str] = None):
+    def progress(self, fraction: Optional[float] = None, status: Optional[str] = None, left: Optional[int] = None):
         if fraction is not None:
             self.fraction = max(0.0, min(1.0, fraction))
         if status is not None:
             self.status = status
+        self.left = left
         self._notify()
 
     def check_cancel(self):
@@ -227,7 +229,7 @@ class Job:
         step = Job(self.title, self.func)
         for name in ("_cancel", "_on_cancel", "_procs", "commands", "log", "shared"):
             setattr(step, name, getattr(self, name))
-        step.subscribe(lambda s: self.progress(start + span * s.fraction, prefix + s.status))
+        step.subscribe(lambda s: self.progress(start + span * s.fraction, prefix + s.status, s.left))
         return step
 
     # -- exécution -------------------------------------------------------
