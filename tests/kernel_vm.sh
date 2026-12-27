@@ -12,6 +12,7 @@
 #       [--collegue : l'autre programme est sur un autre PC] [--lien : par un raccourci]
 #   tests/kernel_vm.sh run '. /partage/support.sh; support exfat cle; ls -la /mnt/cle' [secondes]
 #   PLUS='-drive file=disque.img,format=raw,if=virtio' devant start : un disque de plus, qui dure (couper le courant…)
+#   MEMOIRE=6000 devant start : en Mo ; deux machines à la fois n'en demandent pas plus
 #   tests/kernel_vm.sh epreuve … (trials.sh) : que reste-t-il des fichiers déplacés, par mv, nautilus, odysseus…
 #       cle boucle exfat mv nautilus odysseus     vers une clé qui ment (fake_key.py) ; CLE=1 devant start
 #       arrache ntfs-3g 1 mv odysseus             un disque débranché une seconde après la fin
@@ -111,15 +112,15 @@ C
   for _i in $(seq 20); do ss -ltn | grep -q ':445 ' && return; sleep 0.5; done
 }
 nfs() {          # un vrai serveur NFS 4.2 ; /srv/nfs : ce qu'il a vraiment
-  mountpoint -q /srv/nfs && return
+  [ "$(cat /proc/fs/nfsd/threads 2> /dev/null || echo 0)" = 0 ] || return 0
   modprobe nfsd; mkdir -p /proc/fs/nfsd /var/lib/nfs/{rpc_pipefs,v4recovery} /run/rpcbind
   mountpoint -q /proc/fs/nfsd || mount -t nfsd nfsd /proc/fs/nfsd
-  mount -t rpc_pipefs sunrpc /var/lib/nfs/rpc_pipefs
+  mountpoint -q /var/lib/nfs/rpc_pipefs || mount -t rpc_pipefs sunrpc /var/lib/nfs/rpc_pipefs
   disk /srv/nfs
   touch /var/lib/nfs/{etab,rmtab}
   exportfs -i -o rw,no_root_squash,insecure,no_subtree_check,fsid=0,sync 127.0.0.1:/srv/nfs
   echo 10 > /proc/fs/nfsd/nfsv4leasetime; echo 10 > /proc/fs/nfsd/nfsv4gracetime       # au lieu de 90 s
-  rpc.nfsd -N 3 -V 4 -V 4.2 8; rpc.mountd -N 3
+  rpc.nfsd -N 3 -V 4 -V 4.2 8; pgrep -x rpc.mountd > /dev/null || rpc.mountd -N 3
 }
 serve() { case $1 in cifs) nas;; nfs) nfs;; esac; }
 simple() {       # simple CODE commande… : en simple utilisateur, dans une copie du code. as_root lui rend root pour monter
@@ -138,7 +139,7 @@ support() {
         mount -t cifs "//127.0.0.1/nas/$2" "$to" -o guest,$o,iocharset=utf8 && break; sleep 0.5; done
       mkdir -p "/autre/$2"                 # le même, vu d'un autre PC : une connexion à lui, à qui Samba parle à part
       mount -t cifs "//127.0.0.1/nas/$2" "/autre/$2" -o guest,$o,iocharset=utf8,nosharesock,actimeo=0;;
-    nfs) mount -t nfs -o vers=4.2 "127.0.0.1:/$2" "$to";;
+    nfs) for _i in $(seq 40); do mount -t nfs -o vers=4.2 "127.0.0.1:/$2" "$to" 2> /dev/null && break; sleep 0.5; done;;
     *) rm -f "$img"; truncate -s "${3:-300M}" "$img";;&
     vfat) mkfs.vfat -F 32 "$img" > /dev/null
       o+=,$rights,codepage=437,iocharset=iso8859-1,shortname=mixed,showexec,utf8,flush
@@ -181,7 +182,7 @@ case $1 in
       PLUS+=" -device qemu-xhci -drive if=none,id=cle,file=nbd:unix:$BANC/cle.sock,format=raw,cache=none"
       PLUS+=" -device usb-storage,drive=cle,removable=on"
     fi
-    setsid qemu-system-x86_64 -accel tcg,thread=multi -cpu max,la57=off -smp 4 -m 9216 -nographic -no-reboot -net none \
+    setsid qemu-system-x86_64 -accel tcg,thread=multi -cpu max,la57=off -smp 4 -m "${MEMOIRE:-9216}" -nographic -no-reboot -net none \
       -kernel "$BANC"/noyau/boot/vmlinuz-* -initrd "$BANC/initrd.img" \
       -append "console=ttyS0 loglevel=4 panic=5 mitigations=off" \
       -virtfs local,path=/,mount_tag=hote,security_model=passthrough,readonly=on,multidevs=remap \

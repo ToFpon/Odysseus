@@ -66,8 +66,9 @@ arrache() {      # arrache TYPE SECONDES PROGRAMME… : disque débranché (ou c
     N=$(blockdev --getsz "$L"); echo "0 $N linear $L 0" | dmsetup create arrache; blank $fs $dev; plug $fs $dev
     $trial prepare 40 1000000 1 62914560; sleep 6; echo "== $fs, $prog : débranché $after s après la fin"; through $to $prog; sleep "$after"
     turn arrache error; pkill -9 -x ntfs-3g; for _i in $(seq 60); do umount $to 2> /dev/null; mountpoint -q $to || break; sleep 0.1; done
-    blockdev --flushbufs $dev 2> /dev/null; echo 3 > /proc/sys/vm/drop_caches; sleep 1; turn arrache "linear $L 0"
-    plug $fs $dev 2> /dev/null || { echo "  la clé ne se remonte pas : elle est restée marquée « en cours d'usage »"; mount -o force $dev $to; }
+    echo 3 > /proc/sys/vm/drop_caches; sleep 1; dmsetup remove --retry arrache      # un disque neuf pour le noyau, sans ses erreurs
+    echo "0 $N linear $L 0" | dmsetup create arrache
+    plug $fs $dev 2> /dev/null || { echo "  la clé ne se remonte pas ; réparée, elle rend :"; ntfsfix -d $dev 2>&1 | sed 's/^/    /'; plug $fs $dev; }
     $trial count $to; umount $to; dmsetup remove arrache; losetup -d "$L"
   done
 }

@@ -551,7 +551,8 @@ une erreur (3.0.0 et avant) :
   là-bas (`copy_file`) ; pendant un outil → aucun original ne part (`away`, compté depuis le début de la tâche).
 - JUSTE APRÈS la fin : le dernier fichier sous son nom caché. Ni syncfs ni fsync d'un dossier ne demandent rien au serveur →
   `keep_names`, à la fin de `flush_to_disk` : un fichier vide mis sur son disque y met tous les noms donnés avant (ext4, XFS,
-  btrfs, ZFS). À côté de ce qu'on vient de poser, pas dedans : un dossier déplacé en perdrait sa date. sshfs aussi.
+  btrfs, ZFS). À côté de ce qu'on vient de poser, pas dedans : un dossier déplacé en perdrait sa date. sshfs aussi (essayé). Le
+  courant coupé dans les secondes qui suivent, ce fichier vide, `.odysseus-noms-…`, peut y rester : rien à faire, sans gravité.
 - APRÈS UN OUTIL : l'archive vide, les originaux à la corbeille (partis pour de bon, là où il n'y en a pas). fsync ne demande rien
   non plus pour un fichier ouvert en LECTURE, et dit que c'est fait (parfois, par chance, le noyau le tient encore ouvert en écriture : une seconde, si le serveur accorde des
   « leases ») → `fsinfo.fsync`, et `must_hold` pour tout ce que l'outil a écrit. Tout nouvel outil passe donc sa tâche :
