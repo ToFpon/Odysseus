@@ -1346,6 +1346,14 @@ class FsInfoTest(unittest.TestCase):
             clock[0] += 0.01
             fsinfo.look_again()
             self.assertEqual(looked(48), 1, "une question vient de rester ouverte")
+            with mock.patch.object(os, "scandir", lambda p: clock.append(clock.pop() + 1) or reads.append(p) or scandir(p)):
+                reads.clear()                              # dix mille fichiers : une seconde pour le lire
+                for i in range(40):                        # un outil, qui vérifie chacun de ceux qu'il réécrit
+                    write(f"{d}/{i}.neuf", "x")
+                    clock[0] += 0.1
+                    fsinfo.look_again()
+                    fsinfo.ask_server(f"{d}/{i}")
+                self.assertLess(len(reads), 5)
             write(f"{d}/neuf", "x")                        # à nous, posé depuis : relu
             fsinfo.ask_server(f"{d}/neuf")
             os.rename(f"{d}/neuf", f"{d}/0")

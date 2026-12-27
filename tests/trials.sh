@@ -128,10 +128,12 @@ echange() {      # echange PROGRAMME… : NFS ; on déplace vers ici un film, hu
   for prog in "$@"; do
     support nfs echange; mkdir $far/{essai,rangees,neuves}; rm -rf $to; mkdir $to; lost=0
     head -c 60M /dev/urandom | tee "$far/essai/0 film.mkv" > "$far/essai/z film.mkv"
-    for n in $(seq 8); do echo "ancienne $n" > $far/essai/note$n; echo "nouvelle $n" > $far/neuves/$n; done
+    for n in $(seq 8); do echo "version $n" > $far/essai/note$n; echo "nouvelle version $n" > $far/neuves/$n; done
     sync; ls -l $ICI > /dev/null; echo "== nfs, $prog : huit documents échangés par un collègue"
-    $trial colleague $far $to & through $to $prog > /tmp/dit; wait; cat /tmp/dit; rm -f {$far/essai,$to}/*.mkv
-    for n in $(seq 8); do grep -rqsx "nouvelle $n" $far $to ~/.local/share/Trash || lost=$((lost + 1)); done
+    rm -f /tmp/pret; $trial colleague $far $to & until [ -e /tmp/pret ]; do sleep 0.1; done
+    through $to $prog > /tmp/dit; wait; cat /tmp/dit
+    find $far $to ~/.local/share/Trash -type f -size -2 -exec cat {} + > /tmp/reste
+    for n in $(seq 8); do grep -qx "nouvelle version $n" /tmp/reste || lost=$((lost + 1)); done
     echo "  ses versions : $(cat $to/note* 2> /dev/null | grep -c nouvelle) arrivées ici, PERDUES : $lost"
   done; tc qdisc del dev lo root
 }

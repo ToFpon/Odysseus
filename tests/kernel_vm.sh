@@ -18,6 +18,7 @@
 #       arrache ntfs-3g 1 mv odysseus             un disque débranché une seconde après la fin
 #       pendant cifs 420 mv odysseus              le NAS perd le courant quand 420 Mo sont arrivés, et redémarre
 #       apres cifs 1 btrfs odysseus archive smb   une seconde après la fin ; son disque est en btrfs (cifs, nfs, sshfs)
+#       echange mv odysseus                       en NFS, un collègue met les siens à la place de ceux qu'on déplace
 #   SIMPLE=1 devant test ou marathon : en simple utilisateur, comme sur un vrai bureau, au lieu de root
 #   LIEN=1 devant test : le support est atteint par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos)
 #

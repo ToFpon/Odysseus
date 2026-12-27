@@ -269,7 +269,7 @@ def create(path: str, mode: int = 0o600) -> int:
     return unentrusted(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
 
 
-_listed: dict = {}       # dossier d'un NAS -> (son état, lu quand, pas relu avant, son disque, {nom : numéro})
+_listed: dict = {}       # dossier d'un NAS -> (son état, lu quand, en combien de temps, son disque, {nom : numéro})
 _doubt = 0.0             # ce qui a été lu avant ne suffit plus (`look_again`)
 
 
@@ -285,10 +285,11 @@ def _check_name(up: str, name: str) -> None:
 
 def _named(up: str, name: str, again: bool = False) -> bool:
     """L'élément que le noyau connaît sous ce nom est-il celui que le serveur y range ? Relu si up a changé, mais une fois
-    par rafale, et sans y passer plus d'un dixième du temps. again : même s'il paraît inchangé, sa date reste en retard sur
-    ce que nous venons d'y faire nous-mêmes."""
+    par rafale, et sans y passer plus d'un dixième du temps ; un tiers après `look_again`, qu'un outil appelle pour chaque
+    fichier : F8 dans dix mille fichiers d'un même dossier le relisait dix mille fois. again : même s'il paraît inchangé, sa
+    date reste en retard sur ce que nous venons d'y faire nous-mêmes."""
     now, known = time.monotonic(), _listed.get(up)
-    if again or known is None or now > known[2] or known[1] < _doubt:
+    if again or known is None or now - known[1] > (3 * known[2] if known[1] < _doubt else 11 * known[2] + 0.1):
         s = os.stat(up)
         state, numbers = (s.st_ino, s.st_mtime_ns, s.st_ctime_ns), known and known[4]
         if again or known is None or known[0] != state:
@@ -296,7 +297,7 @@ def _named(up: str, name: str, again: bool = False) -> bool:
                 numbers = {e.name: e.inode() for e in entries}
             if len(_listed) > 20 or sum(len(k[4]) for k in list(_listed.values())) > 50_000:
                 _listed.clear()
-        known = _listed[up] = state, now, now + 11 * (time.monotonic() - now) + 0.1, s.st_dev, numbers
+        known = _listed[up] = state, now, time.monotonic() - now, s.st_dev, numbers
     here, number = os.lstat(os.path.join(up, name)), known[4].get(name)
     if number is None and name.startswith("."):      # le nôtre ; ou que le serveur cache exprès (« .zfs », « .snapshot »)
         return True

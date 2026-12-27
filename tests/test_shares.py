@@ -34,9 +34,11 @@ class ShareProcessTest(unittest.TestCase):
 
 class ElsewhereTest(unittest.TestCase):
     def setUp(self):
+        from test_destructive import _purge_trash
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.here = os.path.realpath(folder.name)
+        self.addCleanup(_purge_trash, self.here)
         self.there = os.path.join(self.here, "là-bas")
         os.mkdir(self.there)
 

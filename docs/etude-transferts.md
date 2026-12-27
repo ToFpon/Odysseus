@@ -83,6 +83,31 @@ Tué à chaque étape de 14 opérations. 3.0.0 : 140 arrêts sur 213 laissaient 
 l'utilisateur lui-même ; aucun contenu perdu, mais il fallait savoir où chercher. Maintenant, 307 arrêts : tout est rangé au
 démarrage suivant.
 
+### Un document échangé par un collègue, sur un NAS en NFS
+
+Trouvé par le marathon : des gestes au hasard, pendant qu'un collègue range, enregistre et échange des fichiers depuis un autre PC.
+On déplace vers ici un film et huit documents ; pendant le film, il range les huit ailleurs et met ses nouvelles versions à leur
+place. Linux, de mémoire, ouvre encore les anciennes ; elles sont copiées, puis « note1 »… « note8 » sont effacés là-bas : ce sont
+les nouvelles.
+
+| Nouvelles versions perdues sur 8 | mv | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|---|
+| Linux 6.8 et 7.0 | 0 | 0 | 8 | **0** |
+
+`mv` et Nautilus y échappent ici par chance : ils retirent chaque original aussitôt copié, et ce premier retrait remet le noyau
+d'accord avec le serveur. Odysseus les retire tous à la fin, une fois sûr que tout est arrivé : plus prudent partout ailleurs, et
+c'était le piège.
+
+Le noyau a le droit d'être en retard, une minute au plus. Mais depuis un changement de Linux 6.19 (novembre 2025, commit
+`0f900f11002f`), déjà repris dans les noyaux d'Ubuntu 24.04, un fichier ouvert de cette façon lui fait croire que ce nom est
+garanti : il n'en démord plus pendant des minutes, même quand on exige qu'il redemande au serveur. Vérifié avec le seul `mv`, sur
+des noyaux d'origine : un collègue échange huit documents, un programme d'ici ouvre encore les anciens, et l'on déplace le tout plus
+d'une minute après. Linux 6.18 n'en perd aucun ; Linux 6.19 et 7.4 (le plus récent), huit sur huit, sans les avoir jamais lus.
+
+Maintenant, Odysseus ouvre les originaux sans que le serveur les confie à ce PC, et relit leur dossier avant de les retirer : la
+liste, elle, dit toujours vrai.
+Rien de plus à payer : 8 à 9 requêtes par fichier déplacé, au lieu de 9 à 11.
+
 ## Les pistes, une par une
 
 1. **Remplacement transactionnel.** `_swap_into` l'était déjà : le nouveau complet à côté, l'ancien mis de côté si le serveur le
@@ -140,6 +165,7 @@ Odysseus s'en charge :
 Dépend d'autrui, et reste écrit comme limite :
 - ce qu'une opération **précédente** avait mis sur une fausse clé, et que la suivante écrase ;
 - la mémoire propre à la clé, qui peut mentir une fois retirée ;
+- sur un NAS, un document échangé par un collègue contre un autre de même taille et de même date, à la nanoseconde près ;
 - un NAS dont le disque est usé, ou réglé pour répondre « écrit » sans écrire (« strict sync = no », NFS « async ») ;
 - un NAS ouvert par la barre latérale : ni GVfs ni la bibliothèque de Samba ne savent demander au serveur d'écrire sur son disque.
 
@@ -151,6 +177,7 @@ tests/kernel_vm.sh epreuve cle boucle exfat mv nautilus odysseus
 tests/kernel_vm.sh epreuve arrache vfat 1 cp copie nautilus-copie
 tests/kernel_vm.sh epreuve pendant cifs 420 mv odysseus
 tests/kernel_vm.sh epreuve apres cifs 1 ext4 odysseus archive smb
+tests/kernel_vm.sh epreuve echange mv nautilus odysseus
 python3.12 -m unittest discover -s tests -p test_unfinished.py       # Odysseus tué à chaque étape
 ```
 

@@ -81,6 +81,7 @@ def nautilus(to: str, how: str = ""):
 
 def colleague(far: str, to: str):
     """Le premier film est en route : il met sa version à la place des huit documents, d'un coup."""
+    pathlib.Path("/tmp/pret").touch()
     while sum(e.stat().st_size for e in os.scandir(to)) < 5e6:
         time.sleep(0.02)
     late = any("note" in name for name in os.listdir(to))

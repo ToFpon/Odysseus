@@ -859,10 +859,15 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   nouvelle effacée, sans un mot (3.0.0 et avant) ; de même pour « Supprimer définitivement », « Remplacer », « supprimer après »,
   F8, Ctrl+Z, dès qu'un programme d'ici (visionneuse, nos miniatures) avait ouvert le fichier entre-temps. Deux parades :
   `fsinfo.reading` ouvre un original sans qu'il soit confié (O_DIRECT, retiré aussitôt) ; `ask_server` LIT LE DOSSIER du fichier,
-  qui dit toujours vrai, et détrompe le noyau : une fois par rafale, un dixième du temps au plus, encore après une question ou un
-  outil s'il a changé (`look_again` : tout nouvel outil qui laisse un autre programme lire un original y passe avant de contrôler).
-  Le défaut est dans Linux : commit 0f900f11002f (6.19, novembre 2025), repris dans les 6.12 et dans les noyaux d'Ubuntu 24.04
-  (6.8.0-155 et 7.0.0-44 essayés), encore là aujourd'hui. Pas signalé.
+  qui dit toujours vrai, et détrompe le noyau : une fois par rafale, un dixième du temps au plus ; encore après une question ou un
+  outil, s'il a changé (`look_again`), un tiers du temps au plus : F8 dans dix mille fichiers d'un même dossier le relisait dix
+  mille fois. Tout nouvel outil qui laisse un autre programme lire un original passe par `look_again` avant de contrôler.
+  Le défaut est dans Linux : commit 0f900f11002f (novembre 2025), repris dans les 6.12 et dans les noyaux d'Ubuntu 24.04
+  (6.8.0-155 et 7.0.0-44 essayés). Noyaux d'origine essayés, sans délégation de dossiers : 6.18 sain ; 6.19 et 7.4, « mv »
+  lui-même supprime 8 documents sur 8 qu'il n'a jamais lus. Pas signalé. Épreuve « echange » du banc : 8 perdus sur 8 en 3.0.0,
+  aucun depuis ; mv et Nautilus y échappent, ils retirent chaque original aussitôt copié, ce qui détrompe le noyau.
+  LIMITE gardée, comme sur tout NAS : même taille et même date, à la nanoseconde. Le ctime la lèverait, mais il bouge tout seul :
+  Linux 7.0, fichier enregistré d'ici puis daté (cp -p, `settle_date`), 23 ms de moins une seconde après.
 - NFS DEPUIS LINUX 6.19 (« directory delegations » ; déjà le noyau d'une Ubuntu 24.04 à jour, il faut aussi un serveur récent) :
   d'un dossier que le serveur lui CONFIE (`fsinfo.delegates`), le noyau (1) tient le nom pour bon même rangé ailleurs par un
   collègue, un autre à sa place, FORCE_SYNC ou pas : seule la lecture du dossier qui le contient le détrompe →
