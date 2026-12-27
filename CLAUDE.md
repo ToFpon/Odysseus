@@ -558,10 +558,17 @@ une erreur (3.0.0 et avant) :
   « leases ») → `fsinfo.fsync`, et `must_hold` pour tout ce que l'outil a écrit. Tout nouvel outil passe donc sa tâche :
   `must_hold(…, job)`, après `flush_to_disk`.
 NFS n'a aucun des trois (essayé) : il ne répond qu'une fois les noms sur son disque, et le noyau renvoie ce qui s'est perdu.
-LIMITES, rien à faire d'ici : smb:// et sftp:// de la barre latérale (GVfs) — ni lui ni la bibliothèque de Samba ne savent
-demander au serveur d'écrire sur son disque : coupure une seconde après la fin, 41 perdus sur 41, 40 au bout de dix, aucun au
-bout de quarante ; Nautilus, pareil. Un NAS réglé pour ne pas obéir (« strict sync = no », NFS « async »), davfs2 et rclone, qui
-envoient plus tard.
+NAS DE LA BARRE LATÉRALE (smb://, sftp://, ftp://… de GVfs) : ni lui ni la bibliothèque de Samba ne savent demander au serveur
+d'écrire sur son disque. Coupure une seconde après la fin, 41 perdus sur 41, 40 au bout de dix, aucun au bout de quarante (ext4,
+btrfs) ; Nautilus, pareil. Donc (`fsinfo.unsure`, choix de Tof) les originaux d'un DÉPLACEMENT vont à la corbeille, d'un bloc quand
+tout un dossier est copié, notés dans `Result.aside` ; `ASIDE_S` (120 s) plus tard, `fileops.let_go` les en sort si les copies sont
+toujours là-bas — lues pour de vrai : d'un FTP, GVfs dit encore la taille de ce qui n'y est plus. Sinon ils y restent, et c'est
+dit ; Odysseus fermé d'ici là, ils y restent aussi. Sorti de la corbeille ou rejeté entre-temps, un élément n'est plus à nous
+(`trashed_as`). Pas de corbeille ici (clé FAT sans la sienne…) : supprimés comme avant. Ce que ça se voit : le compteur de la
+corbeille monte deux minutes, la place ne se libère qu'après, et éjecter la clé d'où l'on déplaçait pose la question de la
+corbeille. Testé : `test_originals_*` (vrais WebDAV, FTP, SFTP), `originaux_a_la_corbeille` d'ui_smoke, `epreuve apres … smb`.
+LIMITES, rien à faire d'ici : ce qu'on RÉÉCRIT sur un tel NAS (photo pivotée…) ; un NAS réglé pour ne pas obéir (« strict sync =
+no », NFS « async ») ; davfs2 et rclone, qui envoient plus tard.
 
 Copie vers une clé / un disque externe / le réseau (`fsinfo.is_removable_or_slow` : /media, /run/media,
 FAT / exFAT / NTFS, réseau) : `_Copier.stream` — chaque bloc de 8 Mo part vers le support (sync_file_range WRITE)

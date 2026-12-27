@@ -449,6 +449,13 @@ def is_gvfs(path: str) -> bool:
     return _gvfs_share(path, ("",))
 
 
+def unsure(path: str) -> bool:
+    """Serveur ouvert par la barre latérale (GVfs : smb://, sftp://, ftp://…). Il garde jusqu'à une minute en mémoire ce qu'on
+    lui envoie, et rien ne peut lui demander de le mettre sur son disque : ni GVfs, ni les bibliothèques qu'il emploie.
+    Courant coupé là-bas dans la minute, il n'en reste rien."""
+    return is_gvfs(path) and not is_gvfs_device(path) and not is_gio_only(path)
+
+
 def answers_late(path: str) -> bool:
     """Partage de GVfs qui n'accepte ou ne refuse un fichier qu'à la fin de l'envoi (WebDAV, FTP, téléphone…). Le chemin
     FUSE n'en dit rien : disque plein ou quota atteint, une copie tronquée ou absente était « réussie ». SMB et SFTP

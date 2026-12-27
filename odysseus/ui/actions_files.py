@@ -1026,6 +1026,8 @@ class FileActions:
     def _run(self, title: str, func, refresh_dir: Optional[str] = None, on_done=None, undo=None,
              on_failure=None):
         def done(job):
+            if aside := getattr(job.result if job.state == "done" else job.partial, "aside", None):
+                self._let_go_later(aside)
             self._refresh_devices()      # même annulée ou en erreur : une partie a peut-être changé
             self.sidebar.refresh_trash_count()     # corbeille d'un disque créée à l'instant (« Remplacer » compris)
             if job.state != "done" and isinstance(job.partial, fileops.Result):
@@ -1090,6 +1092,27 @@ class FileActions:
         self._last_job = job = manager.submit(title, marked, finished)
         self._watch_progress(job)
         return job
+
+    def _let_go_later(self, aside: list):
+        """Déplacés vers un NAS de la barre latérale : dans deux minutes, leurs originaux quittent la corbeille, s'il a toujours
+        les copies (`fileops.let_go`). Odysseus fermé d'ici là : ils y restent."""
+        def work():
+            GLib.idle_add(told, fileops.let_go(Job("", lambda _j: None), aside))
+
+        def told(lost) -> bool:
+            here = self.live()
+            here.sidebar.refresh_trash_count()
+            if lost:
+                # Traducteurs : {0} : noms de fichiers et de dossiers déplacés vers un NAS, qui a perdu le courant juste après
+                alert(here, tr("Vos originaux sont restés à la corbeille"),
+                      tr("Leurs copies ne sont pas retrouvées sur le serveur, qui a peut-être redémarré : {0}").format(
+                          describe_paths(lost)))
+            return False
+
+        def start() -> bool:
+            threading.Thread(target=work, daemon=True).start()
+            return False
+        GLib.timeout_add_seconds(fileops.ASIDE_S, start)
 
     def run_tool(self, kind: str, title: str, func, done, watch: bool = True) -> Job:
         """Un outil (archive, PDF, son, liste de lecture, F8) : ce qu'il laisse (`fileops.trail`), arrêté en route ou en

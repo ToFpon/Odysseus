@@ -145,6 +145,29 @@ class OnShare:
             self.assertEqual(content(), wanted)
 
 
+    def test_originals_wait_in_the_trash(self, lost=()):
+        """Ce serveur garde une demi-minute en mémoire ce qu'on lui envoie, et rien ne peut lui demander de l'écrire : courant
+        coupé là-bas, tout ce qu'on venait d'y déplacer était perdu. Les originaux attendent à la corbeille, d'un bloc."""
+        for name in ("Photos/a.jpg", "Photos/Été/b.jpg", "film.mkv"):
+            write(f"{self.here}/{name}", name.encode())
+        res = self.run_job(lambda j: fileops.transfer(j, [f"{self.here}/Photos", f"{self.here}/film.mkv"], self.far,
+                                                      lambda c: ("skip", True), True)).result
+        self.assertEqual((res.errors, os.listdir(self.here), len(self.tree())), ([], [], 3))
+        uris = [uri for _place, uri, *_rest in res.aside]
+        self.assertEqual(sorted(os.path.basename(i.get_attribute_as_string("trash::orig-path"))
+                                for i in fileops.look_in_trash(uris).values()), ["Photos", "film.mkv"])
+        for name in lost:
+            shutil.rmtree(f"{self.there}/{name}")
+        if lost:
+            time.sleep(3)                            # GVfs s'en souvient encore un instant
+        kept = [os.path.basename(p) for p in fileops.let_go(Job("", None), res.aside)]
+        self.assertEqual((kept, len(fileops.look_in_trash(uris))), (list(lost), len(lost)))
+
+    def test_originals_stay_in_the_trash(self):
+        """Il a perdu le courant avant : ce qu'il n'a plus reste à la corbeille."""
+        self.test_originals_wait_in_the_trash(["Photos"])
+
+
 class AnswersLate(OnShare):
     """WebDAV, FTP : le serveur n'accepte ou ne refuse un fichier qu'à la fin de l'envoi."""
 

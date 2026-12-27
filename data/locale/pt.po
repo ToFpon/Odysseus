@@ -695,6 +695,17 @@ msgid_plural "{0} éléments déplacés"
 msgstr[0] "{0} item movido"
 msgstr[1] "{0} itens movidos"
 
+msgid "{0} élément déplacé ; son original attend deux minutes à la corbeille"
+msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille"
+msgstr[0] "{0} item movido; o original espera dois minutos na lixeira"
+msgstr[1] "{0} itens movidos; os originais esperam dois minutos na lixeira"
+
+msgid "Vos originaux sont restés à la corbeille"
+msgstr "Seus originais continuam na lixeira"
+
+msgid "Leurs copies ne sont pas retrouvées sur le serveur, qui a peut-être redémarré : {0}"
+msgstr "As cópias não foram encontradas no servidor, que talvez tenha reiniciado: {0}"
+
 #: odysseus/backend/fileops.py:1306
 msgid "{0} élément restauré"
 msgid_plural "{0} éléments restaurés"

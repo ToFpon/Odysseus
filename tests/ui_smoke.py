@@ -7048,6 +7048,54 @@ def colonnes_glisser_deposer(win):
 
 
 @step
+def originaux_a_la_corbeille(win):
+    """Déplacer vers un NAS de la barre latérale : il garde un moment en mémoire ce qu'il reçoit. Les originaux attendent à la
+    corbeille ; ses copies toujours là, ils en sortent seuls, sinon ils y restent, et c'est dit."""
+    from odysseus.backend import fileops, fsinfo
+    from odysseus.ui import actions_files
+    if GVFSD is None or not os.path.isdir("/dev/shm") or os.stat("/dev/shm").st_dev == os.stat(D).st_dev:
+        print("- pas de trash:/// (ODYSSEUS_UI_GVFS=1) ou pas de second disque : étape sautée")
+        return
+    real, delay = fsinfo.unsure, fileops.ASIDE_S
+    nas = tempfile.mkdtemp(dir="/dev/shm")
+    fsinfo.unsure, fileops.ASIDE_S = lambda path: path.startswith(nas), 2
+    thrown, toasts, toast = os.path.join(GLib.get_user_data_dir(), "Trash", "files"), [], actions_files.toast
+    actions_files.toast = lambda _w, text, *a_, **k: toasts.append(text)
+    try:
+        for lost in (False, True):
+            base = tempfile.mkdtemp(dir=D, prefix="serveur ")
+            os.mkdir(os.path.join(base, "Rapports"))
+            for n in ("a.txt", "b.txt"):
+                with open(os.path.join(base, "Rapports", n), "w", encoding="utf-8") as f:
+                    f.write(n * 100)
+            before = Gtk.Window.list_toplevels()
+            win.run_transfer([os.path.join(base, "Rapports")], nas, move=True)
+            yield wait_jobs()
+            check(os.listdir(base) == [] and sorted(os.listdir(nas + "/Rapports")) == ["a.txt", "b.txt"], "déplacé sur le NAS")
+            check("Rapports" in os.listdir(thrown) and toasts == [ntr(
+                "{0} élément déplacé ; son original attend deux minutes à la corbeille",
+                "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille", 1).format(1)],
+                  f"l'original attend à la corbeille, et c'est dit ({toasts})")
+            if lost:
+                shutil.rmtree(nas + "/Rapports")
+            yield Wait(8, until=lambda: "Rapports" not in os.listdir(thrown) or [
+                w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)])
+            alerts = [w for w in Gtk.Window.list_toplevels() if w not in before and isinstance(w, Adw.MessageDialog)]
+            told = [(w.get_heading(), w.get_body()) for w in alerts]
+            check(("Rapports" in os.listdir(thrown)) == lost == bool(told) and all("Rapports" in b for _h, b in told),
+                  f"{'copie disparue : il y reste, et c est dit' if lost else 'copie bien là : il en est sorti tout seul'} ({told})")
+            for w in alerts:
+                w.close()
+            toasts.clear()
+            if not lost:
+                shutil.rmtree(nas + "/Rapports")
+    finally:
+        fsinfo.unsure, fileops.ASIDE_S = real, delay
+        actions_files.toast = toast
+        shutil.rmtree(nas, True)
+
+
+@step
 def support_menteur(win):
     """Déplacer vers une fausse clé USB : relue, elle n'a pas tout gardé. Aucun original ne part, la fenêtre de progression
     disait ce qu'elle faisait, une seule alerte explique tout, et Ctrl+Z retire les copies. Une bonne clé : rien de tout ça."""

@@ -683,6 +683,17 @@ msgid_plural "{0} éléments déplacés"
 msgstr[0] "{0} item moved"
 msgstr[1] "{0} items moved"
 
+msgid "{0} élément déplacé ; son original attend deux minutes à la corbeille"
+msgid_plural "{0} éléments déplacés ; leurs originaux attendent deux minutes à la corbeille"
+msgstr[0] "{0} item moved; its original waits in the trash for two minutes"
+msgstr[1] "{0} items moved; their originals wait in the trash for two minutes"
+
+msgid "Vos originaux sont restés à la corbeille"
+msgstr "Your originals are still in the trash"
+
+msgid "Leurs copies ne sont pas retrouvées sur le serveur, qui a peut-être redémarré : {0}"
+msgstr "Their copies were not found on the server, which may have restarted: {0}"
+
 #: odysseus/backend/fileops.py:1275
 msgid "{0} élément restauré"
 msgid_plural "{0} éléments restaurés"
