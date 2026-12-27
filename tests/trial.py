@@ -39,6 +39,13 @@ def prepare(photos: int, size: int, films: int, big: int):
         json.dump(digests(HERE), f)
 
 
+def two_minutes(_job=None):
+    """NAS de la barre latérale : pendant les deux minutes d'attente, il perd le courant, et redémarre."""
+    pathlib.Path("/tmp/deplace").touch()
+    while not os.path.exists("/tmp/revenu"):
+        time.sleep(0.2)
+
+
 def move(code: str, to: str, how: str = ""):
     sys.path.insert(0, code)
     from odysseus.backend import fileops
@@ -48,10 +55,8 @@ def move(code: str, to: str, how: str = ""):
     done = job.result or job.partial
     said = {job.error, *(m for _p, m in done.errors if done)} - {""}
     print(f"  Odysseus : {job.state}, {len(done.errors) if done else 0} erreurs", *sorted(said)[:2], getattr(done, "liar", "") or "")
-    if aside := getattr(done, "aside", None):            # NAS de la barre latérale : « deux minutes » après, il a redémarré
-        pathlib.Path("/tmp/deplace").touch()
-        while not os.path.exists("/tmp/revenu"):
-            time.sleep(0.2)
+    if aside := getattr(done, "aside", None):
+        two_minutes()
         left = [os.path.basename(p) for p in fileops.let_go(Job("", None), aside)]
         print(f"  deux minutes après : {len(aside) - len(left)} originaux sortis de la corbeille, gardés : {left}")
 
@@ -61,11 +66,14 @@ def pack(code: str, to: str, how: str = ""):
     from odysseus.backend import archive, fileops
     from odysseus.backend.engine import Job
     o = archive.CreateOptions(fmt="7z", level=0, delete_after=not how)
+    fileops.outwait = two_minutes
 
     def work(job):                   # comme FileActions.run_tool
         made = fileops.Result("compress", new_items=[archive.create(job, sorted(glob.glob(HERE + "/*")), to + "/tout.7z", o)])
         if hasattr(fileops, "landed"):
             fileops.landed(made, job)
+        if hasattr(fileops, "leave"):
+            fileops.leave(job)
     job = Job("compression", work).run_sync()
     print(f"  Odysseus, compresser et supprimer : {job.state}", job.error or "")
 

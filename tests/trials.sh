@@ -1,7 +1,8 @@
 # Épreuves jouées dans la machine de kernel_vm.sh (« epreuve ») : un support ment, un NAS perd le courant. Que reste-t-il des
 # fichiers déplacés ? Programmes : mv, nautilus, odysseus, ancien (ANCIEN=/le/code d'une autre version) ; cp, nautilus-copie,
 # copie, ancienne-copie : copiés seulement ; archive, ancienne-archive : compressés, puis supprimés (archive-seule : gardés) ;
-# smb, nautilus-smb : le même NAS, ouvert par la barre latérale (GVfs) au lieu de fstab. SMB="smb2 leases = no" : un réglage
+# smb, nautilus-smb : le même NAS, ouvert par la barre latérale (GVfs) au lieu de fstab ; smb-archive, avec
+# ICI=/srv/nas/originaux : les originaux y sont déjà, compressés là-bas puis supprimés. SMB="smb2 leases = no" : un réglage
 # de Samba.
 export DM_DISABLE_UDEV=1 GSK_RENDERER=cairo GDK_BACKEND=x11 LANGUAGE=fr
 trial="python3.12 -W ignore $CODE/tests/trial.py"
@@ -24,6 +25,7 @@ through() {      # through OÙ PROGRAMME : tout /srv/ici/essai (ICI, autrement) 
     ancienne-archive) $bus $trial pack "$ANCIEN" "$1";;
     ancienne-archive-seule) $bus $trial pack "$ANCIEN" "$1" garder;;
     smb) $bus bash -c "$gvfs $trial move $CODE \"\$there\"" _ "$1";;
+    smb-archive) $bus bash -c "$gvfs ICI=\"\${there%/*}/${ICI##*/}\" $trial pack $CODE \"\$there\"" _ "$1";;
     nautilus-smb) $bus bash -c "$gvfs $trial nautilus \"\$there\"" _ "$1";;
   esac 2>&1 | grep -E '^  |^mv:'
 }
@@ -114,10 +116,10 @@ pendant() {      # pendant TYPE Mo PROGRAMME… : le courant saute quand tant de
     until [ -e /tmp/fini ]; do sleep 0.2; done; cat /tmp/dit; kept
   done; off
 }
-apres() {        # apres TYPE SECONDES [ext4|btrfs] PROGRAMME… : le courant saute après la fin d'un déplacement
+apres() {        # apres TYPE SECONDES [ext4|btrfs] PROGRAMME… : le courant saute après la fin. QUOI : photos, taille, films, taille
   local type=$1 after=$2 fs=ext4 prog; shift 2; case $1 in ext4 | btrfs) fs=$1; shift;; esac
   for prog in "$@"; do
-    server $type $fs; $trial prepare 40 1000000 1 62914560; sleep 6; rm -f /tmp/{deplace,revenu,fini}
+    server $type $fs; $trial prepare ${QUOI:-40 1000000 1 62914560}; sleep 6; rm -f /tmp/{deplace,revenu,fini}
     (through /mnt/coup $prog > /tmp/dit; touch /tmp/fini) & until [ -e /tmp/deplace ] || [ -e /tmp/fini ]; do sleep 0.1; done
     sleep "$after"; echo "== $type ($fs), $prog : courant du NAS coupé $after s après la fin"; power_cut; touch /tmp/revenu
     until [ -e /tmp/fini ]; do sleep 0.2; done; cat /tmp/dit; kept

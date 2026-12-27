@@ -81,7 +81,8 @@ sont relus là-bas) et s'il n'y a rien de plus dans les originaux. Sinon ils y r
 - Fermer la fenêtre n'y change rien, Odysseus reste jusque-là ; session fermée ou PC éteint, ils restent à la corbeille.
 - Là où il n'y a pas de corbeille (un téléphone, un autre NAS, un disque plein), et depuis Google Drive, où « supprimé » veut dire
   pour de bon, c'est l'opération elle-même qui attend les deux minutes avant de vérifier et de retirer ; « Annuler » garde tout.
-  Pareil pour « compresser » et « extraire » en supprimant l'original, quand il est lui-même sur un tel NAS.
+  Pareil pour « compresser » et « extraire » en supprimant l'original, quand il est lui-même sur un tel NAS. Un film compressé
+  là-bas, courant coupé 7 secondes après « terminé » : il ne restait ni le film ni l'archive ; maintenant, le film est toujours là.
 - Un fichier choisi **seul**, déplacé d'un tel NAS à un autre ou d'un téléphone vers un NAS, ne passait pas par la copie
   d'Odysseus : pour Linux, tout ce qui est dans la barre latérale est sur un même « disque ». GVfs le copiait, puis supprimait
   aussitôt l'original, sans rien vérifier. Trouvé en regardant la barre d'avancement ; il est maintenant copié, relu et gardé
@@ -179,8 +180,9 @@ Dépend d'autrui, et reste écrit comme limite :
 - la mémoire propre à la clé, qui peut mentir une fois retirée ;
 - sur un NAS, un document échangé par un collègue contre un autre de même taille et de même date, à la nanoseconde près ;
 - un NAS dont le disque est usé, ou réglé pour répondre « écrit » sans écrire (« strict sync = no », NFS « async ») ;
-- sur un NAS ouvert par la barre latérale, ce qu'on **réécrit** (photo pivotée, texte remplacé) : là, rien n'attend à la corbeille.
-  Et seuls le début, la fin et la taille d'une copie y sont vérifiés, pas le milieu.
+- sur un NAS ouvert par la barre latérale, ce qu'on **réécrit** (photo pivotée, texte remplacé) : là, rien n'attend à la corbeille ;
+  Ctrl+Z d'un déplacement entre deux de ces NAS n'attend pas non plus. Et seuls le début, la fin et la taille d'une copie y sont
+  vérifiés, pas le milieu.
 
 ## Rejouer
 
@@ -190,6 +192,7 @@ tests/kernel_vm.sh epreuve cle boucle exfat mv nautilus odysseus
 tests/kernel_vm.sh epreuve arrache vfat 1 cp copie nautilus-copie
 tests/kernel_vm.sh epreuve pendant cifs 420 mv odysseus
 tests/kernel_vm.sh epreuve apres cifs 1 ext4 odysseus archive smb
+tests/kernel_vm.sh epreuve 'export ICI=/srv/nas/originaux QUOI="0 0 1 20000000"; apres cifs 7 smb-archive'
 tests/kernel_vm.sh epreuve echange mv nautilus odysseus
 python3.12 -m unittest discover -s tests -p test_unfinished.py       # Odysseus tué à chaque étape
 ```

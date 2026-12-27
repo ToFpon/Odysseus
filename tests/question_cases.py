@@ -1983,7 +1983,8 @@ class SidebarNasTest(_Quiet):
     def test_tool_deletes_last(self):
         """Compresser ou extraire sur ce NAS en supprimant l'original, qui y est aussi : pas de corbeille, il partait pour de bon
         alors que ce qu'on en avait tiré n'était encore que dans la mémoire du serveur. Une seule attente par tâche."""
-        for what in ("gardé", "perdu", "annulé"):
+        mute = GLib.Error.new_literal(Gio.io_error_quark(), "il ne répond plus", Gio.IOErrorEnum.TIMED_OUT)
+        for what in ("gardé", "perdu", "muet", "annulé"):
             for tool in ("compresser", "une par élément", "extraire"):
                 d, waited = tempfile.mkdtemp(dir=self.nas), []
                 for f in ("note", "P/doc"):
@@ -2000,20 +2001,24 @@ class SidebarNasTest(_Quiet):
                     waited.append(before <= set(tree(d)))
                     if what == "annulé":
                         raise fileops.Cancelled
+                    if what == "muet":
+                        fileops.children = mock.Mock(side_effect=mute)               # remise à la sortie du « with »
                     for p in sorted(set(tree(d)) - before)[-1:] if what == "perdu" else ():     # la bonne taille, et rien
                         size = os.path.getsize(f"{d}/{p}")
                         with open(f"{d}/{p}", "wb") as f:
                             f.write(bytes(size))
                 cases.LOG.clear()
-                with self.subTest(what, tool=tool), mock.patch.object(fileops, "outwait", outwait):
+                with self.subTest(what, tool=tool), mock.patch.object(fileops, "outwait", outwait), \
+                        mock.patch.object(fileops, "children", fileops.children):
                     if tool == "extraire":
                         Host()._extract_one(f"{d}/x.zip", archive.ExtractOptions(dest=d, delete_after=True))
                     else:
                         Host()._run_create(names, f"{d}/x.zip", archive.CreateOptions(fmt="zip", level=1, delete_after=True),
                                            tool == "une par élément")
                     self.assertEqual((waited, before & set(tree(d))), ([True], set() if what == "gardé" else before))
-                    self.assertEqual([e[1] for e in cases.LOG if e[0] == "job"][-1:],
-                                     [{"gardé": "done", "perdu": "failed", "annulé": "cancelled"}[what]])
+                    state, said = [e[1:] for e in cases.LOG if e[0] == "job"][-1]
+                    self.assertEqual((state, tr("Rien n'a été supprimé.") in said),
+                                     {"gardé": ("done", False), "annulé": ("cancelled", False)}.get(what, ("failed", True)))
 
     def test_put_elsewhere_there(self):
         """Renommées par nous sur le NAS pendant ces deux minutes, les copies sont suivies."""

@@ -942,7 +942,7 @@ def leave(job: Job):
         job.progress(None, tr("Vérification des copies…"))
     try:
         kept = all(_marks(job, made) == made for made, _remove in leaving)
-    except FileNotFoundError:
+    except OSError:                              # disparu, ou le serveur ne répond plus
         kept = False
     if not kept:
         raise OSError(0, tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé") + "\n"
