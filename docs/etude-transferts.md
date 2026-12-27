@@ -1,7 +1,7 @@
 # « J'admets un défaut, jamais une perte. »
 
 Étude demandée par Tof et Codex, décembre 2026. On déplace des fichiers, une panne arrive, puis on compte à l'octet près ce qui
-reste. Odysseus « 3.0.0 » est la version publiée ; « maintenant », celle de cette branche.
+reste. Odysseus « 3.0.0 » est la version d'avant cette étude ; « maintenant », la 3.0.1, qui en est sortie.
 
 **La méthode.** Le vrai noyau d'Ubuntu 24.04 (6.8) et celui des systèmes à jour (7.0), dans une machine virtuelle : vrai Samba, vrai
 NFS, vrai Nautilus 46, et une clé USB simulée que Linux prend pour une vraie. 40 photos de 1 Mo et un à trois films. « Perdu » = plus

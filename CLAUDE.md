@@ -1309,7 +1309,7 @@ Les dialogues ouverts (fenêtres posées sur la principale) sont composés au ce
 Site de présentation (`site/`, anglais ; https://tofmicro.pages-perso.free.fr/Odysseus/), refait en 3D en décembre 2026 (défi de Tof :
 « avec ta touche unique, pour que ça soit waouh »). Envoyé par FTP à la fin de `tools/ppa.sh` par `tools/site.sh` (lftp, identifiants
 dans ~/.netrc de Tof, tout renvoyé — les dates trompaient —, jamais de suppression), ou par `tools/site.sh` seul. La VERSION n'y est
-écrite qu'une fois (`index.html`, « Version 3.0.0 is out. ») : à changer à chaque version. Aucune bibliothèque, aucune image dans la
+écrite qu'une fois (`index.html`, « Version 3.0.1 is out. ») : à changer à chaque version. Aucune bibliothèque, aucune image dans la
 scène, rien demandé à un autre site (police Commissioner hébergée ici, OFL, dans debian/copyright). Aucune ligne de plus de 512
 caractères (lintian).
 - L'idée : l'odyssée de vos fichiers. Une seule mer, une seule caméra, treize tableaux (`SCENES`) dans l'ordre des chapitres de la page ;

@@ -1,3 +1,32 @@
+odysseus (3.0.1~noble1) noble; urgency=medium
+
+  * Clé USB : « terminé » veut maintenant dire écrit sur la clé. Copiés
+    sur une clé en FAT32 retirée juste après, sans l'éjecter, les
+    fichiers pouvaient ne pas y être.
+  * Déplacer vers une clé ou un disque USB : tout y est relu avant de
+    retirer les originaux. Une fausse clé (64 Go annoncés, 8 en vrai) ne
+    fait plus perdre de fichiers : Odysseus le dit, et tout reste.
+  * Déplacer vers un NAS ouvert par la barre latérale : les originaux
+    attendent deux minutes dans la corbeille, puis en sortent si le NAS
+    a bien tout gardé. S'il perd le courant entre-temps, rien n'est
+    perdu.
+  * Même prudence d'un NAS vers un autre, d'un téléphone vers un NAS, et
+    pour « supprimer après » une compression ou une extraction.
+  * NAS qui perd le courant pendant une copie : l'original reste.
+  * Odysseus ou le PC arrêté en pleine copie : ce qui reste est rangé au
+    démarrage suivant, au lieu d'occuper le disque sous un nom caché.
+  * Une longue copie empêche la mise en veille, et la session ne se
+    ferme plus sans demander.
+  * NAS partagé : un document qu'un collègue vient de mettre à la place
+    d'un autre n'est plus effacé ; un document en lecture seule garde sa
+    date.
+  * « Remplacer » avec « Appliquer à tous » ne vaut que pour ce qui
+    était là au moment de répondre.
+  * Un vieux nom de fichier mal encodé n'arrête plus une copie vers
+    Google Drive.
+
+ -- Tof <nourpon@gmail.com>  Sun, 27 Dec 2026 20:11:56 +0000
+
 odysseus (3.0.0~noble1) noble; urgency=medium
 
   * Odysseus 3.0 est la version de la solidité : copier, déplacer,

@@ -96,6 +96,22 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.1" date="2026-12-27">
+      <description>
+        <ul>
+          <li>USB sticks: “done” now means written on the stick itself. Files copied to a FAT32 stick that was pulled out right afterwards, without ejecting it, could be missing</li>
+          <li>Moving to a USB stick or drive: everything is read back from it before the originals are removed. A fake stick (sold as 64 GB, holding 8) no longer makes you lose files: Odysseus tells you, and everything stays</li>
+          <li>Moving to a NAS opened from the sidebar: the originals wait in the trash for two minutes, and leave it on their own if the NAS has really kept the copies. If it loses power meanwhile, nothing is lost</li>
+          <li>The same care from one NAS to another, from a phone to a NAS, and for “delete afterwards” when compressing or extracting</li>
+          <li>NAS that loses power during a copy: the original stays</li>
+          <li>Odysseus or the computer stopped in the middle of a copy: what is left is tidied up at the next start, instead of taking up space under a hidden name</li>
+          <li>A long copy keeps the computer awake, and you are asked before the session is closed</li>
+          <li>Shared NAS: a document that a colleague has just put in place of another is no longer deleted; a read-only document keeps its date</li>
+          <li>“Replace” with “Apply to all” only covers what was there when you answered</li>
+          <li>An old, badly encoded file name no longer stops a copy to Google Drive</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0" date="2026-12-23">
       <description>
         <ul>
