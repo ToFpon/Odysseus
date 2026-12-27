@@ -1533,8 +1533,9 @@ class ColleagueTest(_Quiet):
         prenait la date du jour, et ne pouvait pas être réécrit."""
         self.w = self.fresh("doc ancien", "photo")
         for path in f"{self.here}/photo", f"{self.nas}/doc", f"{self.nas}/ancien":
-            os.utime(path, (10**9, 10**9))
             os.chmod(path, 0o444)
+            os.utime(path, (10**9, 10**9))               # en dernier, et le temps que le serveur en convienne
+        time.sleep(2.2)
         self.transfer("photo", move=False)
         kept, start = keep.Backups("essai").keep(f"{self.nas}/ancien"), time.time()
         for name in "doc", "ancien":

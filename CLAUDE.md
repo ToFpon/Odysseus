@@ -508,7 +508,7 @@ l'utilisateur → jamais jeté : sa place, sinon l'autre nom, sinon « (2) ». `
 autres sont à un autre PC qui copie en ce moment. Disque absent, NAS éteint (un dossier illisible n'est pas vide) : une autre
 fois, un an au plus. Travail hors d'une tâche (`Job`) : l'entourer de `unfinished.task()`, sinon le carnet reste ouvert
 (`images.write_safely`). Nouvelle opération qui pose un nom caché → l'ajouter à `tests/killed_cases.py`, qui tue Odysseus
-(strace) à CHAQUE étape de chacune : 14 opérations, 314 arrêts, une demi-minute. Anciens restes, chez quelqu'un d'une version
+(strace) à CHAQUE étape de chacune : 14 opérations, plus de 300 arrêts, une minute. Anciens restes, chez quelqu'un d'une version
 d'avant : `find ~ -name '.odysseus-*'`, à regarder à la main. Une opération qui dure retient aussi la veille et la fermeture de la
 session, comme Nautilus (`app._stay_awake`).
 Coupure de courant (le cache du noyau est perdu, pas seulement le processus) : un original n'est
