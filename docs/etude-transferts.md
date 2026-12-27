@@ -1,0 +1,157 @@
+# « J'admets un défaut, jamais une perte. »
+
+Étude demandée par Tof et Codex, décembre 2026. On déplace des fichiers, une panne arrive, puis on compte à l'octet près ce qui
+reste. Odysseus « 3.0.0 » est la version publiée ; « maintenant », celle de cette branche.
+
+**La méthode.** Le vrai noyau d'Ubuntu 24.04 (6.8) et celui des systèmes à jour (7.0), dans une machine virtuelle : vrai Samba, vrai
+NFS, vrai Nautilus 46, et une clé USB simulée que Linux prend pour une vraie. 40 photos de 1 Mo et un à trois films. « Perdu » = plus
+nulle part : ni ici, ni à la corbeille, ni là-bas, même sous un autre nom.
+
+## Ce qui se perd
+
+### Une clé USB qui ment
+
+Fausse clé, vendue pour bien plus qu'elle ne tient (ici, 2 Go annoncés, 100 Mo tenus : le reste est jeté, ou réécrit par-dessus le
+début) ; clé en fin de vie. Elle répond « écrit », et ne garde rien. 43 fichiers déplacés, en exFAT :
+
+| Perdus sur 43 | mv | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|---|
+| le trop-plein est jeté | 2 | 41 | 2 | **0** |
+| le trop-plein écrase le début | 43 | 43 | 43 | **0** |
+| elle n'écrit plus rien | 43 | 43 | 43 | **0** |
+
+### Une clé retirée une seconde après « terminé », sans l'éjecter
+
+41 fichiers **déplacés** : ceux qui sont perdus.
+
+| | mv | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|---|
+| FAT32 | 0 | 0 | 0 | **0** |
+| exFAT | 39 | 41 | 0 | **0** |
+| NTFS | 41 | 41 | 0 | **0** |
+| ext4 | 41 | 41 | 0 | **0** |
+
+41 fichiers **copiés** : ceux qui manquent sur la clé (les originaux sont toujours ici). « 1 » : il y est, sous un nom caché.
+
+| | cp | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|---|
+| FAT32 | 0 | 0 | 41 | **0** |
+| exFAT | 41 | 41 | 1 | **0** |
+| NTFS | 41 | 41 | 1, une fois réparé | **0** |
+| ext4 | 41 | 41 | 1 | **0** |
+
+NTFS : avec `mv`, `cp`, Nautilus, et une copie par la 3.0.0, le disque ne se remonte même plus ; il faut le réparer, et tout ce
+qu'il contenait d'autre attend jusque-là. Une archive créée sur la clé par la 3.0.0 y manquait aussi (FAT32, exFAT, ext4) ;
+maintenant, elle y est, entière.
+
+Ces défauts de la 3.0.0 (rien de perdu, mais une clé vide) venaient d'un oubli : mettre sur la clé le contenu d'un fichier n'y met
+pas le nom qu'on lui donne ensuite. Sur FAT32, `cp` et Nautilus faisaient mieux qu'Odysseus.
+
+### Un NAS qui perd le courant, puis redémarre
+
+NAS monté par fstab :
+
+| | mv | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|---|
+| SMB (Windows, Samba), au milieu d'un film : film perdu | 2 fois sur 4 | 2 fois sur 2 | 1 fois sur 8 | **0 fois sur 7** |
+| SMB, une seconde après la fin, 41 fichiers | 41 là-bas | 41 là-bas | 40, et un sous un nom caché | **41 là-bas** |
+| NFS, dans les deux cas | rien de perdu | rien de perdu | rien de perdu | rien de perdu |
+
+Au milieu du film, le noyau refait la connexion et écrit la suite sans rien dire à personne : le film est là-bas, de la bonne
+taille, avec un trou ; l'original est parti. Maintenant : « Le serveur s'est absenté pendant la copie, et n'a pas tout gardé »,
+et l'original reste.
+
+Après un outil d'Odysseus, sur un NAS SMB, courant coupé une seconde après « terminé » : avec la 3.0.0, l'archive était vide et les
+photos à la corbeille ; les fichiers extraits étaient vides et l'archive à la corbeille. Maintenant, tout est là-bas.
+
+NAS ouvert par la barre latérale (« smb:// », par GVfs), 41 fichiers déplacés :
+
+| courant coupé là-bas… | perdus sur 41 |
+|---|---|
+| une seconde après « terminé », Nautilus | 40 |
+| une seconde après, Odysseus (cette branche n'y change rien) | 41 |
+| 10 secondes après | 40 |
+| 40 secondes après | 0 |
+| **essai à part**, une seconde après : les originaux attendent deux minutes à la corbeille | **0** (disque en ext4 et en btrfs) |
+
+L'essai à part n'est pas dans cette branche : c'est à Tof de choisir. Les originaux d'un déplacement vers un tel NAS vont à la
+corbeille au lieu d'être supprimés, et en sortent tout seuls deux minutes plus tard si le NAS a toujours les copies.
+
+### Odysseus tué net
+
+Tué à chaque étape de 14 opérations. 3.0.0 : 140 arrêts sur 213 laissaient un morceau sous un nom caché, dont 5 fois le fichier de
+l'utilisateur lui-même ; aucun contenu perdu, mais il fallait savoir où chercher. Maintenant, 307 arrêts : tout est rangé au
+démarrage suivant.
+
+## Les pistes, une par une
+
+1. **Remplacement transactionnel.** `_swap_into` l'était déjà : le nouveau complet à côté, l'ancien mis de côté si le serveur le
+   demande, l'échange, puis seulement le retrait de l'ancien. Ajouté : l'échange attend que le contenu soit vraiment sur le disque du
+   NAS, et les noms provisoires sont notés dans un carnet.
+2. **Empreinte.** Pas d'empreinte : au moment de vérifier, l'original est encore là, donc tout est relu sur la clé et comparé à lui,
+   octet par octet. C'est plus sûr qu'une empreinte, et il n'y a rien à calculer ni à garder. Deux conditions, sans lesquelles la
+   vérification est une illusion :
+   - lire en contournant la mémoire du PC (O_DIRECT). Clé usée, film de 60 Mo : `cp` et `sync` disent que tout va bien ; une
+     empreinte SHA-256 relue normalement répond « identique », sans avoir lu un seul octet sur la clé ; en lecture directe, la
+     différence se voit dès le premier Mo (exFAT, FAT32, ext4).
+   - relire à la toute fin, pas fichier par fichier : une fausse clé écrase en route ce qu'elle avait bien gardé.
+
+   Pas sur un NAS : c'est la mémoire du serveur qui répond. Disque de NAS usé, tout relu par le réseau : 0 erreur, et 43 fichiers
+   perdus sur 43, pour deux fois le temps et deux fois le trafic.
+3. **Journal.** Le nom provisoire est noté avant de servir. Au démarrage, ou au retour du disque : morceau inachevé à la corbeille,
+   fichier complet remis à son nom. Tout nom caché qui n'est pas dans le carnet est laissé : sur un NAS, il est peut-être à un autre
+   PC, qui copie en ce moment.
+4. **Mesures.** Plus bas.
+5. **Le dire.** Pendant la relecture, la fenêtre de progression écrit « Tout est relu sur le support avant de retirer les
+   originaux ». Une clé démasquée : une alerte, une seule, et tous les originaux sont encore là.
+6. **Garanti, ou dépend d'autrui.** Plus bas aussi.
+
+## Ce que ça coûte
+
+Une clé ordinaire (simulée : 18 Mo/s en écriture, 87 en lecture), secondes jusqu'à « on peut la retirer » :
+
+| | mv | Nautilus | 3.0.0 | maintenant |
+|---|---|---|---|---|
+| un film de 300 Mo | 16,0 | 16,0 (« terminé » après 0,3) | 15,7 | 19,3 |
+| 150 photos de 2 Mo | 15,9 | 16,9 (« terminé » après 1,3) | 16,7 | 20,3 |
+| 3 000 fichiers de 10 Ko | 2,5 | | 15,0 | 16,1 |
+
+Un quart de temps en plus pour déplacer ; rien de sensible pour copier. Sur un disque USB rapide, la relecture pèse davantage : 1 Go
+en 1,8 s au lieu de 1,0. L'original est lu deux fois : depuis un téléphone ou un NAS lent, cela se sent.
+
+Un NAS (1 Gbit/s ; processeur émulé, donc des ordres de grandeur) : rien de plus qu'avant.
+
+| secondes | mv | Nautilus | 3.0.0 | maintenant | si tout était relu |
+|---|---|---|---|---|---|
+| SMB, un film de 100 Mo | 7,8 | 14,5 | 8,5 | 6,5 | 11,5 |
+| SMB, 300 fichiers de 20 Ko | 16,8 | 55,6 | 33,5 | 30,4 | 34,7 |
+| NFS, un film de 100 Mo | 10,8 | 12,5 | 4,1 | 5,6 | 11,2 |
+| NFS, 300 fichiers de 20 Ko | 15,7 | 48,2 | 25,4 | 24,6 | 31,7 |
+
+## Ce qui est garanti, ce qui ne l'est pas
+
+Odysseus s'en charge :
+- aucun original ne part d'ici avant que sa copie soit complète, mise sur le disque de là-bas, et relue sur la clé si c'en est une
+  (un NAS ouvert par la barre latérale : voir plus bas) ;
+- « terminé » veut dire écrit sur la clé, noms compris ;
+- une opération coupée net est rangée au démarrage suivant ;
+- dans le doute, les deux restent, et c'est dit.
+
+Dépend d'autrui, et reste écrit comme limite :
+- ce qu'une opération **précédente** avait mis sur une fausse clé, et que la suivante écrase ;
+- la mémoire propre à la clé, qui peut mentir une fois retirée ;
+- un NAS dont le disque est usé, ou réglé pour répondre « écrit » sans écrire (« strict sync = no », NFS « async ») ;
+- un NAS ouvert par la barre latérale : ni GVfs ni la bibliothèque de Samba ne savent demander au serveur d'écrire sur son disque.
+
+## Rejouer
+
+```sh
+export BANC=/un/dossier; CLE=1 tests/kernel_vm.sh start
+tests/kernel_vm.sh epreuve cle boucle exfat mv nautilus odysseus
+tests/kernel_vm.sh epreuve arrache vfat 1 cp copie nautilus-copie
+tests/kernel_vm.sh epreuve pendant cifs 420 mv odysseus
+tests/kernel_vm.sh epreuve apres cifs 1 ext4 odysseus archive smb
+python3.12 -m unittest discover -s tests -p test_unfinished.py       # Odysseus tué à chaque étape
+```
+
+`ANCIEN=/le/code/d'une/autre/version` devant, et « ancien » dans la liste, pour comparer deux versions. `NOYAU` : un autre noyau.

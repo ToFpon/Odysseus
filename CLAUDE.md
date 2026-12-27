@@ -521,10 +521,10 @@ justifie le repli sur sync(), qui ne rapporte pas les erreurs. Dans `_transfer.s
 avant la synchronisation : une erreur différée peut ne remonter qu’une fois et le finally rejouait
 le lot de 64, supprimant les sources au second passage (`PowerLossOrderTest`).
 
-SUPPORTS QUI MENTENT (étude demandée par Tof et Codex, décembre 2026 ; `LiarTest`, `support_menteur` d'ui_smoke). Fausse clé USB
-(64 Go annoncés, 8 en vrai : le reste est jeté, ou réécrit par-dessus le début), clé ou disque en fin de vie : « écrit », et rien
-n'est gardé. Vraie clé USB pour le noyau, 43 fichiers déplacés : `mv`, Nautilus 46.4 et Odysseus 3.0.0 en perdent jusqu'à 43,
-« terminé ». RÈGLE : sur un support USB (`fsinfo.may_lie` : « /usb » dans /sys, carte SD, clé chiffrée d'après ce qu'il y a
+SUPPORTS QUI MENTENT (étude demandée par Tof et Codex, décembre 2026, tous les chiffres dans `docs/etude-transferts.md` ;
+`LiarTest`, `support_menteur` d'ui_smoke). Fausse clé USB (64 Go annoncés, 8 en vrai : le reste est jeté, ou réécrit par-dessus le
+début), clé ou disque en fin de vie : « écrit », et rien n'est gardé. Clé simulée, vraie pour le noyau, 43 fichiers déplacés :
+`mv`, Nautilus 46.4 et Odysseus 3.0.0 en perdent jusqu'à 43, « terminé ». RÈGLE : sur un support USB (`fsinfo.may_lie` : « /usb » dans /sys, carte SD, clé chiffrée d'après ce qu'il y a
 dessous), rien n'est retiré ni remplacé avant d'avoir été RELU LÀ-BAS.
 - Déplacer (`_Copier.read_back`, `move_new`) : tout, à l'octet près, contre l'original encore là — plus sûr qu'une empreinte, et
   plus simple. À la TOUTE fin : une fausse clé détruit en route ce qu'elle avait bien gardé. Un seul mensonge → AUCUN original ne
