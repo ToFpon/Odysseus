@@ -1887,6 +1887,35 @@ class ToolTest(_Quiet):
                     self.assertEqual(len(after.keys() - before.keys()) > 1, bool(options))
                     self.undone(before, tr("Annuler la compression"), None if delete else after)
 
+    def test_finished_means_written(self):
+        """Clé, NAS monté : « terminé » veut dire écrit là-bas, noms compris ; on débranche parfois aussitôt. Avant, rien
+        n'était attendu après un outil, et le dernier fichier copié restait sur la clé sous un nom caché."""
+        def draw(name):
+            return images.write_safely(name, lambda tmp: write(tmp, "dessin"), Original.read(name))
+        flush = fileops.flush_to_disk
+        for name, act in (("copier", lambda: self.w.run_transfer([f"{self.d}/note", f"{self.d}/P"], f"{self.d}/Q")),
+                          ("compresser", lambda: self.compress("note", "P")),
+                          ("volumes", lambda: self.compress("note", fmt="7z", volume_size="10k")),
+                          ("extraire", lambda: self.w._extract_one(f"{self.d}/a.zip", archive.ExtractOptions())),
+                          ("images", lambda: self.w._run("", lambda j: images.process(
+                              j, [f"{self.d}/a.png"], images.Options(fmt="jpg")))),
+                          ("pivoter", lambda: self.w._run("", lambda j: images.process(
+                              j, [f"{self.d}/a.png"], images.Options(rotate=90, replace=True)))),
+                          ("annoter", lambda: draw(f"{self.d}/a.png")),
+                          ("F8", lambda: replace_in(self.w, [f"{self.d}/note"], "a", "Z")),
+                          ("liste", lambda: self.w.run_tool("create", "", lambda j: playlist.create(
+                              j, [f"{self.d}/a.mp3"], f"{self.d}/x.m3u"), lambda _j: None))):
+            with self.subTest(name):
+                self.fresh("note", "P/doc", "Q/autre", "a.mp3")
+                subprocess.run(["convert", "-size", "9x9", "plasma:", f"{self.d}/a.png"], check=True)
+                subprocess.run(["7z", "a", "-bso0", f"{self.d}/a.zip", f"{self.d}/P"], check=True)
+                before, seen = tree(self.d), []
+                with taken_for("vfat", self.d), mock.patch.object(
+                        fileops, "flush_to_disk", lambda path: (flush(path), seen.append(tree(self.d)))):
+                    act()
+                self.assertNotEqual(tree(self.d), before, SAID)
+                self.assertEqual(seen[-1:], [tree(self.d)])
+
     def test_folder_and_its_content(self):
         """Un élément et le dossier où il est rangé (résultats de recherche), chacun dans son archive."""
         for stop in range(1, 40):

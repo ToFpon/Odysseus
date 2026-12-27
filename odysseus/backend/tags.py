@@ -513,7 +513,7 @@ def _mkv_apply(target: str, title=KEEP, tags: Optional[dict] = None):
 
 
 def _write_mkv(path: str, changes: dict, job=None) -> str:
-    from . import keep
+    from . import fsinfo, keep
     if not mkvtoolnix():
         return _ffmpeg_rewrite(path, changes, job)
     title = KEEP
@@ -525,6 +525,7 @@ def _write_mkv(path: str, changes: dict, job=None) -> str:
     target = keep.real(path)
     _check_links(target)
     _mkv_apply(target, title, tags)
+    fsinfo.fsync(target)
     return target
 
 

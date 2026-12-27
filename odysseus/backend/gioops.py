@@ -20,7 +20,7 @@ from . import fsinfo, scanner
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Place, Result,
                       _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children, flush_to_disk,
-                      gio_state, interruption, liar, must_hold, placed as marked, remake_home, same_state, seal,
+                      gio_state, interruption, landed, must_hold, placed as marked, remake_home, same_state, seal,
                       snapshot, split_ext, take_back, untouched, vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
@@ -628,7 +628,7 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
                 res.new_items.append(res.created[-1])
             res.errors.extend(missed)
     if folder.is_native():
-        res.liar = liar(res.new_items)
+        landed(res, job)
         if said := away(res.new_items, job):
             res.errors.extend((p, said) for p in res.new_items)
     job.progress(1.0, "")

@@ -530,7 +530,7 @@ dessous), rien n'est retiré ni remplacé avant d'avoir été RELU LÀ-BAS.
   plus simple. À la TOUTE fin : une fausse clé détruit en route ce qu'elle avait bien gardé. Un seul mensonge → AUCUN original ne
   part, même ceux bien rendus : elle écrase aussi son propre sommaire (trié fichier par fichier : 1 perdu). « Annuler » : rien ne part.
 - Partout ailleurs, une centaine de morceaux (`probe`), une demi-seconde : `must_hold` avant de retirer ou de remplacer (F8, photos,
-  étiquettes, archives, Drive → clé), `liar` à la fin d'un outil, `sound` après une simple copie. Comparés à l'original, sinon à ce
+  étiquettes, archives, Drive → clé), `liar` à la fin d'un outil (`landed`), `sound` après une simple copie. Comparés à l'original, sinon à ce
   que le PC a encore en mémoire. Nouvel outil : `swap_in` / `swap_out` s'en chargent ; sinon `must_hold` après `flush_to_disk`.
 - `fsinfo.straight` : O_DIRECT, sinon c'est la mémoire du PC qui répond. DÈS l'ouverture : posé après par fcntl, SMB rend « Invalid
   argument » à chaque lecture. Bloc aligné (`mmap`), pas de lecture après la fin.
@@ -576,6 +576,12 @@ chemin FUSE de GVfs (`fsinfo.is_gvfs_device` : …/gvfs/mtp:…, gphoto2:, afc:)
 GIO directement sous le vrai nom, comme Nautilus (le MTP d'un recovery refusait le renommage du nom caché :
 « Erreur d'entrée/sortie » à la fin) ; annulé ou interrompu → fichier retiré de l'appareil ; « Remplacer » un
 fichier = GIO avec OVERWRITE. Testé : `SlowDeviceCopyTest` (pas de vraie clé lente ni de vrai téléphone ici).
+« TERMINÉ » VEUT DIRE ÉCRIT LÀ-BAS, noms compris (`written` ; décembre 2026, vraie clé sous le vrai noyau, `epreuve arrache`,
+`test_finished_means_written`). fdatasync met sur la clé le contenu d'un fichier, pas le nom qu'on lui donne ensuite : 41 fichiers
+COPIÉS, clé retirée une seconde après, sans l'éjecter → FAT32, AUCUN n'y était (cp, si : udisks y monte la FAT avec « flush »),
+exFAT, 40 et un caché ; après un outil, rien n'était attendu, l'archive manquait (3.0.0 et avant). Toute copie, tout outil finit
+donc par un syncfs, une fois ; « Annuler » ne l'attend pas (une clé lente en a parfois pour des minutes). Une nouvelle opération qui
+écrit finit par `landed(res, job)` : ce qu'elle a posé, remplacé, réécrit, et `liar`.
 Échec GIO avant le premier octet : la source peut avoir disparu avant même que GIO vérifie la destination.
 Ne pas effacer un homonyme concurrent. Comparer la progression au début du fichier, pas au début du lot
 (`SlowDeviceCopyTest.test_gio_source_gone_keeps_concurrent_file`).

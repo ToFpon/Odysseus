@@ -851,6 +851,38 @@ def liar(made: Iterable[str]) -> str:
     return _volume_name(made[0]) if probe([(f, f) for f in _files(made)]) else ""
 
 
+def written(folder: str, job: Job):
+    """Clé, disque externe, NAS monté : « terminé » veut dire que c'est écrit là-bas, noms compris. Avant, débranchée aussitôt,
+    une clé n'avait pas l'archive qu'on venait d'y créer, et le dernier fichier copié y était sous un nom caché ; un dessin
+    enregistré sur un NAS n'y était plus après une coupure. Une clé lente en a parfois pour des minutes : « Annuler » n'attend
+    pas."""
+    if not fsinfo.is_removable_or_slow(folder + "/") or fsinfo.is_gvfs(folder + "/"):
+        return
+    job.progress(None, tr("Écriture des données sur {0}").format(_volume_name(folder)))
+    said: list = []
+
+    def flush():
+        try:
+            flush_to_disk(folder)
+        except OSError as e:
+            said.append(e)
+    work = threading.Thread(target=flush, daemon=True)
+    work.start()
+    while work.is_alive():
+        job.check_cancel()
+        work.join(0.1)
+    if said:
+        raise said[0]
+
+
+def landed(done: Result, job: Job):
+    """Un outil a fini : ce qu'il a posé, remplacé ou réécrit est là-bas (`written`), et son support l'a gardé (`liar`)."""
+    folders = {os.path.dirname(p) for p in (*done.new_items, *(p for p, *_ in (*done.replaced, *done.kept)))}
+    for folder in {fsinfo.mount_point(f + "/"): f for f in folders}.values():
+        written(folder, job)
+    done.liar = liar(done.new_items)
+
+
 def _files(made: Iterable[str]) -> Iterator[str]:
     """Chacun, et tout ce que contiennent les dossiers."""
     for p in made:
@@ -3114,13 +3146,15 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
         finally:
             settle()          # annulation, erreur : les éléments entièrement copiés sont bien déplacés
         if not move and copier.copied:
-            if fsinfo.late_names(there):
-                with contextlib.suppress(OSError):
-                    keep_names(dest_dir)
-            elif fsinfo.may_lie(there):
-                job.progress(1.0, tr("Vérification du support…"))
-                if bad := copier.sound():
-                    lied(bad)
+            try:
+                written(dest_dir, job)
+                if fsinfo.may_lie(there):
+                    job.progress(1.0, tr("Vérification du support…"))
+                    if bad := copier.sound():
+                        lied(bad)
+            except OSError as e:
+                if not copier.errors:            # sinon, l'échec déjà dit d'un fichier, qui ressort ici
+                    copier.errors.append((dest_dir, why(e)))
         copier.tick(force=True)
 
 

@@ -73,7 +73,6 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
             except FileExistsError:
                 raise ToolError(tr("« {0} » existe déjà").format(os.path.basename(path))) from None
         fileops._fsync_dir(folder)
-        return ("kept", [(path, before, "", versions.stamp(path))]) if original else ("create", [fileops.placed(path)])
     except BaseException:
         versions.drop(before)
         try:
@@ -81,6 +80,8 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
         except OSError:
             pass
         raise
+    fileops.written(folder, Job("", write))      # refusé : c'est dit, et l'image d'avant reste gardée
+    return ("kept", [(path, before, "", versions.stamp(path))]) if original else ("create", [fileops.placed(path)])
 
 
 @dataclass
@@ -260,7 +261,7 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 shutil.rmtree(safe, ignore_errors=True)
         if on_file:
             on_file(i, ok)
-    res.liar = fileops.liar(res.new_items)
+    fileops.landed(res, job)
     job.progress(1.0)
     if sources and not res.created:
         raise ToolError(tr("Aucune image n'a pu être traitée") + "\n\n" +

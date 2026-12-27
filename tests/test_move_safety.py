@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import unittest
@@ -1263,6 +1264,21 @@ class LiarTest(Tools):
             r = Job("Drive", lambda j: gioops.transfer(j, [f"{self.src}/Photos"], self.disk)).run_sync().result
             self.assertEqual((bool(r.liar), r.errors, len(self.content(self.src))), (lies, [], 11))
 
+    def test_finished_means_written(self):
+        """La clé écrit encore : « Annuler » n'attend pas ; elle refuse, et c'est dit."""
+        never = threading.Event()
+        self.addCleanup(never.set)
+        for flush, state, said in ((lambda _p: (self.job.cancel(), never.wait(30)), "cancelled", []),
+                                   (mock.Mock(side_effect=OSError(5, "panne")), "done", [(self.disk, "panne")])):
+            with self.subTest(state), mock.patch.object(fsinfo, "is_removable_or_slow", lambda _p: True), \
+                    mock.patch.object(fileops, "flush_to_disk", flush):
+                start = time.monotonic()
+                r = self.go(move=False)
+                self.assertEqual((self.job.state, r.errors, len(r.created)), (state, said, 2))
+                self.assertLess(time.monotonic() - start, 10)
+                for path in r.created:
+                    fileops.discard(path)
+
     def test_probe_after_a_copy(self):
         """Simple copie : rien n'est retiré, mais on effacera peut-être les originaux ensuite, confiant."""
         self.assertEqual((self.go(move=False).liar, len(self.content(self.disk))), ("", 12))
@@ -1386,12 +1402,12 @@ class RestartedServerTest(Tools):
         self.assertEqual(os.stat(f"{self.disk}/Photos").st_mtime, 1e9, "le dossier déplacé garde sa date")
 
     def test_refused_to_keep_names(self):
-        """Il ne peut pas les mettre sur son disque : aucun original ne part. Une simple copie, elle, est faite."""
+        """Il ne peut pas les mettre sur son disque : aucun original ne part. Une simple copie est faite, et c'est dit."""
         with mock.patch.object(fileops, "keep_names", side_effect=OSError(errno.EIO, "Input/output error")):
             self.assertEqual((self.go().state, len(self.content(self.src))), ("failed", 12))
             shutil.rmtree(f"{self.disk}/Photos")
             os.remove(f"{self.disk}/film")
-            self.assertEqual(self.go(move=False).result.errors, [])
+            self.assertEqual(self.go(move=False).result.errors, [(self.disk, "Input/output error")])
 
     def test_where_names_are_kept(self):
         """Là où l'on vient de poser quelque chose : pas dans le dossier posé, et jamais hors du NAS, que l'on en ait choisi la

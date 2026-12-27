@@ -1098,7 +1098,7 @@ class FileActions:
             left = fileops.trail(job)
             try:
                 result = func(job)
-                left.liar = fileops.liar(left.new_items)
+                fileops.landed(left, job)
                 if said := fileops.away(left.new_items, job):
                     left.errors = [(p, said) for p in left.new_items]
                 return result
