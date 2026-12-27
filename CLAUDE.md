@@ -863,9 +863,10 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   outil, s'il a changé (`look_again`), un tiers du temps au plus : F8 dans dix mille fichiers d'un même dossier le relisait dix
   mille fois. Tout nouvel outil qui laisse un autre programme lire un original passe par `look_again` avant de contrôler.
   Le défaut est dans Linux : commit 0f900f11002f (novembre 2025), repris dans les 6.12 et dans les noyaux d'Ubuntu 24.04
-  (6.8.0-155 et 7.0.0-44 essayés). Noyaux d'origine essayés, sans délégation de dossiers : 6.18 sain ; 6.19 et 7.4, « mv »
-  lui-même supprime 8 documents sur 8 qu'il n'a jamais lus. Pas signalé. Épreuve « echange » du banc : 8 perdus sur 8 en 3.0.0,
-  aucun depuis ; mv et Nautilus y échappent, ils retirent chaque original aussitôt copié, ce qui détrompe le noyau.
+  (6.8.0-155 et 7.0.0-44 essayés). « mv » seul, sans délégation de dossiers : 6.18 d'origine, sain ; ces deux-là, 6.19 et 7.4
+  d'origine, 8 documents sur 8 supprimés qu'il n'a jamais lus (à ne pas faire écrire à l'instant par le collègue de l'essai : ils lui
+  sont encore confiés, et rien ne se voit). Pas signalé. Épreuve « echange » du banc : 8 perdus sur 8 en 3.0.0, aucun depuis ; mv et
+  Nautilus y échappent, ils retirent chaque original aussitôt copié, ce qui détrompe le noyau.
   LIMITE gardée, comme sur tout NAS : même taille et même date, à la nanoseconde. Le ctime la lèverait, mais il bouge tout seul :
   Linux 7.0, fichier enregistré d'ici puis daté (cp -p, `settle_date`), 23 ms de moins une seconde après.
 - NFS DEPUIS LINUX 6.19 (« directory delegations » ; déjà le noyau d'une Ubuntu 24.04 à jour, il faut aussi un serveur récent) :

@@ -100,9 +100,10 @@ c'était le piège.
 
 Le noyau a le droit d'être en retard, une minute au plus. Mais depuis un changement de Linux 6.19 (novembre 2025, commit
 `0f900f11002f`), déjà repris dans les noyaux d'Ubuntu 24.04, un fichier ouvert de cette façon lui fait croire que ce nom est
-garanti : il n'en démord plus pendant des minutes, même quand on exige qu'il redemande au serveur. Vérifié avec le seul `mv`, sur
-des noyaux d'origine : un collègue échange huit documents, un programme d'ici ouvre encore les anciens, et l'on déplace le tout plus
-d'une minute après. Linux 6.18 n'en perd aucun ; Linux 6.19 et 7.4 (le plus récent), huit sur huit, sans les avoir jamais lus.
+garanti : il n'en démord plus pendant des minutes, même quand on exige qu'il redemande au serveur. Vérifié avec le seul `mv` : un
+collègue échange huit documents, un programme d'ici ouvre encore les anciens, et l'on déplace le tout plus d'une minute après.
+Linux 6.18 n'en perd aucun ; Linux 6.19, 7.4 (le plus récent) et les deux noyaux d'Ubuntu 24.04 (6.8 et 7.0), huit sur huit, sans
+les avoir jamais lus.
 
 Maintenant, Odysseus ouvre les originaux sans que le serveur les confie à ce PC, et relit leur dossier avant de les retirer : la
 liste, elle, dit toujours vrai.
