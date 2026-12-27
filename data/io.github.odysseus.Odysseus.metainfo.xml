@@ -88,6 +88,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.2" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Ubuntu 26.04 and Debian 13: with the 7-Zip of these systems, an archive where links lead to other links (the libraries of a program, an icon theme) could no longer be extracted, or left empty files. It comes out whole again</li>
+          <li>“Show in folder” (Firefox, downloads…) opens Odysseus as soon as it becomes the default file manager, without waiting for the next login</li>
+          <li>Arch Linux and Manjaro: a package with every version, updated by pacman; when a program is missing, the command shown is theirs</li>
+          <li>GNOME 50 and later: the check mark of “Done” is back</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.1" date="2026-12-27">
       <description>
         <ul>

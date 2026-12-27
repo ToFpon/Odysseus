@@ -1,3 +1,18 @@
+odysseus (3.0.2~noble1) noble; urgency=medium
+
+  * Ubuntu 26.04 et Debian 13 : avec le 7-Zip de ces systèmes, une
+    archive où des liens mènent à d'autres liens (bibliothèques d'un
+    programme, thème d'icônes) ne s'extrayait plus, ou laissait des
+    fichiers vides. Elle sort de nouveau en entier.
+  * « Afficher dans le dossier » (Firefox, téléchargements…) ouvre
+    Odysseus dès qu'il devient le gestionnaire de fichiers par défaut,
+    sans attendre la prochaine ouverture de session.
+  * Arch Linux et Manjaro : un paquet à chaque version, mis à jour par
+    pacman ; quand un programme manque, la commande donnée est la leur.
+  * GNOME 50 et suivants : la coche de « Terminé » est de nouveau là.
+
+ -- Tof <nourpon@gmail.com>  Sun, 27 Dec 2026 22:11:57 +0000
+
 odysseus (3.0.1~noble1) noble; urgency=medium
 
   * Clé USB : « terminé » veut maintenant dire écrit sur la clé. Copiés

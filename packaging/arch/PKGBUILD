@@ -3,7 +3,7 @@
 # Arch Linux, Manjaro. The ready-made package is attached to every release (.github/workflows/release-deb.yml);
 # to build it yourself: makepkg -si. The name "odysseus" is already taken in the AUR, by a Web browser.
 pkgname=odysseus-file-manager
-pkgver=3.0.1
+pkgver=3.0.2
 pkgrel=1
 pkgdesc='File manager in the style of GNOME Files, with dual pane, archives and PDF tools'
 arch=('any')
