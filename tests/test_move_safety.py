@@ -1270,8 +1270,7 @@ class LiarTest(Tools):
         self.addCleanup(never.set)
         for flush, state, said in ((lambda _p: (self.job.cancel(), never.wait(30)), "cancelled", []),
                                    (mock.Mock(side_effect=OSError(5, "panne")), "done", [(self.disk, "panne")])):
-            with self.subTest(state), mock.patch.object(fsinfo, "is_removable_or_slow", lambda _p: True), \
-                    mock.patch.object(fileops, "flush_to_disk", flush):
+            with self.subTest(state), mock.patch.object(fileops, "flush_to_disk", flush):
                 start = time.monotonic()
                 r = self.go(move=False)
                 self.assertEqual((self.job.state, r.errors, len(r.created)), (state, said, 2))

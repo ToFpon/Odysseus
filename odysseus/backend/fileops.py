@@ -856,7 +856,8 @@ def written(folder: str, job: Job):
     une clé n'avait pas l'archive qu'on venait d'y créer, et le dernier fichier copié y était sous un nom caché ; un dessin
     enregistré sur un NAS n'y était plus après une coupure. Une clé lente en a parfois pour des minutes : « Annuler » n'attend
     pas."""
-    if not fsinfo.is_removable_or_slow(folder + "/") or fsinfo.is_gvfs(folder + "/"):
+    there = folder + "/"
+    if fsinfo.is_gvfs(there) or not (fsinfo.is_removable_or_slow(there) or fsinfo.may_lie(there)):       # USB, dans fstab
         return
     job.progress(None, tr("Écriture des données sur {0}").format(_volume_name(folder)))
     said: list = []
