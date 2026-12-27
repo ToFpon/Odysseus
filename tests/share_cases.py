@@ -1,6 +1,7 @@
 """Partages réseau de GVfs (WebDAV, FTP, SFTP) : de vrais démons devant un serveur d'essai (`fake_share`). Ce que le
 serveur refuse ne doit jamais coûter un original. Lancé par test_shares.py dans un processus à part, avec son bus."""
 
+import contextlib
 import functools
 import os
 import shutil
@@ -192,29 +193,42 @@ class OnShare:
         self.assertEqual((ours.call_count, self.tree(), sorted(os.listdir(other.root))), (1, {"film": 4000}, ["Lot", "note"]))
 
     def test_delete_after(self):
-        """Compresser sur le serveur en supprimant l'original, qui y est aussi, sans corbeille : il attend que l'archive soit
-        vraiment écrite, et reste si elle ne l'a pas été."""
+        """Compresser ou extraire sur le serveur en supprimant l'original, qui y est aussi, sans corbeille : il attend que ce
+        qu'on en a tiré soit vraiment écrit, et reste s'il en manque."""
         if self.kind == "ftp":
             self.skipTest("rangés sur un FTP, 7-Zip ne sait pas les lire")
-        for what in ("gardée", "coupée", "perdue"):
+        cases = [(tool, *how) for tool in ("compresser", "extraire")
+                 for how in (("gardé", None), ("coupé", lambda p: os.truncate(p, 100)), ("perdu", os.remove))]
+        for tool, what, _spoil in cases:         # avant que GVfs ne lise le dossier : il en garde la liste
+            folder = tempfile.mkdtemp(dir=self.here) if tool == "extraire" else f"{self.there}/{tool} {what}"
             for name in ("note", "P/doc"):
-                write(f"{self.there}/{what}/{name}", os.urandom(90_000))
-        for what, spoil in (("gardée", None), ("coupée", lambda p: os.truncate(p, 100)), ("perdue", os.remove)):
-            there, far, waited = f"{self.there}/{what}", f"{self.far}/{what}", []
+                write(f"{folder}/{name}", os.urandom(90_000))
+            if tool == "extraire":
+                os.mkdir(f"{self.there}/{tool} {what}")
+                shutil.make_archive(f"{self.there}/{tool} {what}/x", "zip", folder)
+        for tool, what, spoil in cases:
+            there, far, waited = f"{self.there}/{tool} {what}", f"{self.far}/{tool} {what}", []
+            originals, made = ({"P", "note"}, "x.zip") if tool == "compresser" else ({"x.zip"}, "note")
 
             def outwait(_job):
                 waited.append(sorted(os.listdir(there)))
+                with contextlib.suppress(OSError), open("/proc/sys/vm/drop_caches", "w", encoding="ascii") as f:
+                    f.write("2")                 # deux minutes après, le chemin FUSE a oublié ses inodes
                 if spoil:
-                    spoil(f"{there}/x.zip")
+                    spoil(f"{there}/{made}")
 
             def work(job):
-                archive.create(job, [f"{far}/note", f"{far}/P"], f"{far}/x.zip",
-                               archive.CreateOptions(fmt="zip", delete_after=True))
+                if tool == "compresser":
+                    archive.create(job, [f"{far}/note", f"{far}/P"], f"{far}/x.zip",
+                                   archive.CreateOptions(fmt="zip", delete_after=True))
+                else:
+                    archive.extract(job, f"{far}/x.zip",
+                                    archive.ExtractOptions(dest=far, subfolder="never", delete_after=True))
                 fileops.leave(job)
-            with self.subTest(what), mock.patch.object(fileops, "outwait", outwait):
-                self.run_job(work, "failed" if spoil else "done")
-                self.assertEqual((waited, sorted(set(os.listdir(there)) - {"x.zip"})),
-                                 ([["P", "note", "x.zip"]], ["P", "note"] if spoil else []))
+            with self.subTest(tool, what=what), mock.patch.object(fileops, "outwait", outwait):
+                said = self.run_job(work, "failed" if spoil else "done").error
+                self.assertEqual((waited, originals & set(os.listdir(there)), "Rien n'a été supprimé" in said),
+                                 ([["P", "note", "x.zip"]], originals if spoil else set(), bool(spoil)))
 
     def test_by_its_address(self):
         """Par GIO (NAS ouvert sans chemin FUSE, éléments venus de Drive) : un vieux nom, pas en UTF-8, arrêtait tout, et ce
