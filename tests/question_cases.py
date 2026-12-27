@@ -40,13 +40,17 @@ SAID: list = []
 DONE: Counter = Counter()                # ce que le marathon a fait, pour savoir ce qu'il éprouve
 
 
-def tree(top: str) -> dict:
-    """{chemin : contenu}, dossiers vides compris."""
+def tree(top: str, tries: int = 50) -> dict:
+    """{chemin : contenu}, dossiers vides compris. NAS, noyau récent : un fichier supprimé à l'instant où il le referme reste
+    là, une seconde au plus, sous un nom que le noyau lui donne ; on attend qu'il parte."""
     out = {}
     for folder, dirs, files in os.walk(top):
         for name in files + [d for d in dirs if not os.listdir(os.path.join(folder, d))]:
             path = os.path.join(folder, name)
             out[os.path.relpath(path, top)] = read(path) if os.path.isfile(path) else ""
+    if tries and any(os.path.basename(path).startswith(".__smb") for path in out):
+        time.sleep(0.1)
+        return tree(top, tries - 1)
     return out
 
 
