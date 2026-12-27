@@ -785,6 +785,11 @@ class Listing(dict):
         super().__init__(states)
         self._plain = {unicodedata.normalize("NFC", name): state for name, state in self.items()}
 
+    @classmethod
+    def read(cls, folder: str, seconds: float) -> Listing:
+        """Tout le dossier : d'un FTP, GVfs redit sinon les tailles qu'il connaissait."""
+        return cls({info.get_name(): gio_state(info) for info in children(_gio(folder + "/"), seconds)})
+
     def __missing__(self, name: str) -> tuple:
         state = self._plain.get(unicodedata.normalize("NFC", name))
         if state is None:
@@ -954,8 +959,8 @@ def _marks(job: Job, paths: Iterable[str]) -> dict:
         for p in paths:
             job.check_cancel()
             folder, name = os.path.split(p)
-            if folder not in lists:              # tout le dossier : d'un FTP, GVfs redit sinon les tailles qu'il connaissait
-                lists[folder] = Listing({i.get_name(): gio_state(i) for i in children(_gio(folder + "/"), ANSWER_S)})
+            if folder not in lists:
+                lists[folder] = Listing.read(folder, ANSWER_S)
             out[p] = lists[folder][name][:2]
             if out[p][:1] == ("fichier",):
                 with Patience(ANSWER_S) as cancel:
@@ -1437,8 +1442,7 @@ class _Copier:
         try:
             if folder not in self.lists:
                 self.lists[folder] = Listing()
-                self.lists[folder] = Listing({info.get_name(): gio_state(info) for info in
-                                              children(_gio(folder + "/"), self.answer)})
+                self.lists[folder] = Listing.read(folder, self.answer)
             state = self.lists[folder][name]
             return ask_state(_gio(c.dst)) if fresh else state
         except GLib.Error as e:
@@ -3522,9 +3526,9 @@ def let_go(job: Job, aside: list) -> list:
         try:
             if not fsinfo.is_gvfs(copy):
                 now = _state(copy, "")
-            else:                                # tout le dossier : d'un FTP, GVfs redit sinon les tailles qu'il connaissait
+            else:
                 if folder not in lists:
-                    lists[folder] = Listing({i.get_name(): gio_state(i) for i in children(_gio(folder + "/"), ANSWER_S)})
+                    lists[folder] = Listing.read(folder, ANSWER_S)
                 now = lists[folder][name]
         except (OSError, GLib.Error) as e:
             if _io_code(e) in GONE:

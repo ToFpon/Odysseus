@@ -2080,7 +2080,8 @@ def espace_sous_le_dernier(win):
             while c is not None:
                 walk(c)
                 c = c.get_next_sibling()
-        walk(p)
+        # en colonnes : celle de ce dossier, pas /tmp, plus longue, où d'autres programmes écrivent au même moment
+        walk(p.miller.columns[-1] if mode == "columns" else p)
         sw = max(sws, key=lambda w: w.get_vadjustment().get_upper())
         adj = sw.get_vadjustment()
         adj.set_value(adj.get_upper() - adj.get_page_size())
