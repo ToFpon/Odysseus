@@ -17,9 +17,9 @@ set -e
 HERE=$(dirname "$(dirname "$(realpath "$0")")")
 : "${BANC:?export BANC=/un/dossier}"
 MIROIR=${MIROIR:-https://geo.mirror.pkgbuild.com}
-FACULTATIF="appstream desktop-file-utils dosfstools exiv2 ffmpeg ffmpegthumbnailer fuse2 ghostscript gvfs-goa gvfs-mtp
-  gvfs-onedrive gvfs-smb imagemagick lbzip2 libgexiv2 libheif librsvg mkvtoolnix-cli mutter namcap nautilus noto-fonts openbox
-  openssh pigz poppler poppler-glib python-mutagen python-pypdf qpdf ripgrep samba sushi tinysparql ttf-dejavu unzip
+FACULTATIF="appstream desktop-file-utils dosfstools exiv2 ffmpeg ffmpegthumbnailer fuse2 ghostscript gvfs-dnssd gvfs-goa
+  gvfs-mtp gvfs-onedrive gvfs-smb imagemagick lbzip2 libgexiv2 libheif librsvg mkvtoolnix-cli mutter namcap nautilus noto-fonts openbox
+  openssh pigz poppler poppler-glib python-mutagen python-pypdf qpdf ripgrep samba sshfs strace sushi tinysparql ttf-dejavu unzip
   webp-pixbuf-loader xdg-utils xdotool xorg-server-xvfb xorg-setxkbmap xorg-xauth xorg-xprop zip"
 
 # dedans RACINE [-u] COMMANDE… : la racine est vraiment la sienne (pivot_root), les bacs à sable de GNOME y marchent
