@@ -3,6 +3,7 @@
 
 import contextlib
 import errno
+import fcntl
 import itertools
 import mmap
 import os
@@ -1087,10 +1088,58 @@ class FollowTest(Base):
         self.assertEqual(res.moved, [(os.path.join(self.src, "A"), os.path.join(self.dst, "A"))])
 
 
-class LiarTest(Supports):
+class Tools(Supports):
+    """Ce qu'un outil laisse quand son support ne garde pas tout."""
+
+    def each_tool(self, ready=lambda: None):
+        """Chacun sur des fichiers neufs : (son nom, l'original est-il resté tel quel, la tâche finie). ready : juste avant."""
+        from test_destructive import _purge_trash
+        self.addCleanup(_purge_trash, self.d)
+        text, photo, scan = (f"{self.disk}/{n}" for n in ("note.txt", "photo.jpg", "scan.png"))
+        packed, new = f"{self.src}/sac.7z", f"{self.disk}/neuf.7z"
+        q = search.Query(pattern="chat", folder=self.disk)
+        turn, convert = images.Options(rotate=90, replace=True), images.Options(fmt="webp", replace=True)
+        tools = {
+            "remplacer du texte": (text, lambda j: search.apply_replace(q, {text: [1]}, "chien", False, job=j)[2]),
+            "pivoter": (photo, lambda j: images.process(j, [photo], turn).errors),
+            "convertir": (scan, lambda j: images.process(j, [scan], convert).errors),
+            "compresser": (f"{self.src}/Photos/a", lambda j: archive.create(
+                j, [f"{self.src}/Photos"], new, archive.CreateOptions(fmt="7z", delete_after=True)) and []),
+            "extraire": (packed, lambda j: archive.extract(
+                j, packed, archive.ExtractOptions(dest=self.disk, delete_after=True)) and []),
+            "Drive": (f"{self.src}/Photos/a", lambda j: gioops.transfer(j, [f"{self.src}/Photos"], self.disk, True).errors)}
+
+        def content(path):
+            with contextlib.suppress(FileNotFoundError), open(path, "rb") as f:
+                return f.read()
+        for name, (original, tool) in tools.items():
+            for top in (self.src, self.disk):
+                shutil.rmtree(top)
+                os.mkdir(top)
+            self.fill()
+            self.write(self.disk, "note.txt", data="un chat\n")
+            subprocess.run([images.tool(), "-size", "64x48", "plasma:", photo], check=True)
+            subprocess.run([images.tool(), "-size", "64x48", "plasma:", scan], check=True)
+            subprocess.run(["7z", "a", packed, f"{self.src}/Photos"], check=True, stdout=subprocess.DEVNULL)
+            before = content(original)
+            ready()
+            job = Job(name, tool).run_sync()
+            self.assertEqual([n for n in os.listdir(self.disk) if n.startswith(".")], [])
+            yield name, content(original) == before, job
+
+    def tools(self, failing, words):
+        for bad in (True, False):
+            for name, stays, job in self.each_tool(lambda: failing(bad)):
+                with self.subTest(name, bad=bad):
+                    said = " ".join([job.error or ""] + [m for _p, m in job.result or []])
+                    self.assertEqual(stays, bad or name == "convertir")      # pas de corbeille ici : il reste à côté
+                    self.assertEqual(tr(words).split("{0}")[-1] in said, bad, said)
+
+
+class LiarTest(Tools):
     """Clé, carte, disque USB qui ment : faux (64 Go annoncés, 8 en vrai) ou usé, il répond « écrit » et ne garde rien. Relu
-    avant de retirer un seul original (3.0.0 et avant, `mv`, Nautilus : fichiers perdus). Vraies fausses clés, sur le vrai
-    noyau : `kernel_vm.sh cle`."""
+    avant de retirer un seul original (3.0.0 et avant, `mv`, Nautilus : fichiers perdus). Pour de vrai : `kernel_vm.sh
+    epreuve cle`."""
 
     def setUp(self):
         super().setUp()
@@ -1202,43 +1251,9 @@ class LiarTest(Supports):
     def test_tools(self):
         """Archives, photos, F8, Drive : l'original ne part, ou n'est remplacé, que si la clé a gardé ce qu'on vient d'y écrire.
         Rien à comparer, ici : c'est ce que le PC en a encore en mémoire qui la confond."""
-        from test_destructive import _purge_trash
-        self.addCleanup(_purge_trash, self.d)
-        text, photo, scan = (f"{self.disk}/{n}" for n in ("note.txt", "photo.jpg", "scan.png"))
-        packed, new = f"{self.src}/sac.7z", f"{self.disk}/neuf.7z"
-        q = search.Query(pattern="chat", folder=self.disk)
-        turn, convert = images.Options(rotate=90, replace=True), images.Options(fmt="webp", replace=True)
-        tools = {
-            "remplacer du texte": (text, lambda j: search.apply_replace(q, {text: [1]}, "chien", False)[2]),
-            "pivoter": (photo, lambda j: images.process(j, [photo], turn).errors),
-            "convertir": (scan, lambda j: images.process(j, [scan], convert).errors),
-            "compresser": (f"{self.src}/Photos/a", lambda j: archive.create(
-                j, [f"{self.src}/Photos"], new, archive.CreateOptions(fmt="7z", delete_after=True)) and []),
-            "extraire": (packed, lambda j: archive.extract(
-                j, packed, archive.ExtractOptions(dest=self.disk, delete_after=True)) and []),
-            "Drive": (f"{self.src}/Photos/a", lambda j: gioops.transfer(j, [f"{self.src}/Photos"], self.disk, True).errors)}
-
-        def content(path):
-            with contextlib.suppress(FileNotFoundError), open(path, "rb") as f:
-                return f.read()
-        for lies in (True, False):
-            for name, (original, tool) in tools.items():
-                with self.subTest(name, lies=lies):
-                    for top in (self.src, self.disk):
-                        shutil.rmtree(top)
-                        os.mkdir(top)
-                    self.fill()
-                    self.write(self.disk, "note.txt", data="un chat\n")
-                    subprocess.run([images.tool(), "-size", "64x48", "plasma:", photo], check=True)
-                    subprocess.run([images.tool(), "-size", "64x48", "plasma:", scan], check=True)
-                    subprocess.run(["7z", "a", packed, f"{self.src}/Photos"], check=True, stdout=subprocess.DEVNULL)
-                    before = content(original)
-                    self.lies = lambda path, lies=lies: lies
-                    job = Job(name, tool).run_sync()
-                    said = " ".join([job.error or ""] + [m for _p, m in job.result or []])
-                    self.assertEqual(content(original) == before, lies or name == "convertir")      # sans corbeille, il reste
-                    self.assertEqual(tr("« {0} » ne garde pas ce qu'on lui confie").split("{0}")[1] in said, lies, said)
-                    self.assertEqual([n for n in os.listdir(self.disk) if n.startswith(".")], [])
+        def lying(yes):
+            self.lies = lambda path: yes
+        self.tools(lying, "« {0} » ne garde pas ce qu'on lui confie")
 
     def test_copies_by_gio(self):
         """Depuis Drive, un appareil : la clé est démasquée aussi, rien ne part."""
@@ -1284,6 +1299,164 @@ class LiarTest(Supports):
         self.assertLessEqual(len(seen), fileops.SPOTS + 3)
         self.assertIn(("2", size), seen)
         self.assertEqual({name for name, _at in seen}, set("012"))
+
+
+class RestartedServerTest(Tools):
+    """NAS Windows (SMB) monté par fstab : il perd le courant au milieu d'une copie, et redémarre. Ce qui n'était que dans sa
+    mémoire est perdu ; le noyau refait la connexion, écrit la suite, et ne dit rien. Pour de vrai, `mv` et la 3.0.0 :
+    « terminé », le film troué, l'original retiré. Et juste après la fin : le dernier fichier sous son nom caché, l'archive
+    vide (`kernel_vm.sh epreuve pendant`, `apres`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls, self.reread, self.events, self.away, self.file = 0, [], [], (), ""
+        self.hole = True                         # ce que le serveur avait en mémoire est perdu
+        real = {name: getattr(where, name) for where, name in (
+            (fsinfo, "straight"), (fileops._Copier, "copy_file"), (fileops, "_rename_new"), (fileops, "_prune_moved"))}
+
+        def straight(path):
+            self.reread.append(self.file)
+            return real["straight"](path)
+
+        def copy_file(copier, src, dst, s):
+            self.file = os.path.basename(src)
+            return real["copy_file"](copier, src, dst, s)
+
+        def flush(fd, at, _n, _flow):
+            if self.file in self.away:
+                self.calls += 1
+                if self.hole:
+                    os.pwrite(fd, b"\0" * (at + 1), 0)
+
+        def rename(a, b, *more):
+            self.events.append("nom")
+            return real["_rename_new"](a, b, *more)
+
+        def fsync(fd, real=os.fsync):
+            path = os.readlink(f"/proc/self/fd/{fd}")
+            self.events.append("mémoire vidée" if os.path.isfile(path) and path.startswith(self.disk) else "")
+            return real(fd)
+
+        def prune(*args):
+            self.events.append("retrait")
+            return real["_prune_moved"](*args)
+        for where, name, fake in ((fsinfo, "mounts", lambda real=fsinfo.mounts: [(self.disk, "cifs")] + real()),
+                                  (fsinfo, "connections", lambda: f"{self.calls} session {self.calls} share reconnects"),
+                                  (fsinfo, "straight", straight), (fileops, "_flush_range", flush), (os, "fsync", fsync),
+                                  (fileops._Copier, "copy_file", copy_file), (fileops, "_rename_new", rename),
+                                  (fileops, "_prune_moved", prune)):
+            p = mock.patch.object(where, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def go(self, move=True):
+        shutil.rmtree(self.src)
+        self.fill()
+        self.film = self.write("src", "film", data="un film " * 50000)
+        os.utime(f"{self.src}/Photos", (1e9, 1e9))
+        return Job("essai", lambda j: fileops.transfer(j, [f"{self.src}/film", f"{self.src}/Photos"], self.disk,
+                                                       lambda c: ("skip", True), move=move)).run_sync()
+
+    def test_away_during_a_copy(self):
+        for move in (True, False):
+            with self.subTest(move=move):
+                self.away = ("film", "b")
+                r = self.go(move).result
+                self.assertEqual(sorted(os.path.basename(p) for p, _m in r.errors), ["b", "film"])
+                self.assertIn(tr("Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"), [m for _p, m in r.errors])
+                self.assertEqual(self.read(self.film), "un film " * 50000)
+                self.assertTrue(os.path.exists(f"{self.src}/Photos/Été/b"))
+                self.assertEqual(os.path.exists(f"{self.src}/Photos/a"), not move)
+                self.assertEqual(sorted(n for n, v in self.content(self.disk).items() if v),
+                                 ["/Photos/Hiver/d", "/Photos/Hiver/loin/e", "/Photos/a", "/Photos/lien", "/Photos/Été/c"])
+                shutil.rmtree(f"{self.disk}/Photos")
+
+    def test_away_but_kept_everything(self):
+        """Réseau coupé un instant, service relancé : relu là-bas, tout y est, et l'on continue."""
+        self.away, self.hole = ("film",), False
+        self.assertEqual((self.go().result.errors, os.listdir(self.src), self.reread), ([], [], ["film"]))
+        self.assertEqual(self.read(f"{self.disk}/film"), "un film " * 50000)
+
+    def test_names_kept_before_removing(self):
+        """Le nom du dernier fichier n'est que dans la mémoire du serveur : elle est vidée avant de retirer un original."""
+        self.assertEqual((self.go().result.errors, self.reread), ([], []))
+        after = self.events[len(self.events) - self.events[::-1].index("nom"):]
+        self.assertEqual([e for e in after if e][:2], ["mémoire vidée", "retrait"], self.events)
+        self.assertEqual(sorted(os.listdir(self.disk)), ["Photos", "film"])
+        self.assertEqual(os.stat(f"{self.disk}/Photos").st_mtime, 1e9, "le dossier déplacé garde sa date")
+
+    def test_refused_to_keep_names(self):
+        """Il ne peut pas les mettre sur son disque : aucun original ne part. Une simple copie, elle, est faite."""
+        with mock.patch.object(fileops, "keep_names", side_effect=OSError(errno.EIO, "Input/output error")):
+            self.assertEqual((self.go().state, len(self.content(self.src))), ("failed", 12))
+            shutil.rmtree(f"{self.disk}/Photos")
+            os.remove(f"{self.disk}/film")
+            self.assertEqual(self.go(move=False).result.errors, [])
+
+    def test_where_names_are_kept(self):
+        """Là où l'on vient de poser quelque chose : pas dans le dossier posé, et jamais hors du NAS, que l'on en ait choisi la
+        racine ou que l'on y arrive par un raccourci."""
+        os.mkdir(f"{self.disk}/Photos")
+        link, seen = f"{self.src}/nas", []
+        os.symlink(self.disk, link)
+        with mock.patch.object(fileops, "keep_names", seen.append):
+            for path in (f"{self.disk}/Photos", f"{link}/Photos", self.disk, link):
+                fileops.flush_to_disk(path)
+        self.assertEqual(seen, [self.disk, link, self.disk, link])
+
+    @unittest.skipUnless(images.tool() and shutil.which("7z"), "ImageMagick et 7-Zip")
+    def test_power_cut_after_a_tool(self):
+        """Ce qu'un outil a écrit est sur le disque du serveur avant qu'un original ne parte. Le noyau ne le demande que pour un
+        fichier ouvert en ÉCRITURE : 7-Zip a fermé le sien, l'archive était vide après la coupure, les photos supprimées."""
+        kept, old = set(), set()
+
+        def fsync(fd, real=os.fsync):
+            if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE:
+                kept.add(os.fstat(fd).st_ino)
+            return real(fd)
+
+        def there():
+            return {os.lstat(p).st_ino: os.path.basename(p) for p in fileops._files([self.disk])}
+
+        def ready():
+            old.clear(), old.update(there())
+        with mock.patch.object(os, "fsync", fsync):
+            for name, stays, job in self.each_tool(ready):
+                with self.subTest(name):
+                    self.assertEqual((job.state, stays), ("done", name == "convertir"), job.error)
+                    self.assertEqual([n for ino, n in there().items() if ino not in kept | old and n != "lien"], [])
+
+    def test_protected_file_on_its_disk(self):
+        """Un fichier en lecture seule est ouvert en écriture le temps de le demander, puis refermé."""
+        path = self.write(self.disk, "protégé")
+        os.chmod(path, 0o444)
+        opened = []
+        with mock.patch.object(os, "open", side_effect=lambda p, flags, *a, real=os.open: opened.append(
+                (flags & os.O_ACCMODE, os.stat(p).st_mode & 0o777)) or real(p, flags, *a)):
+            fsinfo.fsync(path)
+        self.assertEqual((opened, os.stat(path).st_mode & 0o777), ([(os.O_WRONLY, 0o644)], 0o444))
+
+    @unittest.skipUnless(images.tool() and shutil.which("7z"), "ImageMagick et 7-Zip")
+    def test_tools(self):
+        """Un outil a écrit pendant que le serveur s'absentait : l'original reste."""
+        def cut(bad):
+            fsinfo.connections = lambda: self.count() if bad else "0"
+        self.tools(cut, "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé")
+
+    def count(self):
+        self.calls += 1
+        return str(self.calls)
+
+    def test_next_ones_still_work(self):
+        """Un lot de photos, le serveur s'absente pendant la deuxième : elle seule est refusée."""
+        job, out = Job("lot", None), [f"{self.disk}/{i}" for i in range(3)]
+        job.shared["connections"] = fsinfo.connections()
+        said = []
+        for path in out:
+            self.write(path)
+            self.calls += path.endswith("1")
+            said.append(bool(fileops.away([path], job)))
+        self.assertEqual(said, [False, True, False])
 
 
 class PluggedInTest(unittest.TestCase):

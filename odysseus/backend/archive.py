@@ -809,7 +809,7 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         settle_date(p)
     outputs = {p: Original.read(p) for p in (parts or [out])}
     fileops.flush_to_disk(out)
-    fileops.must_hold(outputs)
+    fileops.must_hold(outputs, job)
     job.check_cancel()
     if states is None or _source_snapshot(job, sources) != states:
         job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
@@ -1255,7 +1255,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         else:
             from .fileops import flush_to_disk, must_hold, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
-            must_hold(place for _src, place in job.extract_copier.roots)
+            must_hold((place for _src, place in job.extract_copier.roots), job)
             # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
             job.check_cancel()
             if volume_set(archive) != list(originals):
@@ -1472,8 +1472,7 @@ def _edit(job: Job, archive: str, command: Callable[[str], list], label: str, cw
     new = hidden(real, "archive") + ("." + ext if ext else "")
     try:
         text = run(job, real, new)
-        with open(new, "rb") as fh:
-            os.fsync(fh.fileno())
+        fsinfo.fsync(new)
         swap_in(new, original, archive, job)
         trail(job).replaced.append((placed(real), None))      # Ctrl+Z le dira : l'ancienne n'est pas gardée
         _fsync_dir(folder)
@@ -1490,8 +1489,7 @@ def _on_copy(job: Job, archive: str, change: Callable[[Job, str], str]) -> str:
     tmp = work_copy(original.target, "archive", job.part(0, 0.3))
     try:
         text = change(job.part(0.3, 0.3), tmp)
-        with open(tmp, "rb") as fh:
-            os.fsync(fh.fileno())
+        fsinfo.fsync(tmp)
         swap_in(tmp, original, archive, job.part(0.6, 0.4))
         trail(job).replaced.append((placed(original.target), None))
         _fsync_dir(os.path.dirname(original.target))

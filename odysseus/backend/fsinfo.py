@@ -431,9 +431,48 @@ def is_samba(path: str) -> bool:
     return fs_type(path) in ("cifs", "smb3") or _gvfs_share(path, ("smb-share:",))
 
 
+def is_mounted_samba(path: str) -> bool:
+    """NAS Windows (SMB) monté par le noyau : fstab. Pas les smb:// de GVfs."""
+    return fs_type(path) in ("cifs", "smb3")
+
+
+def late_names(path: str) -> bool:
+    """NAS dont le serveur garde un moment en mémoire les noms qu'on y donne, et à qui le noyau ne demande jamais de les mettre
+    sur son disque (`fileops.keep_names` s'en charge). NFS, lui, ne répond qu'une fois que c'est fait."""
+    return fs_type(path) in ("cifs", "smb3", "fuse.sshfs")
+
+
+def connections() -> str:
+    """Change quand le noyau a refait une connexion avec un NAS (SMB). Le serveur a peut-être redémarré, et perdu ce qu'il
+    n'avait pas encore mis sur son disque : le noyau reprend où il en était, et ne le dit à personne. Sans NAS monté : ""."""
+    if any(kind in ("cifs", "smb3") for _point, kind in mounts()):
+        with contextlib.suppress(OSError), open("/proc/fs/cifs/Stats", encoding="ascii", errors="replace") as f:
+            return "".join(line for line in f if "reconnects" in line)
+    return ""
+
+
 def keeps_rights(path: str) -> bool:
     """Les droits des fichiers y sont-ils gardés ? Clé (FAT, exFAT, NTFS), NAS Windows, partage de GVfs : tous pareils."""
     return not (is_windows_like(path) or is_samba(path) or is_gvfs(path))
+
+
+def fsync(path: str):
+    """Ce fichier que nous venons d'écrire, sur son disque. NAS Windows (SMB) : ouvert en ÉCRITURE, sinon le noyau répond
+    « c'est fait » sans rien demander au serveur (`cifs_strict_fsync`) : courant coupé là-bas, il n'en restait rien."""
+    there, s = is_mounted_samba(os.path.dirname(path) + "/"), os.lstat(path)
+    if closed := there and not s.st_mode & stat.S_IWUSR:
+        os.chmod(path, stat.S_IMODE(s.st_mode) | stat.S_IWUSR)
+    try:
+        fd = os.open(path, (os.O_WRONLY if there else os.O_RDONLY) | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+            if there:            # Samba y met la date du jour si c'est par là que le fichier a été écrit
+                os.utime(fd, ns=(s.st_atime_ns, s.st_mtime_ns))
+        finally:
+            os.close(fd)
+    finally:
+        if closed:
+            os.chmod(path, stat.S_IMODE(s.st_mode))
 
 
 def removes_first(path: str) -> bool:
@@ -529,12 +568,16 @@ def _plugged_in(block: str) -> bool:
 
 
 def straight(path: str) -> int:
-    """path, ouvert en lecture sans passer par la mémoire du PC : c'est le support qui répond. Là où cela ne se fait pas
-    (FUSE…), le noyau est au moins prié d'oublier ce qu'il en a retenu."""
+    """path, ouvert en lecture sans passer par la mémoire du PC : c'est le support qui répond. Là où cela ne se fait pas, le
+    noyau est au moins prié d'oublier ce qu'il en a retenu. Dès l'ouverture : posé après, SMB refuse ensuite de lire."""
+    try:
+        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECT)
+    except OSError as e:
+        if e.errno != errno.EINVAL:
+            raise
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with contextlib.suppress(OSError):
         os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_DIRECT)
     return fd
 
 

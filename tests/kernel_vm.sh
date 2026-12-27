@@ -12,6 +12,11 @@
 #       [--collegue : l'autre programme est sur un autre PC] [--lien : par un raccourci]
 #   tests/kernel_vm.sh run '. /partage/support.sh; support exfat cle; ls -la /mnt/cle' [secondes]
 #   PLUS='-drive file=disque.img,format=raw,if=virtio' devant start : un disque de plus, qui dure (couper le courant…)
+#   tests/kernel_vm.sh epreuve … (trials.sh) : que reste-t-il des fichiers déplacés, par mv, nautilus, odysseus…
+#       cle boucle exfat mv nautilus odysseus     vers une clé qui ment (fake_key.py) ; CLE=1 devant start
+#       arrache ntfs-3g 1 mv odysseus             un disque débranché une seconde après la fin
+#       pendant cifs 420 mv odysseus              le NAS perd le courant quand 420 Mo sont arrivés, et redémarre
+#       apres cifs 1 btrfs odysseus archive smb   une seconde après la fin ; son disque est en btrfs (cifs, nfs, sshfs)
 #   SIMPLE=1 devant test ou marathon : en simple utilisateur, comme sur un vrai bureau, au lieu de root
 #   LIEN=1 devant test : le support est atteint par un raccourci (« ~/Vidéos » → /mnt/nas/Vidéos)
 #
@@ -95,6 +100,7 @@ cache directory = /srv/etat
 pid directory = /srv/etat
 ncalrpc dir = /srv/etat
 log file = /srv/etat/log
+$SMB
 [nas]
 path = /srv/nas
 guest ok = yes
@@ -169,6 +175,12 @@ case $1 in
   start)
     [ -e "$BANC/vm.pid" ] && kill -0 "$(cat "$BANC/vm.pid")" 2> /dev/null && { echo "déjà en marche"; exit; }
     prepare; rm -f "$P/pret"
+    if [ "$CLE" ]; then
+      rm -f "$BANC/cle.sock"; setsid python3 "$HERE/fake_key.py" "$BANC/cle.sock" "$P/ordre" > "$BANC/cle.txt" 2>&1 < /dev/null & echo $! > "$BANC/cle.pid"
+      until [ -S "$BANC/cle.sock" ]; do sleep 0.1; done
+      PLUS+=" -device qemu-xhci -drive if=none,id=cle,file=nbd:unix:$BANC/cle.sock,format=raw,cache=none"
+      PLUS+=" -device usb-storage,drive=cle,removable=on"
+    fi
     setsid qemu-system-x86_64 -accel tcg,thread=multi -cpu max,la57=off -smp 4 -m 9216 -nographic -no-reboot -net none \
       -kernel "$BANC"/noyau/boot/vmlinuz-* -initrd "$BANC/initrd.img" \
       -append "console=ttyS0 loglevel=4 panic=5 mitigations=off" \
@@ -177,7 +189,9 @@ case $1 in
       > "$BANC/console.txt" 2>&1 < /dev/null &
     for _i in $(seq 180); do [ -s "$P/pret" ] && break; sleep 1; done
     [ -s "$P/pret" ] && echo "noyau $(cat "$P/pret")" || { tail -n 20 "$BANC/console.txt"; exit 1; };;
-  stop) kill "$(cat "$BANC/vm.pid")";;
+  stop)
+    kill "$(cat "$BANC/vm.pid")"
+    [ -e "$BANC/cle.pid" ] && { kill "$(cat "$BANC/cle.pid")"; rm "$BANC/cle.pid"; };;
   run) run "$2" "$3";;
   test)          # chaque classe dans son processus, sur son support à elle
     c=$(here); trap 'rm -rf "$c"' EXIT; kind=$2 n=0 jobs=; shift 2
@@ -187,6 +201,9 @@ case $1 in
       jobs+="(support $kind $name; $py test $kind /mnt/$name $class; umount -l /mnt/$name /autre/$name; rm -f /dev/shm/$name.img) & "
     done
     run "$as; serve $kind; $jobs wait" 930;;
+  epreuve)
+    c=$(here); trap 'rm -rf "$c"' EXIT; shift
+    run "$as; export CODE=$c ANCIEN=$ANCIEN; . $c/tests/trials.sh; $*" 1200;;
   marathon)
     c=$(here); trap 'rm -rf "$c"' EXIT; shift
     run "$as; $(player "$c" $(($3 + 60))) marathon $*" $(($3 + 60));;

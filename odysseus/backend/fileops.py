@@ -25,7 +25,7 @@ import time
 import unicodedata
 import weakref
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 from gi.repository import Gio, GLib
 
@@ -790,15 +790,18 @@ class Listing(dict):
 def reads_back(origin: str, copy: str, block: mmap.mmap, told: Callable[[int], None]) -> bool:
     """La copie, telle que son support la rend maintenant (`fsinfo.straight`), est-elle l'original, à l'octet près ?"""
     with open(origin, "rb") as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
-        while True:
-            want, n = one.read(CHUNK), two.readinto(block)
-            while 0 < n < len(want) and (more := two.readinto(memoryview(block)[n:])):
-                n += more
-            if block[:n] != want:
+        size, at = os.fstat(one.fileno()).st_size, 0
+        if os.fstat(two.fileno()).st_size != size:
+            return False
+        while at < size:
+            # des pages entières, mais pas plus que le fichier : le noyau viderait tout le reste du bloc, à chaque petit fichier
+            room = -(-min(CHUNK, size - at) // mmap.PAGESIZE) * mmap.PAGESIZE
+            n = two.readinto(memoryview(block)[:room])
+            if not n or block[:n] != one.read(n):
                 return False
-            if not want:
-                return True
+            at += n
             told(n)
+    return True
 
 
 def probe(pairs: list, check: Callable[[], None] = lambda: None) -> list:
@@ -845,17 +848,46 @@ def liar(made: Iterable[str]) -> str:
     made = [p for p in made if os.path.lexists(p)]
     if not made or not fsinfo.may_lie(os.path.dirname(made[0]) + "/"):
         return ""
-    files = []
+    return _volume_name(made[0]) if probe([(f, f) for f in _files(made)]) else ""
+
+
+def _files(made: Iterable[str]) -> Iterator[str]:
+    """Chacun, et tout ce que contiennent les dossiers."""
     for p in made:
-        files += [os.path.join(root, name) for root, _dirs, names in fsinfo.walk(p) for name in names] \
-            if fsinfo.is_real_folder(p) else [p]
-    return _volume_name(made[0]) if probe([(f, f) for f in files]) else ""
+        if fsinfo.is_real_folder(p):
+            yield from (os.path.join(root, name) for root, _dirs, names in fsinfo.walk(p) for name in names)
+        else:
+            yield p
 
 
-def must_hold(made: Iterable[str]):
-    """Un original va partir, ou être remplacé, parce que made vient d'être écrit : pas si son support ne l'a pas gardé."""
+def must_hold(made: Iterable[str], job: Optional[Job] = None):
+    """Un original va partir, ou être remplacé, parce que made vient d'être écrit par un outil : pas si son support ne l'a pas
+    gardé. NAS Windows (SMB) : 7-Zip et les autres n'y mettent rien sur le disque du serveur, qui le fait quand il veut, une
+    demi-minute plus tard ; courant coupé là-bas, l'archive était vide, et les originaux supprimés."""
+    made = list(made)
     if name := liar(made):
         raise OSError(0, tr("« {0} » ne garde pas ce qu'on lui confie").format(name))
+    if made and fsinfo.is_mounted_samba(os.path.dirname(made[0]) + "/"):
+        if job is not None:
+            job.progress(None, tr("Vérification du support…"))
+        for p in _files(made):
+            if job is not None:
+                job.check_cancel()
+            if st.S_ISREG(os.lstat(p).st_mode):
+                fsinfo.fsync(p)
+    if said := away(made, job):
+        raise OSError(0, said)
+
+
+def away(made: list, job: Optional[Job]) -> str:
+    """made vient d'être écrit sur un NAS (SMB) par un outil. La connexion a été refaite depuis le début de cette tâche, ou
+    depuis la dernière question : son serveur a pu redémarrer, et perdre ce qu'il n'avait pas encore mis sur son disque."""
+    if job is None or not made or not fsinfo.is_mounted_samba(os.path.dirname(made[0]) + "/"):
+        return ""
+    before, job.shared["connections"] = job.shared.get("connections"), fsinfo.connections()
+    if before in (None, job.shared["connections"]):
+        return ""
+    return tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé")
 
 
 def _volume_name(path: str) -> str:
@@ -1318,15 +1350,9 @@ class _Copier:
                     break
         self.lists.clear()
 
-    def read_back(self) -> bool:
-        """Clé, carte, disque USB : chaque copie est relue sur son support et comparée à l'original, avant d'en retirer un
-        seul. À la toute fin : une fausse clé réécrit par-dessus ce qu'elle avait bien gardé jusque-là. Faux : annulé."""
-        todo, total, done, last, block = [], 0, 0, 0.0, mmap.mmap(-1, CHUNK)
-        for path, c in self.copied.items():
-            with contextlib.suppress(OSError):   # parti entre-temps : rien à retirer
-                if st.S_ISREG((s := os.lstat(path)).st_mode):
-                    todo.append((path, c))
-                    total += s.st_size
+    def verifying(self, total: int, why: str, start: Optional[float] = None) -> Callable[[int], None]:
+        """À appeler avec ce qu'on vient de relire : « Annuler », et de quoi patienter. start : où en est la barre."""
+        done, last = 0, 0.0
 
         def told(n: int):
             nonlocal done, last
@@ -1334,9 +1360,20 @@ class _Copier:
             done += n
             if time.monotonic() - last > 0.1:
                 last = time.monotonic()
-                self.job.progress(READ_BACK + (1 - READ_BACK) * min(done / max(total, 1), 1),
-                                  tr("Vérification — {0} sur {1}").format(human_size(done), human_size(total)) + "\n"
-                                  + tr("Tout est relu sur le support avant de retirer les originaux"))
+                self.job.progress(None if start is None else start + (1 - start) * min(done / max(total, 1), 1),
+                                  tr("Vérification — {0} sur {1}").format(human_size(done), human_size(total)) + "\n" + why)
+        return told
+
+    def read_back(self) -> bool:
+        """Clé, carte, disque USB : chaque copie est relue sur son support et comparée à l'original, avant d'en retirer un
+        seul. À la toute fin : une fausse clé réécrit par-dessus ce qu'elle avait bien gardé jusque-là. Faux : annulé."""
+        todo, total, block = [], 0, mmap.mmap(-1, CHUNK)
+        for path, c in self.copied.items():
+            with contextlib.suppress(OSError):   # parti entre-temps : rien à retirer
+                if st.S_ISREG((s := os.lstat(path)).st_mode):
+                    todo.append((path, c))
+                    total += s.st_size
+        told = self.verifying(total, tr("Tout est relu sur le support avant de retirer les originaux"), READ_BACK)
         try:
             told(0)
             for path, c in todo:
@@ -1456,7 +1493,8 @@ class _Copier:
             tmp = _tmp_name(os.path.dirname(dst), unfinished.SMALL)
         else:
             tmp = hidden(dst, "copie")
-        tmp_created = False
+        tmp_created, nas = False, fsinfo.is_mounted_samba(os.path.dirname(tmp) + "/")
+        connections = nas and fsinfo.connections()
         try:
             with open(src, "rb") as fin:
                 src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
@@ -1509,6 +1547,11 @@ class _Copier:
                         os.fdatasync(fd)   # le dernier bloc : « terminé » = sur la clé, pas en cache
                 finally:
                     os.close(fd)
+            if nas and fsinfo.connections() != connections and not reads_back(
+                    src, tmp, mmap.mmap(-1, CHUNK), self.verifying(written, tr("Le serveur s'est absenté un instant"))):
+                # il a redémarré, et le début, qui n'était que dans sa mémoire, y est resté : la suite s'est écrite, la
+                # taille est la bonne, et le fichier est troué. Personne ne l'a dit
+                raise OSError(errno.EIO, tr("Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"))
             self._attributes(src, tmp, s)
             trust, seen = self._look(tmp) or ("", OTHER)
             self.job.check_cancel()        # annulé pendant la mise sur disque : rien n'est posé
@@ -2099,6 +2142,27 @@ def flush_to_disk(path: str):
                 raise OSError(err, os.strerror(err), path)
     finally:
         os.close(fd)
+    if fsinfo.late_names(folder + "/"):
+        beside = os.path.dirname(path.rstrip("/"))       # pas dans le dossier qu'on vient d'y poser : il en perdrait sa date
+        if fsinfo.mount_point(beside + "/") == fsinfo.mount_point(folder + "/"):
+            with contextlib.suppress(PermissionError):
+                return keep_names(beside)
+        keep_names(folder)
+
+
+def keep_names(folder: str):
+    """NAS (SMB, sshfs) : le nom qu'un fichier vient d'y recevoir n'est encore que dans la mémoire du serveur. syncfs ne lui
+    demande rien, fsync d'un dossier non plus (`cifs_dir_fsync` ne fait rien) : courant coupé là-bas dans les secondes
+    suivantes, le dernier déplacé y restait sous son nom caché, l'original déjà parti. Un fichier mis sur le disque, même
+    vide, y met tout ce qui l'a précédé."""
+    tmp = hidden(os.path.join(folder, "noms"), "noms")
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+        os.remove(tmp)
+        unfinished.forget(tmp)
 
 
 WORK_DIR = os.path.join(GLib.get_user_cache_dir(), "odysseus", "travail")
@@ -2189,7 +2253,7 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
     if not device:
         normal_mode(tmp, like=dst)
-        must_hold([tmp])
+        must_hold([tmp], job)
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
 
     def untouched() -> bool:
@@ -2238,9 +2302,8 @@ def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
         done.replaced.append((old, None))
     else:
         normal_mode(tmp, like=dst)
-        with open(tmp, "rb") as fh:
-            os.fsync(fh.fileno())            # l'ancien ne sera plus là pour le remplacer après une coupure
-        must_hold([tmp])
+        fsinfo.fsync(tmp)                    # l'ancien ne sera plus là pour le remplacer après une coupure
+        must_hold([tmp], job)
         original.check(path)
         job.check_cancel()
         copier = _Copier(job, _refuse, 0, 0, False)
@@ -3040,10 +3103,14 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                         settle()
         finally:
             settle()          # annulation, erreur : les éléments entièrement copiés sont bien déplacés
-        if not move and copier.copied and fsinfo.may_lie(there):
-            job.progress(1.0, tr("Vérification du support…"))
-            if bad := copier.sound():
-                lied(bad)
+        if not move and copier.copied:
+            if fsinfo.late_names(there):
+                with contextlib.suppress(OSError):
+                    keep_names(dest_dir)
+            elif fsinfo.may_lie(there):
+                job.progress(1.0, tr("Vérification du support…"))
+                if bad := copier.sound():
+                    lied(bad)
         copier.tick(force=True)
 
 

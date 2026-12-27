@@ -37,14 +37,6 @@ class MultipleLinks(OSError):
     pass
 
 
-def _fsync(path: str):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def real(path: str) -> str:
     return os.path.realpath(path)
 
@@ -84,7 +76,7 @@ def rewrite(path: str, edit: Callable[[str], None], job: Optional[Job] = None) -
     try:
         os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)     # photo / morceau en lecture seule : copie modifiable
         edit(tmp)
-        _fsync(tmp)
+        fsinfo.fsync(tmp)
         fileops.swap_in(tmp, original, path, job)
         fileops._fsync_dir(os.path.dirname(target))
         return target
@@ -114,7 +106,7 @@ def restore(backup: str, path: str, *, expected: Optional[tuple] = None):
     tmp = fileops.work_name(target, "edit") + os.path.splitext(target)[1].lower()
     try:
         fileops.copy2(backup, tmp)
-        _fsync(tmp)
+        fsinfo.fsync(tmp)
         if original:
             fileops.swap_in(tmp, original, path)
         else:

@@ -6254,3 +6254,12 @@ msgstr "Cancelled before everything was verified: the originals were kept, along
 
 msgid "(aucune)"
 msgstr "(none)"
+
+msgid "Le serveur s'est absenté un instant"
+msgstr "The server went away for a moment"
+
+msgid "Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"
+msgstr "The server went away during the copy, and did not keep everything"
+
+msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
+msgstr "The server went away while this was being written, and may not have kept everything"

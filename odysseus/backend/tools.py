@@ -507,7 +507,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         try:
             from .fileops import flush_to_disk, must_hold
             flush_to_disk(parts[0] if parts else path)     # volumes sur le disque avant de retirer l'original
-            must_hold(parts)
+            must_hold(parts, job)
             # La synchronisation peut durer : vérifier au dernier moment, avant la suppression.
             for name, expected in zip(parts, signatures, strict=True):
                 job.check_cancel()

@@ -5917,3 +5917,12 @@ msgstr "Cancelado antes de verificar tudo: os originais foram mantidos, tal como
 
 msgid "(aucune)"
 msgstr "(nenhum)"
+
+msgid "Le serveur s'est absenté un instant"
+msgstr "O servidor esteve indisponível por um instante"
+
+msgid "Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"
+msgstr "O servidor ficou indisponível durante a cópia e não guardou tudo"
+
+msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
+msgstr "O servidor ficou indisponível durante a escrita e pode não ter guardado tudo"

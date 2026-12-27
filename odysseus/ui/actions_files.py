@@ -1099,6 +1099,8 @@ class FileActions:
             try:
                 result = func(job)
                 left.liar = fileops.liar(left.new_items)
+                if said := fileops.away(left.new_items, job):
+                    left.errors = [(p, said) for p in left.new_items]
                 return result
             finally:
                 fileops.find_thrown(job)
@@ -1114,8 +1116,8 @@ class FileActions:
             self._refresh_devices()
             self.sidebar.refresh_trash_count()
             done(job)
-            if left.liar:
-                self._show_errors(job.title, [], liar=left.liar)
+            if left.liar or left.errors:
+                self._show_errors(job.title, left.errors, liar=left.liar)
         job = manager.submit(title, work, finished)
         if watch:
             self._watch_progress(job)

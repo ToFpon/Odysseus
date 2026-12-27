@@ -6313,3 +6313,12 @@ msgstr "Abgebrochen, bevor alles überprüft war: Die Originale sind geblieben, 
 
 msgid "(aucune)"
 msgstr "(keine)"
+
+msgid "Le serveur s'est absenté un instant"
+msgstr "Der Server war einen Moment lang nicht erreichbar"
+
+msgid "Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"
+msgstr "Der Server war während des Kopierens nicht erreichbar und hat nicht alles behalten"
+
+msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
+msgstr "Der Server war während des Schreibens nicht erreichbar und hat vielleicht nicht alles behalten"

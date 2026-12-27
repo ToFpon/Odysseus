@@ -1513,7 +1513,7 @@ class ColleagueTest(_Quiet):
         self.w, real, direct = self.fresh("doc", "photo"), os.open, []
 
         def opened(path, flags, *args, **more):
-            if flags & os.O_EXCL and "/.odysseus-" in str(path):
+            if flags & os.O_EXCL and "/.odysseus-" in str(path) and "-noms-" not in path:        # `keep_names` : vide
                 direct.append(bool(flags & os.O_DIRECT))
             return real(path, flags, *args, **more)
         wanted = [round(os.stat(f).st_mtime) for f in (f"{self.here}/photo", f"{self.nas}/doc")]

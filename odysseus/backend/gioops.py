@@ -19,7 +19,7 @@ from ..i18n import tr
 from . import fsinfo, scanner
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      _io_code, _real_location, _state, _trust, arrived, ask_state, check_ours, children, flush_to_disk,
+                      _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children, flush_to_disk,
                       gio_state, interruption, liar, must_hold, placed as marked, remake_home, same_state, seal,
                       snapshot, split_ext, take_back, untouched, vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
@@ -541,7 +541,7 @@ def transfer(job: Job, sources: list[str], dest: str, move: bool = False, title:
                             job.progress((i + 1) / len(sources), tr("Vérification des copies…"))
                         if dst.is_native():
                             flush_to_disk(dst.get_path())     # coupure de courant : ni l'original ni la copie
-                            must_hold([dst.get_path()])
+                            must_hold([dst.get_path()], job)
                         moved, missed = _remove_copied(src, dst, entries, placed, before, patience)
                 except (OSError, GLib.Error) as e:
                     missed = [(s, tr("{0} : original gardé").format(why(e)))]
@@ -629,6 +629,8 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
             res.errors.extend(missed)
     if folder.is_native():
         res.liar = liar(res.new_items)
+        if said := away(res.new_items, job):
+            res.errors.extend((p, said) for p in res.new_items)
     job.progress(1.0, "")
     return res
 

@@ -5,6 +5,14 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
 
 ## Règles
 
+- **« J'ADMETS UN DÉFAUT, JAMAIS UNE PERTE. »** (Tof et Codex, décembre 2026) Elle passe avant toutes les autres :
+  - dans le doute (est-ce le même fichier ? est-il vraiment arrivé ?), GARDER LES DEUX et le dire. Un « (2) » de trop, une question
+    reposée, une opération refusée ou plus lente se pardonnent ; un fichier disparu sans un mot, non ;
+  - rien n'est retiré ni remplacé avant que ce qui en tient lieu soit PROUVÉ là-bas : complet, mis sur le disque, et relu quand le
+    support ment peut-être (« SUPPORTS QUI MENTENT ») ;
+  - ce qui dépend d'autrui (noyau, serveur, clé) est vérifié si l'on peut, sinon écrit ici comme limite : ne jamais annoncer une
+    vérification qui n'en est pas une ;
+  - une perte corrigée = un essai qui échoue sur l'ancien code.
 - Le principe : l'utilisateur doit avoir l'impression d'utiliser Nautilus, sans ses lacunes. Même
   apparence, mêmes gestes, mêmes libellés ; ce qui manque à Nautilus (double panneau, archives qu'on
   parcourt et dont on glisse le contenu, tri dans le menu du fond…) s'ajoute sans le dépayser.
@@ -486,6 +494,21 @@ renommé d'un coup une fois complet (`copy_file`), jamais de fichier tronqué so
 compression « supprimer après » : jamais `-sdel` (7-Zip supprimait avant que l'archive soit posée),
 sources retirées par `archive._delete_sources_after` une fois l'archive en place. `KilledTest` tue
 un vrai processus au pire moment.
+CE QUI RESTE D'UNE OPÉRATION COUPÉE NET (accord de Tof, décembre 2026 ; `backend/unfinished.py`). Avant (3.0.0) : des
+« .odysseus-copie-… » que rien ne montrait, parfois des gigaoctets ; 140 arrêts sur 213, dont 5 où le fichier de l'utilisateur
+lui-même, pris au vol par un renommage, restait sous un nom caché. RÈGLE : un nom caché est noté AVANT de servir —
+`fileops.hidden`, `hidden_folder`, `work_name`, `workshop`, jamais `_tmp_name` seul à côté d'un fichier de l'utilisateur. Carnet :
+~/.cache/odysseus/en-cours, un par Odysseus qui tourne, tenu par `flock` (celui que personne ne tient est à un mort). `PIECE` :
+morceau à nous → « film (inachevé).mkv », à la corbeille, supprimé là où il n'y en a pas. `WHOLE` : entier, peut-être à
+l'utilisateur → jamais jeté : sa place, sinon l'autre nom, sinon « (2) ». `TREE` : un dossier qu'on remplit ; ses petits fichiers
+(8 Mio au plus) portent la marque `SMALL` et ne sont pas notés un par un (10 000 fichiers : pas plus lent qu'avant).
+`tidy` range au premier affichage d'une fenêtre et au retour d'un disque. SEULS les noms du carnet sont touchés : sur un NAS, les
+autres sont à un autre PC qui copie en ce moment. Disque absent, NAS éteint (un dossier illisible n'est pas vide) : une autre
+fois, un an au plus. Travail hors d'une tâche (`Job`) : l'entourer de `unfinished.task()`, sinon le carnet reste ouvert
+(`images.write_safely`). Nouvelle opération qui pose un nom caché → l'ajouter à `tests/killed_cases.py`, qui tue Odysseus
+(strace) à CHAQUE étape de chacune : 14 opérations, 314 arrêts, une demi-minute. Anciens restes, chez quelqu'un d'une version
+d'avant : `find ~ -name '.odysseus-*'`, à regarder à la main. Une opération qui dure retient aussi la veille et la fermeture de la
+session, comme Nautilus (`app._stay_awake`).
 Coupure de courant (le cache du noyau est perdu, pas seulement le processus) : un original n'est
 supprimé qu'après `fileops.flush_to_disk` (syncfs du disque de destination) — déplacement vers un
 autre disque (par lots de 64 éléments : un syncfs par élément coûtait cher sur une clé), « supprimer
@@ -495,6 +518,46 @@ Si l’ouverture du dossier ou syncfs échoue, conserver les originaux. Seule l�
 justifie le repli sur sync(), qui ne rapporte pas les erreurs. Dans `_transfer.settle`, détacher le lot
 avant la synchronisation : une erreur différée peut ne remonter qu’une fois et le finally rejouait
 le lot de 64, supprimant les sources au second passage (`PowerLossOrderTest`).
+
+SUPPORTS QUI MENTENT (étude demandée par Tof et Codex, décembre 2026 ; `LiarTest`, `support_menteur` d'ui_smoke). Fausse clé USB
+(64 Go annoncés, 8 en vrai : le reste est jeté, ou réécrit par-dessus le début), clé ou disque en fin de vie : « écrit », et rien
+n'est gardé. Vraie clé USB pour le noyau, 43 fichiers déplacés : `mv`, Nautilus 46.4 et Odysseus 3.0.0 en perdent jusqu'à 43,
+« terminé ». RÈGLE : sur un support USB (`fsinfo.may_lie` : « /usb » dans /sys, carte SD, clé chiffrée d'après ce qu'il y a
+dessous), rien n'est retiré ni remplacé avant d'avoir été RELU LÀ-BAS.
+- Déplacer (`_Copier.read_back`, `move_new`) : tout, à l'octet près, contre l'original encore là — plus sûr qu'une empreinte, et
+  plus simple. À la TOUTE fin : une fausse clé détruit en route ce qu'elle avait bien gardé. Un seul mensonge → AUCUN original ne
+  part, même ceux bien rendus : elle écrase aussi son propre sommaire (trié fichier par fichier : 1 perdu). « Annuler » : rien ne part.
+- Partout ailleurs, une centaine de morceaux (`probe`), une demi-seconde : `must_hold` avant de retirer ou de remplacer (F8, photos,
+  étiquettes, archives, Drive → clé), `liar` à la fin d'un outil, `sound` après une simple copie. Comparés à l'original, sinon à ce
+  que le PC a encore en mémoire. Nouvel outil : `swap_in` / `swap_out` s'en chargent ; sinon `must_hold` après `flush_to_disk`.
+- `fsinfo.straight` : O_DIRECT, sinon c'est la mémoire du PC qui répond. DÈS l'ouverture : posé après par fcntl, SMB rend « Invalid
+  argument » à chaque lecture. Bloc aligné (`mmap`), pas de lecture après la fin.
+- PAS SUR UN NAS : tout relire par le réseau ne prouve rien. Essayé, disque de serveur usé, SMB et NFS : « 0 erreur », et 43 perdus
+  sur 43 ; c'est la mémoire du serveur qui répond, pour deux fois le temps et deux fois le trafic. Ni par ntfs-3g (disque NTFS
+  débranché sans être éjecté ; Ubuntu prend ntfs3 d'abord) : il garde tout dans la mémoire du noyau, que seul root peut vider.
+- LIMITES : ce qu'une opération PRÉCÉDENTE avait mis sur une fausse clé, et que celle-ci écrase ; une clé qui déborde de moins que
+  son sommaire (quelques Mo) ; la mémoire de la clé elle-même ; un nom rangé dans un dossier qu'elle ne garde pas (le contenu est
+  relu, pas le dossier). Une fausse clé ne se formate pas en NTFS : le pilote échoue tout de suite.
+
+NAS QUI PERD LE COURANT, PUIS REDÉMARRE (même étude ; vrai Samba dont on coupe le disque et le réseau, `kernel_vm.sh epreuve
+pendant` et `apres` ; `RestartedServerTest`). Ce qu'il n'avait encore qu'en mémoire (jusqu'à 35 s d'écritures) est perdu. SMB
+monté par fstab : le noyau refait la connexion, écrit la suite, et n'en dit rien à personne. Trois pertes, « terminé », sans
+une erreur (3.0.0 et avant) :
+- AU MILIEU d'une copie (`mv` aussi) : un film troué, de la bonne taille, l'original retiré. Seule trace, les « reconnects » de
+  /proc/fs/cifs/Stats (`fsinfo.connections`, lisible par tous). Ils ont changé pendant la copie d'un fichier → il est relu
+  là-bas (`copy_file`) ; pendant un outil → aucun original ne part (`away`, compté depuis le début de la tâche).
+- JUSTE APRÈS la fin : le dernier fichier sous son nom caché. Ni syncfs ni fsync d'un dossier ne demandent rien au serveur →
+  `keep_names`, à la fin de `flush_to_disk` : un fichier vide mis sur son disque y met tous les noms donnés avant (ext4, XFS,
+  btrfs, ZFS). À côté de ce qu'on vient de poser, pas dedans : un dossier déplacé en perdrait sa date. sshfs aussi.
+- APRÈS UN OUTIL : l'archive vide, les originaux partis. fsync ne demande rien non plus pour un fichier ouvert en LECTURE, et dit
+  que c'est fait (parfois, par chance, le noyau le tient encore ouvert en écriture : une seconde, si le serveur accorde des
+  « leases ») → `fsinfo.fsync`, et `must_hold` pour tout ce que l'outil a écrit. Tout nouvel outil passe donc sa tâche :
+  `must_hold(…, job)`, après `flush_to_disk`.
+NFS n'a aucun des trois (essayé) : il ne répond qu'une fois les noms sur son disque, et le noyau renvoie ce qui s'est perdu.
+LIMITES, rien à faire d'ici : smb:// et sftp:// de la barre latérale (GVfs) — ni lui ni la bibliothèque de Samba ne savent
+demander au serveur d'écrire sur son disque : coupure une seconde après la fin, 41 perdus sur 41, 40 au bout de dix, aucun au
+bout de quarante ; Nautilus, pareil. Un NAS réglé pour ne pas obéir (« strict sync = no », NFS « async »), davfs2 et rclone, qui
+envoient plus tard.
 
 Copie vers une clé / un disque externe / le réseau (`fsinfo.is_removable_or_slow` : /media, /run/media,
 FAT / exFAT / NTFS, réseau) : `_Copier.stream` — chaque bloc de 8 Mo part vers le support (sync_file_range WRITE)
@@ -1475,7 +1538,7 @@ caractères (lintian).
   chemin absolu (un « x:y.png » relatif = format « x »). `-auto-orient` d'abord (photos de téléphone).
   Sortie sous un nom caché puis `place_new` ; « remplacer » : la nouvelle image complète et mise sur disque, l'original
   part à la corbeille (même format : `fileops.swap_out` ; autre format : `throw`, une fois la nouvelle posée à côté).
-  `keep._fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
+  `fsinfo.fsync(tmp)` doit laisser remonter les erreurs du disque. En cas d’échec, nettoyer le temporaire,
   conserver l’original et passer à l’image suivante (`test_replace_fsync_error_preserves_original`).
   Vérifier l’annulation après synchronisation, juste avant le remplacement, la création ou la mise
   à la corbeille. Si la conversion est déjà en place, garder les deux fichiers. Nettoyer le temporaire

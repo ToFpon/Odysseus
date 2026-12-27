@@ -19,7 +19,7 @@ from gi.repository import GdkPixbuf, GLib
 
 from .. import features
 from ..i18n import tr
-from . import fileops, keep, unfinished
+from . import fileops, fsinfo, keep, unfinished
 from .engine import Cancelled, Job, Original, ToolError
 
 # formats écrits (ImageMagick 6 d'Ubuntu 24.04 : HEIC / AVIF en lecture seule)
@@ -63,7 +63,7 @@ def write_safely(path: str, write: Callable[[str], None], original: Optional[Ori
     versions, before = keep.Backups("image"), ""
     try:
         write(tmp)
-        keep._fsync(tmp)
+        fsinfo.fsync(tmp)
         if original:
             before, original = versions.take(path, original)
             fileops.swap_in(tmp, original, path)
@@ -223,11 +223,11 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                     text = tr("Décodeur HEIC absent. Installez-le avec :\n{0}").format(
                         "sudo apt install libheif-plugin-libde265")
                 raise OSError(0, text)
-            keep._fsync(tmp)
             if original and os.path.abspath(dst) == os.path.abspath(src):
                 final = fileops.swap_out(tmp, original, requested, job.part(i / total, 0))        # remplacement voulu
                 res.created.append(src if final == requested else final)
             else:
+                fsinfo.fsync(tmp)
                 if original:
                     original.check(requested)
                 job.check_cancel()
@@ -237,8 +237,8 @@ def process(job: Job, sources: list[str], o: Options, on_file=None) -> fileops.R
                 if original:
                     # autre format : l'original ne part qu'une fois la nouvelle image sur le disque
                     fileops._fsync_dir(folder)
-                    fileops.flush_to_disk(folder)
-                    fileops.must_hold([final])
+                    fileops.flush_to_disk(final)
+                    fileops.must_hold([final], job)
                     original.check(requested)
                     if fileops.throw(job, [src]):
                         raise OSError(0, tr("Ce support n'a pas de corbeille."))        # partage réseau : il reste à côté

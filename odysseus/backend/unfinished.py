@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 from typing import Optional
@@ -196,6 +197,9 @@ def _put_away(n: _Note) -> list:
 def _throw_away(path: str, name: str, more: str = "") -> tuple:
     """Un morceau de name à la corbeille, sous un nom qui dit ce que c'est ; more : ce qui suivait son nom caché."""
     from . import fileops
+    if stat.S_ISREG((s := os.lstat(path)).st_mode) and not s.st_size:        # rien à y retrouver
+        os.remove(path)
+        return "supprimé", name
     stem, ext = (name, "") if fsinfo.is_real_folder(path) else fileops.split_ext(name)
     with contextlib.suppress(OSError):           # nom trop long : il garde le sien
         # Traducteurs : nom donné, dans la corbeille, à ce qu'une copie interrompue avait commencé d'écrire

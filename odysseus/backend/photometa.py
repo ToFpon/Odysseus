@@ -22,7 +22,7 @@ from typing import Optional
 from gi.repository import GLib
 
 from ..i18n import tr
-from . import fileops
+from . import fileops, fsinfo
 
 JPEG = (".jpg", ".jpeg", ".jpe")
 SUPPORTED = (*JPEG, ".png", ".webp", ".tif", ".tiff")
@@ -372,11 +372,7 @@ def write(path: str, dest: Optional[str] = None, job=None, **changes) -> str:
             shutil.copy2(keep.real(path), tmp)
             os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)
             _edit_file(tmp, changes)
-            fd = os.open(tmp, os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            fsinfo.fsync(tmp)
             out = fileops.place_new(tmp, dest, job)
         except BaseException:
             try:

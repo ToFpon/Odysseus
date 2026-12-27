@@ -2121,9 +2121,9 @@ class KeepRestoreTest(unittest.TestCase):
         """Un enregistrement pendant la copie de Ctrl+Z ou Rétablir reste prioritaire."""
         from pathlib import Path
         from unittest.mock import patch
-        from odysseus.backend import keep
+        from odysseus.backend import fsinfo, keep
 
-        sync = keep._fsync
+        sync = fsinfo.fsync
         for change in ("remplacement", "lien", "création"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as d:
                 backup = Path(d, "sauvegarde")
@@ -2147,7 +2147,7 @@ class KeepRestoreTest(unittest.TestCase):
                         other.replace(target)
 
                 error = None
-                with patch.object(keep, "_fsync", save_after_sync):
+                with patch.object(fsinfo, "fsync", save_after_sync):
                     try:
                         keep.restore(str(backup), str(path))
                     except OSError as exc:
@@ -2416,9 +2416,9 @@ class VideoTagsTest(unittest.TestCase):
         """Une sauvegarde ou un lien redirigé pendant l'édition doit empêcher l'échange final."""
         from pathlib import Path
         from unittest.mock import patch
-        from odysseus.backend import keep, tags
+        from odysseus.backend import fsinfo, tags
 
-        sync = keep._fsync
+        sync = fsinfo.fsync
         for ext in ("mp4", "mov", "mkv"):
             with self.subTest(ext=ext):
                 if ext == "mp4" and not tags.available():
@@ -2442,7 +2442,7 @@ class VideoTagsTest(unittest.TestCase):
                                 other.replace(target)
 
                         with patch.object(tags, "mkvtoolnix", return_value=False), \
-                                patch.object(keep, "_fsync", save_after_sync):
+                                patch.object(fsinfo, "fsync", save_after_sync):
                             error = None
                             try:
                                 tags.write(str(path), {"title": ["Titre modifié"]})

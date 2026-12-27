@@ -242,6 +242,7 @@ class Job:
         self.state = "running"
         self.started = time.time()
         self.progress(0.0, tr("Démarrage…"))
+        self.shared["connections"] = fsinfo.connections()
         try:
             with unfinished.task():
                 self.result = self.func(self)
