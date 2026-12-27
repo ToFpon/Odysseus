@@ -195,10 +195,49 @@ search and replace, batch rename, image and PDF tools built in. For Ubuntu, Zori
 <section id="safety" class="chapter right" data-name="File safety">
   <div class="lead"><div class="afloat">
     <h2>Nobody goes overboard</h2>
-    <p>A disk that fills up, a key pulled out too soon, another program saving the same file: files meet rough seas. The last
-      trial before 3.0 ran 43,600 random operations while another program meddled with the same files. Not one was lost.</p>
+    <p>A disk that fills up, a NAS that loses power, another program saving the same file: files meet rough seas. The trial of
+      version 3.0.1 ran 48,800 random operations while another program meddled with the same files. Not one was lost.</p>
     <p class="act"><button type="button" class="paper" id="calm" data-undo><kbd>Ctrl</kbd><kbd>Z</kbd> <span>Undo the storm</span></button></p>
   </div></div>
+  <div class="trials afloat" id="trials">
+    <svg width="0" height="0" aria-hidden="true">
+      <pattern id="boat" width="24" height="20" patternUnits="userSpaceOnUse"><path fill="#fff" d="M2 10.5 8 12l4-10 4 10 6-1.5L18 17H6z"/><path fill="#a9c6f1" d="M12 2v10h4zM8 12l4 2 4-2-4 1z"/></pattern>
+      <pattern id="capsized" width="24" height="20" patternUnits="userSpaceOnUse"><path fill="#a9c6f1" fill-opacity=".42" d="M22 9.5 16 8l-4 10L8 8 2 9.5 6 3h12z"/></pattern>
+    </svg>
+    <h3>Three shipwrecks, counted boat by boat</h3>
+    <p>Each boat is a file, moved just before things go wrong.</p>
+    <ul>
+      <li><div><h4>The NAS loses power</h4>
+        <p>One second after “done”, it still holds the files in memory only. Odysseus leaves your originals in the trash for two
+          minutes, and lets go of them once the copies are confirmed.</p></div>
+        <dl>
+          <div><dt>GNOME Files</dt><dd>40 of 41 lost
+            <svg viewBox="0 0 360 60" aria-hidden="true"><path class="gone" fill="url(#boat)" d="M24 0H360V20H24zM0 20H360V40H0zM0 40H264V60H0z"/><path class="sunk" fill="url(#capsized)" d="M24 0H360V20H24zM0 20H360V40H0zM0 40H264V60H0z"/><path fill="url(#boat)" d="M0 0H24V20H0z"/></svg></dd></div>
+          <div><dt>Odysseus</dt><dd>None lost
+            <svg viewBox="0 0 360 60" aria-hidden="true"><path fill="url(#boat)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H264V60H0z"/></svg></dd></div>
+        </dl></li>
+      <li><div><h4>The USB key is a fake</h4>
+        <p>Sold for far more than it holds: once full, it writes over the first files and says all is well. Odysseus reads everything
+          back from the key before a single original goes.</p></div>
+        <dl>
+          <div><dt>GNOME Files</dt><dd>All 43 lost
+            <svg viewBox="0 0 360 60" aria-hidden="true"><path class="gone" fill="url(#boat)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H312V60H0z"/><path class="sunk" fill="url(#capsized)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H312V60H0z"/></svg></dd></div>
+          <div><dt>Odysseus</dt><dd>None lost
+            <svg viewBox="0 0 360 60" aria-hidden="true"><path fill="url(#boat)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H312V60H0z"/></svg></dd></div>
+        </dl></li>
+      <li><div><h4>The key is pulled out too soon</h4>
+        <p>One second after “done”, without ejecting it. With Odysseus, “done” means written on the key itself, file names included.</p></div>
+        <dl>
+          <div><dt>GNOME Files</dt><dd>All 41 lost
+            <svg viewBox="0 0 360 60" aria-hidden="true"><path class="gone" fill="url(#boat)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H264V60H0z"/><path class="sunk" fill="url(#capsized)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H264V60H0z"/></svg></dd></div>
+          <div><dt>Odysseus</dt><dd>None lost
+            <svg viewBox="0 0 360 60" aria-hidden="true"><path fill="url(#boat)" d="M0 0H360V20H0zM0 20H360V40H0zM0 40H264V60H0z"/></svg></dd></div>
+        </dl></li>
+    </ul>
+    <p class="fine">GNOME Files is not being careless, this is how files are usually moved: with the two keys, the mv command loses 43 and 39 of
+      them. Trials of December 2026 with GNOME Files 46, Odysseus 3.0.1, Ubuntu’s own kernel, a real Samba server and a simulated exFAT key.
+      <a href="https://github.com/ToFpon/Odysseus/blob/main/docs/etude-transferts.md">The method and every figure</a>, in French.</p>
+  </div>
   <ul class="oaths afloat">
     <li><h3>Replacing keeps your file</h3>
       <p>The old one stays until the new one is completely copied. After a power cut you still have it, never half of one.</p></li>

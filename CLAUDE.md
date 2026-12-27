@@ -1336,6 +1336,10 @@ caractères (lintian).
   CONTRÔLE, après tout changement de texte ou de lumière (moins d'une minute au téléphone) : `node tools/site-shots.js contrast
   390x844+99` (barre d'adresse comprise), puis `1440x900` : le contraste derrière chaque ligne, à toutes les hauteurs de défilement.
   Avant : 15 % des lignes sous le seuil au téléphone, 22 % sur grand écran. Depuis : aucune, et deux textes à 4,3 et 4,4 pour 4,5.
+- « Trois naufrages » (`#trials`, dans la tempête : lien direct à donner) : un bateau par fichier, 15 par rangée de 24 × 20. Ses chiffres
+  sont ceux de `docs/etude-transferts.md` : à changer ensemble, jamais l'un sans l'autre. Les perdus coulent une seconde après qu'on
+  arrive devant (`.seen`, page.js), comme dans l'essai ; sans JavaScript, c'est déjà fait. « 48,800 random operations » : le marathon de
+  la 3.0.1, seize mondes (`question_cases.py`, 3 à 4 à la fois, vingt minutes) ; à refaire avant de citer une autre version.
 - Clin d'œil : du 18 décembre au 6 janvier, le voilier porte une guirlande (`festive`, `voyage.feast`), absente des images tirées.
 - Images tirées de la 3D : `node tools/site-shots.js cards|social|page …` (Playwright ; à refaire si un tableau change). Adresses d'essai :
   `?3d` force la 3D (rendu logiciel, ici), `?3d=live` animée si lent que ce soit, `?3d=still` les tableaux immobiles, `?3d&pose`

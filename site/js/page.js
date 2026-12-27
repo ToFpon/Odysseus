@@ -130,6 +130,10 @@
     }
   };
 
+  /* ---------- les naufrages : on arrive devant une flotte, et ses bateaux perdus chavirent */
+  const wreck = new IntersectionObserver(all => { for (const { isIntersecting, target } of all) if (isIntersecting) { target.classList.add('seen'); wreck.unobserve(target); } }, { threshold: .8 });
+  for (const dl of $$('.trials dl')) wreck.observe(dl);
+
   /* ---------- 100 500 fichiers */
   const count = $('#count'), watch = $('#watch');
   let opened = false;
@@ -192,8 +196,8 @@
   };
 
   /* ---------- une image de la page */
-  const deck = $$('.deck, .oaths, .manifest, .gallery, .figures'), bar = $('.bar');
-  const texts = $$('.lead > *, .points, .oaths, .manifest, .window, .tabs, .ways, .figures, footer');
+  const deck = $$('.deck, .trials, .oaths, .manifest, .gallery, .figures'), bar = $('.bar');
+  const texts = $$('.lead > *, .points, .trials, .oaths, .manifest, .window, .tabs, .ways, .figures, footer');
   const read = () => {
     const h = innerHeight;
     at = whereabouts();
