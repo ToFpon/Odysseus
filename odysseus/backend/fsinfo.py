@@ -459,20 +459,36 @@ def keeps_rights(path: str) -> bool:
 def fsync(path: str):
     """Ce fichier que nous venons d'écrire, sur son disque. NAS Windows (SMB) : ouvert en ÉCRITURE, sinon le noyau répond
     « c'est fait » sans rien demander au serveur (`cifs_strict_fsync`) : courant coupé là-bas, il n'en restait rien."""
-    there, s = is_mounted_samba(os.path.dirname(path) + "/"), os.lstat(path)
+    if there := is_mounted_samba(os.path.dirname(path) + "/"):
+        ask_server(path)         # le noyau croit encore la date et les droits d'il y a une seconde
+    s = os.lstat(path)
     if closed := there and not s.st_mode & stat.S_IWUSR:
-        os.chmod(path, stat.S_IMODE(s.st_mode) | stat.S_IWUSR)
+        chmod(path, s.st_mode | stat.S_IWUSR)
     try:
         fd = os.open(path, (os.O_WRONLY if there else os.O_RDONLY) | os.O_NOFOLLOW)
         try:
             os.fsync(fd)
-            if there:            # Samba y met la date du jour si c'est par là que le fichier a été écrit
-                os.utime(fd, ns=(s.st_atime_ns, s.st_mtime_ns))
         finally:
             os.close(fd)
     finally:
         if closed:
-            os.chmod(path, stat.S_IMODE(s.st_mode))
+            chmod(path, s.st_mode)
+    if there:
+        keep_date(path, s)
+
+
+def chmod(path: str, mode: int):
+    """Les droits d'un fichier à nous. NAS Windows : le noyau ne transmet rien s'il croit qu'ils y sont déjà, et ce qu'il
+    croit date d'une seconde : rouvert en écriture juste après avoir été protégé, il restait protégé, sans une erreur."""
+    ask_server(path)
+    os.chmod(path, stat.S_IMODE(mode))
+
+
+def keep_date(path: str, s: os.stat_result):
+    """Sa date, donnée EN DERNIER. Un fichier que l'on vient d'écrire sur un NAS Windows la perdait, et prenait celle du jour,
+    quand la lecture seule était posée après elle (tout document protégé copié là-bas, avec shutil.copy2 aussi), ou quand le
+    serveur était prié de le mettre sur son disque."""
+    os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
 
 
 def removes_first(path: str) -> bool:

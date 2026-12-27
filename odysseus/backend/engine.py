@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import stat
 import re
 import shlex
 import shutil
@@ -74,8 +73,9 @@ def normal_mode(path: str, is_dir: bool = False, like: Optional[str] = None):
                     os.chown(path, uid, gid)
             with contextlib.suppress(OSError):
                 shutil.copystat(like, path)              # une étiquette refusée n'empêche pas le reste
-            os.utime(path, ns=(new.st_atime_ns, new.st_mtime_ns))
-            os.chmod(path, stat.S_IMODE(old.st_mode))
+            with contextlib.suppress(OSError):
+                fsinfo.chmod(path, old.st_mode)
+            fsinfo.keep_date(path, new)
         else:
             os.chmod(path, (0o777 if is_dir else 0o666) & ~UMASK)
     except OSError:

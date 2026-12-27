@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import struct
 from datetime import datetime, timedelta
 from typing import Optional
@@ -23,6 +22,7 @@ from gi.repository import GLib
 
 from ..i18n import tr
 from . import fileops, fsinfo
+from .engine import normal_mode
 
 JPEG = (".jpg", ".jpeg", ".jpe")
 SUPPORTED = (*JPEG, ".png", ".webp", ".tif", ".tiff")
@@ -369,10 +369,10 @@ def write(path: str, dest: Optional[str] = None, job=None, **changes) -> str:
     else:
         tmp = fileops.work_name(dest, "photo") + os.path.splitext(dest)[1].lower()
         try:
-            shutil.copy2(keep.real(path), tmp)
-            os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)
+            fileops.copy2(keep.real(path), tmp, bare=True)
             _edit_file(tmp, changes)
             fsinfo.fsync(tmp)
+            normal_mode(tmp, like=keep.real(path))
             out = fileops.place_new(tmp, dest, job)
         except BaseException:
             try:

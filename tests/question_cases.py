@@ -30,7 +30,7 @@ from gi.repository import Gio, GLib
 import undo_audit_cases as cases
 from undo_audit_cases import Win, af, fileops, read, real_disk, tr, write
 
-from odysseus.backend import archive, batchrename, fsinfo, images, keep, media, pdf, playlist, search, tools
+from odysseus.backend import archive, batchrename, fsinfo, images, keep, media, pdf, photometa, playlist, search, tools
 from odysseus.backend.engine import Job, Original, ToolError, normal_mode
 from odysseus.ui import actions_archives as aa
 from odysseus.ui import pdf_dialogs, properties
@@ -1528,6 +1528,26 @@ class ColleagueTest(_Quiet):
         self.assertEqual(now, wanted)
         self.assertEqual(direct, [fsinfo.fs_type(f"{self.nas}/doc") == "nfs4"] * 2)
 
+    def test_protected_he_sees(self):
+        """Un document en lecture seule : copié là-bas, réécrit, rendu par Ctrl+Z, il le reste, à sa date. Sur un NAS Windows, il
+        prenait la date du jour, et ne pouvait pas être réécrit."""
+        self.w = self.fresh("doc ancien", "photo")
+        for path in f"{self.here}/photo", f"{self.nas}/doc", f"{self.nas}/ancien":
+            os.utime(path, (10**9, 10**9))
+            os.chmod(path, 0o444)
+        self.transfer("photo", move=False)
+        kept, start = keep.Backups("essai").keep(f"{self.nas}/ancien"), time.time()
+        for name in "doc", "ancien":
+            keep.rewrite(f"{self.nas}/{name}", lambda tmp: write(tmp, "réécrit"))
+        keep.restore(kept, f"{self.nas}/ancien")
+        time.sleep(1.5)                                  # la date, elle, changeait une seconde après
+        with colleague(self.nas) as nas:
+            seen = {n: os.stat(f"{nas}/{n}") for n in ("photo", "doc", "ancien")}
+            self.assertEqual([read(f"{nas}/{n}") for n in seen], ["ici photo", "réécrit", "nas ancien"])
+        self.assertEqual([bool(s.st_mode & 0o222) for s in seen.values()], [False] * 3)
+        self.assertEqual([round(seen[n].st_mtime) for n in ("photo", "ancien")], [10**9] * 2)
+        self.assertGreater(seen["doc"].st_mtime, start - 60)
+
     def test_replace_all(self):
         """« Remplacer » pour tous, et il enregistre un des suivants : la question est reposée pour lui."""
         for how in self.WAYS:
@@ -2116,6 +2136,31 @@ class ToolTest(_Quiet):
         self.w.redo()
         self.assertEqual(tree(self.d), before)
         self.assertIn(tr("Version gardée introuvable"), self.said())
+
+    def test_protected_file_rewritten(self):
+        """Un document en lecture seule se réécrit, et le reste. Notre copie de travail, elle, s'écrit, et n'est lue que par
+        nous : passée un instant en lecture seule sous son nom caché, un NAS Windows refusait qu'exiv2 la vide pour la
+        récrire, et la position de la photo n'était pas retirée."""
+        self.fresh("note")
+        note, photo, seen = f"{self.d}/note", f"{self.d}/photo.jpg", []
+        os.chmod(note, 0o444)
+
+        def edit(tmp):
+            seen.append(os.stat(tmp).st_mode & 0o777)
+            write(tmp, "réécrit")
+        keep.rewrite(note, edit)
+        self.assertEqual((read(note), os.stat(note).st_mode & 0o222), ("réécrit", 0))
+        self.assertEqual(seen, [0o600] if fsinfo.keeps_rights(note) else [seen[0] | 0o200])
+        if not (images.tool() and photometa.available()):
+            return
+        subprocess.run(["convert", "-size", "40x20", "plasma:", photo])
+        md = photometa._open(photo)
+        md.try_set_gps_info(2.35, 48.85, 30)
+        md.save_file(photo)
+        os.chmod(photo, 0o444)
+        for out in photometa.write(photo, dest=f"{self.d}/copie.jpg", strip_gps=True), photometa.write(photo, strip_gps=True):
+            with self.subTest(out):
+                self.assertEqual((photometa.leaks(out, True, False), os.stat(out).st_mode & 0o222), ([], 0))
 
     def test_rewritten_file_stays_shared(self):
         """Réécrit par un outil, un fichier d'un dossier partagé garde son groupe, ses droits partagés (ACL) et ses

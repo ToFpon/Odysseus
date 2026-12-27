@@ -74,7 +74,6 @@ def rewrite(path: str, edit: Callable[[str], None], job: Optional[Job] = None) -
         raise MultipleLinks(0, tr("Ce fichier a plusieurs liens durs : le modifier les séparerait"))
     tmp = fileops.work_copy(target, "edit", job)
     try:
-        os.chmod(tmp, (os.stat(tmp).st_mode & 0o7777) | 0o200)     # photo / morceau en lecture seule : copie modifiable
         edit(tmp)
         fsinfo.fsync(tmp)
         fileops.swap_in(tmp, original, path, job)

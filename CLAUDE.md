@@ -211,6 +211,8 @@ QuestionTest (un fichier échangé, ou enregistré, fait reposer la question au 
 suivants), AllTest sur une clé (homonymes : « (2) » sans question ; même taille, même date à 2 secondes près), RefusedTest (pas de
 dossier en lecture seule sur une clé), UndoAuditTest (liens, inodes). Rapide, sans machine : `question_cases.py … --comme=cifs`
 (ou vfat : `taken_for`), et `SupportTest`, qui rejoue ici ces défauts.
+`epreuve` (trials.sh, joué dans la machine ; fake_key.py, trial.py) : des fichiers déplacés, une panne, puis combien il en reste —
+clé qui ment, disque arraché, NAS qui perd le courant ; par mv, Nautilus, cette version ou une autre (ANCIEN=son dossier).
 Avec un dock (`ODYSSEUS_DOCK=1` devant test_questions, test_undo_audit ou un marathon) : trash:/// surveillée, comme sur tout bureau
 GNOME. GVfs s'y conduit autrement (plus bas) ; tous les essais d'avant décembre 2026 se passaient sans.
 
@@ -535,6 +537,7 @@ dessous), rien n'est retiré ni remplacé avant d'avoir été RELU LÀ-BAS.
 - PAS SUR UN NAS : tout relire par le réseau ne prouve rien. Essayé, disque de serveur usé, SMB et NFS : « 0 erreur », et 43 perdus
   sur 43 ; c'est la mémoire du serveur qui répond, pour deux fois le temps et deux fois le trafic. Ni par ntfs-3g (disque NTFS
   débranché sans être éjecté ; Ubuntu prend ntfs3 d'abord) : il garde tout dans la mémoire du noyau, que seul root peut vider.
+  Arraché une seconde après la fin, rien n'y était perdu (mv : 1 fichier sur 41, Nautilus : 2).
 - LIMITES : ce qu'une opération PRÉCÉDENTE avait mis sur une fausse clé, et que celle-ci écrase ; une clé qui déborde de moins que
   son sommaire (quelques Mo) ; la mémoire de la clé elle-même ; un nom rangé dans un dossier qu'elle ne garde pas (le contenu est
   relu, pas le dossier). Une fausse clé ne se formate pas en NTFS : le pilote échoue tout de suite.
@@ -800,6 +803,13 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
 - Samba note « caché » pour Windows ce qui a porté un instant un nom en point : `_tmp_name(lent=True)` pour un élément prêté. Et le
   noyau le réécrit quand un fichier passe en lecture seule sous un nom à nous (document protégé, réécrit ou rendu par Ctrl+Z) →
   `_rename_new` finit par `_unhide`, qui regarde et corrige (`test_protected_but_not_hidden`).
+- DOCUMENT EN LECTURE SEULE, SMB (décembre 2026 ; `test_protected_he_sees`, `test_protected_file_rewritten` : ils échouent sans, sur
+  6.8 et 7.0). La lecture seule posée juste après l'écriture lui faisait reprendre la date du jour, une seconde plus tard
+  (shutil.copy2 aussi) → sa date EN DERNIER, `fsinfo.keep_date`. Le noyau ne transmet rien, et ne le dit pas, quand il croit la
+  lecture seule déjà posée ou déjà retirée ; ce qu'il croit date d'une seconde → `fsinfo.chmod`, qui redemande d'abord. Un fichier
+  noté « caché » ne se laisse plus vider (ouverture « w », exiv2 : la position de la photo n'était pas retirée) → une copie de
+  travail (`work_copy`) n'est JAMAIS en lecture seule ; `normal_mode` la lui donne au moment de l'échange. Reste : ce que 7-Zip
+  extrait directement sur le NAS, daté du jour quand c'est protégé.
 - « Supprimer définitivement ? » (tout NAS sans corbeille) : `shown` note taille et date, strict comme ailleurs. Un dossier :
   sa date, qui dit qu'on y a rangé quelque chose depuis, ou que c'en est un autre (`_shown_state` ; « Remplacer le dossier »
   aussi, `test_folder_touched_meanwhile`).

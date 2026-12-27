@@ -1427,14 +1427,23 @@ class RestartedServerTest(Tools):
                     self.assertEqual([n for ino, n in there().items() if ino not in kept | old and n != "lien"], [])
 
     def test_protected_file_on_its_disk(self):
-        """Un fichier en lecture seule est ouvert en écriture le temps de le demander, puis refermé."""
+        """Un fichier en lecture seule est ouvert en écriture le temps de le demander, puis refermé, et garde sa date. Le noyau
+        ne transmet rien quand il croit la lecture seule déjà posée, ou déjà retirée ; il croit ce que le serveur disait la
+        dernière fois."""
         path = self.write(self.disk, "protégé")
         os.chmod(path, 0o444)
-        opened = []
+        os.utime(path, (10**9, 10**9))
+        opened, believed, chmod = [], [0o644], os.chmod
+
+        def asked(p):
+            believed[0] = os.stat(p).st_mode & 0o200
+        self.enterContext(mock.patch.object(fsinfo, "ask_server", asked))
+        self.enterContext(mock.patch.object(os, "chmod", lambda p, mode: mode & 0o200 == believed[0] or chmod(p, mode)))
         with mock.patch.object(os, "open", side_effect=lambda p, flags, *a, real=os.open: opened.append(
                 (flags & os.O_ACCMODE, os.stat(p).st_mode & 0o777)) or real(p, flags, *a)):
             fsinfo.fsync(path)
-        self.assertEqual((opened, os.stat(path).st_mode & 0o777), ([(os.O_WRONLY, 0o644)], 0o444))
+        s = os.stat(path)
+        self.assertEqual((opened, s.st_mode & 0o777, s.st_mtime), ([(os.O_WRONLY, 0o644)], 0o444, 10**9))
 
     @unittest.skipUnless(images.tool() and shutil.which("7z"), "ImageMagick et 7-Zip")
     def test_tools(self):

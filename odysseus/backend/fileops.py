@@ -1460,9 +1460,11 @@ class _Copier:
                 self._discs[s.st_dev] = bool(os.statvfs(src).f_flag & os.ST_RDONLY)
             if self._discs[s.st_dev]:
                 plain = 0o777 if st.S_ISDIR(s.st_mode) else 0o666 | s.st_mode & 0o111        # un programme le reste
-                os.chmod(dst, plain & ~UMASK)
+                fsinfo.chmod(dst, plain & ~UMASK)
             if src in self.back:
-                os.chmod(dst, self.back[src][1])
+                fsinfo.chmod(dst, self.back[src][1])
+            if not s.st_mode & st.S_IWUSR:
+                fsinfo.keep_date(dst, s)
 
     def copy_file(self, src: str, dst: str, s: os.stat_result):
         self.current = os.path.basename(src)
@@ -2211,11 +2213,17 @@ def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_C
 
 
 def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
-    """Copie de travail d'un fichier (même extension), à modifier puis à remettre à sa place par `swap_in`."""
+    """Copie de travail d'un fichier (même extension), à modifier puis à remettre à sa place par `swap_in`, qui lui donne les
+    droits et les étiquettes de l'original. D'ici là, elle est à nous seuls et s'écrit : passée en lecture seule sous un nom
+    caché, un NAS Windows la noterait « cachée », et refuserait qu'un outil la vide pour la récrire."""
     tmp = work_name(src, tag) + os.path.splitext(src)[1].lower()
     copier = _carrier(tmp, src, os.stat(src).st_size, job)
     try:
-        copier.send(src, tmp) if copier else shutil.copy2(src, tmp)
+        if copier:
+            copier.send(src, tmp)
+            os.chmod(tmp, 0o600)
+        else:
+            copy2(src, tmp, bare=True)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp)
@@ -2223,11 +2231,13 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
     return tmp
 
 
-def copy2(src: str, tmp: str):
-    """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`)."""
+def copy2(src: str, tmp: str, bare: bool = False):
+    """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`). bare : sans ses droits ni ses étiquettes."""
     with open(src, "rb") as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
         shutil.copyfileobj(fin, out, CHUNK)
-    shutil.copystat(src, tmp)
+    if not bare:
+        shutil.copystat(src, tmp)
+    fsinfo.keep_date(tmp, os.stat(src))
 
 
 def pose(tmp: str, dst: str, job: Optional[Job] = None):
@@ -2252,8 +2262,8 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     Seul le contenu change : la sortie prend le groupe, les droits et les étiquettes de l'original."""
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
     if not device:
+        must_hold([tmp], job)                # d'abord : un fichier en lecture seule ne se vide plus sur le disque d'un NAS
         normal_mode(tmp, like=dst)
-        must_hold([tmp], job)
     copier = _carrier(tmp, dst, os.lstat(tmp).st_size, None if device else job)
 
     def untouched() -> bool:
@@ -2301,9 +2311,9 @@ def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
         swap_in(tmp, original, path, job)
         done.replaced.append((old, None))
     else:
-        normal_mode(tmp, like=dst)
         fsinfo.fsync(tmp)                    # l'ancien ne sera plus là pour le remplacer après une coupure
         must_hold([tmp], job)
+        normal_mode(tmp, like=dst)
         original.check(path)
         job.check_cancel()
         copier = _Copier(job, _refuse, 0, 0, False)
