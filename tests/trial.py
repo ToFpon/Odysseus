@@ -1,5 +1,5 @@
 """Les fichiers des épreuves de trials.sh. trial.py prepare PHOTOS TAILLE FILMS TAILLE | move CODE OÙ [copie] |
-pack CODE OÙ [garder] | nautilus OÙ [copie] | count OÙ"""
+pack CODE OÙ [garder] | nautilus OÙ [copie] | colleague LÀ-BAS OÙ | count OÙ"""
 
 import glob
 import hashlib
@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-HERE, BEFORE = "/srv/ici/essai", "/tmp/avant.json"
+HERE, BEFORE = os.environ.get("ICI", "/srv/ici/essai"), "/tmp/avant.json"
 
 
 def digests(top: str) -> dict:
@@ -77,6 +77,18 @@ def nautilus(to: str, how: str = ""):
             return
         time.sleep(0.1)
     print("  Nautilus : n'a pas tout déplacé")
+
+
+def colleague(far: str, to: str):
+    """Le premier film est en route : il met sa version à la place des huit documents, d'un coup."""
+    while sum(e.stat().st_size for e in os.scandir(to)) < 5e6:
+        time.sleep(0.02)
+    late = any("note" in name for name in os.listdir(to))
+    for n in range(1, 9) if not late else ():
+        os.rename(f"{far}/essai/note{n}", f"{far}/rangees/{n}")
+        os.rename(f"{far}/neuves/{n}", f"{far}/essai/note{n}")
+    if late or any("note" in name for name in os.listdir(to)):
+        print("  (trop tard : ils étaient déjà partis)")
 
 
 def count(to: str):

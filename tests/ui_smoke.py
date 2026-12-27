@@ -506,7 +506,6 @@ def copie(win):
 
 @step
 def annuler_retablir(win):
-    p = win.pane
     src, dst = os.path.join(D, "fichier 7.txt"), os.path.join(D, "dossier B", "fichier 7.txt")
     win.run_transfer([src], os.path.join(D, "dossier B"), move=True)
     yield wait_jobs()
@@ -5192,32 +5191,38 @@ def ctrl_z_impatient(win):
 
     def where(name="film"):
         return "".join(f for f in "ABC" if os.path.exists(f"{top}/{f}/{name}"))
-    real = fileops.move_new
+    real, gate = fileops.move_new, threading.Event()
 
     def slow(src, *args, **kw):
-        time.sleep(0.8 if src.endswith("film") else 0)
+        src.endswith("film") and gate.wait(20)              # le temps qu'on ait fini d'appuyer
         return real(src, *args, **kw)
     fileops.move_new = slow
     try:
         for action, places in (("undo", "BA"), ("redo", "BC")):
             for place in places:
+                gate.clear()
                 for _n in range(3):
                     win.activate_action(f"win.{action}", None)
                     yield pump(0.15)
+                gate.set()
                 yield wait_jobs()
                 yield pump(0.2)
                 check(where() == place, f"{action} pressé trois fois : un seul pas ({where()})")
         # une opération faite entre-temps, elle, s'annule tout de suite
+        gate.clear()
         win.activate_action("win.undo", None)
         yield pump(0.1)
+        done = len(win.undo_stack)
         win.run_transfer([f"{top}/A/note"], f"{top}/C", move=True)
-        yield pump(0.2)
+        yield Wait(10, until=lambda: len(win.undo_stack) > done)
         win.activate_action("win.undo", None)
-        yield pump(0.2)
+        yield Wait(10, until=lambda: where("note") == "A")
         check(where("note") == "A" and where() == "C",
               f"faite pendant ce temps : annulée tout de suite ({where('note')})")
+        yield pump(0.2)
         win.activate_action("win.undo", None)
         win._undo_entry(win.undo_stack[-1])                 # bouton « Annuler » de la notification d'avant
+        gate.set()
         yield wait_jobs()
         yield pump(0.2)
         check(where() == "B" and len(win.undo_stack) == len(before) + 1, f"et le film est revenu d'un pas ({where()})")

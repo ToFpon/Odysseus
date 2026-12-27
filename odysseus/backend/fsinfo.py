@@ -14,6 +14,7 @@ import os
 import re
 import select
 import stat
+import struct
 import threading
 import time
 import unicodedata
@@ -163,7 +164,11 @@ def ask_server(path: str) -> None:
     noyau y répond de mémoire : une seconde en SMB, jusqu'à une minute en NFS. Ce qu'un collègue venait d'enregistrer
     ou de ranger depuis un autre PC ne se voyait pas, et partait avec la réponse à « Remplacer ? ». Il redemande donc au
     serveur, pour ce fichier ; en NFS, pour tous ses dossiers aussi, une fois par rafale : un dossier y est désigné par un
-    numéro, qu'il garde quand on le range ailleurs, et l'on vidait celui-là en croyant agir ici."""
+    numéro, qu'il garde quand on le range ailleurs, et l'on vidait celui-là en croyant agir ici.
+    NFS, un fichier : redemander ne suffit pas toujours. Rangé ailleurs par un collègue, un autre à sa place, puis ouvert
+    d'ici, de mémoire : le noyau ouvre l'ancien, par son numéro ; et si le serveur le lui confie (`unentrusted`), il tient
+    désormais ce nom pour garanti, quoi qu'on lui demande. On copiait l'ancien, on effaçait le nouveau. (Linux 6.19, et les
+    noyaux d'Ubuntu depuis : commit 0f900f11002f.) Seule la lecture du dossier le détrompe. OSError : même pas elle."""
     global _asked
     where, point, kind = place(path)
     if kind not in REMEMBERED:
@@ -177,7 +182,18 @@ def ask_server(path: str) -> None:
     if kind == "fuse.sshfs":                 # ses réponses durent vingt secondes ; ouvrir le fichier les renouvelle
         with contextlib.suppress(OSError):
             os.close(os.open(where, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
-    full_stat(where, FORCE_SYNC | NOFOLLOW, BASIC)
+    seen, mode = full_stat(where, FORCE_SYNC | NOFOLLOW, BASIC), 28             # stx_mode
+    if kind == "nfs4" and seen and stat.S_ISREG(struct.unpack_from("H", seen, mode)[0]):
+        _check_name(folder, os.path.basename(where))
+
+
+def look_again(listed: bool = True) -> None:
+    """Nous venons d'ouvrir des fichiers, ou de laisser du temps à un collègue (question, outil) : fin de la rafale.
+    listed : un dossier déjà lu sera relu aussi, s'il a changé depuis."""
+    global _asked, _doubt
+    _asked = "", 0.0
+    if listed:
+        _doubt = time.monotonic()
 
 
 def delegates(kind: Optional[str]) -> bool:
@@ -224,11 +240,9 @@ def rmdir(path: str, name: str = "", **at) -> None:
     os.rmdir(name or path, **at)
 
 
-def create(path: str, mode: int = 0o600) -> int:
-    """Notre copie d'un fichier, ouverte en écriture ; elle recevra la date de l'original. En NFS (PC et serveur récents),
-    un fichier qu'on écrit est confié à ce PC : une date ancienne y restait, et le serveur l'oubliait. Des photos copiées
-    finissaient toutes à la date du jour ; avec cp -p et Nautilus aussi. O_DIRECT, retiré aussitôt : rien n'est confié."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+def unentrusted(path: str, flags: int, mode: int = 0o600) -> int:
+    """os.open. En NFS, le serveur confie volontiers à ce PC le fichier qu'il ouvre (« délégation »), et le noyau en tient
+    alors le nom et les dates pour siens. O_DIRECT, retiré aussitôt : rien n'est confié."""
     if fs_type(path) == "nfs4":
         try:
             fd = os.open(path, flags | os.O_DIRECT, mode)
@@ -237,12 +251,26 @@ def create(path: str, mode: int = 0o600) -> int:
         except OSError as e:
             if e.errno != errno.EINVAL:
                 raise
-            with contextlib.suppress(OSError):       # un noyau qui n'en veut pas, le fichier déjà créé : copié sans lui
-                os.unlink(path)
+            if flags & os.O_CREAT:                   # un noyau qui n'en veut pas, le fichier déjà créé : copié sans lui
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
     return os.open(path, flags, mode)
 
 
-_listed: dict = {}       # dossier d'un NAS -> (son état, pas relu avant, {nom : numéro})
+def reading(path: str):
+    """open(path, "rb") pour un original, qui partira peut-être ensuite (`ask_server`)."""
+    return open(path, "rb", opener=unentrusted)
+
+
+def create(path: str, mode: int = 0o600) -> int:
+    """Notre copie d'un fichier, ouverte en écriture ; elle recevra la date de l'original. En NFS (PC et serveur récents),
+    une date ancienne restait sur ce PC, et le serveur l'oubliait : des photos copiées finissaient toutes à la date du
+    jour. Avec cp -p et Nautilus aussi (`unentrusted`)."""
+    return unentrusted(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+
+
+_listed: dict = {}       # dossier d'un NAS -> (son état, lu quand, pas relu avant, son disque, {nom : numéro})
+_doubt = 0.0             # ce qui a été lu avant ne suffit plus (`look_again`)
 
 
 def _check_name(up: str, name: str) -> None:
@@ -256,24 +284,25 @@ def _check_name(up: str, name: str) -> None:
 
 
 def _named(up: str, name: str, again: bool = False) -> bool:
-    """Le dossier que le noyau connaît sous ce nom est-il celui que le serveur y range ? Relu si up a changé, mais une fois
+    """L'élément que le noyau connaît sous ce nom est-il celui que le serveur y range ? Relu si up a changé, mais une fois
     par rafale, et sans y passer plus d'un dixième du temps. again : même s'il paraît inchangé, sa date reste en retard sur
     ce que nous venons d'y faire nous-mêmes."""
-    s, now = os.stat(up), time.monotonic()
-    state = s.st_ino, s.st_mtime_ns, s.st_ctime_ns
-    then, until, numbers = _listed.get(up, (None, 0.0, {}))
-    if again or then != state and now > until:
-        with os.scandir(up) as entries:
-            numbers = {e.name: e.inode() for e in entries}
-        if len(_listed) > 20:
-            _listed.clear()
-        took = time.monotonic() - now
-        _listed[up] = state, now + 11 * took + 0.1, numbers
-    here, number = os.lstat(os.path.join(up, name)), numbers.get(name)
+    now, known = time.monotonic(), _listed.get(up)
+    if again or known is None or now > known[2] or known[1] < _doubt:
+        s = os.stat(up)
+        state, numbers = (s.st_ino, s.st_mtime_ns, s.st_ctime_ns), known and known[4]
+        if again or known is None or known[0] != state:
+            with os.scandir(up) as entries:
+                numbers = {e.name: e.inode() for e in entries}
+            if len(_listed) > 20 or sum(len(k[4]) for k in list(_listed.values())) > 50_000:
+                _listed.clear()
+        known = _listed[up] = state, now, now + 11 * (time.monotonic() - now) + 0.1, s.st_dev, numbers
+    here, number = os.lstat(os.path.join(up, name)), known[4].get(name)
+    if number is None and name.startswith("."):      # le nôtre ; ou que le serveur cache exprès (« .zfs », « .snapshot »)
+        return True
     if number is None:       # un serveur qui ne distingue ni les majuscules, ni les deux façons d'écrire un accent
-        number = next((i for n, i in numbers.items() if _plain(n) == _plain(name)), None)
-    # un autre partage est monté là ; un nom que le serveur cache exprès (« .zfs », « .snapshot »)
-    return number == here.st_ino or here.st_dev != s.st_dev or number is None and name.startswith(".")
+        number = next((i for n, i in known[4].items() if _plain(n) == _plain(name)), None)
+    return number == here.st_ino or here.st_dev != known[3]         # un autre partage est monté là
 
 
 def _plain(name: str) -> str:

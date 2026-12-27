@@ -460,6 +460,7 @@ def only_ours(paths: list, res: "Result", exact: bool = False) -> list:
     de bon — un document tout neuf ressemble à celui qu'un éditeur vient d'enregistrer (`check_ours`), donc ni l'un ni
     l'autre."""
     out = []
+    fsinfo.look_again()
     for p in paths:
         try:
             changed = exact and (replaced(p) or getattr(p, "state", None) and os.path.lexists(p) and _moved_on(p, True))
@@ -789,7 +790,7 @@ class Listing(dict):
 
 def reads_back(origin: str, copy: str, block: mmap.mmap, told: Callable[[int], None]) -> bool:
     """La copie, telle que son support la rend maintenant (`fsinfo.straight`), est-elle l'original, à l'octet près ?"""
-    with open(origin, "rb") as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
+    with fsinfo.reading(origin) as one, open(fsinfo.straight(copy), "rb", buffering=0) as two:
         size, at = os.fstat(one.fileno()).st_size, 0
         if os.fstat(two.fileno()).st_size != size:
             return False
@@ -830,7 +831,7 @@ def probe(pairs: list, check: Callable[[], None] = lambda: None) -> list:
 
 
 def _same_spots(path: str, model: str, spots: list, block: mmap.mmap) -> bool:
-    with open(model, "rb") as f:         # d'abord : c'est peut-être le même, et `straight` prie le noyau de l'oublier
+    with fsinfo.reading(model) as f:     # d'abord : c'est peut-être le même, et `straight` prie le noyau de l'oublier
         wanted = [os.pread(f.fileno(), SPOT, at) for at in spots]
     with open(fsinfo.straight(path), "rb", buffering=0) as f:
         for at, want in zip(spots, wanted):
@@ -1283,6 +1284,7 @@ class _Copier:
             self.waiting = []
             around, start = self._around(c.dst), time.monotonic()
             choice, for_all = self.ask(c)
+            fsinfo.look_again()
             self.waited += time.monotonic() - start
             self.exposed = len(self.copied)
             answer = (choice, me, there)
@@ -1531,7 +1533,7 @@ class _Copier:
         tmp_created, nas = False, fsinfo.is_mounted_samba(os.path.dirname(tmp) + "/")
         connections = nas and fsinfo.connections()
         try:
-            with open(src, "rb") as fin:
+            with fsinfo.reading(src) as fin:
                 src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
                 fd = fsinfo.create(tmp, st.S_IMODE(s.st_mode) | 0o200)
                 tmp_created = True
@@ -2266,7 +2268,7 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
 
 def copy2(src: str, tmp: str, bare: bool = False):
     """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`). bare : sans ses droits ni ses étiquettes."""
-    with open(src, "rb") as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
+    with fsinfo.reading(src) as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
         shutil.copyfileobj(fin, out, CHUNK)
     if not bare:
         shutil.copystat(src, tmp)
@@ -2444,6 +2446,7 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
         trust, patience = _trust(tmp), Patience()
 
         def unchanged():
+            fsinfo.look_again(listed=False)
             if snapshot(src) != before:
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"))
 
@@ -3123,6 +3126,7 @@ def _transfer(job: Job, sources: list, dest_dir: str, move: bool, res: Result, d
                 # qu'elle vient de bien rendre ne se retrouverait plus une fois rebranchée
                 lied(bad)
                 return
+            fsinfo.look_again(listed=False)
             for s_, _final in batch:
                 copier.errors.extend(_prune_moved(copier, s_))
         try:

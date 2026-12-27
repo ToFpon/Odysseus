@@ -309,6 +309,8 @@ def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool =
     total = sum(os.path.getsize(f) for f in files) * max(1, passes) or 1
     done = 0
     for f in files:
+        fsinfo.look_again()
+        fsinfo.ask_server(f)                # NAS : ce qu'un collègue vient de ranger ailleurs serait écrasé là-bas
         size = os.path.getsize(f)
         # O_NOFOLLOW : un lien (choisi tel quel ou apparu depuis le listage) ne doit pas faire écraser sa cible
         try:
@@ -451,7 +453,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
             except OSError:
                 pass
     try:
-        with open(path, "rb") as fin:
+        with fsinfo.reading(path) as fin:
             i = 1
             while True:
                 job.check_cancel()

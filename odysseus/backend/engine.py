@@ -39,6 +39,7 @@ class Original:
         return cls(target, st.st_dev, ino, st.st_size, st.st_mtime_ns, ctime)
 
     def check(self, path: str) -> None:
+        fsinfo.look_again()
         if Original.read(path) != self:
             raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
 

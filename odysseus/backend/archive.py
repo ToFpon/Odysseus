@@ -501,6 +501,7 @@ def _source_state(st, firm):
 def _source_snapshot(job, sources):
     """Inventaire avant compression, sans suivre les liens. Si incomplet, garder les sources."""
     states = {}
+    fsinfo.look_again()                  # 7-Zip vient peut-être de tout lire
     todo = [(os.path.abspath(s), fsinfo.trust(s) == "firm") for s in sources]
     try:
         while todo:
@@ -528,8 +529,8 @@ def _remove_sources(sources, states):
         expected = states[path]
         key = expected[:2] if firm else path
         expected = updated.get(key, expected)
-        fsinfo.ask_server(path)
         try:
+            fsinfo.ask_server(path)
             current = _source_state(os.lstat(name, dir_fd=fd), firm)
             if stat.S_ISDIR(expected[2]):
                 # Retirer les enfants change les dates du dossier. Vérifier son identité.

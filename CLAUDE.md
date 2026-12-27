@@ -826,7 +826,7 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   « Remplacer ? », « Supprimer définitivement ? », « supprimer après », F8, déplacement (2.9.19 : 25 échecs sur un vrai NFS) →
   `fsinfo.ask_server` (statx FORCE_SYNC) avant TOUT contrôle « est-ce encore lui ? », « ce nom est-il libre ? » : `_state`,
   `Original.read`, `_later`, `Backups.stamp`, `_source_state`, `_rename_new`. Un nouveau contrôle doit y passer aussi. Pas
-  `_look` : l'état d'une source est celui du fichier OUVERT (fstat), que le serveur vient de donner.
+  `_look` : l'état d'une source est celui du fichier OUVERT (fstat), que le serveur vient de donner ; ouvert par `fsinfo.reading`.
   En NFS, un dossier est désigné par un NUMÉRO, qu'il garde quand on le range ailleurs : le collègue déplaçait « E », et
   « Remplacer » vidait « E/P » à sa nouvelle place. `ask_server` redemande donc tous les dossiers du chemin, de la racine du
   NAS vers le bas, une fois par rafale (0,1 s) ; SMB, lui, désigne tout par son chemin. Trouvé par `marathon nfs … --collegue`.
@@ -852,6 +852,17 @@ NAS MONTÉ PAR FSTAB, CLÉS (essayés sur le vrai noyau, décembre 2026 ; `Suppo
   déplacer, fusionner, Ctrl+Z ou « supprimer après » le supprimait pour de bon, sans un mot (3.0.0 et avant, tous noyaux ; trouvé
   par `marathon nfs 87500 60 --collegue`). JAMAIS `os.rmdir` sur un dossier de l'utilisateur : `fsinfo.rmdir` (deux requêtes).
   SMB refuse de lui-même. `test_folder_replaced_by_a_file`.
+- UN FICHIER ÉCHANGÉ JUSTE AVANT QU'ON L'OUVRE, en NFS 4 (trouvé par `marathon nfs 91000 --pertes --collegue`, décembre 2026 ;
+  `test_original_to_come`, `ViewerTest`). Le collègue range « note » ailleurs (bien des logiciels gardent ainsi la version d'avant)
+  et met la sienne à sa place. Le noyau, de mémoire, ouvre l'ancienne, par son numéro ; le serveur la CONFIE à ce PC (délégation
+  de lecture), et le noyau tient dès lors ce nom pour garanti, FORCE_SYNC ou pas, des minutes durant. L'ancienne était copiée, la
+  nouvelle effacée, sans un mot (3.0.0 et avant) ; de même pour « Supprimer définitivement », « Remplacer », « supprimer après »,
+  F8, Ctrl+Z, dès qu'un programme d'ici (visionneuse, nos miniatures) avait ouvert le fichier entre-temps. Deux parades :
+  `fsinfo.reading` ouvre un original sans qu'il soit confié (O_DIRECT, retiré aussitôt) ; `ask_server` LIT LE DOSSIER du fichier,
+  qui dit toujours vrai, et détrompe le noyau : une fois par rafale, un dixième du temps au plus, encore après une question ou un
+  outil s'il a changé (`look_again` : tout nouvel outil qui laisse un autre programme lire un original y passe avant de contrôler).
+  Le défaut est dans Linux : commit 0f900f11002f (6.19, novembre 2025), repris dans les 6.12 et dans les noyaux d'Ubuntu 24.04
+  (6.8.0-155 et 7.0.0-44 essayés), encore là aujourd'hui. Pas signalé.
 - NFS DEPUIS LINUX 6.19 (« directory delegations » ; déjà le noyau d'une Ubuntu 24.04 à jour, il faut aussi un serveur récent) :
   d'un dossier que le serveur lui CONFIE (`fsinfo.delegates`), le noyau (1) tient le nom pour bon même rangé ailleurs par un
   collègue, un autre à sa place, FORCE_SYNC ou pas : seule la lecture du dossier qui le contient le détrompe →

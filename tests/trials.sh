@@ -6,13 +6,13 @@
 export DM_DISABLE_UDEV=1 GSK_RENDERER=cairo GDK_BACKEND=x11 LANGUAGE=fr
 trial="python3.12 -W ignore $CODE/tests/trial.py"
 
-through() {      # through OÙ PROGRAMME : tout /srv/ici/essai y va
+through() {      # through OÙ PROGRAMME : tout /srv/ici/essai (ICI, autrement) y va
   local bus="timeout 170 xvfb-run -a dbus-run-session --" quiet=~/.local/share/dbus-1/services
   mkdir -p $quiet; for s in Tracker3.Miner.Files Tracker3.Miner.Extract LocalSearch3; do      # Nautilus les réveille
     printf '[D-BUS Service]\nName=org.freedesktop.%s\nExec=/bin/false\n' $s > $quiet/org.freedesktop.$s.service; done
   case $2 in
-    mv) mv /srv/ici/essai/* "$1/" && echo "  mv : terminé";;
-    cp) cp -r /srv/ici/essai/* "$1/" && echo "  cp : terminé";;
+    mv) mv "${ICI:-/srv/ici/essai}"/* "$1/" && echo "  mv : terminé";;
+    cp) cp -r "${ICI:-/srv/ici/essai}"/* "$1/" && echo "  cp : terminé";;
     nautilus) $bus $trial nautilus "$1";;
     nautilus-copie) $bus $trial nautilus "$1" copie;;
     odysseus) $bus $trial move "$CODE" "$1";;
@@ -120,4 +120,18 @@ apres() {        # apres TYPE SECONDES [ext4|btrfs] PROGRAMME… : le courant sa
     server $type $fs; $trial prepare 40 1000000 1 62914560; sleep 6; through /mnt/coup $prog > /tmp/dit; sleep "$after"
     echo "== $type ($fs), $prog : courant du NAS coupé $after s après la fin"; power_cut; cat /tmp/dit; kept
   done; off
+}
+echange() {      # echange PROGRAMME… : NFS ; on déplace vers ici un film, huit documents, un film. Pendant le premier film, un
+  local prog n lost far=/srv/nfs/echange to=/srv/ici/recus      # collègue met sa version à la place des huit, et range
+  export ICI=/mnt/echange/essai; modprobe sch_netem             # l'ancienne ailleurs
+  tc qdisc replace dev lo root netem rate 100mbit limit 100000
+  for prog in "$@"; do
+    support nfs echange; mkdir $far/{essai,rangees,neuves}; rm -rf $to; mkdir $to; lost=0
+    head -c 60M /dev/urandom | tee "$far/essai/0 film.mkv" > "$far/essai/z film.mkv"
+    for n in $(seq 8); do echo "ancienne $n" > $far/essai/note$n; echo "nouvelle $n" > $far/neuves/$n; done
+    sync; ls -l $ICI > /dev/null; echo "== nfs, $prog : huit documents échangés par un collègue"
+    $trial colleague $far $to & through $to $prog > /tmp/dit; wait; cat /tmp/dit; rm -f {$far/essai,$to}/*.mkv
+    for n in $(seq 8); do grep -rqsx "nouvelle $n" $far $to ~/.local/share/Trash || lost=$((lost + 1)); done
+    echo "  ses versions : $(cat $to/note* 2> /dev/null | grep -c nouvelle) arrivées ici, PERDUES : $lost"
+  done; tc qdisc del dev lo root
 }

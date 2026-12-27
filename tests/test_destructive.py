@@ -3,8 +3,10 @@
 Remplacer, fusionner, annuler en cours de route, déplacer entre deux systèmes de fichiers,
 liens symboliques (ne jamais toucher la cible), renommer sur un nom pris, corbeille et annulation.
 """
+import contextlib
 import ctypes
 import errno
+import fcntl
 import hashlib
 import os
 import shutil
@@ -1303,11 +1305,59 @@ class FsInfoTest(unittest.TestCase):
         haut en bas, sinon l'on vide l'ancien « E » à sa nouvelle place, au lieu du nouveau (vu sur un vrai NFS)."""
         for kind, folders in ("nfs4", ["/mnt/nas/", "/mnt/nas/U", "/mnt/nas/U/E"]), ("cifs", []), ("ext4", None):
             with mock.patch.object(fsinfo, "mounts", return_value=[("/mnt/nas", kind), ("/", "ext4")]), \
-                    mock.patch.object(fsinfo, "_asked", ("", 0.0)), mock.patch.object(fsinfo, "full_stat") as stat:
+                    mock.patch.object(fsinfo, "_asked", ("", 0.0)), \
+                    mock.patch.object(fsinfo, "full_stat", return_value=None) as stat:
                 for name in "P", "Q":                      # une fois par rafale
                     fsinfo.ask_server(f"/mnt/nas/U/E/{name}")
                 want = [] if folders is None else [*folders, "/mnt/nas/U/E/P", "/mnt/nas/U/E/Q"]
                 self.assertEqual([c.args[0] for c in stat.call_args_list], want, kind)
+
+    def test_folder_read_to_check_a_file(self):
+        """NFS : le nom d'un fichier se vérifie en lisant son dossier (`ask_server`). Une fois pour mille fichiers, encore s'il a
+        changé, tout de suite après une question ou un outil ; et rien n'est ouvert de façon que le serveur nous le confie."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for i in range(50):
+            write(f"{d}/{i}", "x")
+        reads, scandir, opened, clock = [], os.scandir, os.open, [1000.0]
+
+        def looked(count: int, later: float = 0) -> int:
+            clock[0] += later
+            reads.clear()
+            for i in range(count):
+                fsinfo.ask_server(f"{d}/{i}")
+            return len(reads)
+
+        def direct(path, flags, *more, **at):
+            self.assertTrue(flags & os.O_DIRECT, path)
+            return opened(path, flags, *more, **at)
+        with mock.patch.object(fsinfo, "mounts", return_value=[(d, "nfs4"), ("/", "ext4")]), \
+                mock.patch.object(os, "scandir", lambda p=".": reads.append(p) or scandir(p)), \
+                mock.patch.object(fsinfo, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+                mock.patch.dict(fsinfo._listed, clear=True), mock.patch.object(fsinfo, "_doubt", 0.0):
+            self.assertEqual(looked(50), 1)
+            self.assertEqual(looked(50, later=5), 0, "le dossier n'a pas changé")
+            os.remove(f"{d}/49")
+            self.assertEqual(looked(49), 0, "la rafale continue")
+            fsinfo.look_again(listed=False)
+            self.assertEqual(looked(49), 0, "un lot de fichiers à nous : la rafale continue")
+            self.assertEqual(looked(49, later=0.2), 1)
+            os.remove(f"{d}/48")
+            clock[0] += 0.01
+            fsinfo.look_again()
+            self.assertEqual(looked(48), 1, "une question vient de rester ouverte")
+            write(f"{d}/neuf", "x")                        # à nous, posé depuis : relu
+            fsinfo.ask_server(f"{d}/neuf")
+            os.rename(f"{d}/neuf", f"{d}/0")
+            fsinfo.ask_server(f"{d}/0")
+            with mock.patch.object(os, "open", direct), fsinfo.reading(f"{d}/1") as f:
+                self.assertEqual((f.read(), fcntl.fcntl(f.fileno(), fcntl.F_GETFL) & os.O_DIRECT), (b"x", 0))
+            numbers = {**fsinfo._listed[d][4], "2": 1}     # un noyau qui n'en démord pas, dossier lu ou non
+            fsinfo._listed[d] = (*fsinfo._listed[d][:4], numbers)
+            with mock.patch.object(os, "scandir", lambda _p: contextlib.nullcontext([SimpleNamespace(name="2", inode=lambda: 1)])):
+                with self.assertRaises(OSError) as caught:
+                    fsinfo.ask_server(f"{d}/2")
+            self.assertEqual(caught.exception.errno, errno.ESTALE)
 
 
 class AuditFileopsTest(unittest.TestCase):

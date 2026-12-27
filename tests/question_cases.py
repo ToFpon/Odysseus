@@ -7,9 +7,11 @@ autre opération ou un autre programme change les fichiers : la réponse ne vaut
         [--comme=cifs|vfat]                                                                                 le marathon
 """
 
+import builtins
 import contextlib
 import ctypes
 import errno
+import io
 import os
 import random
 import shutil
@@ -134,6 +136,8 @@ def shortcut(folder: str) -> str:
 
 
 REMEMBERED: dict = {}                    # chemin -> ce que le noyau en garde en mémoire ; None : rien de ce nom
+NUMBERS: dict = {}                       # le même, un fichier : l'ancien lui-même, que le noyau ouvrirait
+ENTRUSTED: set = set()                   # chemins dont le noyau tient le nom pour garanti : ouverts, périmés, confiés
 SHORTCUTS: dict = {}                     # raccourci d'ici -> dossier du NAS où il mène (`ShortcutTest`)
 RECENT = SimpleNamespace(on=False)       # imiter un noyau récent
 
@@ -146,10 +150,11 @@ def on_nas(path: str) -> str:
 def remembering(where: str):
     """Odysseus croit que where est un NAS monté en NFS. Le noyau y répond de mémoire, jusqu'à une minute, sauf si on lui
     demande exprès d'interroger le serveur (statx) : ce que fait un `colleague` ne se voit pas. Et rien n'y est renommé
-    « sans écraser ». RECENT : comme Linux 6.19 et suivants, pour qui le NOM d'un dossier reste bon quoi qu'on demande,
-    tant qu'on ne relit pas celui qui le contient. (Mesuré sur de vrais NFS et Samba ; là, on_support n'imite rien.)"""
+    « sans écraser ». Un fichier s'y ouvre par son numéro : l'ancien, rangé ailleurs ; confié alors à ce PC, sauf en
+    O_DIRECT, son ancien nom passe pour bon quoi qu'on demande, tant qu'on ne relit pas son dossier. RECENT : le nom d'un
+    dossier aussi, comme Linux 6.19 et suivants. (Mesuré sur de vrais NFS et Samba ; là, on_support n'imite rien.)"""
     ask, rename, looks, scandir = getattr(fsinfo, "full_stat", None), fileops._rename2, (os.lstat, os.stat), os.scandir
-    rmdir = os.rmdir
+    rmdir, open_fd = os.rmdir, os.open
 
     def moved(path) -> bool:
         """Un dossier que ce nom ne désigne plus."""
@@ -160,14 +165,31 @@ def remembering(where: str):
 
     def full_stat(path, flags, mask):
         for p in [p for p in REMEMBERED if flags & 0x2000 and path in (p, os.path.dirname(p))]:
-            if not (RECENT.on and moved(p)):
+            if not (RECENT.on and moved(p) or p in ENTRUSTED):
                 del REMEMBERED[p]
         return ask(path, flags, mask)
 
     def reread(path="."):
         for p in [p for p in REMEMBERED if on_nas(str(path)) == os.path.dirname(p)]:
             del REMEMBERED[p]
+            ENTRUSTED.discard(p)
         return scandir(path)
+
+    def by_number(path, flags, *more, **at):
+        p = on_nas(path) if isinstance(path, str) else None
+        old = REMEMBERED.get(p) and not flags & (os.O_CREAT | os.O_PATH) and NUMBERS.get(p)
+        if not old:
+            return open_fd(path, flags, *more, **at)
+        now = looks[0](p) if os.path.lexists(p) else None
+        if not os.fstat(old.fd).st_nlink or now and now.st_ino == REMEMBERED[p].st_ino:
+            del REMEMBERED[p]                       # l'ancien n'existe plus, ou c'est lui : tout est redemandé
+            return open_fd(path, flags, *more, **at)
+        if not flags & os.O_DIRECT:
+            ENTRUSTED.add(p)
+        return open_fd(f"/proc/self/fd/{old.fd}", flags & ~os.O_NOFOLLOW)
+
+    def opened(path, mode="r", *more, **how):
+        return io.open(path, mode, *more, **{"opener": by_number, **how} if isinstance(path, str) else how)
 
     def remove(path, **more):
         """Le noyau y voit encore un dossier ; le serveur, lui, retire ce qui porte ce nom, fichier compris."""
@@ -182,8 +204,9 @@ def remembering(where: str):
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
             return held or real(path, *args, **more)
         return look
-    REMEMBERED.clear()
+    REMEMBERED.clear(), NUMBERS.clear(), ENTRUSTED.clear()
     with taken_for("nfs4", where), mock.patch.object(fsinfo, "full_stat", full_stat, create=True), \
+            mock.patch.object(os, "open", by_number), mock.patch.object(builtins, "open", opened), \
             mock.patch.object(fsinfo, "delegates", lambda _kind: RECENT.on, create=True), \
             mock.patch.object(os, "scandir", reread), mock.patch.object(os, "rmdir", remove), \
             mock.patch.object(fileops, "_rename2", lambda a, b, how: where not in on_nas(b) and rename(a, b, how)), \
@@ -199,6 +222,8 @@ def colleague(path: str):
         held[p] = None
         with contextlib.suppress(FileNotFoundError):
             held[p] = os.lstat(p)
+            NUMBERS[p] = fileops._Held(p) if stat.S_ISREG(held[p].st_mode) else None
+    ENTRUSTED.difference_update(held)          # le serveur les reprend d'abord
     yield path
     REMEMBERED.update(held)
     fsinfo._asked = "", 0.0                    # il ne le fait pas dans le dixième de seconde qui suit notre regard
@@ -1410,6 +1435,7 @@ class ColleagueTest(_Quiet):
     NFS, pendant une minute, ce que le collègue venait d'enregistrer, de ranger ou de retirer ne se voyait pas, et partait
     pour de bon (un NAS n'a pas de corbeille)."""
     WAYS = "sur place", "renommé", "vieille version", "échangé"      # comment son logiciel enregistre un fichier
+    viewer = False                       # un autre programme d'ici ouvre ensuite ce fichier (`ViewerTest`)
 
     def setUp(self):
         super().setUp()
@@ -1440,6 +1466,8 @@ class ColleagueTest(_Quiet):
                 os.rename(path, f"{path}.ancien")
             if new != path:
                 os.rename(new, path)
+        if self.viewer:
+            read(f"{self.nas}/{name}")
 
     def transfer(self, names: str, back: bool = False, move: bool = True, answers=(), during=lambda: None) -> list:
         """Copie ou déplace ces fichiers vers le NAS (back : du NAS vers ici). Pendant la première question, during. Rend
@@ -1586,6 +1614,27 @@ class ColleagueTest(_Quiet):
                 self.assertEqual((read(f"{self.nas}/un"), os.path.exists(f"{self.nas}/deux")), ("collègue", False))
                 self.assertIn(tr("Modifié depuis : laissé tel quel"), str(cases.LOG) + str(SAID))
 
+    def test_original_to_come(self):
+        """Déplacer DEPUIS le NAS : il enregistre un document dont ce n'est pas encore le tour. En NFS, le noyau l'ouvre de
+        mémoire : l'ancien, rangé ailleurs. Il était copié, et le nouveau effacé là-bas, sans un mot."""
+        for how in self.WAYS:
+            with self.subTest(how):
+                self.w = self.fresh("un P/deux trois", "un")
+                self.transfer("un P/deux trois", back=True, answers=[("replace", False)],
+                              during=lambda: self.saves("P/deux", how))
+                self.assertIn("collègue", [read(f) for f in (f"{self.nas}/P/deux", f"{self.here}/deux")])
+                self.assertEqual((read(f"{self.here}/trois"), os.path.exists(f"{self.nas}/trois")), ("nas trois", False))
+
+    def test_wiped_elsewhere(self):
+        """Effacement sécurisé : il range un document plus loin avant son tour. Le noyau l'ouvrait encore : écrasé là-bas."""
+        self.fresh("un deux")
+
+        def work(job):
+            job.progress = lambda *_a: None if os.path.exists(f"{self.nas}/deux.ancien") else self.saves("deux", "échangé")
+            tools.secure_delete(job, [f"{self.nas}/un", f"{self.nas}/deux"], passes=1)
+        Job("", work).run_sync()
+        self.assertEqual((read(f"{self.nas}/deux.ancien"), os.path.exists(f"{self.nas}/un")), ("nas deux", False))
+
     def test_copy_there(self):
         """Déplacer VERS le NAS : il modifie ou retire la copie avant que l'original d'ici ne parte."""
         for how in (*self.WAYS, "retiré"):
@@ -1660,6 +1709,14 @@ class ColleagueTest(_Quiet):
                         w._extract_one(f"{self.nas}/x.zip", archive.ExtractOptions(dest=self.here, delete_after=True))
                 left = f"{self.nas}/{'un' if how == 'retiré' else name}"
                 self.assertEqual(read(left), "nas un" if how == "retiré" else "collègue")
+
+
+class ViewerTest(ColleagueTest):
+    """Les mêmes, quand un programme d'ici (visionneuse, éditeur, miniatures) ouvre le fichier juste après que le collègue l'a
+    échangé. En NFS, le noyau tient dès lors l'ancien nom pour garanti (`fsinfo.ask_server`)."""
+    viewer = True
+    test_folder_moved_away = test_folder_replaced_by_a_file = test_date_he_sees = test_protected_he_sees = None
+    test_name_taken = None
 
 
 class ShortcutTest(ColleagueTest):
