@@ -4,5 +4,5 @@
 set -e
 pacman -Syu --noconfirm --noprogressbar --needed python
 chown nobody .
-runuser -u nobody -- makepkg --nodeps --noconfirm
+PACKAGER='Tof, with GitHub Actions <https://github.com/ToFpon/Odysseus>' runuser -u nobody -- makepkg --nodeps --noconfirm
 repo-add odysseus.db.tar.gz odysseus-file-manager-*-any.pkg.tar.zst
