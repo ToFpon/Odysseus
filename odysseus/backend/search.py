@@ -296,7 +296,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
     Renvoie (remplacements, fichiers, erreurs).
     backups, si fourni, reçoit les sauvegardes créées. job : avancement, « Annuler », et la version d'avant de chaque
     fichier remplacé, pour Ctrl+Z (`fileops.trail`)."""
-    from . import keep
+    from . import fsinfo, keep
     from .fileops import _fsync_dir, copy2, pose, swap_in, trail, work_name
     rx = compile_rx(q)
     repl = replacement if q.regex else replacement.replace("\\", "\\\\")
@@ -355,7 +355,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
                     backups.append(name)
             tmp = work_name(real, "remplacer")
             # création exclusive (jamais à travers un lien posé sous ce nom), mise sur disque avant l'échange
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = fsinfo.create(tmp)
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(bom + "\n".join(parts))
                 fh.flush()
