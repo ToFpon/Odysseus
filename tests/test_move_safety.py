@@ -23,8 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from gi.repository import Gio, GLib  # noqa: E402
 
-from odysseus.backend import (archive, bookmarks, fileops, folder_prefs, fsinfo, gioops,  # noqa: E402
-                              images, search, unfinished)
+from odysseus.backend import (archive, bookmarks, engine, fileops, folder_prefs, fsinfo, gioops,  # noqa: E402
+                              images, keep as versions, playlist, search, tools, unfinished)
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 
@@ -794,6 +794,7 @@ class InterruptedMoveTest(Supports):
         # (d'un service ?, avancement annoncé, octets gardés là-bas, taille qu'en dit le serveur, l'original peut partir ?)
         cases = {"rien d'annoncé": (True, (1000, 0), 300, None, False), "arrivé, rien d'annoncé": (True, (1000, 0), 1000, None, True),
                  "écourté, taille promise": (True, (300, 1000), 300, 1000, False),
+                 "écourté à zéro": (True, (0, 1000), 0, 1000, False),
                  "en-têtes du téléphone": (False, (1024, 1024), 1000, None, True)}
         for way, (what, (far, told, kept, said, leaves)) in itertools.product((gioops, fileops), cases.items()):
             for move in (True, False):
@@ -858,6 +859,111 @@ class InterruptedMoveTest(Supports):
         with mock.patch.object(fileops.fsinfo, "is_gvfs", lambda p: p.startswith(self.disk)), \
                 mock.patch.object(fileops._Copier, "send", send), self.assertRaises(OSError):
             fileops.work_copy(film, "essai")
+
+    def test_server_keeps_half_a_file(self):
+        """Un outil a retouché un fichier de partage, ici ; à l'envoi, le serveur n'en garde que 300 octets, sans une erreur.
+        L'original cédait sa place, et notre copie partait (rapport de Codex). Sur un téléphone, l'ancien est déjà parti : notre
+        copie est gardée, et c'est dit. Un serveur qui se trompe seulement de taille : relu, il a tout."""
+        film, home, send = f"{self.disk}/film", tempfile.mkdtemp(), fileops._Copier.send
+        self.addCleanup(shutil.rmtree, home)
+
+        def cut(copier, src, dst, overwrite=False):
+            sent = send(copier, src, dst, overwrite)
+            if dst.startswith(self.disk):
+                os.truncate(dst, 300)
+            return sent
+        for way in "partage", "téléphone", "fausse taille", "nouveau":
+            with self.subTest(way), mock.patch.object(fsinfo, "is_gvfs", lambda p: p.startswith(self.disk)), \
+                    mock.patch.object(fsinfo, "is_gvfs_device", lambda p, way=way: way == "téléphone" and p.startswith(self.disk)), \
+                    mock.patch.object(GLib, "get_home_dir", lambda: home):
+                self.write(film, data="a" * 900)
+                tmp, original = fileops.work_copy(film, "essai"), engine.Original.read(film)
+                self.write(tmp, data="b" * 1000)
+                if way == "fausse taille":
+                    with mock.patch.object(fileops, "last_look", lambda *_a: ("fichier", 7)):
+                        fileops.swap_in(tmp, original, film)
+                    self.assertEqual(self.read(film), "b" * 1000)
+                    continue
+                # sans bail : c'est l'essai qui coupe le fichier, du même fil, il attendrait 45 s
+                with mock.patch.object(fileops._Copier, "send", cut), self.assertRaises(OSError) as e, \
+                        mock.patch.object(fsinfo, "alone", lambda _p: contextlib.nullcontext(True)):
+                    fileops.pose(tmp, film + " neuf") if way == "nouveau" else fileops.swap_in(tmp, original, film)
+                if way == "téléphone":
+                    self.assertIn(f"{home}/film", e.exception.strerror)
+                    self.assertEqual(self.read(f"{home}/film"), "b" * 1000)
+                else:
+                    self.assertEqual((self.read(film), self.read(tmp)), ("a" * 900, "b" * 1000))
+
+    def test_extracted_then_cut_there(self):
+        """Extraction envoyée vers un partage qui n'en garde qu'une partie : l'archive serait supprimée après."""
+        self.write(f"{self.src}/Lot/a", data="x" * 1000), self.write(f"{self.src}/Lot/b", data="x" * 1000)
+        send = fileops._Copier.send
+
+        def cut(copier, src, dst, overwrite=False):
+            sent = send(copier, src, dst, overwrite)
+            if dst.endswith("/a"):
+                os.truncate(dst, 300)
+            return sent
+        with mock.patch.object(fsinfo, "is_gvfs", lambda p: p.startswith(self.disk)), \
+                mock.patch.object(fileops._Copier, "send", cut):
+            job = Job("", lambda j: fileops.transfer(j, [f"{self.src}/Lot"], self.disk, lambda _c: ("skip", True), ours=True)).run_sync()
+        self.assertEqual([p for p, _why in job.result.errors], [f"{self.src}/Lot/a"])
+
+    def test_every_reader_reads_to_the_end(self):
+        """Un support en panne s'arrête à 300 octets sur 1000, puis « c'est fini », sans erreur. Tout ce qu'on lit pour remplacer
+        un fichier, en supprimer un, ou dire que deux sont pareils : F8, la version gardée pour Ctrl+Z, une liste de lecture, les
+        signets, un découpage dont l'original part, son recollage, les doublons… (rapport de Codex, et ses cousins)."""
+        doc, twin, real = f"{self.src}/doc.txt", f"{self.src}/double.txt", open
+        text = "chat\n" + "x" * 995
+
+        class Half(io.FileIO):
+            def readinto(self, into):
+                n = min(len(into), max(300 - self.tell(), 0))
+                return super().readinto(memoryview(into)[:n]) if n else 0
+
+            def readall(self):
+                return b"".join(iter(lambda: self.read(4096), b""))
+
+            def read(self, size=-1):
+                return super().read(max(300 - self.tell(), 0) if size < 0 else min(size, max(300 - self.tell(), 0)))
+
+        def half(path, mode="r", *a, **kw):
+            return io.BufferedReader(Half(path)) if path in (doc, twin, doc + ".002") and mode == "rb" else real(path, mode, *a, **kw)
+        q = search.Query("chat", self.src)
+
+        def f8():
+            _n, files, errors = search.apply_replace(q, {doc: {1: "chat"}}, "lion", False)
+            self.assertEqual((files, len(errors)), (0, 1))
+            raise errors[0] if isinstance(errors[0], OSError) else OSError()
+
+        def kept():
+            with mock.patch.object(os, "link", mock.Mock(side_effect=OSError(errno.EXDEV, ""))):
+                self.assertIsNone(versions.Backups("essai").keep(doc))
+            raise OSError
+        ways = {"F8": f8, "Ctrl+Z": kept, "liste": lambda: playlist.append(Job("", None), doc, [f"{self.src}/a.mp3"]),
+                "signets": lambda: bookmarks.load(doc, for_update=True),
+                "découpage": lambda: tools.split_file(Job("", None), doc, 400, self.disk, remove_original=True),
+                "recollage": lambda: tools.join_files(Job("", None), doc + ".001"),
+                "doublons": lambda: tools.find_duplicates(Job("", None), [self.src]),
+                "comparer": lambda: tools.compare_files(Job("", None), doc, twin),
+                "dossiers": lambda: tools.compare_folders(Job("", None), self.src, self.src),
+                "empreinte": lambda: tools.hash_files(Job("", None), [doc], ["SHA-256"]),
+                "compression": lambda: engine.relay(Job("", None), half(doc, mode="rb"), io.BytesIO(), 1000),
+                "modèle": lambda: fileops.make_file(self.disk, "neuf", doc)}
+        for way, act in ways.items():
+            with self.subTest(way):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                self.write(doc, data=text), self.write(twin, data=text[:-1] + "y")
+                if way == "recollage":
+                    os.rename(doc, doc + ".001"), os.rename(twin, doc + ".002")
+                    half_of = doc + ".001"
+                else:
+                    half_of = doc
+                with mock.patch("builtins.open", half), self.assertRaises(OSError), \
+                        mock.patch.object(fsinfo, "reading", lambda p: half(p, mode="rb")):
+                    act()
+                self.assertEqual(self.read(half_of), text)
+                self.assertFalse(os.path.exists(doc) and way == "recollage")
 
     def test_folder_for_a_moment(self):
         """Un dossier prend la place de notre copie cachée pendant qu'on la regarde : il reste, l'original aussi, et le reste du lot

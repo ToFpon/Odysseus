@@ -746,8 +746,8 @@ msgid "Préparation… {0} fichiers, {1}"
 msgstr "A preparar… {0} ficheiros, {1}"
 
 #: odysseus/backend/fileops.py:305
-msgid "Copie plus courte que les {0} annoncés : peut-être incomplète, gardez l'original"
-msgstr "Cópia mais pequena do que os {0} anunciados: talvez incompleta, guarde o original"
+msgid "Copie d'une autre taille que les {0} annoncés : peut-être incomplète, gardez l'original"
+msgstr "Cópia de tamanho diferente dos {0} anunciados: talvez incompleta, guarde o original"
 
 msgid "copie incomplète (taille différente de l'original)"
 msgstr "cópia incompleta (tamanho diferente do original)"

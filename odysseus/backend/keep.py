@@ -151,7 +151,7 @@ class Backups:
                     return dst
             if self.copied + st.st_size > COPY_LIMIT:
                 return None
-            shutil.copy2(src, dst)
+            fileops.copy2(src, dst)                    # lue à moitié, Ctrl+Z aurait rendu cette moitié-là
         except OSError:
             self.drop(dst)                             # pas de copie entamée laissée là un jour
             return None

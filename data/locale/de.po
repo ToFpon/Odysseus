@@ -782,8 +782,8 @@ msgid "Préparation… {0} fichiers, {1}"
 msgstr "Vorbereitung … {0} Dateien, {1}"
 
 #: odysseus/backend/fileops.py:305
-msgid "Copie plus courte que les {0} annoncés : peut-être incomplète, gardez l'original"
-msgstr "Kopie kürzer als die angekündigten {0}: möglicherweise unvollständig, behalten Sie das Original"
+msgid "Copie d'une autre taille que les {0} annoncés : peut-être incomplète, gardez l'original"
+msgstr "Kopie mit anderer Größe als die angekündigten {0}: möglicherweise unvollständig, behalten Sie das Original"
 
 msgid "copie incomplète (taille différente de l'original)"
 msgstr "unvollständige Kopie (Größe weicht vom Original ab)"

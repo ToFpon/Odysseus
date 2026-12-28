@@ -22,7 +22,7 @@ from gi.repository import GLib
 
 from ..i18n import tr
 from . import fileops, fsinfo
-from .engine import normal_mode
+from .engine import normal_mode, whole
 
 JPEG = (".jpg", ".jpeg", ".jpe")
 SUPPORTED = (*JPEG, ".png", ".webp", ".tif", ".tiff")
@@ -237,7 +237,7 @@ def _scrub_png(path: str, everything: bool):
     qu'exiv2 ne voit ni ne retire. Position : les « exif:GPS* » ; tout : tous les « exif:* » et les
     « Raw profile type … » (blocs EXIF / XMP / IPTC d'ImageMagick et d'exiv2)."""
     with open(path, "rb") as f:
-        data = f.read()
+        data = whole(f)
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         return
     out, changed = [data[:8]], False
@@ -260,7 +260,7 @@ def _drop_webp_xmp(path: str):
     """WebP : exiv2 0.27 ne retire pas un bloc XMP vidé (la ville restait dans le fichier). On retire le bloc
     RIFF « XMP  » nous-mêmes, et le drapeau XMP de l'en-tête VP8X."""
     with open(path, "rb") as f:
-        data = f.read()
+        data = whole(f)
     if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
         return
     out, pos = [], 12
@@ -296,7 +296,7 @@ def _video_places(data) -> list[tuple[int, int]]:
 def _scrub_video(path: str):
     """Boîtes de position vidées sur place (« free », même taille) : la vidéo reste lisible."""
     with open(path, "r+b") as f:
-        for pos, size in _video_places(f.read()):
+        for pos, size in _video_places(whole(f)):
             f.seek(pos + 4)
             f.write(b"free" + b"\0" * (size - 8))
 
@@ -309,7 +309,7 @@ def leaks(path: str, strip_gps: bool, strip_all: bool) -> list[str]:
         left += [t for t in _tags(md) if t not in ("Exif.Image.Orientation", "Xmp.tiff.Orientation")
                  and not t.startswith("Exif.Thumbnail")]
     with open(path, "rb") as f:
-        raw = f.read()
+        raw = whole(f)
     if (strip_gps or strip_all) and (b"exif:GPS" in raw or b"GPSLatitude" in raw):
         left.append("GPSLatitude")
     if (strip_gps or strip_all) and path.lower().endswith(JPEG) and (
@@ -400,7 +400,7 @@ def _edit_side(tmp: str, changes: dict):
     import io
     import xml.etree.ElementTree as ET
     with open(tmp, "rb") as f:
-        raw = f.read()
+        raw = whole(f)
     for _ev, (prefix, uri) in ET.iterparse(io.BytesIO(raw), events=("start-ns",)):
         try:
             ET.register_namespace(prefix, uri)

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import os
 import urllib.parse
 from dataclasses import dataclass
 from typing import Optional
 
 from . import fileops
-from .engine import Original, normal_mode
+from .engine import Original, normal_mode, whole
 
 BOOKMARKS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                               "gtk-3.0", "bookmarks")
@@ -62,11 +63,11 @@ def load(path: str = BOOKMARKS_FILE, *, for_update: bool = False) -> list[Bookma
         # ligne non UTF-8 (fichier retouché à la main, vieil outil) : lue quand même ; avant, l'erreur
         # empêchait la fenêtre de s'ouvrir
         try:
-            stream = open(path, encoding="utf-8", errors="replace")
+            stream = open(path, "rb")
         except FileNotFoundError:
             return []
         with stream as fh:
-            for line in fh:
+            for line in io.TextIOWrapper(io.BytesIO(whole(fh)), encoding="utf-8", errors="replace"):
                 line = line.strip()
                 if not line:
                     continue

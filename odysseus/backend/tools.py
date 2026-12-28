@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import os
 import re
 import secrets
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from . import fsinfo
-from .engine import Cancelled, Job, Original, ToolError, human_size, settle_date, sevenzip_path
+from .engine import Cancelled, Job, Original, ToolError, all_read, blocks, human_size, settle_date, sevenzip_path
 from .fileops import place_new, pose, top_sources, work_dir, work_name
 from ..i18n import tr
 
@@ -121,11 +122,8 @@ def hash_files(job: Job, paths: list[str], algos: list[str]) -> list[dict]:
         hs = {a: HASH_ALGOS[a]() for a in algos}
         size = os.path.getsize(f)
         with open(f, "rb") as fh:
-            while True:
+            for b in blocks(fh):
                 job.check_cancel()
-                b = fh.read(1 << 20)
-                if not b:
-                    break
                 for h in hs.values():
                     h.update(b)
                 done += len(b)
@@ -283,7 +281,7 @@ def verify_hash_file(job: Job, checksum_file: str) -> list[dict]:
         hs = {a: HASH_ALGOS[a]() for a in algos}
         try:
             with open(path, "rb") as fh:
-                for b in iter(lambda: fh.read(1 << 20), b""):
+                for b in blocks(fh):
                     job.check_cancel()
                     for h in hs.values():
                         h.update(b)
@@ -454,7 +452,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                 pass
     try:
         with fsinfo.reading(path) as fin:
-            i = 1
+            i, there = 1, os.fstat(fin.fileno()).st_size
             while True:
                 job.check_cancel()
                 if i > 1 and not fin.peek(1):
@@ -493,6 +491,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
                 if written < chunk:
                     break
                 i += 1
+            all_read(fin, there, done)           # arrêté en route, l'original partait, et il en manquait la fin
     except BaseException:
         discard()
         raise
@@ -552,7 +551,7 @@ def join_files(job: Job, first: str, out: str = "") -> str:
         with open(part, "wb") as fout:
             for v in vols:
                 with open(v, "rb") as fin:
-                    for b in iter(lambda: fin.read(1 << 20), b""):
+                    for b in blocks(fin):
                         job.check_cancel()
                         fout.write(b)
                         done += len(b)
@@ -597,7 +596,7 @@ def find_duplicates(job: Job, paths: list[str], min_size: int = 1) -> list[list[
                 job.check_cancel()
                 h = hashlib.blake2b()
                 with open(f, "rb") as fh:
-                    for b in iter(lambda: fh.read(1 << 20), b""):
+                    for b in blocks(fh):
                         h.update(b)
                 by_hash.setdefault(h.hexdigest(), []).append(f)
                 done += 1
@@ -624,11 +623,14 @@ def compare_files(job: Job, a: str, b: str) -> CompareResult:
     offset = 0
     total = max(sa, sb) or 1
     with open(a, "rb") as fa, open(b, "rb") as fb:
+        done = [0, 0]
         while True:
             job.check_cancel()
             ba, bb = fa.read(1 << 20), fb.read(1 << 20)
             if not ba and not bb:
                 break
+            done[0] += len(ba)
+            done[1] += len(bb)
             ha.update(ba)
             hb.update(bb)
             if first is None and ba != bb:
@@ -640,6 +642,8 @@ def compare_files(job: Job, a: str, b: str) -> CompareResult:
                     first = offset + min(len(ba), len(bb))
             offset += max(len(ba), len(bb))
             job.progress(offset / total, tr("Comparaison"))
+        all_read(fa, sa, done[0])
+        all_read(fb, sb, done[1])
     return CompareResult(first is None and sa == sb, sa, sb, first, ha.hexdigest(), hb.hexdigest())
 
 
@@ -661,13 +665,8 @@ def compare_folders(job: Job, a: str, b: str) -> dict:
             different.append(rel)
             continue
         with open(ia[rel], "rb") as x, open(ib[rel], "rb") as y:
-            while True:
-                bx, by = x.read(1 << 20), y.read(1 << 20)
-                if bx != by:
-                    different.append(rel)
-                    break
-                if not bx:
-                    break
+            if any(bx != by for bx, by in itertools.zip_longest(blocks(x), blocks(y))):
+                different.append(rel)
     return {"only_a": only_a, "only_b": only_b, "different": different,
             "same": len(common) - len(different)}
 

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from ..i18n import tr
-from .engine import Job, Original
+from .engine import Job, Original, whole
 
 MAX_RESULTS = 5000
 BOM = "\ufeff"                   # marque en tête d'un fichier UTF-8 de Windows : jamais dans la première ligne
@@ -311,7 +311,7 @@ def apply_replace(q: Query, targets: dict, replacement: str, backup: bool = True
             original = Original.read(path)
             real = original.target
             with open(real, "rb") as fh:
-                raw = fh.read()
+                raw = whole(fh)
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             errors.append((path, tr("encodage non UTF-8, fichier laissé intact")))

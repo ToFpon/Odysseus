@@ -32,7 +32,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
 from . import folder_prefs, fsinfo, trashwatch, unfinished
-from .engine import UMASK, Cancelled, Job, Original, ToolError, human_size, normal_mode
+from .engine import UMASK, Cancelled, Job, Original, ToolError, all_read, blocks, human_size, normal_mode
 from .scanner import trash_orig_path
 
 CHUNK = 8 * 1024 * 1024
@@ -749,7 +749,7 @@ class Sent:
     copie, et GVfs peut taire le dernier compte."""
 
     def __init__(self, src: Gio.File, dst: Gio.File, size: int):
-        self.size, self.last = size, 0
+        self.size, self.last = size, None
         self.counts = not src.is_native() and not dst.is_native() and \
             fsinfo.volume_key(fsinfo.location(src)) != fsinfo.volume_key(fsinfo.location(dst))
 
@@ -760,7 +760,7 @@ class Sent:
 
     @property
     def short(self) -> bool:
-        return self.counts and 0 < self.last < self.size
+        return self.counts and self.last is not None and self.last < self.size      # « 0 sur 1000 » est une réponse
 
     @property
     def seal(self) -> tuple:
@@ -769,7 +769,7 @@ class Sent:
 
 
 def cut_short(size: int) -> str:
-    return tr("Copie plus courte que les {0} annoncés : peut-être incomplète, gardez l'original").format(human_size(size))
+    return tr("Copie d'une autre taille que les {0} annoncés : peut-être incomplète, gardez l'original").format(human_size(size))
 
 
 def alike(now: tuple, seal: tuple, trust: str) -> bool:
@@ -1113,14 +1113,6 @@ def away(made: list, job: Optional[Job]) -> str:
 
 def _volume_name(path: str) -> str:
     return os.path.basename(fsinfo.mount_point(path)) or path
-
-
-def all_read(fin, size: int, done: int):
-    """fin est lu jusqu'au bout, done octets ; il en annonçait size en l'ouvrant. Un support en panne dit parfois « c'est fini »
-    au milieu, sans erreur : la copie tronquée passait pour bonne, et l'original partait (rapport de Codex). Raccourci
-    entre-temps, il en a moins à rendre ; rallongé (journal), il n'est pas en faute ; /sys annonce toujours 4096."""
-    if done < min(size, os.fstat(fin.fileno()).st_size) and fsinfo.fs_type(fin.name) not in ("sysfs", "configfs"):
-        raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
 
 
 def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable, size: int = 0) -> bool:
@@ -1478,6 +1470,7 @@ class _Copier:
         self.outlived = False        # … et ont attendu : a-t-il toujours les copies ?
         self.aside: list = []        # voir Result.aside
         self.gio_device = False      # téléphone / appareil photo (GVfs) : copie par GIO, d'un coup
+        self.tool = False            # rapporte ce qu'un outil a fait ici (`_carrier`) : à contrôler là-bas (`kept_whole`)
         self.late = False            # FTP… : par GIO aussi, mais sous un nom caché (voir fsinfo.answers_late)
         self._names: dict = {}       # FAT… : dossier -> {nom, exact ou sans la casse : nom réel}, voir _existing()
         self.made: dict = {}         # destination créée (chemin exact) -> sa source
@@ -1967,11 +1960,42 @@ class _Copier:
         self.done = base + size
         return sent
 
+    def kept_whole(self, src: str, there: str):
+        """Un outil a travaillé ici, sa sortie vient d'être envoyée : le serveur l'a-t-il en entier ? À demander avant que l'original
+        cède sa place et que notre copie parte (rapport de Codex : 300 octets gardés sur 1000, sans une erreur, plus rien d'autre).
+        Une autre taille : relue, certains la disent mal."""
+        size = os.lstat(src).st_size
+        try:
+            if last_look(_gio(there), {})[:2] == ("fichier", size):
+                return
+            with Patience(ANSWER_S) as cancel:
+                if same_bytes(_gio(src), _gio(there), cancel, size):
+                    return
+        except GLib.Error as e:
+            raise OSError(errno.EIO, why(e)) from None
+        raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
+
+    def lost_there(self) -> list:
+        """Extraction envoyée par GIO : ce que le serveur n'a pas en entier [(élément, message)]. Une requête par dossier."""
+        self.lists.clear()
+        missing = []
+        for path, c in self.copied.items():
+            if c.seal[0] != "fichier":
+                continue
+            try:
+                if not sealed(self._now(c), c.seal):
+                    self.kept_whole(path, c.dst)
+            except (OSError, GLib.Error) as e:
+                missing.append((path, why(e)))
+        return missing
+
     def by_hidden_name(self, src: str, dst: str, put=None):
         """Envoi par GIO sous un nom caché, puis dst d'un coup, sans écraser (ou par `put`, os.replace)."""
         tmp, src_state = hidden(dst, "envoi"), self._look(src)
         try:
             sent = self.send(src, tmp)
+            if self.tool:
+                self.kept_whole(src, tmp)
             trust, seen = self._look(tmp) or ("", OTHER)
             self.job.check_cancel()
             (put or _rename_new)(tmp, dst)
@@ -1991,6 +2015,8 @@ class _Copier:
         renommer échouait à la fin (« Erreur d'entrée/sortie » : le MTP des recovery ne renomme pas)."""
         src_state = self._look(src)
         sent = self.send(src, dst, overwrite)
+        if self.tool:
+            self.kept_whole(src, dst)
         # son sceau : ce qui a été envoyé. La regarder serait une requête de plus à l'appareil ou au serveur
         self._note(src, dst, src_state, ("fichier", sent.size), sent=sent, over=overwrite)
         # annulé alors que l'envoi s'achevait : ce fichier est arrivé en entier. Un déplacement le retire (`withdraw`),
@@ -2584,7 +2610,7 @@ def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_C
     if os.path.dirname(tmp) != WORK_DIR:
         return None
     copier = _Copier(job or Job("", None), None, size, 1, False)
-    copier.current = os.path.basename(there)
+    copier.current, copier.tool = os.path.basename(there), True
     return copier
 
 
@@ -3386,6 +3412,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         return out
     try:
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
+        if ours and copier.gio_device:           # l'archive sera peut-être supprimée après
+            copier.errors.extend(copier.lost_there())
     finally:
         parts, tops, folders = _follow_copied(copier) if move else ([], [], [])
         res.moved.extend(parts)
@@ -3998,7 +4026,7 @@ def make_file(folder: str, name: str, template: str = "") -> str:
     try:
         if template:
             with open(template, "rb") as src, open(path, "xb") as dst:
-                shutil.copyfileobj(src, dst)
+                dst.writelines(blocks(src))
         else:
             with open(path, "x"):
                 pass

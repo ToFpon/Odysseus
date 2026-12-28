@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -373,10 +375,34 @@ def run_capture(argv: list[str], timeout: Optional[float] = None, input_bytes=No
                           input=input_bytes, stdin=None if input_bytes is not None else subprocess.DEVNULL)
 
 
+def all_read(fin, size: int, done: int):
+    """fin est lu jusqu'au bout, done octets ; il en annonçait size en l'ouvrant. Un support en panne dit parfois « c'est fini »
+    au milieu, sans erreur : la copie tronquée passait pour bonne, et l'original partait (rapport de Codex). Raccourci
+    entre-temps, il en a moins à rendre ; rallongé (journal), il n'est pas en faute ; /sys annonce toujours 4096."""
+    if done < min(size, os.fstat(fin.fileno()).st_size) and fsinfo.fs_type(fin.name) not in ("sysfs", "configfs"):
+        raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
+
+
+def blocks(fin, size: int = 1 << 20):
+    """Tout le contenu d'un fichier ouvert, bloc par bloc ; OSError s'il s'arrête en route (`all_read`). À employer partout où
+    ce qu'on lit servira à remplacer un fichier, à en supprimer un, ou à dire que deux sont pareils."""
+    total, done = os.fstat(fin.fileno()).st_size, 0
+    while data := fin.read(size):
+        done += len(data)
+        yield data
+    all_read(fin, total, done)
+
+
+def whole(fin) -> bytes:
+    """`blocks`, d'un coup : un document de 1000 octets, lu jusqu'à 300, était réécrit avec ces 300-là (rapport de Codex)."""
+    return b"".join(blocks(fin))
+
+
 def relay(job: Job, src, dst, total: int, weight=(0.0, 1.0), label: str = "",
           block: int = 1 << 20) -> int:
-    """Copie un flux en mettant à jour la progression ; renvoie le nombre d'octets."""
-    done = 0
+    """Copie un flux en mettant à jour la progression ; renvoie le nombre d'octets. Un fichier est lu jusqu'au bout, ou c'est
+    une erreur."""
+    done, seen = 0, os.fstat(src.fileno())
     last = 0.0
     start, span = weight
     while True:
@@ -392,6 +418,8 @@ def relay(job: Job, src, dst, total: int, weight=(0.0, 1.0), label: str = "",
             frac = done / total if total else 0.0
             job.progress(start + span * min(frac, 1.0),
                          f"{label}{human_size(done)}" + (f" / {human_size(total)}" if total else ""))
+    if stat.S_ISREG(seen.st_mode):
+        all_read(src, seen.st_size, done)
     return done
 
 

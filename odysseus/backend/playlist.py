@@ -12,13 +12,14 @@ morceaux, d'où qu'ils viennent (un medley pris dans plusieurs dossiers).
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 from typing import Optional
 
 from ..i18n import tr
 from . import fsinfo, media, scanner
-from .engine import Job, Original, ToolError
+from .engine import Job, Original, ToolError, whole
 
 AUDIO_EXTS = frozenset({".mp3", ".flac", ".wav", ".ogg", ".oga", ".m4a", ".opus", ".aac", ".wma",
                         ".aiff", ".aif", ".alac", ".ape", ".wv", ".mka", ".mpc", ".m4b"})
@@ -163,7 +164,8 @@ def append(job: Job, playlist: str, tracks: list[str]) -> tuple[int, int]:
     original = Original.read(playlist)
     # Les chemins relatifs et le temporaire appartiennent au dossier de la vraie liste.
     folder = os.path.dirname(original.target)
-    with open(original.target, encoding="utf-8", errors="surrogateescape", newline="") as fh:
+    with open(original.target, "rb") as raw:
+        fh = io.TextIOWrapper(io.BytesIO(whole(raw)), encoding="utf-8", errors="surrogateescape", newline="")
         old = fh.read()
         eol = fh.newlines if isinstance(fh.newlines, str) else "\n"
     # Le BOM appartient au fichier, pas au premier chemin.

@@ -350,7 +350,15 @@ qui annonce 1000 : relue en entier avant que l'original parte. SEULEMENT d'un se
 vers un téléphone, ses compteurs ajoutent 24 octets d'en-têtes (libmtp), plus aucun original ne partait (défaut de 69fa738, jamais
 publié, trouvé en lisant GVfs) ; et GVfs peut taire le dernier compte. COPIE SIMPLE écourtée : elle reste, et c'est dit (`cut_short`), car
 on effacerait l'original, confiant ; vers un téléphone ou un serveur, ce qu'il a gardé n'est pas redemandé après une copie simple, limite.
-Copie de travail d'un partage lue à moitié : l'outil s'arrête (`work_copy`), elle aurait remplacé l'original. Un dossier n'a pas de
+Un compteur qui annonce 0 sur 1000 est une réponse ; aucun compteur (None) n'en est pas une.
+Copie de travail d'un partage lue à moitié : l'outil s'arrête (`work_copy`), elle aurait remplacé l'original. ET AU RETOUR (rapport
+suivant, `test_server_keeps_half_a_file`) : le serveur ne gardait que 300 octets du fichier modifié, l'original cédait sa place et notre
+copie partait → `_Copier.kept_whole`, pour tout ce que porte `_carrier` (`swap_in`, `pose`), AVANT l'échange ; téléphone, où l'ancien
+est déjà parti : notre copie va dans le dossier personnel. Extraction envoyée par GIO : `lost_there`, une requête par dossier.
+RÈGLE : ce qu'on LIT pour remplacer un fichier, en supprimer un, ou dire que deux sont pareils passe par `engine.blocks` / `whole`
+(ou `all_read`), jamais `f.read()` ni `shutil.copy2` / `copyfile` : F8, version gardée pour Ctrl+Z, liste de lecture, signets, photos,
+découpage (l'original partait), recollage, doublons, empreintes, compression (`relay`) ; `test_every_reader_reads_to_the_end`. LIMITE :
+ce que lit un AUTRE programme (tar, 7-Zip, ffmpeg, Ghostscript). Un dossier n'a pas de
 taille : comparer `seen[:2]`, jamais `seen[1]` seul (`test_folder_for_a_moment`). Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.

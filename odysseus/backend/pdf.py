@@ -257,7 +257,7 @@ def compress(job: Job, src: str, dst: str, level: str = "/ebook", grayscale: boo
         if keep_if_bigger and after >= before:
             os.remove(tmp)
             if dst != src:
-                shutil.copy2(src, tmp)
+                fileops.copy2(src, tmp)
                 dst = _finish(job, tmp, dst, original)
             return CompressResult(src, dst, before, before, kept_original=True)
         dst = _finish(job, tmp, dst, original)

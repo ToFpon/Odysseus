@@ -1510,6 +1510,7 @@ def _one_at_a_time(fn):
 def _stage_tree(src: str, dst: str):
     """Copie de préparation d'un élément à ajouter : liens durs pour les fichiers (rien n'est copié sur un même
     disque, sinon copie), liens symboliques RECRÉÉS tels quels (jamais suivis), dossiers recréés."""
+    from .fileops import copy2
     if os.path.islink(src):
         os.symlink(os.readlink(src), dst)
     elif os.path.isdir(src):
@@ -1520,7 +1521,7 @@ def _stage_tree(src: str, dst: str):
         try:
             os.link(src, dst)
         except OSError:
-            shutil.copy2(src, dst)
+            copy2(src, dst)
 
 
 
