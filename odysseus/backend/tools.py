@@ -495,6 +495,8 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
         if sha:
             line = f"{sha.hexdigest()}  {os.path.basename(path)}\n".encode("utf-8", "surrogateescape")
             lay(base + ".sha256", "sha256", lambda fout: fout.write(line), job)
+        if original is None:
+            still_laid(made, job)                # personne ne le regardera plus : une série où il en manque un ne vaut rien
     except BaseException:
         take_up(made)                            # une série incomplète ne se recolle pas
         raise

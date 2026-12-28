@@ -983,8 +983,8 @@ class InterruptedMoveTest(Supports):
     def test_split_volume_replaced(self):
         """Découper, puis retirer l'original : un volume remplacé, pendant ou juste après son écriture, sur chaque sorte de
         support. Et « Annuler » n'emporte que les nôtres."""
-        for kind, cancel, size in itertools.product(("firm", "loose", "network"), (False, True), (7, 400)):
-            with self.subTest(kind=kind, cancel=cancel, size=size), mock.patch.object(fsinfo, "trust", lambda p, kind=kind: kind):
+        for kind, cancel, size, last in itertools.product(("firm", "loose", "network"), (False, True), (7, 400), (True, False)):
+            with self.subTest(kind=kind, cancel=cancel, size=size, remove=last), mock.patch.object(fsinfo, "trust", lambda p, kind=kind: kind):
                 shutil.rmtree(self.disk), os.mkdir(self.disk)
                 film, seen = self.write(self.src, "film", data="x" * 1000), []
 
@@ -995,7 +995,7 @@ class InterruptedMoveTest(Supports):
                         self.swapped(f"{self.disk}/film.001", size=size)
                         if cancel:
                             job.cancel()
-                job = Job("", lambda j: tools.split_file(j, film, 400, self.disk, remove_original=True))
+                job = Job("", lambda j: tools.split_file(j, film, 400, self.disk, remove_original=last))
                 job.progress = progress
                 job.run_sync()
                 self.assertTrue(seen)
