@@ -34,7 +34,7 @@ from undo_audit_cases import Win, af, fileops, read, real_disk, tr, write
 
 from odysseus.backend import archive, batchrename, folder_prefs, fsinfo, images, keep, media, pdf, photometa, playlist  # noqa: E501
 from odysseus.backend import search, tools
-from odysseus.backend.engine import Job, Original, ToolError, normal_mode
+from odysseus.backend.engine import Job, Original, ToolError, normal_mode, settle_date
 from odysseus.ui import actions_archives as aa
 from odysseus.ui import pdf_dialogs, properties
 
@@ -2820,6 +2820,7 @@ class ToolTest(_Quiet):
         md.try_set_gps_info(2.35, 48.85, 30)
         md.save_file(photo)
         os.chmod(photo, 0o444)
+        settle_date(photo)                       # écrite à l'instant : sa date est encore celle de ce PC, puis du serveur
         for out in photometa.write(photo, dest=f"{self.d}/copie.jpg", strip_gps=True), photometa.write(photo, strip_gps=True):
             with self.subTest(out):
                 self.assertEqual((photometa.leaks(out, True, False), os.stat(out).st_mode & 0o222), ([], 0))
