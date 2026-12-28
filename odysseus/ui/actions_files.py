@@ -1119,9 +1119,10 @@ class FileActions:
             if lost:
                 # Traducteurs : fichiers et dossiers déplacés vers un NAS, qui a peut-être perdu le courant juste après
                 alert(self.live(), ntr("Votre original est resté à la corbeille", "Vos originaux sont restés à la corbeille", n),
-                      ntr("Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a "
-                          "changé depuis.", "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, "
-                          "ou des fichiers ont changé depuis.", n) + "\n\n" + describe_paths(lost))
+                      ntr("Le serveur n'en a pas la copie exacte (il a redémarré, n'est plus connecté, ou l'un des deux a changé "
+                          "depuis), ou un programme l'a encore ouvert.",
+                          "Le serveur n'en a pas les copies exactes (il a redémarré, n'est plus connecté, ou des fichiers ont "
+                          "changé depuis), ou un programme les a encore ouverts.", n) + "\n\n" + describe_paths(lost))
             app.release()
             return False
         GLib.timeout_add_seconds(fileops.ASIDE_S, start)

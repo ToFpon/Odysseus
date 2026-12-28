@@ -29,7 +29,8 @@ Gestionnaire de fichiers GTK4 / libadwaita en Python, look Nautilus, intégrant 
   Pop!_OS 24.04 sous COSMIC 1.11 (base Ubuntu 24.04, PPA noble) : fonctionne, premier retour d'utilisateur
   (pas tout essayé).
   Arch / Manjaro GNOME (demande de Tof pour un ami, décembre 2026) : essayé en entier sur un Arch à jour (`tests/arch.sh` :
-  GTK 4.24, libadwaita 1.10, GNOME 51, Python 3.14, 7-Zip 26 ; X11 et Wayland). À rejouer avant chaque version : le README le
+  GTK 4.24, libadwaita 1.10, GNOME 51, Python 3.14, 7-Zip 26 ; X11 et Wayland). Vrai Manjaro stable essayé aussi (28/12/2026, 3.0.2 posée par
+  les trois lignes du README) : mêmes versions, pacman, pamac et le tour de l'application sans erreur. À rejouer avant chaque version : le README le
   promet, et Arch montre avant les autres ce que casseront les prochaines Ubuntu et Debian (les liens des archives, plus bas).
   AUR : fermé aux nouveaux comptes depuis l'été 2026 (vagues de paquets piégés), « when it's ready » (rapport d'Arch de
   novembre). Donc le robot GitHub pose dans chaque Release le paquet d'Arch et odysseus.db, qui fait de la dernière Release un
@@ -251,7 +252,24 @@ WebDAV, Drive : vus par GIO), la taille envoyée, presque rien. D'où `_Copier.r
 sur l'élément suivant) laisse le temps de retoucher ce qui est déjà copié → relu avant de retirer les originaux, sauf preuve des
 deux côtés, au plus aussi longtemps que la question a duré (2 à 20 s ; au-delà, le sceau décide). Sans question, aucune relecture d'office : pas
 une requête par fichier sur WebDAV. Limites : sans question, même taille ET date remise à l'identique (clé, NAS), même taille
-(téléphone, serveur) ne se voient pas ; contrôle et suppression restent deux opérations.
+(téléphone, serveur) ne se voient pas.
+CONTRÔLER, PUIS RETIRER : DEUX GESTES (rapport de Codex sur la 3.0.2, décembre 2026 ; `StillOpenTest`). Les deux minutes passées
+(« NAS DE LA BARRE LATÉRALE »), `let_go` contrôlait tous les originaux, puis les retirait tous : ce qu'un programme enregistrait
+entre-temps dans l'un d'eux partait avec lui. Pareil pour Ctrl+Z depuis un NAS (rmtree : le document qu'un collègue venait d'y ranger),
+par GIO, pour « Supprimer définitivement » mille fichiers. RÈGLE : chacun est regardé à l'instant où il part, et seul part ce qu'on a vu.
+- `fsinfo.alone(original)`, le temps de le retirer : un « bail » du noyau (F_SETLEASE) dit si un programme d'ici l'a encore ouvert pour
+  y écrire, et fait attendre celui qui le voudrait. Téléchargement, enregistrement, machine virtuelle : tout ce qu'il y mettait après
+  le déplacement partait avec un fichier déjà supprimé (mv et Nautilus aussi) → « Encore ouvert dans un programme : original gardé »,
+  sa copie reste aussi. Partout où quelque chose part d'ici pour de bon (`_prune_moved`, `take_out`, `take_back`, `_remove_sources`), et
+  quand un outil remplace un fichier (`swap_in` : F8 dans un journal). 5 µs par fichier ; essayé sur ext4, btrfs, FAT, exFAT, NTFS,
+  noyaux 6.8 et 7.0. Le noyau n'en sait rien (NAS, fichier d'un autre utilisateur) : comme avant. PIÈGES : il prévient par SIGIO, qui nous
+  arrêterait (F_SETSIG) ; écrire dans ce fichier depuis le même fil attend 45 s (vu dans un essai).
+- `take_out(top, vu)`, jamais rmtree sur un original (`discard` ne sert plus qu'à nos morceaux) : dossiers ouverts depuis le haut sans
+  suivre un raccourci (un dossier rangé ailleurs, un lien à sa place : il y était vidé), un dossier ne part que vide, le premier fichier
+  qui a changé arrête tout.
+- Sur un serveur, `gioops._remove_copied` relit chaque dossier une fois par seconde au plus pendant qu'il en retire les originaux.
+LIMITES : sur un NAS, quelques millisecondes entre le dernier regard et le retrait, et un programme de ce PC qui y écrit ; Google Drive,
+dont GVfs garde une minute la liste d'un dossier ; un dossier qu'on supprime définitivement : lui est reconnu, pas ce qu'on y enregistre.
 Téléphone, serveur : une énumération par DOSSIER (`children`, `Listing` : iPhone et Mac décomposent « é »), tout est réglé à la fin (un dossier
 relu une fois), jamais une question par fichier (GVfs relit chaque fois tout le dossier du téléphone) ; débranché ou muet
 (`ANSWER_S`, 120 s : un serveur modeste est lent à lister) → tout reste, dit une fois par élément choisi, sans redemander (`lost`).
@@ -586,16 +604,21 @@ d'écrire sur son disque. Coupure une seconde après la fin, 41 perdus sur 41, 4
 btrfs) ; Nautilus, pareil. Donc (`fsinfo.unsure`, choix de Tof : « corbeille deux minutes ») les originaux d'un DÉPLACEMENT vont à
 la corbeille (`set_aside`), d'un bloc pour tout dossier copié vers un nouveau, notés dans `Result.aside` ; `ASIDE_S` (120 s) plus
 tard, `fileops.let_go` les en sort, à deux conditions, sinon ils y restent, et c'est dit :
-- le serveur a toujours la copie (`really_there` : sa taille, son début et sa fin, lus pour de vrai). Courant coupé, elle manque,
-  elle est vide, coupée, ou pleine de zéros à la bonne taille (Windows) ; et d'un FTP, GVfs redit les tailles qu'il connaissait tant
-  qu'on ne relit pas le dossier. Il ne répond plus : tout reste, sans l'attendre pour chacun ;
+- le serveur a toujours la copie : même genre, même taille, même cible pour un lien, son début et sa fin lus pour de vrai
+  (`really_there`), et tout son contenu si sa date a changé depuis qu'on l'a posée (120 s au plus ; 3.0.2 : une copie allongée, ou
+  retouchée au milieu, passait pour bonne). Courant coupé, elle manque, elle est vide, coupée, ou pleine de zéros à la bonne taille
+  (Windows) ; et d'un FTP, GVfs redit les tailles qu'il connaissait tant qu'on ne relit pas le dossier. Il ne répond plus : tout
+  reste, sans l'attendre pour chacun ;
 - il n'y a rien de plus dans l'original (`snapshot`) : un fichier déposé dans le dossier à l'instant où il partait, un autre
   enregistré ensuite par un programme qui le tenait ouvert n'ont pas de copie, et partaient avec le reste.
+Chacun part dès que SES copies sont relues, regardé de nouveau à cet instant (`expunge(check=)`, puis `take_out`) : relire celles de tous
+prend des minutes. Et jamais par GVfs si un autre, jeté depuis, a pris son nom dans la corbeille : c'est celui-là qu'il supprimait.
 Copie rangée ailleurs par nous entre-temps : suivie (`folder_prefs.followed`). Fenêtres fermées, Ctrl+Q : Odysseus reste jusque-là,
 puis s'arrête ; session fermée : ils restent à la corbeille. Sorti de là ou jeté de nouveau, un élément n'est plus à nous (`_label` :
 sa fiche .trashinfo, lue par nous ; avec un dock, GVfs redit un moment l'ancienne).
 Pas de corbeille ici (téléphone, autre NAS, disque plein), ou depuis Google Drive, où supprimé veut dire pour de bon : c'est
-l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; « Annuler », ou une panne
+l'opération qui attend les deux minutes, une fois pour tous (`outwait`), puis relit et retire ; la date de chaque copie est notée juste
+avant d'attendre (WebDAV, Drive : leur sceau n'a que la taille ; `_note_dates`, et `_marks` pour les outils) ; « Annuler », ou une panne
 imprévue (`test_by_its_address`), garde tout, des deux côtés. Pendant ce temps, la barre avance et dit le vrai temps restant
 (`Job.left` ; estimé d'après elle, c'était « ≈ 4 s »). Ctrl+Z et Ctrl+Maj+Z vers un tel NAS passent aussi par la corbeille ; sans
 corbeille, ou depuis Drive, ils n'attendent pas.
@@ -712,7 +735,8 @@ un fichier ou un dossier illisible (absent de l'archive) → RIEN ne part. Dossi
 Inventorier les sources sans suivre les liens avant compression et comparer après synchronisation.
 Inventaire incomplet ou modifié → garder les originaux. Support sans corbeille (`_remove_sources`) : pendant le retrait,
 revérifier chaque entrée inventoriée, retirer les dossiers uniquement avec `rmdir` : `rmtree` emportait aussi les nouveaux
-fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`.
+fichiers absents de l’archive. Voir `AuditArchiveTest.test_compress_preserves_*`. Hors d'un disque ordinaire, la date d'un dossier n'y
+compte pas (`_source_state`) : en retard en NFS récent, elle faisait garder des originaux que personne n'avait touchés.
 
 Créer : deux sources de même nom (résultats de recherche) refusées — un tar en gardait deux entrées, une seule revenait à
 l'extraction, « supprimer après » effaçait les deux. « Mettre à jour » / « Synchroniser » gardent le plus récent, parfois

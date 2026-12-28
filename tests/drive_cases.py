@@ -255,8 +255,8 @@ class DriveTest(unittest.TestCase):
     def test_to_a_sidebar_nas(self):
         """Vers un NAS de la barre latérale (`fsinfo.unsure`, ici imité) : supprimé chez Google, c'est pour de bon. Rien n'en
         part avant que le NAS ait eu le temps d'écrire, une fois pour tous, et ce qu'il a perdu y reste."""
-        files, tops = {"Lot/a.txt": b"a" * 70_000, "Lot/vide": b"", "note.txt": b"note"}, {}
-        for what in ("tout arrive", "zéros", "annulé"):
+        files, tops = {"Lot/a.txt": b"a" * 200_000, "Lot/vide": b"", "note.txt": b"note"}, {}
+        for what in ("tout arrive", "zéros", "changée", "annulé"):
             top = tops[what] = DRIVE.add(what, self.folder)
             lot = DRIVE.add("Lot", top)
             for name, data in files.items():
@@ -272,12 +272,17 @@ class DriveTest(unittest.TestCase):
                     with open(f"{nas}/Lot/a.txt", "wb") as f:
                         f.write(bytes(s.st_size))
                     os.utime(f"{nas}/Lot/a.txt", ns=(s.st_atime_ns, s.st_mtime_ns))
+                elif what == "changée":                   # un collègue la retouche là-bas : même taille, même début, même fin
+                    with open(f"{nas}/Lot/a.txt", "r+b") as f:
+                        f.seek(100_000)
+                        f.write(b"un collegue")
                 elif what == "annulé":
                     raise Cancelled
             with self.subTest(what), mock.patch.object(gioops.fsinfo, "unsure", lambda _p: True), \
-                    mock.patch.object(gioops, "outwait", outwait), mock.patch.object(gioops, "_trust", lambda _p: "loose"):
+                    mock.patch.object(gioops, "outwait", outwait), \
+                    mock.patch.object(gioops, "_trust", lambda _p: "" if what == "changée" else "loose"):
                 job, res = self.go([DRIVE.uri(self.folder, top, DRIVE.find(n, top)) for n in ("Lot", "note.txt")], nas)
-                left = {"tout arrive": set(), "zéros": {"Lot/a.txt"}, "annulé": set(files)}[what]
+                left = {"tout arrive": set(), "zéros": {"Lot/a.txt"}, "changée": {"Lot/a.txt"}, "annulé": set(files)}[what]
                 self.assertEqual((waited, {k for k, v in DRIVE.tree(top).items() if v is not None}), ([set(files)], left))
                 self.assertEqual((job.state, len(res.errors)), ("cancelled" if what == "annulé" else "done", len(left - {"Lot/vide"})))
                 self.assertEqual({k.partition("/")[2] for k in self.local() if k.startswith(what)}, set(files))

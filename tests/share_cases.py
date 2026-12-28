@@ -24,8 +24,11 @@ import fake_share  # noqa: E402
 
 GVFSD = fake_share.prepare(BASE)
 
+from gi.repository import Gio  # noqa: E402
+
 from odysseus.backend import archive, fileops, gioops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
 from odysseus.backend.engine import Job, Original  # noqa: E402
+from odysseus.i18n import tr  # noqa: E402
 
 BIG = 1500000               # plus que ce que le serveur accepte quand il a peu de place
 
@@ -250,6 +253,25 @@ class OnShare:
                 self.assertEqual((job.state, sorted(os.listdir(here)), waited),
                                  ("failed" if breaks else "done", sorted(names) if breaks else [], [sorted(names)]))
                 self.assertEqual(len(self.tree()), 5 if breaks else 3)
+
+    def test_saved_there_meanwhile(self):
+        """Déplacer de là-bas à ici, par son adresse : y retirer les originaux un par un prend des minutes sur un serveur lent.
+        Celui qu'un collègue enregistrait pendant ce temps, déjà contrôlé, partait avec les autres."""
+        lot, saved, real = f"{self.there}/Lot", [], Gio.File.delete
+        for name in "abc":
+            write(f"{lot}/{name}", b"avant")
+
+        def delete(f, *args):
+            real(f, *args)
+            if not saved:                                # le premier vient de partir
+                saved.append(sorted(os.listdir(lot))[0])
+                write(f"{lot}/{saved[0]}", b"du collegue")
+        with mock.patch.object(Gio.File, "delete", delete), mock.patch.object(gioops, "FRESH_S", 0, create=True):
+            res = self.run_job(lambda j: gioops.transfer(j, [f"{self.share.uri.rstrip('/')}/{self._testMethodName}/Lot"],
+                                                         self.here, True)).result
+        self.assertEqual((self.tree(), [why for _p, why in res.errors]),
+                         ({f"Lot/{saved[0]}": 11}, [tr("Modifié depuis : laissé tel quel")]))
+        self.assertEqual([os.path.getsize(f"{self.here}/Lot/{name}") for name in "abc"], [5, 5, 5])
 
 
 class AnswersLate(OnShare):

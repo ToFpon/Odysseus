@@ -364,6 +364,11 @@ def _foreign() -> OSError:
     return OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
 
 
+def _busy() -> OSError:
+    """Un programme peut encore y écrire (`fsinfo.alone`) : ce qu'il y mettrait partirait avec lui."""
+    return OSError(0, tr("Encore ouvert dans un programme : original gardé"))
+
+
 def check_folder(path: str) -> None:
     """Dossier d'une fusion : refuse s'il a disparu ou été remplacé (rien n'est versé dans un dossier étranger)."""
     if not fsinfo.is_real_folder(path):
@@ -461,18 +466,20 @@ def only_ours(paths: list, res: "Result", exact: bool = False) -> list:
     """Les chemins qui désignent encore nos éléments ; les autres sont notés dans res.errors. exact : pour supprimer pour
     de bon — un document tout neuf ressemble à celui qu'un éditeur vient d'enregistrer (`check_ours`), donc ni l'un ni
     l'autre."""
-    out = []
     fsinfo.look_again()
-    for p in paths:
-        try:
-            changed = exact and (replaced(p) or getattr(p, "state", None) and os.path.lexists(p) and _moved_on(p, True))
-            if changed:
-                raise OSError(0, tr("Modifié depuis : laissé tel quel")) if changed == 2 else _foreign()
-            check_ours(p)
-            out.append(p)
-        except OSError as e:
-            res.errors.append((p, e.strerror or str(e)))
-    return out
+    return [p for p in paths if _ours(p, res, exact)]
+
+
+def _ours(p: str, res: "Result", exact: bool) -> bool:
+    try:
+        changed = exact and (replaced(p) or getattr(p, "state", None) and os.path.lexists(p) and _moved_on(p, True))
+        if changed:
+            raise OSError(0, tr("Modifié depuis : laissé tel quel")) if changed == 2 else _foreign()
+        check_ours(p)
+        return True
+    except OSError as e:
+        res.errors.append((p, e.strerror or str(e)))
+        return False
 
 
 def folder_place(path: str, prefs: bool = False) -> Place:
@@ -683,11 +690,11 @@ def gio_state(info: Gio.FileInfo) -> tuple:
             *(info.get_attribute_as_string(a) for a in DATES))
 
 
-def same_state(path: str, look: tuple) -> bool:
-    """path est-il encore comme on l'a vu ? look : (_trust, _state) d'alors."""
+def same_state(path: str, look: tuple, s: Optional[os.stat_result] = None) -> bool:
+    """path est-il encore comme on l'a vu ? look : (_trust, _state) d'alors ; s : son stat, s'il vient d'être fait."""
     trust, state = look
     try:
-        now = _state(path, trust)
+        now = _state(path, trust, s)
     except OSError:
         return False
     # ctime noté 0 (liens durs) : l'autre nom vient d'être retiré, celui-ci est maintenant seul
@@ -952,8 +959,8 @@ def leave(job: Job):
 
 
 def _marks(job: Job, paths: Iterable[str]) -> dict:
-    """{fichier : sa taille, et le début et la fin de son contenu}, lus pour de vrai sur le serveur. Absent, ou il ne répond
-    plus : OSError."""
+    """{fichier : sa taille, sa date, et le début et la fin de son contenu}, lus pour de vrai sur le serveur. Absent, ou il ne
+    répond plus : OSError."""
     out, lists = {}, {}
     try:
         for p in paths:
@@ -961,8 +968,9 @@ def _marks(job: Job, paths: Iterable[str]) -> dict:
             folder, name = os.path.split(p)
             if folder not in lists:
                 lists[folder] = Listing.read(folder, ANSWER_S)
-            out[p] = lists[folder][name][:2]
-            if out[p][:1] == ("fichier",):
+            now = lists[folder][name]
+            out[p] = (*now[:2], _date(now))
+            if now[0] == "fichier":
                 with Patience(ANSWER_S) as cancel:
                     out[p] += tuple(hashlib.blake2b(data).digest() for data in ends(_gio(p), out[p][1], cancel))
     except GLib.Error as e:
@@ -1124,12 +1132,13 @@ def take_back(top: str, items: list, same: Callable) -> list:
                 continue
             message = ""
             try:
-                verdict = key is None or same(key, cancel)
-                if verdict:
-                    delete(copy, key is None)
-                else:
-                    message = tr("Copie différente de l'original : laissée à destination") if verdict is False else \
-                        tr("Copie impossible à vérifier : laissée à destination")
+                with fsinfo.alone(copy.get_path()) if key is not None and copy.is_native() else contextlib.nullcontext(True) as free:
+                    verdict = key is None or (same(key, cancel) if free else None)       # un programme peut encore y écrire
+                    if verdict:
+                        delete(copy, key is None)
+                    else:
+                        message = tr("Copie différente de l'original : laissée à destination") if verdict is False else \
+                            tr("Copie impossible à vérifier : laissée à destination")
             except (OSError, GLib.Error) as e:
                 code = _io_code(e)
                 if code == io.NOT_FOUND or key is None and code in (io.NOT_EMPTY, io.EXISTS, io.NOT_DIRECTORY):
@@ -1215,6 +1224,66 @@ def discard(path: str):
             for name in dirs:
                 reopen(os.path.join(root, name))
         _remove(path)
+
+
+def take_out(top: str, seen: dict):
+    """Retire pour de bon top et ce qu'il contient, tels que `snapshot` vient de les voir (ou une partie : seen), et rien
+    d'autre : chaque fichier est regardé à l'instant où il part, un dossier ne part que vide. rmtree emportait ce qu'il
+    trouvait, jusqu'au document qu'un collègue venait d'y ranger : vider un dossier de NAS prend parfois des minutes. Le
+    premier qui a changé, ou qu'un programme tient ouvert, arrête tout : OSError."""
+    trust, opened, inside, fd = _trust(top), {}, None, -1
+
+    def enter(folder: str):
+        """Ouvert depuis top sans suivre un seul raccourci : un dossier rangé ailleurs, un lien à sa place, y était vidé."""
+        nonlocal inside, fd
+        for name in [None] if not folder else [None, *folder.split("/")[1:]]:
+            up, fd, inside = fd, os.open(name or top, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                         dir_fd=fd if name else None), None
+            if up >= 0:
+                os.close(up)
+        inside = folder
+
+    def remove(key: str):
+        path, state, (folder, name) = top + key, seen[key], key.rpartition("/")[::2]
+        if key and folder != inside:
+            enter(folder)
+        name, at = (name, {"dir_fd": fd}) if key else (top, {})
+        if state == FOLDER:
+            return fsinfo.rmdir(path, name, **at)
+        with fsinfo.alone(path, name, **at) if state[0] == "fichier" else contextlib.nullcontext(True) as free:
+            if trust == "network":
+                fsinfo.ask_server(path)
+            if not same_state(path, (trust, state), os.lstat(name, **at)):
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+            if not free:
+                raise _busy()
+            os.remove(name, **at)
+    for key, state in seen.items():
+        if state[0] == "fichier":
+            with fsinfo.alone(top + key) as free:
+                if not free:
+                    raise _busy()            # avant d'en avoir retiré un seul
+    try:
+        for key in sorted(seen, reverse=True):               # le contenu avant son dossier
+            try:
+                remove(key)
+            except PermissionError:
+                folder = os.path.dirname(top + key)
+                if not key or folder in opened:
+                    raise
+                with contextlib.suppress(OSError):           # dossier en lecture seule : rouvert le temps de le vider
+                    opened[folder] = chmod_nofollow(folder, lambda s: st.S_IMODE(s.st_mode) | 0o700)
+                remove(key)
+    except OSError as e:
+        for folder, was in opened.items():
+            with contextlib.suppress(OSError):
+                chmod_nofollow(folder, lambda _s, was=was: st.S_IMODE(was[0].st_mode))
+        if e.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR):            # quelque chose y est arrivé, ou l'a remplacé
+            raise OSError(0, tr("Modifié depuis : laissé tel quel")) from None
+        raise
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def snapshot(path: str) -> dict:
@@ -1531,8 +1600,12 @@ class _Copier:
     def arrived(self, path: str) -> Optional[tuple]:
         c = self.copied[path]
         there = arrived(path, c.dst, lambda fresh: self._now(c, fresh), c.seal, c.trust, self.patience)
-        if self.outlived and there and there[0] == "fichier" and not really_there(c.dst, path, c.src_state[1][1], there[1]):
-            return None
+        if self.outlived and there and there[0] == "fichier":
+            size = c.src_state[1][1]
+            if there[1] != size or not really_there(c.dst, path, size):
+                return None
+        if there and not c.trust:
+            c.seal = there[:4]                   # vue par GIO : son sceau n'avait que sa taille, il a maintenant sa date
         return there
 
     def _note(self, src: str, dst: str, look: Optional[tuple], seal: tuple, trust: str = "", **more):
@@ -2400,7 +2473,8 @@ def pose(tmp: str, dst: str, job: Optional[Job] = None):
 
 def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     """Met une sortie de `work_name` à la place de l'original relevé au début, d'un coup (`_swap_into`). Il reste s'il a
-    changé depuis ; contrôlé au dernier moment, par le chemin demandé (path) : l'envoi vers un partage a pu durer.
+    changé depuis ; contrôlé au dernier moment, par le chemin demandé (path) : l'envoi vers un partage a pu durer. Et si un
+    programme l'a encore ouvert pour y écrire (journal, téléchargement) : il continuerait dans l'ancien, déjà supprimé.
     Seul le contenu change : la sortie prend le groupe, les droits et les étiquettes de l'original."""
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
     if not device:
@@ -2419,18 +2493,21 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
             return False
 
     def put(new: str, old: str):
-        original.check(path)
-        if job is not None:
-            job.check_cancel()
-        try:
-            # téléphone : GIO retire l'ancien, puis envoie le nouveau. Pas d'« Annuler » entre les deux
-            copier._gio_copy(new, old, overwrite=True) if device else _swap_into(new, old)
-        except OSError as e:
-            if copier is None or not device and untouched():
-                raise                        # à côté de l'original : `_swap_into` l'a remis, ou dit où il est
-            # débranché, coupé au milieu : il ne reste peut-être que notre copie
-            kept = place_new(tmp, os.path.join(GLib.get_home_dir(), os.path.basename(old)))
-            raise OSError(e.errno, tr("{0}. Le fichier modifié est gardé ici : {1}").format(e.strerror, kept)) from None
+        with fsinfo.alone(old) as free:
+            original.check(path)
+            if not free:
+                raise _busy()
+            if job is not None:
+                job.check_cancel()
+            try:
+                # téléphone : GIO retire l'ancien, puis envoie le nouveau. Pas d'« Annuler » entre les deux
+                copier._gio_copy(new, old, overwrite=True) if device else _swap_into(new, old)
+            except OSError as e:
+                if copier is None or not device and untouched():
+                    raise                    # à côté de l'original : `_swap_into` l'a remis, ou dit où il est
+                # débranché, coupé au milieu : il ne reste peut-être que notre copie
+                kept = place_new(tmp, os.path.join(GLib.get_home_dir(), os.path.basename(old)))
+                raise OSError(e.errno, tr("{0}. Le fichier modifié est gardé ici : {1}").format(e.strerror, kept)) from None
     if copier is None or device:
         put(tmp, dst)
     else:
@@ -2583,16 +2660,16 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
             raise
         posed[""] = seal(dst, trust, posed[""])
         flush_to_disk(dst)
-        if not all(there(*item) for item in posed.items()):      # un ajout à côté ne gêne pas
+        if not source.keys() <= posed.keys() or not all(there(*item) for item in posed.items()):    # un ajout ne gêne pas
             raise OSError(0, tr("Sa copie a changé ou disparu : original gardé"))
         unchanged()              # enregistré à l'instant : les deux restent
         tracked = []
         if _known and _trust(src) == "firm":
             tracked = [(who, dst + key) for key, path in source.items() if (who := _known.get(_ident(path)))]
         kept = aside is not None and fsinfo.unsure(dst) and set_aside(
-            aside, src, {dst + key: (path, (_trust(src), before[path[len(src):]])) for key, path in source.items()})
+            aside, src, {dst + key: (path, (_trust(src), before[path[len(src):]]), posed[key]) for key, path in source.items()})
         if not kept:
-            discard(src)
+            take_out(src, before)
         for who, new in tracked:
             renewed(who, new)
         folder_prefs.moved(src, dst)
@@ -2794,26 +2871,32 @@ def _prune_moved(copier: "_Copier", src: str) -> list:
     def remove(path: str):
         look = copied[path].src_state
         there = copier.arrived(path) if look is not None else None
-        if look is None or not same_state(path, look):       # en dernier : relire la copie a pu prendre du temps
-            kept.append((path, tr("Modifié depuis : laissé tel quel")))
-        elif not there:
-            kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
-        else:
-            try:
-                if not copier.unsure:
-                    os.remove(path)
-                elif not to_trash([path]):
-                    return remove(path)
-            except PermissionError as e:             # dossier en lecture seule : les autres partent quand même
-                kept.append((path, e.strerror or str(e)))
+        # l'original en dernier : relire la copie a pu prendre du temps
+        with contextlib.nullcontext(True) if copier.unsure else fsinfo.alone(path) as free:
+            if look is None or not same_state(path, look):
+                kept.append((path, tr("Modifié depuis : laissé tel quel")))
+            elif not there:
+                kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
+            elif not free:
+                kept.append((path, _busy().strerror))
             else:
-                left(path)
+                try:
+                    if not copier.unsure:
+                        os.remove(path)
+                    elif not to_trash([path]):
+                        return remove(path)
+                except PermissionError as e:         # dossier en lecture seule : les autres partent quand même
+                    kept.append((path, e.strerror or str(e)))
+                else:
+                    left(path)
 
     def to_trash(items: list) -> bool:
         """items : un élément, et tout ce qu'il contient. Pas de corbeille ici : l'opération attend elle-même, une fois ;
         faux, et tout est à regarder de nouveau."""
-        if set_aside(copier.aside, items[0], {copied[p].dst: (p, copied[p].src_state) for p in items}):
+        if set_aside(copier.aside, items[0], {(c := copied[p]).dst: (p, c.src_state, c.seal) for p in items}):
             return True
+        for path in copied if copier.gio_device else ():
+            copier.arrived(path)                 # WebDAV : la date de chaque copie, qu'elle devra encore avoir après
         outwait(copier.job)
         copier.unsure, copier.outlived = False, True
         copier.lists.clear()
@@ -3357,14 +3440,19 @@ def trash(job: Job, paths: list[str]) -> Result:
 
 
 def delete(job: Job, paths: list[str]) -> Result:
-    """Suppression définitive. paths : ce que montrait la question (`Place`) ; ce qui a pris leur nom depuis reste."""
+    """Suppression définitive. paths : ce que montrait la question (`Place`) ; ce qui a pris leur nom depuis reste. Regardés
+    un par un, juste avant : tous d'abord, un NAS mettait des minutes à supprimer les premiers, et ce qu'un collègue
+    enregistrait entre-temps sous le nom d'un des suivants partait aussi."""
     res = Result("delete")
-    paths = top_sources(only_ours(paths, res, exact=True))
+    paths = top_sources(paths)
     total, files = measure(job, paths)
     done = 0
     homes: dict = {}
+    fsinfo.look_again()
     for p in paths:
         job.check_cancel()
+        if not _ours(p, res, exact=True):
+            continue
         try:
             place = placed(str(p), homes)
             if fsinfo.is_real_folder(p):
@@ -3431,42 +3519,51 @@ def _same_there(real: str, info: Gio.FileInfo) -> bool:
     return fsinfo.trust(real) != "firm" or os.lstat(real).st_ino == info.get_attribute_uint64("unix::inode")
 
 
-def _unlink_trashed(info: Optional[Gio.FileInfo]) -> bool:
+def _unlink_trashed(info: Optional[Gio.FileInfo], seen: Optional[dict] = None) -> bool:
     """Un simple fichier sort directement, et pour de bon : GVfs relit la corbeille entière avant chacun, 4000 demandaient
-    50 s (sans dock). Faux : un dossier, ou pas possible d'ici ; c'est à GVfs."""
-    try:
-        real, note = _in_trash(info)
-        if not note or fsinfo.is_real_folder(real) or not _same_there(real, info):
-            return False
-        os.remove(real)
-    except OSError:
+    50 s (sans dock). Faux : un dossier, ou pas possible d'ici ; c'est à GVfs. Mais pas s'il est parti et qu'un autre, jeté
+    depuis, a pris son nom : GVfs supprimait celui-là. seen : tel que `snapshot` vient de le voir, ou pas du tout (`take_out`)."""
+    real, note = _in_trash(info)
+    if not note and seen is None:
         return False
+    if not note or not _same_there(real, info):
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), real)
+    if seen is not None:
+        take_out(real, seen)
+    else:
+        try:
+            if fsinfo.is_real_folder(real):
+                return False
+            os.remove(real)
+        except OSError:
+            return False
     with contextlib.suppress(OSError):
         os.remove(note)
     return True
 
 
-def expunge(job: Job, items: list, check: Callable[[Gio.File], None] = lambda _f: None, status: str = "") -> list:
+def expunge(job: Job, items: list, check: Callable[[Gio.File], Optional[dict]] = lambda _f: None, status: str = "") -> list:
     """Supprime pour de bon ces éléments de la corbeille [(informations, Gio.File)], chacun d'un bloc : GVfs refuse qu'on
-    touche à leur contenu. Rend ceux qui restent [(Gio.File, erreur)]. GVfs relit la corbeille avant chaque départ, mais
-    seulement si sa date a changé : toutes les 4 ms au mieux (avant Linux 6.13), toutes les 2 s sur une clé. Il gardait
-    un fantôme du dernier parti, et le même nom jeté de nouveau restait invisible (page Corbeille, Ctrl+Z)."""
-    last, left = {os.path.dirname(_in_trash(info)[0]): i for i, (info, _f) in enumerate(items)}, []
+    touche à leur contenu. check : appelé pour chacun juste avant, il lève une erreur s'il ne doit pas partir, ou rend ce qu'il
+    contient (`_unlink_trashed`). Rend ceux qui restent [(Gio.File, erreur)]. GVfs ne relit la corbeille que si sa date a
+    changé : toutes les 4 ms au mieux (avant Linux 6.13), toutes les 2 s sur une clé. Il gardait un fantôme du dernier parti,
+    et le même nom jeté de nouveau restait invisible (page Corbeille, Ctrl+Z) : à la fin, elle en reçoit une nouvelle."""
+    folders, left = {os.path.dirname(_in_trash(info)[0]) for info, _f in items}, []
     try:
         for i, (info, f) in enumerate(items):
             job.check_cancel()
             if status:
                 job.progress(i / len(items), status)
-            if i in last.values():
-                time.sleep(0.005)
             try:
-                check(f)
-                if not _unlink_trashed(info):
+                if not _unlink_trashed(info, check(f)):
                     f.delete(None)
             except (OSError, GLib.Error) as e:
                 left.append((f, e))
     finally:
-        for folder in filter(None, last):
+        time.sleep(0.005)
+        for folder in filter(None, folders):
+            with contextlib.suppress(OSError):
+                os.utime(folder)
             _look_again(folder)
         trashwatch.settle()
     return left
@@ -3474,13 +3571,14 @@ def expunge(job: Job, items: list, check: Callable[[Gio.File], None] = lambda _f
 
 def empty_trash(job: Job) -> list:
     """Vide la corbeille. Rend ce qui n'a pas pu partir [(nom, message)]."""
-    return [(f.get_basename(), e.message) for f, e in expunge(job, trash_items(job), status=tr("Vidage de la corbeille…"))
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)]
+    return [(f.get_basename(), why(e)) for f, e in expunge(job, trash_items(job), status=tr("Vidage de la corbeille…"))
+            if _io_code(e) != Gio.IOErrorEnum.NOT_FOUND]
 
 
 def set_aside(aside: list, path: str, copies: dict) -> bool:
     """L'original path, copié sur un serveur qui n'a peut-être encore rien écrit (`fsinfo.unsure`), va à la corbeille, d'où
-    `let_go` le sortira. copies : {copie : (fichier, son état quand on l'a lu)}. Faux : pas de corbeille ici (`outwait`)."""
+    `let_go` le sortira. copies : {copie : (fichier, son état quand on l'a lu, celui de la copie quand on l'a posée)}. Faux :
+    pas de corbeille ici (`outwait`)."""
     place = Place(path.rstrip("/"))              # sans la fiche de l'original : elle suit sa copie
     try:
         _to_trash(place)
@@ -3516,12 +3614,14 @@ def outwait(job: Job):
 def let_go(job: Job, aside: list) -> list:
     """`ASIDE_S` après un déplacement (`set_aside`) : les originaux dont le serveur a toujours les copies quittent la corbeille,
     ceux que Ctrl+Z a ramenés aussi. Rend les autres : ils y restent. Sorti de là entre-temps, même s'il y est revenu, un
-    élément n'est plus à nous."""
-    infos, lists, go, lost = look_in_trash(uri for _place, uri, *_rest in aside), {}, [], []
-    ours = [(place, uri, copies) for place, uri, label, copies in aside if uri in infos and _label(infos[uri], uri) == label]
+    élément n'est plus à nous. Chacun part dès que ses copies sont relues, et regardé une dernière fois : quand on les relisait
+    toutes d'abord, ce qu'un programme enregistrait entre-temps dans un original partait avec lui (rapport de Codex)."""
+    infos, lists, silent = look_in_trash(uri for _place, uri, *_rest in aside), {}, None
+    ours = {Gio.File.new_for_uri(uri): (place, uri, label, copies) for place, uri, label, copies in aside if uri in infos}
 
-    def there(copy: str, origin: str, state: tuple) -> bool:
-        """copy est-elle encore ce qu'était origin (state) ? Lève une erreur si le serveur ne répond plus."""
+    def there(copy: str, origin: str, state: tuple, posed: tuple = ()) -> bool:
+        """copy est-elle encore ce qu'était origin (state) ? posed : ce qu'elle était en la posant ; elle a changé de date
+        depuis, tout son contenu est relu. Lève une erreur si le serveur ne répond plus."""
         folder, name = os.path.split(copy)
         try:
             if not fsinfo.is_gvfs(copy):
@@ -3534,43 +3634,63 @@ def let_go(job: Job, aside: list) -> list:
             if _io_code(e) in GONE:
                 return False
             raise
-        return state[0] == "lien" or now[0] == state[0] and (
-            state[0] != "fichier" or really_there(copy, origin, state[1], now[1]))
-    for n, (place, uri, copies) in enumerate(ours):
-        top = _in_trash(infos[uri], uri)[0]
-        was = {path[len(place):]: (look[1] if look else FOLDER, copy, path) for copy, (path, look) in copies.items()}
+        if now[:2] != state[:2] or state[0] != "fichier":        # une autre taille, un autre genre, un lien vers ailleurs
+            return now[:2] == state[:2]
+        if _date(posed) in (None, _date(now)):
+            return really_there(copy, origin, state[1])
         try:
-            now = snapshot(top)
-        except OSError:
-            now = {}
+            with Patience(ANSWER_S) as cancel:
+                return same_bytes(_gio(copy), _gio(origin), cancel)
+        except GLib.Error as e:
+            if _io_code(e) in (*GONE, Gio.IOErrorEnum.CANCELLED):                # trop gros pour tout relire
+                return False
+            raise
+
+    def ready(f: Gio.File) -> dict:
+        """Cet original peut partir : ce qu'il contient, tel qu'on vient de le voir. Sinon, une erreur."""
+        nonlocal silent
+        place, uri, label, copies = ours[f]
+
+        def still_ours():
+            if _label(infos[uri], uri) != label:
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), place)
+        if silent:                                               # inutile de lui demander les autres, un par un
+            raise silent
+        still_ours()
+        top = _in_trash(infos[uri], uri)[0]
+        now, was = snapshot(top), {path[len(place):]: (look[1] if look else FOLDER, copy, path, posed)
+                                   for copy, (path, look, posed) in copies.items()}
         # un fichier déposé dans ce dossier à l'instant où il partait, un autre enregistré depuis par un programme qui le tenait
         # ouvert n'ont pas de copie. Pas son ctime : le mettre à la corbeille l'a changé
         safe = now.keys() == was.keys() and all(now[key][:4] == state[:4] for key, (state, *_where) in was.items())
         try:
-            safe = safe and all(there(copy, top + key, state) or there(path, top + key, state)
-                                for key, (state, copy, path) in was.items())
-        except (OSError, GLib.Error):            # inutile de lui demander les autres, un par un
-            lost += [place for place, *_rest in ours[n:]]
-            break
-        if safe:
-            go.append((infos[uri], Gio.File.new_for_uri(uri)))
-        else:
-            lost.append(place)
-    expunge(job, go)
-    return lost
+            safe = safe and all(there(copy, top + key, state, posed) or there(path, top + key, state)
+                                for key, (state, copy, path, posed) in was.items())
+        except (OSError, GLib.Error) as e:
+            silent = e
+            raise
+        still_ours()
+        if not safe or snapshot(top) != now:
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"))
+        return now
+    left = expunge(job, [(infos[uri], f) for f, (_place, uri, *_rest) in ours.items()], ready)
+    return [ours[f][0] for f, e in left if _io_code(e) not in GONE]
 
 
-def really_there(copy, origin, size: int, said: int) -> bool:
-    """La copie d'un fichier (chemins, ou Gio.File) en a-t-elle le début et la fin ? Lue pour de vrai sur son serveur : le courant
-    coupé avant qu'elle soit sur le disque, elle est vide, ou pleine de zéros. size : la taille de l'original ; said : celle
-    que le serveur annonce, tout ce qu'on sait de la fin sur un FTP. Google Drive : l'original n'y est relu que s'il le faut.
-    Lève une erreur si le serveur ne répond plus."""
+def _date(state: tuple) -> Optional[int]:
+    """La date d'un `_state` ou d'un `gio_state`, à la seconde. None : il ne la dit pas."""
+    when = state[2] if len(state) > 2 else None
+    return int(when) if isinstance(when, str) else when if when is None else when // 10**9
+
+
+def really_there(copy, origin, size: int) -> bool:
+    """La copie d'un fichier (chemins, ou Gio.File), de la même taille (size) d'après son serveur, en a-t-elle le début et la
+    fin ? Lue pour de vrai là-bas : le courant coupé avant qu'elle soit sur le disque, elle est vide, ou pleine de zéros. Google
+    Drive : l'original n'y est relu que s'il le faut. Lève une erreur si le serveur ne répond plus."""
     copy, origin = (_gio(f) if isinstance(f, str) else f for f in (copy, origin))
     try:
         with Patience(ANSWER_S) as cancel:
             seen = ends(copy, size, cancel)
-            if size > SPOT and len(seen) < 2 and said != size:
-                return False
             if not origin.is_native() and all(map(any, seen)):
                 return True
             return all(one == two for one, two in zip(seen, ends(origin, size, cancel)))

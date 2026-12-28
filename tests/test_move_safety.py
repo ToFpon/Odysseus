@@ -963,6 +963,152 @@ class OriginalTest(Supports):
         self.assertEqual((os.listdir(self.src), self.read(dst, "a")), (["Suite"], "Photos/a"))
 
 
+class StillOpenTest(Supports):
+    """Un programme a encore l'original ouvert pour y écrire : téléchargement, enregistrement, machine virtuelle, document.
+    Ce qu'il y mettait après le déplacement partait avec un fichier déjà supprimé (3.0.2 et avant ; mv et Nautilus aussi).
+    Contrôler, puis retirer : deux gestes, entre lesquels il écrivait aussi (rapport de Codex)."""
+
+    def setUp(self):
+        super().setUp()
+        if os.stat(self.disk).st_dev == os.stat(self.d).st_dev:
+            self.skipTest("pas de second système de fichiers")
+        self.fill()
+
+    def ways(self):
+        """Tout ce qui retire un original d'ici après l'avoir copié ailleurs."""
+        photos = self.src + "/Photos"
+
+        def transfer(module, *more):
+            def way(there):
+                os.makedirs(there, exist_ok=True)
+                job = Job("test", lambda j: module.transfer(j, [photos], there, *more)).run_sync()
+                self.assertEqual(job.state, "done", job.error)
+                return job.result.errors
+            return way
+
+        def undo(there):
+            os.makedirs(there, exist_ok=True)
+            try:
+                fileops.move_new(photos, there + "/Photos")
+            except OSError as e:
+                return [(photos, e.strerror)]
+            return []
+        yield "déplacer", transfer(fileops, lambda _c: ("merge", True), True)
+        yield "par GIO", transfer(gioops, True)
+        yield "Ctrl+Z", undo
+
+    def test_writing_program(self):
+        whole = self.content(self.src)
+        for way, move in self.ways():
+            for name in ("Photos/a", "Photos/Hiver/loin/e"):
+                with self.subTest(way, fichier=name):
+                    there = f"{self.disk}/{way} {name.count('/')}"
+                    with open(f"{self.src}/{name}", "r+") as program:
+                        errors = move(there)
+                        program.seek(0, 2)
+                        program.write(", et la suite")
+                    self.assertEqual(self.read("src", name), name + ", et la suite")
+                    self.assertEqual(self.content(there), whole)            # la copie, elle, est complète
+                    self.assertIn(tr("Encore ouvert dans un programme : original gardé"), [why for _path, why in errors])
+                    if way == "Ctrl+Z":              # tout, ou rien
+                        self.assertEqual(self.content(self.src).keys(), whole.keys())
+                    shutil.rmtree(self.src), os.mkdir(self.src)
+                    self.fill()
+
+    def test_copy_open_there(self):
+        """« Annuler » en route retire la copie entamée : pas celle qu'un programme a déjà ouverte là-bas pour y écrire."""
+        for kind in ("disque", "clé", "téléphone"):
+            with self.subTest(kind), self.support(kind):
+                programs = []
+
+                def opens(programs=programs):
+                    first = next(p for p, c in self.content(self.disk).items() if c and "->" not in c)
+                    programs.append(open(self.disk + first, "r+", encoding="utf-8"))
+                job = self.stop(self.disk, ["Photos"], 4, opens)
+                with programs[0] as program:
+                    path, was = program.name, program.read()
+                    program.write(", et la suite")
+                left = {self.disk + p: c for p, c in self.content(self.disk).items() if c is not None}
+                self.assertEqual((job.state, left), ("cancelled", {path: was + ", et la suite"}))
+                self.assertEqual([p for p, _why in job.partial.errors], [path])
+                shutil.rmtree(self.disk + "/Photos")
+
+    def test_rewritten_while_open(self):
+        """F8, étiquettes, photo, archive : l'outil met son fichier à la place de l'original. Un programme qui y écrivait
+        encore (journal, téléchargement) continuait dans l'ancien, déjà supprimé."""
+        path, there = f"{self.src}/Photos/a", os.listdir(self.src + "/Photos")
+
+        def replace():
+            return search.apply_replace(search.Query(pattern="Photos", folder=self.src), {path: {1}}, "Images", backup=False)
+        with open(path, "a", encoding="utf-8") as program:
+            self.assertEqual(replace(), (0, 0, [(path, tr("Encore ouvert dans un programme : original gardé"))]))
+            program.write(", et la suite")
+        self.assertEqual((self.read("src", "Photos/a"), os.listdir(self.src + "/Photos")), ("Photos/a, et la suite", there))
+        self.assertEqual((replace()[1:], self.read("src", "Photos/a")), ((1, []), "Images/a, et la suite"))
+
+    def test_reading_program(self):
+        """Une vidéo qu'on regarde, un fichier qu'on indexe : rien à perdre, ils partent."""
+        for way, move in self.ways():
+            with self.subTest(way), open(f"{self.src}/Photos/a", encoding="utf-8") as player:
+                self.assertEqual((move(f"{self.disk}/{way}"), os.listdir(self.src)), ([], []))
+                self.assertEqual(player.read(), "Photos/a")
+            self.fill()
+
+    def test_kernel_does_not_know(self):
+        """Un système de fichiers sans « bail », le fichier d'un autre utilisateur : comme avant."""
+        for code in (errno.EINVAL, errno.EACCES):
+            with self.subTest(errno.errorcode[code]), \
+                    mock.patch.object(fsinfo.fcntl, "fcntl", side_effect=OSError(code, os.strerror(code))):
+                self.assertEqual((next(self.ways())[1](f"{self.disk}/{code}"), os.listdir(self.src)), ([], []))
+            self.fill()
+
+    def test_nobody_writes_meanwhile(self):
+        """Le temps du retrait, celui qui ouvre le fichier pour y écrire attend ; et il n'y a pas de signal pour nous arrêter."""
+        path, opened = f"{self.src}/Photos/a", []
+
+        def program():
+            with open(path, "a", encoding="utf-8"):
+                opened.append(time.monotonic())
+        with fsinfo.alone(path) as free:
+            thread = threading.Thread(target=program)
+            thread.start()
+            thread.join(0.3)
+            self.assertEqual((free, opened), (True, []))
+        thread.join(5)
+        self.assertEqual(len(opened), 1)
+
+    def test_take_out(self):
+        """Ce qu'on a vu, et rien d'autre ; les dossiers en lecture seule se laissent vider, et le restent s'ils restent."""
+        top, aside = self.src + "/Photos", self.d + "/ailleurs"
+
+        def elsewhere():             # un raccourci à la place du dossier : rien n'est touché là où il mène
+            shutil.move(top + "/Été", aside)
+            os.symlink(aside, top + "/Été")
+        for what, act, stays in (("rien", lambda: None, None), ("nouveau", lambda: self.write("src/Photos/Été/neuf"), "/Été/neuf"),
+                                 ("enregistré", lambda: self.write("src/Photos/a", data="Photos/A"), "/a"),
+                                 ("raccourci", elsewhere, "/Été")):
+            with self.subTest(what):
+                shutil.rmtree(self.src, True), os.mkdir(self.src)
+                self.fill()
+                os.link(top + "/a", top + "/Hiver/a")
+                for name in ("/Hiver/loin", "/Hiver"):
+                    os.chmod(top + name, 0o555)
+                seen = fileops.snapshot(top)
+                act()
+                before = self.content(top)
+                with contextlib.nullcontext() if stays is None else self.assertRaises(OSError):
+                    fileops.take_out(top, seen)
+                if stays is None:
+                    self.assertEqual(os.listdir(self.src), [])
+                    continue
+                left = self.content(top)
+                self.assertIn(stays, left)
+                self.assertLessEqual(left.items(), before.items())
+                if os.path.isdir(top + "/Hiver"):
+                    self.assertEqual(stat.S_IMODE(os.stat(top + "/Hiver").st_mode), 0o555)
+        self.assertEqual(self.content(aside), {"/b": "Photos/Été/b", "/c": "Photos/Été/c"})
+
+
 class SingleByGioTest(Supports):
     """Un fichier seul déplacé vers un emplacement sans chemin local (Drive, WebDAV par son URI, admin://) : g_file_move
     copiait puis supprimait l'original sans rien vérifier, sans avancement et sans pouvoir être annulé."""

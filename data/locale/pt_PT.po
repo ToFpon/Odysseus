@@ -670,10 +670,10 @@ msgid_plural "Vos originaux sont restés à la corbeille"
 msgstr[0] "O seu original continua no lixo"
 msgstr[1] "Os seus originais continuam no lixo"
 
-msgid "Le serveur n'en a pas la copie exacte : il a redémarré, n'est plus connecté, ou l'un des deux a changé depuis."
-msgid_plural "Le serveur n'en a pas les copies exactes : il a redémarré, n'est plus connecté, ou des fichiers ont changé depuis."
-msgstr[0] "O servidor não tem a cópia exata dele: foi reiniciado, já não está ligado, ou um dos dois mudou entretanto."
-msgstr[1] "O servidor não tem as cópias exatas deles: foi reiniciado, já não está ligado, ou alguns ficheiros mudaram entretanto."
+msgid "Le serveur n'en a pas la copie exacte (il a redémarré, n'est plus connecté, ou l'un des deux a changé depuis), ou un programme l'a encore ouvert."
+msgid_plural "Le serveur n'en a pas les copies exactes (il a redémarré, n'est plus connecté, ou des fichiers ont changé depuis), ou un programme les a encore ouverts."
+msgstr[0] "O servidor não tem a cópia exata dele (foi reiniciado, já não está ligado, ou um dos dois mudou entretanto), ou um programa ainda o tem aberto."
+msgstr[1] "O servidor não tem as cópias exatas deles (foi reiniciado, já não está ligado, ou alguns ficheiros mudaram entretanto), ou um programa ainda os tem abertos."
 
 #: odysseus/backend/fileops.py:1306
 msgid "{0} élément restauré"
@@ -5775,6 +5775,9 @@ msgstr "Entre um ficheiro e a sua versão no arquivo, esta atualização mantém
 #: odysseus/backend/photometa.py
 msgid "vidéo de la photo animée"
 msgstr "vídeo da fotografia com movimento"
+
+msgid "Encore ouvert dans un programme : original gardé"
+msgstr "Ainda aberto num programa: original mantido"
 
 msgid "Sa copie a changé ou disparu : original gardé"
 msgstr "A cópia mudou ou desapareceu: original mantido"

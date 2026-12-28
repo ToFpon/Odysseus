@@ -1019,12 +1019,26 @@ class AuditArchiveTest(unittest.TestCase):
             remove(*args, **kwargs)
 
         with patch.object(archive, "_remove_sources", arrive):
-            run(lambda j: archive.create(j, [self.src], os.path.join(self.root, "proj.zip"),
-                                         archive.CreateOptions(fmt="zip", delete_after=True)))
+            job = Job("", lambda j: archive.create(j, [self.src], os.path.join(self.root, "proj.zip"),
+                                                   archive.CreateOptions(fmt="zip", delete_after=True))).run_sync()
         self.assertTrue(late.exists())
         self.assertEqual(late.read_bytes(), b"nouveau")
         self.assertEqual(note.read_bytes(), b"derniere version")
         self.assertFalse(Path(self.src, "important.log").exists())
+        self.assertEqual([p for p, _why in fileops.trail(job).errors], [self.src])
+
+    def test_compress_still_open(self):
+        """Un programme écrit encore dans un des fichiers (téléchargement, enregistrement) : l'archive n'en a que le début.
+        Sans corbeille, l'original partait pour de bon, avec tout ce qui y arrivait ensuite."""
+        note = os.path.join(self.src, "garde.txt")
+        with open(note, "ab") as program:
+            job = Job("", lambda j: archive.create(j, [self.src], os.path.join(self.root, "proj.zip"),
+                                                   archive.CreateOptions(fmt="zip", delete_after=True))).run_sync()
+            program.write(b", la suite")
+        with open(note, "rb") as f:
+            self.assertTrue(f.read().endswith(b", la suite"))
+        self.assertFalse(os.path.exists(os.path.join(self.src, "important.log")))
+        self.assertEqual([p for p, _why in fileops.trail(job).errors], [self.src])
 
     def test_compress_hard_links(self):
         from pathlib import Path
@@ -1041,14 +1055,14 @@ class AuditArchiveTest(unittest.TestCase):
                 second = folder / "b"
                 os.link(outside, first)
                 os.link(outside, second)
-                unlink = os.remove
+                ask_server = archive.fsinfo.ask_server
 
-                def remove(name, **kwargs):
-                    unlink(name, **kwargs)
-                    if action == "edit" and name == "a":
+                def between(path, *args):        # le premier vient de partir ; pas pendant : on attendrait notre propre bail
+                    if action == "edit" and path == str(second) and not first.exists():
                         outside.write_bytes(b"nouvelle version")
+                    return ask_server(path, *args)
 
-                with patch.object(os, "remove", remove):
+                with patch.object(archive.fsinfo, "ask_server", between):
                     run(lambda j: archive.create(j, [str(folder)], str(Path(d, "projet.zip")),
                                                  archive.CreateOptions(fmt="zip", delete_after=True)))
                 self.assertFalse(first.exists())

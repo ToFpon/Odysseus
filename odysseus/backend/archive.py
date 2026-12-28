@@ -493,7 +493,10 @@ def describe_create(sources: list[str], out: str, o: CreateOptions) -> str:
 
 
 def _source_state(st, firm):
-    """firm : disque ordinaire. Partage réseau, clé : l'inode et le ctime y changent tout seuls."""
+    """firm : disque ordinaire. Partage réseau, clé : l'inode et le ctime y changent tout seuls ; la date d'un dossier y arrive
+    parfois en retard (NFS récent), et ne dirait rien de plus : tout ce qu'il contient est relevé aussi."""
+    if stat.S_ISDIR(st.st_mode) and not firm:
+        return (st.st_dev, 0, st.st_mode, 0, 0, 0, 0)
     return (st.st_dev, st.st_ino if firm else 0, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns if firm else 0,
             st.st_nlink)
 
@@ -520,7 +523,8 @@ def _source_snapshot(job, sources):
 
 
 def _remove_sources(sources, states):
-    """Support sans corbeille. Ne retirer que les entrées inventoriées, jamais tout un dossier avec rmtree."""
+    """Support sans corbeille. Ne retirer que les entrées inventoriées, jamais tout un dossier avec rmtree, ni un fichier où
+    un programme peut encore écrire (`fsinfo.alone`)."""
     updated = {}
 
     def remove(path, name, fd=None):
@@ -531,27 +535,28 @@ def _remove_sources(sources, states):
         expected = updated.get(key, expected)
         try:
             fsinfo.ask_server(path)
-            current = _source_state(os.lstat(name, dir_fd=fd), firm)
-            if stat.S_ISDIR(expected[2]):
-                # Retirer les enfants change les dates du dossier. Vérifier son identité.
-                if current[:2] == expected[:2]:
-                    fsinfo.rmdir(path, name, dir_fd=fd)
-            elif current == expected:
-                if current[-1] == 1:
-                    os.remove(name, dir_fd=fd)
-                    return
-                # Retirer un lien physique change ctime et nlink des autres noms. Relever
-                # ces changements sur le même inode, sans ouvrir son contenu ni suivre de lien.
-                handle = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
-                try:
-                    if _source_state(os.fstat(handle), firm) != expected:
+            with fsinfo.alone(path, name, dir_fd=fd) if stat.S_ISREG(expected[2]) else contextlib.nullcontext(True) as free:
+                current = _source_state(os.lstat(name, dir_fd=fd), firm)
+                if stat.S_ISDIR(expected[2]):
+                    # Retirer les enfants change les dates du dossier. Vérifier son identité.
+                    if current[:2] == expected[:2]:
+                        fsinfo.rmdir(path, name, dir_fd=fd)
+                elif current == expected and free:
+                    if current[-1] == 1:
+                        os.remove(name, dir_fd=fd)
                         return
-                    os.remove(name, dir_fd=fd)
-                    after = _source_state(os.fstat(handle), firm)
-                    if after[:5] == expected[:5] and after[-1] == expected[-1] - 1:
-                        updated[key] = after
-                finally:
-                    os.close(handle)
+                    # Retirer un lien physique change ctime et nlink des autres noms. Relever
+                    # ces changements sur le même inode, sans ouvrir son contenu ni suivre de lien.
+                    handle = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+                    try:
+                        if _source_state(os.fstat(handle), firm) != expected:
+                            return
+                        os.remove(name, dir_fd=fd)
+                        after = _source_state(os.fstat(handle), firm)
+                        if after[:5] == expected[:5] and after[-1] == expected[-1] - 1:
+                            updated[key] = after
+                    finally:
+                        os.close(handle)
         except OSError:
             if fd is None and not stat.S_ISDIR(expected[2]):
                 raise
@@ -826,8 +831,10 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
     job.sources_kept = False
 
     def remove():
-        fileops.trail(job).thrown += [(fileops.placed(s), None) for s in left]
+        done = fileops.trail(job)
+        done.thrown += [(fileops.placed(s), None) for s in left]
         _remove_sources(left, states)
+        done.errors += [(s, tr("Modifié depuis : laissé tel quel")) for s in left if os.path.lexists(s)]
     if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
         fileops.for_good(job, outputs, remove)
 

@@ -75,8 +75,10 @@ NAS ouvert par la barre latérale (« smb:// », par GVfs), 41 fichiers déplac�
 Le NAS répond « reçu » dès que c'est dans sa mémoire, et l'écrit sur son disque dans la demi-minute. Monté par fstab, on peut lui
 demander de l'écrire tout de suite ; ouvert par la barre latérale, non : ni GVfs ni la bibliothèque de Samba ne savent le faire.
 Choix de Tof, **« corbeille deux minutes »** : les originaux d'un déplacement vers un tel NAS vont à la corbeille au lieu d'être
-supprimés. Deux minutes plus tard, ils en sortent tout seuls, si le NAS a toujours les copies (leur taille, leur début et leur fin
-sont relus là-bas) et s'il n'y a rien de plus dans les originaux. Sinon ils y restent, et c'est dit.
+supprimés. Deux minutes plus tard, ils en sortent tout seuls, un par un, chacun dès que sa copie a été relue là-bas (sa taille, son
+début et sa fin ; tout son contenu si elle a changé de date depuis) et s'il n'y a rien de plus dans l'original. Sinon il y reste, et
+c'est dit. (Dans la 3.0.2, tout était contrôlé, puis tout retiré : Codex a vu que ce qu'un programme enregistrait entre les deux dans
+un original partait avec lui.)
 
 - Fermer la fenêtre n'y change rien, Odysseus reste jusque-là ; session fermée ou PC éteint, ils restent à la corbeille.
 - Là où il n'y a pas de corbeille (un téléphone, un autre NAS, un disque plein), et depuis Google Drive, où « supprimé » veut dire
@@ -173,6 +175,7 @@ Odysseus s'en charge :
   (un NAS ouvert par la barre latérale ne sait pas répondre là-dessus : deux minutes d'attente, puis un contrôle) ;
 - « terminé » veut dire écrit sur la clé, noms compris ;
 - une opération coupée net est rangée au démarrage suivant ;
+- un original qu'un programme de ce PC a encore ouvert pour y écrire (téléchargement, enregistrement) reste, avec sa copie ;
 - dans le doute, les deux restent, et c'est dit.
 
 Dépend d'autrui, et reste écrit comme limite :
@@ -181,8 +184,8 @@ Dépend d'autrui, et reste écrit comme limite :
 - sur un NAS, un document échangé par un collègue contre un autre de même taille et de même date, à la nanoseconde près ;
 - un NAS dont le disque est usé, ou réglé pour répondre « écrit » sans écrire (« strict sync = no », NFS « async ») ;
 - sur un NAS ouvert par la barre latérale, ce qu'on **réécrit** (photo pivotée, texte remplacé) : là, rien n'attend à la corbeille ;
-  Ctrl+Z d'un déplacement entre deux de ces NAS n'attend pas non plus. Et seuls le début, la fin et la taille d'une copie y sont
-  vérifiés, pas le milieu.
+  Ctrl+Z d'un déplacement entre deux de ces NAS n'attend pas non plus. Et le milieu d'une copie n'y est relu que si sa date a changé,
+  à la seconde près.
 
 ## Rejouer
 

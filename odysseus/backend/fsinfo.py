@@ -13,6 +13,7 @@ import fcntl
 import os
 import re
 import select
+import signal
 import stat
 import struct
 import threading
@@ -267,6 +268,27 @@ def create(path: str, mode: int = 0o600) -> int:
     une date ancienne restait sur ce PC, et le serveur l'oubliait : des photos copiées finissaient toutes à la date du
     jour. Avec cp -p et Nautilus aussi (`unentrusted`)."""
     return unentrusted(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+
+
+@contextlib.contextmanager
+def alone(path: str, name: str = "", **at):
+    """« with alone(original) as free », le temps de le retirer. free : aucun programme d'ici ne l'a ouvert pour y écrire, et
+    aucun ne le peut avant la fin (un « bail » du noyau, qui fait attendre les autres). Contrôlé puis retiré, un original
+    emportait ce qu'on y enregistrait entre les deux, ou ensuite : téléchargement, enregistrement, machine virtuelle. Vrai
+    aussi quand le noyau n'en sait rien : un NAS, le fichier d'un autre utilisateur. name, dir_fd : voir `rmdir`."""
+    fd, free = -1, True
+    try:
+        if trust(path) != "network":
+            try:
+                fd = os.open(name or path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, **at)
+                fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)       # un autre l'attend : dit par SIGIO, qui nous arrêterait
+                fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            except OSError as e:
+                free = e.errno != errno.EAGAIN
+        yield free
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 _listed: dict = {}       # dossier d'un NAS -> (son état, lu quand, en combien de temps, son disque, {nom : numéro})
