@@ -126,7 +126,10 @@ def taken_for(kind: str, where: str):
     « barre », un NAS ouvert par la barre latérale, qui peut encore tout perdre (`fsinfo.unsure`). Rien n'y est sûr que la
     taille et la date. (Les vrais ont été essayés dans une machine virtuelle : voir CLAUDE.md.)"""
     mounts, where, unsure = fsinfo.mounts, os.path.realpath(where), kind == "barre"
+    # joué sur un vrai NAS : le noyau y refuse tout bail, et cela n'y dit rien
+    alone = (lambda *_a, **_at: contextlib.nullcontext(True)) if fsinfo.trust(where + "/") == "network" else fsinfo.alone
     with mock.patch.object(fsinfo, "mounts", lambda: [(where, "cifs" if unsure else kind)] + mounts()), \
+            mock.patch.object(fsinfo, "alone", alone), \
             mock.patch.object(fsinfo, "unsure", lambda p: unsure and f"{os.path.realpath(p)}/".startswith(where + "/")), \
             mock.patch.object(fileops, "ASIDE_S", 0), mock.patch.object(fileops, "_exchange", lambda _a, _b: False):
         yield
