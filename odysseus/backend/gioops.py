@@ -431,23 +431,33 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
     n'est plus identique à l'original (`fileops.take_back`). Renvoie ce qui est resté [(emplacement, message)]."""
     if not placed:
         return []
-    now, top, lists = None, placed[()].copy, {}
+    top, lists, silent = placed[()].copy, {}, None
     look = _looker(top, VERIFY_S)
+    trust = _trust(src.get_path()) if src.is_native() else ""
 
     def same(rel, cancel):
         p = placed[rel]
         key = _under(src, p.origin)
 
+        def source(fresh):
+            nonlocal silent
+            if p.origin.is_native():
+                return _state(p.origin.get_path(), trust)
+            if silent:                            # inutile d'attendre un serveur muet pour chacun
+                raise silent
+            try:
+                return last_look(p.origin, {} if fresh else lists, VERIFY_S)
+            except GLib.Error as e:
+                if _io_code(e) not in GONE:
+                    silent = e
+                raise
+
         def intact():
-            nonlocal now
-            if not p.origin.is_native():
-                with contextlib.suppress(OSError, GLib.Error):
-                    return last_look(p.origin, lists) == before.get(key)
-                return False                      # disparu de son serveur : cette copie est peut-être la dernière
-            if now is None:                       # une fois pour tout le dossier, et seulement s'il le faut
-                now = _try_look(src)
-            return key in now and now[key] == before.get(key)
-        return untouched(p.origin, p.copy, lambda fresh: look(p, fresh), p.seal, p.trust, intact,
+            try:
+                return source(False) == before.get(key)
+            except (OSError, GLib.Error):
+                return False
+        return untouched(p.origin, p.copy, lambda fresh: look(p, fresh), p.seal, p.trust, intact, source,
                          not p.origin.is_native(), cancel)
     return take_back(place(top),
                      [(p.copy, None if p.seal == FOLDER else rel) for rel, p in placed.items()], same)

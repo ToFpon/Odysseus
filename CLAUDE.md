@@ -301,7 +301,10 @@ Copie retirée seulement si elle est encore l'original (`untouched`) : un docume
 copiait disparaissait à l'annulation. Disque ordinaire : le sceau suffit, sauf jusqu'à 1 Mio (le ctime n'avance que toutes les
 4 ms avant Linux 6.13) ; ailleurs, relue. `VERIFY_S` : 20 s de relecture en tout ; au-delà, clé et NAS → taille et date EXACTE du sceau
 (une date remise à la seconde seulement est donc vue), téléphone, WebDAV et Drive → la copie reste. Limite connue : plus de
-20 s à relire, même taille ET date remise à l'identique (FAT32 : à 2 s près). GIO écrit sous le vrai nom : une autre taille que
+20 s à relire, même taille ET date remise à l'identique (FAT32 : à 2 s près). Et l'ORIGINAL est redemandé après la comparaison
+(`untouched`, `source(fresh)` : comparé à lui-même d'avant la lecture ; sur un serveur, jamais par une liste gardée) : enregistré ou
+disparu pendant qu'on lisait les deux, la copie partait, peut-être le dernier exemplaire (rapport de Codex ;
+`test_original_changes_while_compared`). Il ne répond plus : la copie reste. GIO écrit sous le vrai nom : une autre taille que
 l'annoncée = déjà enregistrée par quelqu'un, `OTHER` à la place du sceau.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.

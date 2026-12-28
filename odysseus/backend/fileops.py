@@ -819,13 +819,13 @@ class Listing(dict):
         return state
 
 
-def last_look(f: Gio.File, lists: dict) -> tuple:
+def last_look(f: Gio.File, lists: dict, seconds: float = ANSWER_S) -> tuple:
     """Un élément de serveur, demandé à l'instant où un original va partir. FTP, téléphone : GVfs redit ce qu'il savait
     d'un fichier, ou relit tout son dossier ; on relit donc le dossier, gardé un instant dans lists (`Listing.stale`)."""
     if f.get_uri_scheme() not in LISTED or (folder := f.get_parent()) is None:
-        return ask_state(f, ANSWER_S)
+        return ask_state(f, seconds)
     if (known := lists.get(folder.get_uri())) is None or known.stale:
-        known = lists[folder.get_uri()] = Listing.of(folder, ANSWER_S)
+        known = lists[folder.get_uri()] = Listing.of(folder, seconds)
     return known[f.get_basename()]
 
 
@@ -1127,17 +1127,26 @@ def arrived(origin, copy, look: Callable[[bool], tuple], seal: tuple, trust: str
 
 
 def untouched(origin, copy, look: Callable[[bool], tuple], seal: tuple, trust: str, intact: Callable[[], bool],
-              far: bool, cancel: Gio.Cancellable) -> Optional[bool]:
+              source: Callable[[bool], tuple], far: bool, cancel: Gio.Cancellable) -> Optional[bool]:
     """La copie est sur le point d'être retirée : est-elle encore l'original (None : impossible à dire) ? intact() :
-    l'original, lui, n'a pas changé ; far : le relire passe par le réseau."""
+    l'original, lui, n'a pas changé ; source(fresh) : son état, comme look ; far : le relire passe par le réseau."""
+    try:
+        before = source(False)
+    except (OSError, GLib.Error):
+        return None                              # disparu, ou muet : cette copie est peut-être la dernière
     same = trust != "" and sealed(look(False), seal) and intact()
     # avant Linux 6.13, le ctime n'avance que toutes les 4 ms : un petit fichier est relu quand même
     if same and trust == "firm" and (seal[0] == "lien" or seal[1] > SMALL or far):
         return True
     now = identical(origin, copy, look, cancel)
-    if now is None:                              # illisible, ou plus le temps de tout relire (gros volumes)
-        return same and (trust == "firm" or cancel.is_cancelled()) or None
-    return now != OTHER
+    if now == OTHER:
+        return False
+    if now is None and not (same and (trust == "firm" or cancel.is_cancelled())):
+        return None                              # illisible, ou plus le temps de tout relire (gros volumes)
+    try:                                         # et l'original, enregistré ou disparu pendant qu'on les comparait ?
+        return source(now is not None) == before or None
+    except (OSError, GLib.Error):
+        return None
 
 
 def _io_code(e: Exception) -> Optional[int]:
@@ -2173,10 +2182,17 @@ class _Copier:
         items = [(_gio(c.dst), None if c.src_state is None else p) for p, c in mine.items()
                  if c.folder is None and not c.over]
 
+        lists = {}
+
         def same(p, cancel):
             c = mine[p]
+
+            def source(fresh):
+                if fsinfo.is_gvfs(p):                    # par son chemin, le noyau et GVfs répondent de mémoire
+                    return last_look(_gio(p), {} if fresh else lists, VERIFY_S)
+                return _state(p, c.src_state[0])
             return untouched(p, c.dst, lambda fresh: self._now(c, fresh), c.seal, c.trust,
-                             lambda: same_state(p, c.src_state), c.src_state[0] == "network", cancel)
+                             lambda: same_state(p, c.src_state), source, c.src_state[0] == "network", cancel)
         kept = take_back(next(iter(mine.values())).dst, items, same)
         # support sans corbeille : retirée, elle laisserait une place vide — ni l'ancien, ni le nouveau
         kept.extend((c.dst, tr("L'ancien élément ne peut pas revenir : copie laissée à destination"))

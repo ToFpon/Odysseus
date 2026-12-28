@@ -467,6 +467,37 @@ class InterruptedMoveTest(Supports):
                 else:
                     self.assertEqual((left, told), ({first: got["there"]}, [self.disk + first]))
 
+    def test_original_changes_while_compared(self):
+        """La copie est relue et comparée : pendant ce temps, l'original est enregistré, ou disparaît. Jugé sur son état
+        d'avant, la copie partait — peut-être le dernier exemplaire (rapport de Codex)."""
+        for kind, what, slow in itertools.product(("disque", "clé", "NAS", "téléphone"),
+                                                  ("rien", "droits", "même taille", "même taille, même date", "retiré"),
+                                                  (False, True)):
+            with self.subTest(kind=kind, what=what, délai=slow):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                self.fill(), os.mkdir(self.disk)
+                real, seen = fileops.same_bytes, []
+
+                def compared(origin, copy, cancel):
+                    same = real(origin, copy, cancel)
+                    if not seen:
+                        seen.append(copy.get_path())
+                        time.sleep(0.005)
+                        if what != "rien":
+                            self.alter(origin.get_path(), what)
+                        if slow:                         # et plus le temps de finir
+                            cancel.cancel()
+                            raise GLib.Error.new_literal(Gio.io_error_quark(), "", Gio.IOErrorEnum.CANCELLED)
+                    return same
+                with self.support(kind), mock.patch.object(fileops, "same_bytes", compared):
+                    job = self.stop(self.disk, ["Photos"], 4)
+                left = {self.disk + p for p, c in self.content(self.disk).items() if c is not None}
+                self.assertEqual((len(seen), left), (1, {p for p, _m in job.partial.errors}))
+                if what not in ("rien", "droits"):
+                    self.assertIn(seen[0], left)
+                elif not slow and what == "rien":
+                    self.assertEqual(left, set())
+
     def test_no_time_to_read_again(self):
         """Gros volumes : passé le délai, une clé ou un NAS se contentent de la taille et de la date exacte relevées en
         posant la copie ; un téléphone n'en donne pas de sûres, la copie y reste, et c'est dit."""

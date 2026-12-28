@@ -306,6 +306,40 @@ class OnShare:
                 self.assertEqual(len(res.errors), 1)
                 self.assertTrue(os.path.exists(f"{top}/{what}/{'a' if what == 'original' else touched[0]}"))
 
+    def test_original_changes_while_compared(self):
+        """Déplacement depuis ici arrêté : avant de retirer la copie entamée, on la compare à l'original. Un collègue l'enregistre
+        ou le supprime là-bas pendant ce temps : la copie partait, peut-être le dernier exemplaire (rapport de Codex)."""
+        uri = f"{self.share.uri.rstrip('/')}/{self._testMethodName}"
+        for n, what in enumerate(("rien", "enregistré", "supprimé")):
+            with self.subTest(what):
+                for name in "abc":
+                    write(f"{self.there}/{n}/{name}", b"avant")
+                compare, copy, seen, copied = fileops.same_bytes, gioops._Progress.finished, [], []
+
+                def compared(origin, target, cancel):
+                    same = compare(origin, target, cancel)
+                    if not seen:
+                        seen.append(origin.get_basename())
+                        path = f"{self.there}/{n}/{seen[0]}"
+                        if what == "enregistré":
+                            write(path, b"du collegue")
+                        elif what == "supprimé":
+                            os.remove(path)
+                    return same
+
+                def finished(prog, size):
+                    copy(prog, size)
+                    copied.append(size)
+                    if len(copied) == 2:
+                        prog.job.cancel()
+                with mock.patch.object(fileops, "same_bytes", compared), mock.patch.object(gioops._Progress, "finished", finished), \
+                        mock.patch.object(gioops, "_trust", lambda _p: "loose"):
+                    job = self.run_job(lambda j: gioops.transfer(j, [f"{uri}/{n}"], self.here, True), "cancelled")
+                folder = f"{self.here}/{n}"
+                left = os.listdir(folder) if os.path.isdir(folder) else []
+                self.assertEqual((len(seen), left), (1, [] if what == "rien" else seen))
+                self.assertEqual([os.path.basename(p) for p, _m in job.partial.errors], left)
+
 
 class AnswersLate(OnShare):
     """WebDAV, FTP : le serveur n'accepte ou ne refuse un fichier qu'à la fin de l'envoi."""
