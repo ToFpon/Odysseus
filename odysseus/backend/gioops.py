@@ -329,7 +329,7 @@ def _looker(dst: Gio.File, seconds: float = ANSWER_S):
                     raise
                 there = Listing()         # dst a disparu, et tout avec lui
         state = there[p.where]
-        return ask_state(p.copy) if fresh else state
+        return last_look(p.copy, {}, VERIFY_S) if fresh else state
     return look
 
 
@@ -484,9 +484,11 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                 placed[rel] = _Placed(_under(made[()], target), target, child, FOLDER, trust)
             else:
                 prog.step(label)
-                sent = [0]
+                sent, ours = [0], []
 
                 def step(current, total, *_):
+                    if current and not ours:
+                        ours.append(_inode(target))
                     sent[0] = current
                     prog.step(label, current)
                     if job.cancelled and current != total:
@@ -495,8 +497,8 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                     child.copy(target, COPY_FLAGS, prog.cancellable, step, None)
                 except GLib.Error as e:
                     # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
-                    # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
-                    if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
+                    # Rien d'envoyé, nom pris, ou autre fichier mis là pendant l'envoi : ce n'est pas le nôtre
+                    if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS) and ours == [_inode(target)]:
                         with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
                             target.delete(limit)
                     raise
@@ -518,6 +520,13 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                 raise
             errors.append((place(child), e.message))
     return placed
+
+
+def _inode(f: Gio.File) -> Optional[tuple]:
+    """De quoi reconnaître, sur un disque d'ici, le fichier qu'on est en train d'écrire. None : ailleurs, ou disparu."""
+    with contextlib.suppress(OSError):
+        return fsinfo.identity(f.get_path(), os.lstat(f.get_path())) if f.is_native() else None
+    return None
 
 
 def delete_tree(f: Gio.File):

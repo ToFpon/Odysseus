@@ -304,7 +304,11 @@ copiait disparaissait à l'annulation. Disque ordinaire : le sceau suffit, sauf 
 20 s à relire, même taille ET date remise à l'identique (FAT32 : à 2 s près). Et l'ORIGINAL est redemandé après la comparaison
 (`untouched`, `source(fresh)` : comparé à lui-même d'avant la lecture ; sur un serveur, jamais par une liste gardée) : enregistré ou
 disparu pendant qu'on lisait les deux, la copie partait, peut-être le dernier exemplaire (rapport de Codex ;
-`test_original_changes_while_compared`). Il ne répond plus : la copie reste. GIO écrit sous le vrai nom : une autre taille que
+`test_original_changes_while_compared`). Il ne répond plus : la copie reste. Puis la COPIE, tout à la fin (`look(True)`, toutes les voies,
+« sans relire » et « délai » compris) : remplacée pendant qu'on redemandait l'original, c'est le nouveau document qui partait ; le bail
+ne tient que l'ancien fichier, pas son nom (rapport de Codex ; `test_copy_replaced_during_the_last_look`). FTP : `last_look`, jamais
+`ask_state`, GVfs y redit l'ancien état. Envoi GIO coupé vers un disque d'ici : le fichier entamé ne part que si c'est encore le nôtre
+(`gioops._inode`, `test_cut_copy_replaced`) ; vers un téléphone ou un serveur, limite : rien ne l'y distingue. GIO écrit sous le vrai nom : une autre taille que
 l'annoncée = déjà enregistrée par quelqu'un, `OTHER` à la place du sceau.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.

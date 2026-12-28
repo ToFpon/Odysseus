@@ -1089,9 +1089,10 @@ def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> bool:
 # une liste relevée un peu avant ; lève une erreur si elle a disparu, ou si son support ne répond plus. seal, trust :
 # son sceau, et ce qu'il vaut (`_trust` ; vide : téléphone, serveur).
 
-def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellable) -> Optional[tuple]:
+def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellable, last: bool = True) -> Optional[tuple]:
     """Relit la copie en la comparant à l'original. Renvoie son nouveau sceau : son état, ou OTHER si elle n'est plus
-    l'original, à l'octet près, ou vient d'être enregistrée. None : impossible à dire (illisible, plus le temps)."""
+    l'original, à l'octet près, ou vient d'être enregistrée (last faux : à l'appelant de la regarder encore, en dernier).
+    None : impossible à dire (illisible, plus le temps)."""
     state = look(False)
     origin, copy = (_gio(f) if isinstance(f, str) else f for f in (origin, copy))
     try:
@@ -1103,7 +1104,7 @@ def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellab
         if _io_code(e) in GONE:
             look(True)                           # l'original, ou elle ? Disparue, elle le dit
         return None
-    return state if same and look(True) == state else OTHER
+    return state if same and (not last or look(True) == state) else OTHER
 
 
 def arrived(origin, copy, look: Callable[[bool], tuple], seal: tuple, trust: str,
@@ -1134,19 +1135,21 @@ def untouched(origin, copy, look: Callable[[bool], tuple], seal: tuple, trust: s
         before = source(False)
     except (OSError, GLib.Error):
         return None                              # disparu, ou muet : cette copie est peut-être la dernière
-    same = trust != "" and sealed(look(False), seal) and intact()
+    was = look(False)
+    same = trust != "" and sealed(was, seal) and intact()
     # avant Linux 6.13, le ctime n'avance que toutes les 4 ms : un petit fichier est relu quand même
-    if same and trust == "firm" and (seal[0] == "lien" or seal[1] > SMALL or far):
-        return True
-    now = identical(origin, copy, look, cancel)
-    if now == OTHER:
-        return False
-    if now is None and not (same and (trust == "firm" or cancel.is_cancelled())):
-        return None                              # illisible, ou plus le temps de tout relire (gros volumes)
-    try:                                         # et l'original, enregistré ou disparu pendant qu'on les comparait ?
-        return source(now is not None) == before or None
-    except (OSError, GLib.Error):
-        return None
+    if not (same and trust == "firm" and (seal[0] == "lien" or seal[1] > SMALL or far)):
+        now = identical(origin, copy, look, cancel, last=False)
+        if now == OTHER:
+            return False
+        if now is None and not (same and (trust == "firm" or cancel.is_cancelled())):
+            return None                          # illisible, ou plus le temps de tout relire (gros volumes)
+        try:                                     # et l'original, enregistré ou disparu pendant qu'on les comparait ?
+            if source(now is not None) != before:
+                return None
+        except (OSError, GLib.Error):
+            return None
+    return look(True) == was                     # et elle, remplacée pendant qu'on regardait l'original ? En dernier
 
 
 def _io_code(e: Exception) -> Optional[int]:
@@ -1576,7 +1579,7 @@ class _Copier:
                 self.lists[folder] = Listing()
                 self.lists[folder] = Listing.read(folder, self.answer)
             state = self.lists[folder][name]
-            return ask_state(_gio(c.dst)) if fresh else state
+            return last_look(_gio(c.dst), {}, VERIFY_S) if fresh else state
         except GLib.Error as e:
             if _io_code(e) not in GONE:
                 self.lost = e

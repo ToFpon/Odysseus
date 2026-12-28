@@ -498,6 +498,84 @@ class InterruptedMoveTest(Supports):
                 elif not slow and what == "rien":
                     self.assertEqual(left, set())
 
+    def test_copy_replaced_during_the_last_look(self):
+        """La copie est reconnue, puis on redemande l'état de l'original : pendant ce temps, quelqu'un range un nouveau document
+        à la place de la copie. C'est lui qui partait (rapport de Codex) ; plus le temps de relire, ou illisible : pareil."""
+        real, compare = fileops.untouched, fileops.same_bytes
+        for kind, how, what in itertools.product(("disque", "clé", "NAS", "téléphone"), ("relue", "sans relire", "délai", "illisible"),
+                                                 ("", "remplacée", "retirée")):
+            with self.subTest(kind=kind, how=how, what=what):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                self.fill(), os.mkdir(self.disk)
+                seen, told, last = [], [], 1 if how == "sans relire" else 2
+
+                def compared(origin, copy, cancel):
+                    code = {"délai": Gio.IOErrorEnum.CANCELLED, "illisible": Gio.IOErrorEnum.FAILED}.get(how)
+                    if code is None:
+                        return compare(origin, copy, cancel)
+                    if how == "délai":
+                        cancel.cancel()
+                    raise GLib.Error.new_literal(Gio.io_error_quark(), "", code)
+
+                def checked(origin, copy, look, seal, trust, intact, source, far, cancel):
+                    def asked(fresh):
+                        """L'original vient de répondre pour la dernière fois."""
+                        now = source(fresh)
+                        told.append(copy)
+                        if seal[0] == "fichier" and told.count(copy) == last and (not seen or copy in seen):
+                            self.put_instead(copy, what, seen)
+                        return now
+
+                    def same():
+                        now = intact()
+                        if how == "sans relire" and seal[0] == "fichier" and not seen:
+                            self.put_instead(copy, what, seen)
+                        return now
+                    return real(origin, copy, look, seal, trust, same, source if how == "sans relire" else asked, far, cancel)
+                with self.support(kind), mock.patch.object(fileops, "same_bytes", compared), \
+                        mock.patch.object(fileops, "untouched", checked), \
+                        mock.patch.object(fileops, "SMALL", 0 if how == "sans relire" else fileops.SMALL):
+                    job = self.stop(self.disk, ["Photos"], 4)
+                left = self.content(self.disk)
+                if seen and what == "remplacée":
+                    self.assertEqual(left.get(seen[0][len(self.disk):]), "nouveau document")
+                    self.assertIn(seen[0], [p for p, _m in job.partial.errors])
+                elif seen and what == "retirée":
+                    self.assertNotIn(seen[0], [p for p, _m in job.partial.errors])
+                self.assertEqual(len([c for c in self.content(self.src).values() if c]), 6)
+
+    @staticmethod
+    def put_instead(copy, what, seen):
+        seen.append(copy)
+        if what == "remplacée":
+            with open(copy + ".neuf", "w") as fh:
+                fh.write("nouveau document")
+            os.replace(copy + ".neuf", copy)
+        elif what == "retirée" and os.path.exists(copy):
+            os.remove(copy)
+
+    def test_cut_copy_replaced(self):
+        """Envoi par GIO (Drive vers ici) coupé en route : le fichier entamé est retiré, pas celui qu'on vient de mettre à sa place."""
+        for replaced in (False, True):
+            with self.subTest(replaced):
+                name = f"film{replaced}"
+                with open(os.path.join(self.src, name), "wb") as fh:
+                    fh.write(os.urandom(12_000_000))
+                target, step, cut = os.path.join(self.disk, name), gioops._Progress.step, []
+
+                def stop(prog, label, current=0):
+                    step(prog, label, current)
+                    if current and not cut:
+                        cut.append(current)
+                        if replaced:
+                            self.put_instead(target, "remplacée", [])
+                        prog.job.cancel()
+                with mock.patch.object(gioops._Progress, "step", stop):
+                    job = Job("test", lambda j: gioops.transfer(j, [os.path.join(self.src, name)], self.disk, True)).run_sync()
+                self.assertEqual((job.state, len(cut), cut[0] < 12_000_000), ("cancelled", 1, True))
+                self.assertEqual(self.content(self.disk), {"/" + name: "nouveau document"} if replaced else {})
+                self.assertTrue(os.path.exists(os.path.join(self.src, name)))
+
     def test_no_time_to_read_again(self):
         """Gros volumes : passé le délai, une clé ou un NAS se contentent de la taille et de la date exacte relevées en
         posant la copie ; un téléphone n'en donne pas de sûres, la copie y reste, et c'est dit."""

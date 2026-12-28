@@ -340,6 +340,56 @@ class OnShare:
                 self.assertEqual((len(seen), left), (1, [] if what == "rien" else seen))
                 self.assertEqual([os.path.basename(p) for p, _m in job.partial.errors], left)
 
+    def test_copy_replaced_during_the_last_look(self):
+        """Le même déplacement arrêté, vu de l'autre côté : c'est la copie qu'on remplace, pendant qu'on redemande l'original au
+        serveur, ou juste après l'avoir comparée quand c'est elle qui est là-bas. Le nouveau document partait."""
+        uri = f"{self.share.uri.rstrip('/')}/{self._testMethodName}"
+        for n, (way, replaced) in enumerate((w, r) for w in ("de là-bas", "vers là-bas") for r in (False, True)):
+            with self.subTest(way, replaced=replaced):
+                home, real_dst = (self.there, self.here) if way == "de là-bas" else (self.here, self.there)
+                for name in "abc":
+                    write(f"{home}/{n}/{name}", b"avant")
+                os.makedirs(self.there, exist_ok=True)
+                compare, copy, ask, seen, copied = fileops.same_bytes, gioops._Progress.finished, gioops.last_look, [], []
+
+                def swap():
+                    if replaced:
+                        path = f"{real_dst}/{n}/{seen[0]}"
+                        write(path + ".neuf", b"neuf!")              # même taille : c'est la date, ou l'inode, qui le dit
+                        os.utime(path + ".neuf", (1e9, 1e9))
+                        os.replace(path + ".neuf", path)
+
+                def compared(origin, target, cancel):
+                    same = compare(origin, target, cancel)
+                    if not seen:
+                        seen.append(origin.get_basename())
+                        if way != "de là-bas":
+                            swap()
+                    return same
+
+                def asked(f, *a):
+                    now = ask(f, *a)
+                    if way == "de là-bas" and seen and len(seen) == 1 and f.get_basename() == seen[0]:
+                        seen.append("")
+                        swap()
+                    return now
+
+                def finished(prog, size):
+                    copy(prog, size)
+                    copied.append(size)
+                    if len(copied) == 2:
+                        prog.job.cancel()
+                src, dst = (f"{uri}/{n}", self.here) if way == "de là-bas" else (f"{self.here}/{n}", uri)
+                with mock.patch.object(fileops, "same_bytes", compared), mock.patch.object(gioops, "last_look", asked), \
+                        mock.patch.object(gioops._Progress, "finished", finished), \
+                        mock.patch.object(gioops, "_trust", lambda _p: "loose"):
+                    job = self.run_job(lambda j: gioops.transfer(j, [src], dst, True), "cancelled")
+                folder = f"{real_dst}/{n}"
+                left = {f: open(f"{folder}/{f}", "rb").read() for f in os.listdir(folder)} if os.path.isdir(folder) else {}
+                self.assertEqual(left, {seen[0]: b"neuf!"} if replaced else {})
+                self.assertEqual([os.path.basename(p) for p, _m in job.partial.errors], list(left))
+                self.assertEqual(sorted(os.listdir(f"{home}/{n}")), ["a", "b", "c"])
+
 
 class AnswersLate(OnShare):
     """WebDAV, FTP : le serveur n'accepte ou ne refuse un fichier qu'à la fin de l'envoi."""
