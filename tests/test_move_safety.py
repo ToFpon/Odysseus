@@ -894,6 +894,164 @@ class InterruptedMoveTest(Supports):
                 else:
                     self.assertEqual((self.read(film), self.read(tmp)), ("a" * 900, "b" * 1000))
 
+    def volumes(self, fmt, kind, act, delete=True, gvfs=False):
+        """Compression de src/film en volumes vers disk ; act(premier volume, tâche) est joué pendant que le deuxième arrive."""
+        shutil.rmtree(self.disk), os.mkdir(self.disk)
+        film, out, real, seen = f"{self.src}/film", f"{self.disk}/film.{fmt}", fileops.pose, []
+        with open(film, "wb") as fh:
+            fh.write(os.urandom(1000))
+
+        def pose(tmp, dst, job=None):
+            if dst.endswith(".002") and not seen:
+                seen.append(dst)
+                act(dst[:-1] + "1", main)
+            real(tmp, dst, job)
+        o = archive.CreateOptions(fmt=fmt, volume_size="400", delete_after=delete)
+        main = Job("", lambda j: (archive.create(j, [film], out, o), fileops.leave(j)))
+        with mock.patch.object(fileops, "pose", pose), mock.patch.object(fsinfo, "trust", lambda p: kind), \
+                mock.patch.object(fsinfo, "is_gvfs", lambda p: gvfs and p.startswith(self.disk)), \
+                mock.patch.object(fsinfo, "answers_late", lambda p: gvfs and p.startswith(self.disk)), \
+                mock.patch.object(fileops, "throw", lambda _j, items: list(items)), \
+                mock.patch.object(fileops, "outwait", lambda *_a: None):
+            main.run_sync()
+        self.assertTrue(seen, main.error)
+        return main, film, out
+
+    def swapped(self, volume, _job=None, size=7):
+        other = os.path.join(os.path.dirname(volume), "autre")
+        self.write(other, data="A" * size)
+        os.replace(other, volume)
+
+    def test_volume_replaced_while_the_next_arrives(self):
+        """Archive en trois volumes : pendant que le deuxième arrive, un autre fichier prend la place du premier. Son état, relevé
+        à la fin, passait pour le nôtre : archive inutilisable, et originaux supprimés (rapport de Codex)."""
+        for fmt, kind, gvfs, size in itertools.product(("gz", "7z"), ("firm", "loose", "network"), (False, True), (7, 400)):
+            with self.subTest(fmt=fmt, kind=kind, gvfs=gvfs, size=size):
+                job, film, out = self.volumes(fmt, kind, lambda v, j: self.swapped(v, size=size), gvfs=gvfs)
+                self.assertTrue(os.path.exists(film))
+                self.assertEqual((job.state, self.read(out + ".001")), ("failed", "A" * size))
+                self.assertFalse(os.path.exists(out + ".003"))
+
+    def test_volumes_that_nobody_touches(self):
+        for fmt, kind, gvfs in itertools.product(("gz", "7z"), ("firm", "loose", "network"), (False, True)):
+            with self.subTest(fmt=fmt, kind=kind, gvfs=gvfs):
+                job, film, out = self.volumes(fmt, kind, lambda v, j: None, gvfs=gvfs)
+                self.assertEqual((job.state, os.path.exists(film)), ("done", False), job.error)
+                self.assertGreaterEqual(len(os.listdir(self.disk)), 3)
+                self.assertEqual([n for n in os.listdir(self.disk) if n.startswith(".")], [])
+
+    def test_cancel_spares_what_took_our_place(self):
+        """Pareil, puis « Annuler » : le dossier de quelqu'un, mis à la place du premier volume, partait avec son contenu, même
+        sans « supprimer après » (rapport de Codex)."""
+        def folder(volume, job):
+            os.remove(volume)
+            self.write(volume, "témoin", data="précieux")
+            job.cancel()
+
+        def document(volume, job):
+            self.swapped(volume)
+            job.cancel()
+        for act, fmt, kind, gvfs, delete in itertools.product((folder, document), ("gz", "7z"), ("firm", "loose", "network"),
+                                                              (False, True), (False, True)):
+            with self.subTest(act=act.__name__, fmt=fmt, kind=kind, gvfs=gvfs, delete=delete):
+                job, film, out = self.volumes(fmt, kind, act, delete, gvfs)
+                self.assertEqual((job.state, os.path.exists(film)), ("cancelled", True))
+                self.assertEqual(os.listdir(self.disk), [os.path.basename(out) + ".001"])
+                self.assertEqual(self.read(out + ".001/témoin" if act is folder else out + ".001"),
+                                 "précieux" if act is folder else "A" * 7)
+
+    def test_extracted_folder_replaced(self):
+        """Extraire, puis supprimer l'archive : ce qu'on en a sorti a disparu, ou un autre en a pris le nom, avant qu'elle parte."""
+        flush = fileops.flush_to_disk
+        for way in "autre", "parti", "rien":
+            with self.subTest(way):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                self.write(self.src, "Lot/a", data="x" * 1000), self.write(self.src, "Lot/b", data="y")
+                sac, lot = f"{self.disk}/sac.tar", f"{self.disk}/Lot"
+                subprocess.run(["tar", "-cf", sac, "Lot"], cwd=self.src, check=True)
+
+                def later(path, way=way):
+                    flush(path)
+                    if way != "rien":
+                        os.rename(lot, f"{self.src}/ailleurs")
+                    if way == "autre":
+                        self.write(lot, "c", data="un autre")
+                with mock.patch.object(fileops, "flush_to_disk", later):
+                    job = Job("", lambda j: archive.extract(j, sac, archive.ExtractOptions(delete_after=True))).run_sync()
+                self.assertEqual((job.state, os.path.exists(sac)), ("done", False) if way == "rien" else ("failed", True))
+
+    def test_split_volume_replaced(self):
+        """Découper, puis retirer l'original : un volume remplacé, pendant ou juste après son écriture, sur chaque sorte de
+        support. Et « Annuler » n'emporte que les nôtres."""
+        for kind, cancel, size in itertools.product(("firm", "loose", "network"), (False, True), (7, 400)):
+            with self.subTest(kind=kind, cancel=cancel, size=size), mock.patch.object(fsinfo, "trust", lambda p, kind=kind: kind):
+                shutil.rmtree(self.disk), os.mkdir(self.disk)
+                film, seen = self.write(self.src, "film", data="x" * 1000), []
+
+                def progress(*_a):
+                    first = [n for n in os.listdir(self.disk) if n == "film.001"]
+                    if first and not seen:
+                        seen.append(1)
+                        self.swapped(f"{self.disk}/film.001", size=size)
+                        if cancel:
+                            job.cancel()
+                job = Job("", lambda j: tools.split_file(j, film, 400, self.disk, remove_original=True))
+                job.progress = progress
+                job.run_sync()
+                self.assertTrue(seen)
+                self.assertEqual((job.state, os.path.exists(film)), ("cancelled" if cancel else "failed", True))
+                self.assertEqual(self.read(f"{self.disk}/film.001"), "A" * size)
+                if cancel:
+                    self.assertEqual(os.listdir(self.disk), ["film.001"])
+
+    def test_link_in_place_of_our_copy(self):
+        """Pendant l'envoi, un lien prend la place de notre copie cachée : relu à travers lui, son contenu était le bon. Il prenait
+        alors celle du document ; vers l'original lui-même, « film → film » (rapport de Codex, qui y tenait)."""
+        film, send = f"{self.disk}/film", fileops._Copier.send
+        for size, loop, device in itertools.product((0, 1000), (False, True), (False, True)):
+            def link(copier, src, dst, overwrite=False):
+                sent = send(copier, src, dst, overwrite)
+                if dst.startswith(self.disk):
+                    os.remove(dst)
+                    os.symlink(film if loop else f"{self.src}/ailleurs", dst)
+                return sent
+            with self.subTest(size=size, loop=loop, device=device), mock.patch.object(fsinfo, "is_gvfs", lambda p: p.startswith(self.disk)), \
+                    mock.patch.object(fsinfo, "alone", lambda _p: contextlib.nullcontext(True)):
+                name = film + " neuf" * device                    # là, sous le vrai nom, comme sur un téléphone
+                self.write(film, data="b" * size), self.write(self.src, "ailleurs", data="b" * size)
+                tmp, original = fileops.work_copy(film, "essai"), engine.Original.read(film)
+                with mock.patch.object(fileops._Copier, "send", link), self.assertRaises(OSError), \
+                        mock.patch.object(fsinfo, "copies_by_gio", lambda _p, device=device: device):
+                    fileops.pose(tmp, name) if device else fileops.swap_in(tmp, original, film)
+                self.assertFalse(os.path.islink(film))
+                self.assertEqual((self.read(film), self.read(tmp)), ("b" * size, "b" * size))
+                if device:
+                    os.remove(name)
+
+    def test_refused_sending_spares_what_took_our_place(self):
+        """Le document d'un autre prend la place de notre copie cachée, ou de l'envoi en cours : l'original était sauvé, mais lui
+        était supprimé (rapport de Codex). Un morceau à nous, lui, part."""
+        film, send = f"{self.disk}/film", fileops._Copier.send
+        for what in "autre", "autre, aussi long", "morceau", "vide":
+            def cut(copier, src, dst, overwrite=False):
+                sent = send(copier, src, dst, overwrite)
+                if dst.startswith(self.disk):
+                    text = {"autre": "A" * 7, "autre, aussi long": "A" * 1000, "morceau": "b" * 300, "vide": ""}[what]
+                    self.write(dst, data=text)
+                    if len(text) == 1000:                         # seule une annulation, ensuite, s'en prenait à lui
+                        raise fileops.Cancelled
+                return sent
+            with self.subTest(what), mock.patch.object(fsinfo, "is_gvfs", lambda p: p.startswith(self.disk)), \
+                    mock.patch.object(fsinfo, "alone", lambda _p: contextlib.nullcontext(True)):
+                shutil.rmtree(self.disk), os.mkdir(self.disk)
+                self.write(film, data="a" * 900)
+                tmp, original = fileops.work_copy(film, "essai"), engine.Original.read(film)
+                self.write(tmp, data="b" * 1000)
+                with mock.patch.object(fileops._Copier, "send", cut), self.assertRaises((OSError, fileops.Cancelled)):
+                    fileops.swap_in(tmp, original, film)
+                others = [self.read(self.disk, n) for n in os.listdir(self.disk) if n != "film"]
+                self.assertEqual((self.read(film), len(others)), ("a" * 900, int(what.startswith("autre"))))
+
     def test_extracted_then_cut_there(self):
         """Extraction envoyée vers un partage qui n'en garde qu'une partie : l'archive serait supprimée après."""
         self.write(f"{self.src}/Lot/a", data="x" * 1000), self.write(f"{self.src}/Lot/b", data="x" * 1000)

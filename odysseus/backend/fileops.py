@@ -32,7 +32,7 @@ from gi.repository import Gio, GLib
 
 from ..i18n import ntr, tr
 from . import folder_prefs, fsinfo, trashwatch, unfinished
-from .engine import UMASK, Cancelled, Job, Original, ToolError, all_read, blocks, human_size, normal_mode
+from .engine import UMASK, Cancelled, Job, Original, ToolError, all_read, blocks, human_size, normal_mode, settle_date
 from .scanner import trash_orig_path
 
 CHUNK = 8 * 1024 * 1024
@@ -1031,13 +1031,13 @@ def must_hold(made: Iterable[str], job: Optional[Job] = None):
         raise OSError(0, said)
 
 
-def for_good(job: Job, made: Iterable[str], remove: Callable[[], None]):
+def for_good(job: Job, made: Iterable[str], remove: Callable[[], None], marks: Optional[dict] = None):
     """remove() supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
     Sur un NAS de la barre latérale, qui ne l'a peut-être encore qu'en mémoire (`fsinfo.unsure`) : à la fin de la tâche, une
-    fois pour toutes ses étapes (`leave`)."""
+    fois pour toutes ses étapes (`leave`). marks : relevés dès leur arrivée (`laid`)."""
     made = list(_files(made))
     if made and fsinfo.unsure(made[0]):
-        job.shared.setdefault("leaving", []).append((_marks(job, made), remove))
+        job.shared.setdefault("leaving", []).append((marks if marks and fsinfo.is_gvfs(made[0]) else _marks(job, made), remove))
     else:
         remove()
 
@@ -1077,10 +1077,90 @@ def _marks(job: Job, paths: Iterable[str]) -> dict:
             out[p] = (*now[:2], _date(now))
             if now[0] == "fichier":
                 with Patience(ANSWER_S) as cancel:
-                    out[p] += tuple(hashlib.blake2b(data).digest() for data in ends(_gio(p), out[p][1], cancel))
+                    out[p] += _digests(ends(_gio(p), out[p][1], cancel))
     except GLib.Error as e:
         raise OSError(0, why(e)) from None
     return out
+
+
+def mark(path: str) -> tuple:
+    """L'état d'un fichier, début et fin de son contenu compris, demandé à l'instant. Ce qu'un outil pose est relevé dès son
+    arrivée (`laid`), et comparé avant qu'un original ne parte, ou avant de le retirer : relevé plus tard, le fichier qu'un autre
+    avait mis à cette place passait pour le nôtre (rapport de Codex : archive en volumes inutilisable, originaux partis)."""
+    if fsinfo.is_gvfs(path):
+        try:
+            now = last_look(_gio(path), {})
+            seen = (*now[:2], _date(now))
+            if now[0] == "fichier":
+                with Patience(ANSWER_S) as cancel:
+                    seen += _digests(ends(_gio(path), now[1], cancel))
+            return seen
+        except GLib.Error as e:
+            raise OSError(errno.ENOENT if _io_code(e) in GONE else errno.EIO, why(e), path) from None
+    fsinfo.ask_server(path)
+    state = _state(path, fsinfo.trust(path))
+    if state[0] == "fichier":
+        with open(path, "rb") as f:
+            data = [f.read(SPOT)]
+            if state[1] > SPOT:
+                f.seek(state[1] - SPOT)
+                data.append(f.read(SPOT))
+        return state[:3] + _digests(data) + state[3:]
+    return state
+
+
+def _digests(data: Iterable[bytes]) -> tuple:
+    return tuple(hashlib.blake2b(d).digest() for d in data)
+
+
+def laid(was: tuple, path: str) -> tuple:
+    """Le `mark` de ce qu'on vient de poser sous ce nom ; was : le sien, avant. OSError si c'est déjà autre chose."""
+    settle_date(path)
+    now = mark(path)
+    same = [[x for x in m if isinstance(x, bytes)] for m in (was, now)]
+    # d'un FTP, on ne relit que le début ; sur un même disque ordinaire, renommé : le même inode
+    if now[:2] != was[:2] or was[0] != "fichier" or any(a != b for a, b in zip(*same)) or \
+            len(now) == len(was) == 5 + len(same[0]) and now[-2] != was[-2]:
+        raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
+    return now
+
+
+def still_laid(made: dict, job: Optional[Job] = None):
+    """{chemin : son `mark` en le posant} : tous sont encore là, tels quels. Sinon OSError."""
+    fsinfo.look_again()
+    for path, was in made.items():
+        if job is not None:
+            job.check_cancel()
+        if mark(path) != was:
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
+
+
+def take_up(made: dict):
+    """Annulé, refusé : retire ce que nous avons posé, et rien d'autre. Un dossier arrivé sous ce nom partait avec tout son
+    contenu (rapport de Codex). Le serveur ne répond plus : le reste y est laissé, sans l'attendre pour chacun."""
+    for path, was in made.items():
+        try:
+            if mark(path) == was:
+                os.remove(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            break
+
+
+def retract(src: Gio.File, there: Gio.File) -> bool:
+    """Envoi arrêté ou refusé : retire ce morceau, si c'en est un, le début de src. Sinon, il est à qui a pris ce nom entre-temps
+    (rapport de Codex) : False. Lève une erreur si l'on ne peut pas le dire."""
+    now = last_look(there, {}, CUT_S)
+    if now[0] != "fichier":
+        return False
+    with Patience(CUT_S) as cancel:
+        if size := now[1]:
+            ours = ends(src, size, cancel)
+            if any(a[:size] != b for a, b in zip(ours, ends(there, size, cancel))):
+                return False
+        there.delete(cancel)
+    return True
 
 
 def ends(f: Gio.File, size: int, cancel: Gio.Cancellable) -> list:
@@ -1952,8 +2032,8 @@ class _Copier:
             # GIO peut échouer sur la source avant de vérifier la destination.
             # Sans octet transféré pour ce fichier, le nom peut appartenir à une autre copie.
             if not overwrite and self.done > base:
-                with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
-                    fdst.delete(limit)     # envoi interrompu : pas de fichier tronqué sur l'appareil
+                with contextlib.suppress(GLib.Error, OSError):
+                    retract(fsrc, fdst)    # envoi interrompu : pas de fichier tronqué sur l'appareil
             if e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) or self.job.cancelled:
                 raise Cancelled() from None
             raise OSError(errno.EIO, e.message) from None
@@ -1963,11 +2043,15 @@ class _Copier:
     def kept_whole(self, src: str, there: str):
         """Un outil a travaillé ici, sa sortie vient d'être envoyée : le serveur l'a-t-il en entier ? À demander avant que l'original
         cède sa place et que notre copie parte (rapport de Codex : 300 octets gardés sur 1000, sans une erreur, plus rien d'autre).
-        Une autre taille : relue, certains la disent mal."""
+        Une autre taille : relue, certains la disent mal. Jamais à travers un lien : posé à la place du document, il le faisait
+        disparaître, ou bouclait sur lui-même (rapport suivant)."""
         size = os.lstat(src).st_size
         try:
-            if last_look(_gio(there), {})[:2] == ("fichier", size):
+            now = last_look(_gio(there), {})
+            if now[:2] == ("fichier", size):
                 return
+            if now[0] != "fichier":
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"), there)
             with Patience(ANSWER_S) as cancel:
                 if same_bytes(_gio(src), _gio(there), cancel, size):
                     return
@@ -1997,14 +2081,16 @@ class _Copier:
             if self.tool:
                 self.kept_whole(src, tmp)
             trust, seen = self._look(tmp) or ("", OTHER)
+            if seen[0] in ("lien", "dossier", "spécial"):        # relire a pris du temps
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"), dst)
             self.job.check_cancel()
             (put or _rename_new)(tmp, dst)
         except _Taken:                           # ce nom caché est à un autre : nous n'y avons rien écrit
             unfinished.forget(tmp)
             raise
         except BaseException:
-            with contextlib.suppress(OSError):
-                os.remove(tmp)
+            with contextlib.suppress(OSError, GLib.Error):       # muet : `unfinished` s'en souvient
+                retract(_gio(src), _gio(tmp))
                 unfinished.forget(tmp)
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust, sent)
@@ -2607,7 +2693,7 @@ def workshop(dst: str, tag: str):
 
 def _carrier(tmp: str, there: str, size: int, job: Optional[Job]) -> Optional[_Copier]:
     """De quoi porter un fichier entre tmp, notre copie de travail, et there, sur un partage. None : tmp est à côté."""
-    if os.path.dirname(tmp) != WORK_DIR:
+    if os.path.dirname(tmp) != WORK_DIR or os.path.dirname(there) == WORK_DIR:
         return None
     copier = _Copier(job or Job("", None), None, size, 1, False)
     copier.current, copier.tool = os.path.basename(there), True
@@ -2660,7 +2746,8 @@ def pose(tmp: str, dst: str, job: Optional[Job] = None):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst) from None
     except Cancelled:
         if copier.copied:                    # annulé alors que l'envoi s'achevait : arrivé, il n'est plus voulu
-            os.remove(dst)
+            with contextlib.suppress(OSError, GLib.Error):
+                retract(_gio(tmp), _gio(dst))
         raise
     os.remove(tmp)
 
@@ -2671,6 +2758,8 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
     programme l'a encore ouvert pour y écrire (journal, téléchargement) : il continuerait dans l'ancien, déjà supprimé.
     Seul le contenu change : la sortie prend le groupe, les droits et les étiquettes de l'original."""
     dst, device = original.target, fsinfo.is_gvfs_device(original.target)
+    if not st.S_ISREG(os.lstat(tmp).st_mode):    # un lien prendrait la place du document
+        raise OSError(0, tr("Modifié depuis : laissé tel quel"), tmp)
     if not device:
         must_hold([tmp], job)                # d'abord : un fichier en lecture seule ne se vide plus sur le disque d'un NAS
         normal_mode(tmp, like=dst)

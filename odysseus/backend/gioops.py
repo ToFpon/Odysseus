@@ -24,7 +24,7 @@ from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
                       UMASK, Sent, _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
                       cut_short, expected, flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
-                      really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
+                      really_there, remake_home, retract, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
                       vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
@@ -505,8 +505,8 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                         # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
                         # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
                         if sent.last and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
-                            with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
-                                target.delete(limit)
+                            with contextlib.suppress(GLib.Error, OSError):
+                                retract(child, target)
                         raise
                     target = _real(target)
                     mark = sent.seal

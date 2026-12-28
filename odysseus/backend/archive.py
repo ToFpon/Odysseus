@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 from . import formats, fsinfo
 from ..i18n import ntr, tr
-from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay, settle_date,
+from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
                      normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
 SEVENZ_PROGRESS = ["-bsp1", "-bso0", "-bse1", "-y"]
@@ -662,39 +662,46 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # tar.*, gz… ne savent pas mettre à jour ; en 7z / zip, « a » modifiait sans question
         # l'archive existante (une sauvegarde…) : on garde les deux, comme Nautilus
         out = free_output(out, volumes=bool(o.volume_size))
-    from .fileops import place_new, placed, split_ext, trail, work_dir, work_name
+    from .fileops import WORK_DIR, discard, hidden_folder, laid, mark, place_new, placed, split_ext, trail, work_dir, work_name
     folder = os.path.dirname(os.path.abspath(out))
-    here, parts = work_dir(folder, big=True) != folder, None       # partage : tout est fait ici, puis envoyé
+    here = work_dir(folder, big=True) != folder       # partage : tout est fait ici, puis envoyé
     making, sending = (job.part(0, 0.5), job.part(0.5, 0.5)) if here else (job, job)
+
+    def bench() -> str:
+        """Où faire les volumes : écrits l'un après l'autre sous leurs vrais noms, le premier pouvait être échangé contre un
+        autre fichier avant la fin du dernier."""
+        return os.path.join(WORK_DIR if here else hidden_folder(out, "volumes"), os.path.basename(work_name(out, "archive", big=True)))
+
+    def tidy(work: str):
+        _drop(work)
+        if o.volume_size and not here:
+            discard(os.path.dirname(work))
     if fmt.engine == "7z":
         # nouvelle archive : écrite sous un nom temporaire puis posée sans écraser. Écrite sous son
         # nom final, une autre compression lancée en même temps vers ce nom y AJOUTAIT ses fichiers
-        # (« a » met à jour une archive existante). Volumes (.001…) : nommés par 7-Zip, à part.
-        fresh = o.update_mode == "new" and (here or not o.volume_size)
-        target = work_name(out, "archive", big=True) + split_ext(out)[1] if fresh else out
-        update = not fresh and os.path.exists(target)       # mise à jour voulue d'une archive existante
-        # restes d'une autre série de volumes (« nom.005 ») : pas à nous
-        stale = set(glob.glob(glob.escape(out) + ".*")) if o.volume_size and not fresh else ()
+        # (« a » met à jour une archive existante)
+        fresh = o.update_mode == "new" or bool(o.volume_size) and not any(map(os.path.lexists, (out, out + ".001")))
+        target = out if not fresh else bench() if o.volume_size else work_name(out, "archive", big=True) + split_ext(out)[1]
         try:
-            if update:
+            if not fresh and os.path.exists(target):          # mise à jour voulue d'une archive existante
                 text = _edit(job, target, lambda real: build_7z_create(sources, real, o)[1:], tr("Compression"))
+                made = {out: mark(out)}
             else:
                 text = making.run_tool(build_7z_create(sources, target, o), label=tr("Compression"))
-            if fresh and o.volume_size:
-                parts = _send_volumes(sending, target, out)
-            elif fresh:
-                out = place_new(target, out, sending)
+                if fresh and o.volume_size:
+                    made = _send_volumes(sending, target, out)
+                else:
+                    was = mark(target)
+                    if fresh:
+                        out = place_new(target, out, sending)
+                    made = {out: laid(was, out)}
+                trail(job).new_items += [placed(p) for p in made]
         finally:
             if fresh:
-                _drop(target)
+                tidy(target)
         # 7-Zip saute un fichier illisible avec un simple avertissement (code 1) : on le dit
         job.skipped_files = getattr(job, "skipped_files", []) + unreadable_from_7z(text)
-        if parts is None and o.volume_size and fmt.volumes:       # nommés par 7-Zip : « nom.001 »… et pas « nom »
-            from .tools import find_volumes
-            parts = [p for p in find_volumes(out + ".001") if p not in stale]
-        if not update:
-            trail(job).new_items += [placed(p) for p in parts or [out]]
-        _delete_sources_after(job, sources, o, out, states, parts)
+        _delete_sources_after(job, sources, o, out, states, made)
         return out
 
     tmp_out = work_name(out, "archive", big=True)   # jamais un « X.part » existant
@@ -727,29 +734,30 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                                  stdout=fout, stderr=subprocess.PIPE)
                 _compress(making, fin, comp, total)
             job.check_cancel()
-        if here and o.volume_size:
+        if o.volume_size:
             from .tools import split_file, parse_size
-            split_file(making, tmp_out, parse_size(o.volume_size), remove_original=True)
-            parts = _send_volumes(sending, tmp_out, out)
+            work = bench()
+            try:
+                os.rename(tmp_out, work)
+                split_file(making, work, parse_size(o.volume_size))
+                made = _send_volumes(sending, work, out)
+            except Cancelled:
+                raise                    # annuler : ni archive ni morceaux
+            except BaseException:
+                if not here:             # pas de place pour les morceaux : elle reste entière
+                    with contextlib.suppress(OSError):
+                        trail(job).new_items.append(placed(place_new(work, out)))
+                raise
+            finally:
+                tidy(work)
         else:
+            was = mark(tmp_out)
             out = place_new(tmp_out, out, sending)      # nom pris entre-temps : « nom (2) », jamais d'écrasement
+            made = {out: laid(was, out)}
     finally:
         _drop(tmp_out)
-    if o.volume_size and not parts:
-        from .tools import split_file, parse_size
-        settle_date(out)
-        whole = Original.read(out)
-        try:
-            parts = split_file(job, out, parse_size(o.volume_size), remove_original=True)
-        except BaseException as e:
-            if os.path.lexists(out) and Original.read(out) == whole:
-                if isinstance(e, Cancelled):               # annuler : ni archive ni morceaux
-                    os.remove(out)
-                else:                                      # pas de place pour les morceaux : elle reste entière
-                    trail(job).new_items.append(placed(out))
-            raise
-    trail(job).new_items += [placed(p) for p in parts or [out]]
-    _delete_sources_after(job, sources, o, out, states, parts)
+    trail(job).new_items += [placed(p) for p in made]
+    _delete_sources_after(job, sources, o, out, states, made)
     return out
 
 
@@ -764,19 +772,20 @@ def _drop(work: str):
             os.remove(volume)
 
 
-def _send_volumes(job: Job, work: str, out: str) -> list[str]:
-    """Volumes faits ici (work.001…), envoyés sur leur partage sous le nom out : tous, ou aucun."""
-    from .fileops import pose
+def _send_volumes(job: Job, work: str, out: str) -> dict:
+    """Volumes tout faits (work.001…), posés sous le nom out : tous, ou aucun. {chemin : ce qu'il est (`laid`)}."""
+    from .fileops import laid, mark, pose, still_laid, take_up
     from .tools import find_volumes
-    volumes, sent = find_volumes(work + ".001"), []
+    volumes, sent = find_volumes(work + ".001"), {}
     try:
         for i, volume in enumerate(volumes):
-            name = out + volume[len(work):]
+            name, was = out + volume[len(work):], mark(volume)
             pose(volume, name, job.part(i / len(volumes), 1 / len(volumes)))
-            sent.append(name)
+            sent[name] = laid(was, name)
+            job.progress((i + 1) / len(volumes), os.path.basename(name))
+        still_laid(sent, job)            # envoyer les autres a pris du temps, et il les faut tous
     except BaseException:
-        for name in sent:
-            _remove(name)
+        take_up(sent)
         raise
     return sent
 
@@ -801,28 +810,23 @@ def _keep_sources_reason(sources: list[str], o: CreateOptions, out: str) -> str:
     return ""
 
 
-def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str, states,
-                          parts: Optional[list[str]] = None):
+def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: str, states, made: dict):
     """« Supprimer après » : seulement une fois l'archive posée sous son vrai nom ET écrite sur le disque (coupure de
-    courant), et si elle contient TOUT. Les originaux vont à la corbeille : Ctrl+Z les rend."""
+    courant), et si elle contient TOUT. made : {ses fichiers : ce qu'ils étaient en arrivant (`laid`)}. Les originaux vont à la corbeille : Ctrl+Z les rend."""
     if not o.delete_after:
         return
     job.sources_kept, job.sources_kept_reason = True, _keep_sources_reason(sources, o, out)
     if job.sources_kept_reason or getattr(job, "skipped_files", []):
         return                       # l'archive ne contient pas forcément tout : on ne supprime rien, et on le dit
     from . import fileops
-    for p in parts or [out]:
-        settle_date(p)
-    outputs = {p: Original.read(p) for p in (parts or [out])}
     fileops.flush_to_disk(out)
-    fileops.must_hold(outputs, job)
+    fileops.must_hold(made, job)
     job.check_cancel()
     if states is None or _source_snapshot(job, sources) != states:
         job.sources_kept_reason = tr("Impossible de confirmer que les sources sont inchangées. "
                                      "Les originaux sont conservés.")
         return
-    for path, original in outputs.items():
-        original.check(path)
+    fileops.still_laid(made, job)
     try:
         left = fileops.throw(job, [os.path.abspath(s) for s in sources])
     except OSError as e:             # dossier protégé : l'archive est bonne, lui reste
@@ -836,7 +840,7 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
         _remove_sources(left, states)
         done.errors += [(s, tr("Modifié depuis : laissé tel quel")) for s in left if os.path.lexists(s)]
     if left:                         # partage réseau : supprimés pour de bon, l'archive en garde la seule copie
-        fileops.for_good(job, outputs, remove)
+        fileops.for_good(job, made, remove, made)
 
 
 def create_each(job: Job, sources: list[str], out_dir: str, o: CreateOptions) -> list[str]:
@@ -1213,16 +1217,6 @@ def _extract_raw(job: Job, archive: str, det, o: ExtractOptions, dest: str):
         job.run_tool(build_7z_extract(archive, dest, o), label=tr("Extraction"))
 
 
-def _remove(path: str):
-    if fsinfo.is_real_folder(path):
-        shutil.rmtree(path, ignore_errors=True)
-    else:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-
-
 def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool = False) -> str:
     """« Dossier intelligent » en une seule passe, sans lister d'abord (pour un tar.bz2, lister
     oblige à tout décompresser une première fois : long, sans progression, sans annulation).
@@ -1327,9 +1321,12 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         if getattr(job, "extract_skipped", False) or getattr(job, "skipped_links", []):
             job.archive_kept = True     # éléments ignorés ou liens que l'on n'a pas pu recréer
         else:
-            from .fileops import flush_to_disk, for_good, must_hold, placed, throw, trail
+            from .fileops import busy, check_ours, flush_to_disk, for_good, must_hold, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
             must_hold((place for _src, place in job.extract_copier.roots), job)
+            for _src, place in job.extract_copier.roots:         # encore là, et encore à nous
+                os.lstat(place)
+                check_ours(place)
             # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
             job.check_cancel()
             if volume_set(archive) != list(originals):
@@ -1344,8 +1341,12 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
                 for v in left:           # l'attente a pu être longue
                     originals[v].check(v)
                 for v in left:
-                    trail(job).thrown.append((placed(v), None))
-                    os.remove(v)
+                    with fsinfo.alone(v) as free:
+                        originals[v].check(v)                    # les autres volumes ont pu être longs à partir
+                        if not free:
+                            raise busy()
+                        trail(job).thrown.append((placed(v), None))
+                        os.remove(v)
             if left:                     # partage réseau : supprimée
                 for_good(job, [place for _src, place in job.extract_copier.roots], remove)
     return dest

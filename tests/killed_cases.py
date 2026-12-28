@@ -175,6 +175,24 @@ class Compress:
                                      archive.CreateOptions(fmt="7z", delete_after=True)))
 
 
+class Volumes(Compress):
+    """Pareil, en plusieurs volumes : une archive incomplète n'en a pas le nom."""
+    def go(here, there):
+        from odysseus.backend import archive
+        job(lambda j: archive.create(j, [f"{here}/Photos"], f"{here}/photos.7z",
+                                     archive.CreateOptions(fmt="7z", volume_size="150", delete_after=True)))
+
+
+class Split:
+    """Découper, puis supprimer l'original."""
+    def prepare(here, there):
+        pack(f"{here}/sac.7z", a="dans l'archive ", b="aussi ")
+
+    def go(here, there):
+        from odysseus.backend import tools
+        job(lambda j: tools.split_file(j, f"{here}/sac.7z", 100, remove_original=True))
+
+
 class AddToArchive:
     def prepare(here, there):
         pack(f"{here}/sac.7z", a="dedans ")
@@ -208,7 +226,7 @@ class Undo:
 
 
 OPS = {c.__name__: c for c in (Copy, CopyReplace, FolderReplace, MoveAway, MoveByGio, MoveReplace, MoveReplaceNas, Merge,
-                               Case, Round, Extract, Compress, AddToArchive, ReplaceText, Undo)}
+                               Case, Round, Extract, Compress, Volumes, Split, AddToArchive, ReplaceText, Undo)}
 
 
 # -- l'essai -----------------------------------------------------------------------------------------------------------

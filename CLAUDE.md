@@ -358,7 +358,18 @@ est déjà parti : notre copie va dans le dossier personnel. Extraction envoyée
 RÈGLE : ce qu'on LIT pour remplacer un fichier, en supprimer un, ou dire que deux sont pareils passe par `engine.blocks` / `whole`
 (ou `all_read`), jamais `f.read()` ni `shutil.copy2` / `copyfile` : F8, version gardée pour Ctrl+Z, liste de lecture, signets, photos,
 découpage (l'original partait), recollage, doublons, empreintes, compression (`relay`) ; `test_every_reader_reads_to_the_end`. LIMITE :
-ce que lit un AUTRE programme (tar, 7-Zip, ffmpeg, Ghostscript). Un dossier n'a pas de
+ce que lit un AUTRE programme (tar, 7-Zip, ffmpeg, Ghostscript).
+CE QU'UN OUTIL POSE EST RELEVÉ DÈS SON ARRIVÉE (rapport suivant de Codex, déjà là en 3.0.2) : `mark` avant (sous le nom caché), `laid`
+après (OSError si c'est déjà autre chose), `still_laid` avant qu'un original parte, `take_up` pour retirer les nôtres, et eux seuls.
+État, début et fin du contenu. Relevé à la fin, le fichier de 7 octets mis à la place du premier volume pendant l'envoi du deuxième
+passait pour le nôtre : archive inutilisable, originaux supprimés ; et « Annuler » faisait un rmtree du DOSSIER de quelqu'un qui
+avait pris ce nom. JAMAIS `os.remove` ni `rmtree` d'une sortie d'après son seul nom. Les volumes, ici aussi, naissent dans un dossier
+caché (`bench`) ou sous un nom caché (`split_file`), puis sont posés : 7-Zip les écrivait sous leurs vrais noms. `kept_whole`,
+`by_hidden_name`, `swap_in` : un lien à la place de notre copie est refusé AVANT d'être relu (il menait au document : « film → film »,
+Codex y tenait). Envoi refusé ou arrêté : `retract` ne retire que ce qui est le début de ce qu'on envoyait. Extraire puis supprimer :
+ce qu'on a sorti est encore là, et à nous (`check_ours`). LIMITE : même taille, même début, même fin que notre volume, posé à l'instant
+même. Voir `test_volume_replaced_while_the_next_arrives`, `test_cancel_spares_what_took_our_place`, `test_split_volume_replaced`,
+`test_link_in_place_of_our_copy`, `test_refused_sending_spares_what_took_our_place`, `test_extracted_folder_replaced`. Un dossier n'a pas de
 taille : comparer `seen[:2]`, jamais `seen[1]` seul (`test_folder_for_a_moment`). Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
@@ -614,7 +625,7 @@ l'utilisateur → jamais jeté : sa place, sinon l'autre nom, sinon « (2) ». `
 autres sont à un autre PC qui copie en ce moment. Disque absent, NAS éteint (un dossier illisible n'est pas vide) : une autre
 fois, un an au plus. Travail hors d'une tâche (`Job`) : l'entourer de `unfinished.task()`, sinon le carnet reste ouvert
 (`images.write_safely`). Nouvelle opération qui pose un nom caché → l'ajouter à `tests/killed_cases.py`, qui tue Odysseus
-(strace) à CHAQUE étape de chacune : 15 opérations, plus de 300 arrêts, une minute. Anciens restes, chez quelqu'un d'une version
+(strace) à CHAQUE étape de chacune : 17 opérations, plus de 350 arrêts, une minute. Anciens restes, chez quelqu'un d'une version
 d'avant : `find ~ -name '.odysseus-*'`, à regarder à la main. Une opération qui dure retient aussi la veille et la fermeture de la
 session, comme Nautilus (`app._stay_awake`).
 Coupure de courant (le cache du noyau est perdu, pas seulement le processus) : un original n'est
