@@ -3418,7 +3418,8 @@ class Marathon:
         files = [f for f in originals if os.path.isfile(f)]
         for path in rnd.sample(files, min(len(files), rnd.choice([0, 1, 1, 2]))):
             program = None
-            if rnd.random() < 0.6:
+            # ouvert par un programme de ce PC : sur un NAS, le noyau n'en sait rien (limite écrite dans CLAUDE.md)
+            if rnd.random() < 0.6 and fsinfo.trust(path) != "network":
                 with opened(path), contextlib.suppress(OSError):
                     program = open(path, "r+", encoding="utf-8")            # avant le déplacement, ou depuis
             todo.append((rnd.randint(1, 2 * len(files) + 2), path, program))
