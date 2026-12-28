@@ -698,8 +698,8 @@ class BackendTest(unittest.TestCase):
             fh.write("à effacer\n")
         real_iter = tools.iter_files
 
-        def swap_after_listing(paths):
-            out = real_iter(paths)  # le fichier est encore un vrai fichier ici…
+        def swap_after_listing(paths, **how):
+            out = real_iter(paths, **how)  # le fichier est encore un vrai fichier ici…
             os.remove(victim)
             os.symlink(target, victim)  # … puis un lien vers la cible prend sa place
             return out
@@ -929,6 +929,74 @@ class AuditArchiveTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_link_stays_a_link_in_every_format(self):
+        """Un dossier contient un raccourci vers un document privé, ailleurs : TAR et WIM emportaient le document (rapport de
+        Codex)."""
+        with open(os.path.join(self.root, "privé"), "w") as f:
+            f.write("SECRET" * 20)
+        os.symlink("../privé", os.path.join(self.src, "lien"))
+        for fmt in "7z", "zip", "tar", "wim", "tar.gz":
+            with self.subTest(fmt):
+                out = os.path.join(self.root, "sac." + fmt)
+                run(lambda j: archive.create(j, [self.src], out, archive.CreateOptions(fmt=fmt)))
+                with self.assertRaises(FileNotFoundError):       # la cible, hors de l'archive, n'y est pas
+                    dest = os.path.join(self.root, "sorti " + fmt)
+                    run(lambda j: archive.extract(j, out, archive.ExtractOptions(dest=dest, subfolder="never")))
+                    self.assertTrue(os.path.islink(os.path.join(dest, "proj/lien")) or not os.path.lexists(os.path.join(dest, "proj/lien")))
+                    os.stat(os.path.join(dest, "proj/lien"))
+
+    def test_names_that_look_like_patterns(self):
+        """« image?.txt » emportait aussi image1.txt ; « sac?.zip » faisait extraire, et relire, sac1.zip ; et les exclusions
+        voulues restent des motifs (rapport de Codex)."""
+        import subprocess
+        for name in "image1.txt", "image?.txt", "photo*.txt", "photos.txt", "x.log":
+            with open(os.path.join(self.src, name), "w") as f:
+                f.write(name)
+        os.mkdir(os.path.join(self.src, "d*"))
+        for name in "a.log", "a.txt":
+            shutil.copy(os.path.join(self.src, "x.log"), os.path.join(self.src, "d*", name))
+        sources = [os.path.join(self.src, n) for n in ("image?.txt", "photo*.txt", "d*")]
+        for fmt in "7z", "zip", "tar", "wim", "tar.gz":
+            for excludes in [], ["*.log"]:
+                with self.subTest(fmt=fmt, excludes=excludes):
+                    out = run(lambda j: archive.create(j, sources, os.path.join(self.root, "sac." + fmt), archive.CreateOptions(
+                        fmt=fmt, excludes=excludes)))
+                    self.assertEqual(sorted(e.path for e in archive.list_archive(out).entries),
+                                     sorted(["d*", "d*/a.txt", "image?.txt", "photo*.txt"] + (["d*/a.log"] if not excludes else [])))
+        for n, text in ("1", "autre"), ("?", "le bon"):
+            with open(os.path.join(self.root, "dans" + n), "w") as f:
+                f.write(text)
+            subprocess.run(["7z", "a", "-spd", "z.zip", "dans" + n], cwd=self.root, check=True, stdout=subprocess.DEVNULL)
+            os.rename(os.path.join(self.root, "z.zip"), os.path.join(self.root, f"lot{n}.zip"))
+        lot, dest = os.path.join(self.root, "lot?.zip"), os.path.join(self.root, "dehors")
+        self.assertEqual([e.path for e in archive.list_archive(lot).entries], ["dans?"])
+        run(lambda j: archive.extract(j, lot, archive.ExtractOptions(dest=dest, subfolder="never")))
+        self.assertEqual(os.listdir(dest), ["dans?"])
+        with open(os.path.join(self.root, "lot1.zip"), "w") as f:
+            f.write("abîmé")
+        run(lambda j: archive.test(j, lot))
+
+    def test_braces_in_the_name(self):
+        """« sac{tof}.zip » : KeyError à l'extraction (rapport de Codex) ; de même pour un dossier, et pour chaque sorte de volumes."""
+        folder = os.path.join(self.root, "Lot {0} {tof}")
+        os.mkdir(folder)
+        for fmt, volume in ("zip", ""), ("7z", "300"), ("tar.gz", "300"), ("tar", ""):
+            with self.subTest(fmt=fmt, volume=volume):
+                with open(os.path.join(self.src, "gros"), "wb") as f:
+                    f.write(os.urandom(700))
+                out = os.path.join(folder, "sac{tof}{}." + fmt)
+                run(lambda j: archive.create(j, [self.src], out, archive.CreateOptions(fmt=fmt, volume_size=volume)))
+                first, dest = out + ".001" * bool(volume), os.path.join(self.root, "sorti {x}" + fmt)
+                if fmt == "tar.gz":
+                    first = run(lambda j: tools.join_files(j, first))
+                run(lambda j: archive.extract(j, first, archive.ExtractOptions(dest=dest, subfolder="never", delete_after=True)))
+                self.assertEqual((sorted(os.listdir(dest + "/proj")), os.path.exists(first)), (["garde.txt", "gros", "important.log"], False))
+        for names in ["a{x}.part1.rar", "a{x}.part2.rar"], ["b{x}.rar", "b{x}.r00"], ["c{x}.z01", "c{x}.zip"]:
+            for name in names:
+                open(os.path.join(folder, name), "w").close()
+            asked = next(n for n in names if n.endswith(("1.rar", "b{x}.rar", ".zip")))
+            self.assertEqual(archive.volume_set(os.path.join(folder, asked)), [os.path.join(folder, n) for n in names])
 
     def test_compress_rechecks_output_before_deleting_sources(self):
         from pathlib import Path

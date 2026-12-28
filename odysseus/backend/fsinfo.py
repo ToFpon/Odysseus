@@ -565,6 +565,24 @@ def walk(top: str, topdown: bool = True, onerror: Optional[Callable] = None):
         todo += [(os.path.join(folder, name), None) for name in reversed(dirs)]
 
 
+def tree(top: str) -> tuple[list, list]:
+    """(dossiers, tout le reste) de top, lui compris, pour dire plus tard « rien n'a changé ». Un dossier illisible est une erreur :
+    oublié de l'inventaire, il pouvait se vider sans que personne le voie, et l'archive partait (rapport de Codex)."""
+    if not stat.S_ISDIR(os.lstat(top).st_mode):
+        return [], [top]
+
+    def unreadable(e):
+        raise e
+    folders, files, due = [], [], {top}
+    for root, dirs, names in walk(top, onerror=unreadable):
+        folders.append(root)
+        due.update(os.path.join(root, name) for name in dirs)
+        files += [os.path.join(root, name) for name in names]
+    if lost := due.difference(folders):              # échangé contre un raccourci pendant ce temps
+        raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), min(lost))
+    return folders, files
+
+
 GVFS_DEVICES = ("mtp:", "gphoto2:", "afc:")     # téléphones (MTP), appareils photo (PTP), iPhone
 
 

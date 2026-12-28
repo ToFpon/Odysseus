@@ -384,6 +384,20 @@ bout à bout) → tout reste, et c'est dit (LIMITE : un vrai tar découpé qui f
 les chemins par élément posé : jamais une boucle sur tout dans une boucle sur chacun (5 000 fichiers à plat : 2,7 s → 0,5).
 Voir `test_last_volume_gone_or_changed`, `test_volumes_still_made`, `test_volume_that_may_be_another`,
 `test_extracted_while_7zip_looks`, `test_last_byte_of_a_file_at_the_top`.
+RELUE CONTRE LES ORIGINAUX (rapport suivant de Codex). « Supprimer après compression » : l'archive est relue avant d'être posée, dans
+tous les formats, volumes ou pas (`archive._whole`). 7z, ZIP, WIM : `7z t`. TAR, TAR.*, GZ… : comparés aux originaux octet par octet
+(`_same_inside`, tarfile en flux), car un TAR n'a AUCUNE somme de contrôle de son contenu, et 7-Zip le dit bon même abîmé. Abîmée → rien
+n'est posé ; un nom manque ou n'est pas reconnu (prise de réseau, archive complétée qui a deux mots de passe) → tout reste, et c'est
+dit (`sources_doubt`). Coûte une lecture de l'archive, seulement avec cette option.
+Extraire puis supprimer : `fsinfo.tree` pour tout inventaire dont dépend une suppression, jamais `walk` sans `onerror` : un dossier
+illisible y est une ERREUR (oublié, il pouvait se vider), et les dossiers vides comptent. NAS : relevé avant ET après avoir fixé les
+dates, seule la date a pu changer. Partage de la barre latérale : ce qui est arrivé est comparé à ce qu'on a envoyé tant qu'on l'a
+encore (`_note_contents(copies=)`) ; mille X valaient mille A. LIMITE : début et fin seulement ; une extraction simple ne le fait pas.
+7-ZIP PREND TOUT NOM POUR UN MOTIF : « image?.txt » emportait image1.txt, extraire « sac?.zip » ouvrait aussi sac1.zip → `-spd` partout ;
+à la création, `-iw-!NOM`, car `-spd` prend aussi à la lettre les exclusions voulues. `-snl` dans TOUS les formats : TAR et WIM
+emportaient le document visé par un lien. Jamais `.format()` sur un chemin (« sac{tof}.zip » : KeyError). `test_changed_while_dates_settle`,
+`test_server_keeps_other_bytes`, `test_folder_not_read_in_the_inventory`, `test_archive_reread_against_the_originals`,
+`test_link_stays_a_link_in_every_format`, `test_names_that_look_like_patterns`, `test_braces_in_the_name`.
 CE QU'UN OUTIL POSE EST RELEVÉ DÈS SON ARRIVÉE (rapport suivant de Codex, déjà là en 3.0.2) : `mark` avant (sous le nom caché), `laid`
 après (OSError si c'est déjà autre chose), `still_laid` avant qu'un original parte, `take_up` pour retirer les nôtres, et eux seuls.
 État, début et fin du contenu. Relevé à la fin, le fichier de 7 octets mis à la place du premier volume pendant l'envoi du deuxième

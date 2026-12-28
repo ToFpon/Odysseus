@@ -6356,3 +6356,6 @@ msgstr "Eine nummerierte Datei daneben gehört möglicherweise nicht dazu."
 
 msgid "L'archive produite est incomplète ou abîmée : rien n'a été supprimé"
 msgstr "Das erstellte Archiv ist unvollständig oder beschädigt: Es wurde nichts gelöscht"
+
+msgid "L'archive ne contient peut-être pas tout, tel quel : les originaux sont conservés."
+msgstr "Das Archiv enthält möglicherweise nicht alles unverändert: Die Originale wurden behalten."

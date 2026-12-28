@@ -5962,3 +5962,6 @@ msgstr "Um ficheiro numerado ao lado talvez não faça parte dele."
 
 msgid "L'archive produite est incomplète ou abîmée : rien n'a été supprimé"
 msgstr "O arquivo criado está incompleto ou danificado: nada foi eliminado"
+
+msgid "L'archive ne contient peut-être pas tout, tel quel : les originaux sont conservés."
+msgstr "O arquivo pode não conter tudo exatamente como estava: os originais foram mantidos."

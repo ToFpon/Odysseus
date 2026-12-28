@@ -99,11 +99,15 @@ HASH_FILE_EXT = {"MD5": "md5", "SHA-1": "sha1", "SHA-224": "sha224", "SHA-256": 
                  "SHA3-512": "sha3-512", "BLAKE2b": "b2", "BLAKE2s": "b2s", "CRC32": "sfv"}
 
 
-def iter_files(paths: Iterable[str]) -> list[str]:
+def iter_files(paths: Iterable[str], complete: bool = False) -> list[str]:
+    """complete : un dossier illisible est une erreur, au lieu d'être passé sous silence."""
+    def unreadable(e):
+        if complete:
+            raise e
     out = []
     for p in paths:
         if fsinfo.is_real_folder(p):
-            for root, dirs, files in fsinfo.walk(p):
+            for root, dirs, files in fsinfo.walk(p, onerror=unreadable):
                 dirs.sort()
                 for f in sorted(files):
                     fp = os.path.join(root, f)
@@ -304,7 +308,7 @@ def verify_hash_file(job: Job, checksum_file: str) -> list[dict]:
 def secure_delete(job: Job, paths: list[str], passes: int = 3, zero_last: bool = True) -> int:
     """Écrase le contenu (aléatoire, puis zéros), renomme puis supprime. Ne suit jamais un lien symbolique."""
     paths = top_sources(paths)          # un dossier et son contenu choisis ensemble : une seule fois chacun
-    files = iter_files(paths)
+    files = iter_files(paths, complete=True)
     total = sum(os.path.getsize(f) for f in files) * max(1, passes) or 1
     done = 0
     for f in files:
@@ -664,7 +668,7 @@ def compare_files(job: Job, a: str, b: str) -> CompareResult:
 def compare_folders(job: Job, a: str, b: str) -> dict:
     def index(root):
         out = {}
-        for f in iter_files([root]):
+        for f in iter_files([root], complete=True):
             out[os.path.relpath(f, root)] = f
         return out
     ia, ib = index(a), index(b)

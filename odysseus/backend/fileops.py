@@ -89,6 +89,7 @@ class Result:
     trash_uris: dict = field(default_factory=dict)  # mise à la corbeille : chemin d'origine -> URI trash:///
     # arrêtée en route par « Annuler », ce qu'il lui restait à faire : chemins, (ancien, nouveau), (place, URI trash:///)
     left: list = field(default_factory=list)
+    copies: dict = field(default_factory=dict)       # extraction faite ici, puis envoyée : {fait ici : arrivé là-bas}
     liar: str = ""                                   # clé, disque USB qui n'a pas rendu ce qu'on lui avait confié
     aside: list = field(default_factory=list)        # originaux à la corbeille, le temps que le serveur ait tout écrit (`let_go`)
 
@@ -1017,12 +1018,13 @@ def must_hold(made: Iterable[str], job: Optional[Job] = None):
     gardé. NAS Windows (SMB) : 7-Zip et les autres n'y mettent rien sur le disque du serveur, qui le fait quand il veut, une
     demi-minute plus tard ; courant coupé là-bas, l'archive était vide, et les originaux supprimés."""
     made = list(made)
-    if name := liar(made):
+    inside = [f for p in made for f in fsinfo.tree(p)[1]]        # un dossier illisible n'est pas vérifié
+    if name := liar(inside):
         raise OSError(0, tr("« {0} » ne garde pas ce qu'on lui confie").format(name))
     if made and fsinfo.is_mounted_samba(os.path.dirname(made[0]) + "/"):
         if job is not None:
             job.progress(None, tr("Vérification du support…"))
-        for p in _files(made):
+        for p in inside:
             if job is not None:
                 job.check_cancel()
             if st.S_ISREG(os.lstat(p).st_mode):
@@ -1035,7 +1037,7 @@ def for_good(job: Job, made: Iterable[str], remove: Callable[[], None], marks: O
     """remove() supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
     Sur un NAS de la barre latérale, qui ne l'a peut-être encore qu'en mémoire (`fsinfo.unsure`) : à la fin de la tâche, une
     fois pour toutes ses étapes (`leave`). marks : relevés dès leur arrivée (`laid`)."""
-    made = list(_files(made))
+    made = [f for p in made for f in fsinfo.tree(p)[1]]
     if made and fsinfo.unsure(made[0]):
         job.shared.setdefault("leaving", []).append((marks if marks and fsinfo.is_gvfs(made[0]) else _marks(job, made), remove))
     else:
@@ -1499,19 +1501,8 @@ def take_out(top: str, seen: dict):
 def snapshot(path: str) -> dict:
     """{chemin sous path (« » : lui-même, « /a/b ») : état} de tout ce que contient path, comparé avant de
     supprimer un original copié d'un bloc."""
-    trust = _trust(path)
-    if not fsinfo.is_real_folder(path):
-        return {"": _state(path, trust)}
-
-    def unreadable(e):
-        raise e
-    out = {}
-    for root, _dirs, files in fsinfo.walk(path, onerror=unreadable):
-        out[root[len(path):]] = FOLDER
-        for name in files:
-            p = os.path.join(root, name)
-            out[p[len(path):]] = _state(p, trust)
-    return out
+    trust, (folders, files) = _trust(path), fsinfo.tree(path)
+    return {p[len(path):]: FOLDER for p in folders} | {p[len(path):]: _state(p, trust) for p in files}
 
 
 class _Copier:
@@ -3508,6 +3499,8 @@ def transfer(job: Job, sources: list[str], dest_dir: str, ask: Asker, move: bool
         _transfer(job, sources, dest_dir, move, res, dest_dev, direct, copier)
         if ours and copier.gio_device:           # l'archive sera peut-être supprimée après
             copier.errors.extend(copier.lost_there())
+        if ours:
+            res.copies = {src: c.dst for src, c in copier.copied.items()}
     finally:
         parts, tops, folders = _follow_copied(copier) if move else ([], [], [])
         res.moved.extend(parts)

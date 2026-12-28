@@ -1151,8 +1151,8 @@ class InterruptedMoveTest(Supports):
                     self.write(self.src, inside + "a", data="x" * (128 << 10))
                     subprocess.run(["tar", "-cf", f"{self.disk}/sac.tar", inside[:-1] or "a"], cwd=self.src, check=True)
 
-                    def noted(job, o, tmp):
-                        note(job, o, tmp)
+                    def noted(job, o, tmp, *a):
+                        note(job, o, tmp, *a)
                         if when == "avant":
                             touch(f"{tmp}/{inside}a", where)
 
@@ -1202,6 +1202,146 @@ class InterruptedMoveTest(Supports):
                 gone = way in ("ajout", "rien")
                 self.assertEqual((job.state, os.path.exists(f"{self.disk}/sac.tar")), ("done", False) if gone else ("failed", True),
                                  job.error)
+
+    def extracted(self, kind="firm", gvfs=False, sent=False, patches=()):
+        """Extrait Lot (sous/a, 1000 octets ; b ; vide/) d'un tar, puis le supprime. gvfs : disk est un partage de la barre latérale ;
+        sent : fait ici, puis envoyé."""
+        shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+        self.write(self.src, "Lot/sous/a", data="A" * 1000), self.write(self.src, "Lot/b", data="y"), os.mkdir(f"{self.src}/Lot/vide")
+        subprocess.run(["tar", "-cf", f"{self.disk}/sac.tar", "Lot"], cwd=self.src, check=True)
+        with contextlib.ExitStack() as mocks:
+            for p in (mock.patch.object(fsinfo, "trust", lambda _p: kind), mock.patch.object(fileops, "_trust", lambda _p: kind),
+                      mock.patch.object(fileops, "outwait", lambda *_a: None),
+                      mock.patch.object(fsinfo, "is_gvfs", lambda p: gvfs and p.startswith(self.disk)),
+                      mock.patch.object(fsinfo, "answers_late", lambda p: sent and p.startswith(self.disk)), *patches):
+                mocks.enter_context(p)
+            job = Job("", lambda j: (archive.extract(j, f"{self.disk}/sac.tar", archive.ExtractOptions(delete_after=True)),
+                                     fileops.leave(j))).run_sync()
+        return job, os.path.exists(f"{self.disk}/sac.tar")
+
+    def test_changed_while_dates_settle(self):
+        """NAS : le contenu extrait est relevé, ses dates fixées, puis relevé encore ; réduit, disparu ou réécrit entre les deux, il
+        passait pour bon, et l'archive partait (rapport de Codex)."""
+        def rewritten(path):
+            with open(path, "w") as fh:
+                fh.write("X" * 1000)
+        for way, act in {"réduit": lambda p: os.truncate(p, 7), "disparu": os.remove, "réécrit": rewritten, "rien": lambda _p: None,
+                         "dossier": lambda p: shutil.rmtree(os.path.dirname(p)),
+                         "dossier vide": lambda p: os.rmdir(os.path.dirname(os.path.dirname(p)) + "/vide")}.items():
+            with self.subTest(way):
+                settle, done = archive.settle_date, []
+
+                def settling(path, act=act):
+                    settle(path)
+                    if path.endswith("/sous/a"):
+                        done.append(act(path))
+                job, kept = self.extracted("network", patches=[mock.patch.object(archive, "settle_date", settling)])
+                self.assertEqual((job.state, kept, len(done)), ("done", False, 1) if way == "rien" else ("failed", True, 1), job.error)
+
+    def test_server_keeps_other_bytes(self):
+        """Extraction envoyée à un partage : mille A partis, mille X gardés là-bas, ou un dossier vide de moins ; seule la taille était
+        regardée (rapport de Codex). Changé juste après l'envoi : pareil."""
+        send, lost = fileops._Copier.send, fileops._Copier.lost_there
+
+        def spoil(path, way):
+            if way == "dossier vide":
+                os.rmdir(os.path.dirname(os.path.dirname(path)) + "/vide")
+            elif way != "rien":
+                with open(path, "w") as fh:
+                    fh.write("X" * way)
+        for way, when in itertools.product((1000, 7, "dossier vide", "rien"), ("envoi", "après")):
+            with self.subTest(way=way, when=when):
+                dst = []
+
+                def sending(copier, src, there, overwrite=False):
+                    sent = send(copier, src, there, overwrite)
+                    if there.endswith("/sous/a"):
+                        dst.append(there)
+                        if when == "envoi" and way != "dossier vide":
+                            spoil(there, way)
+                    return sent
+
+                def looked(copier):
+                    if when == "envoi" and way == "dossier vide":
+                        spoil(dst[0], way)
+                    missing = lost(copier)
+                    if when == "après":
+                        spoil(dst[0], way)
+                    return missing
+                job, kept = self.extracted("network", True, True, [mock.patch.object(fileops._Copier, "send", sending),
+                                                                   mock.patch.object(fileops._Copier, "lost_there", looked)])
+                self.assertTrue(dst)
+                self.assertEqual((job.state, kept), ("done", False) if way == "rien" else ("failed", True), job.error)
+
+    def test_folder_not_read_in_the_inventory(self):
+        """Erreur de lecture d'un sous-dossier pendant l'inventaire : il était oublié, son contenu pouvait changer, et l'archive
+        partait. Et un dossier vide disparu ne se voyait pas (rapport de Codex)."""
+        scandir, note, flush = os.scandir, archive._note_contents, fileops.flush_to_disk
+        for way, gvfs, kind in itertools.product(("illisible", "vide disparu", "rien"), (False, True), ("firm", "network")):
+            with self.subTest(way, gvfs=gvfs, kind=kind):
+                noting = []
+
+                def scanning(path):
+                    if noting and way == "illisible" and str(path).endswith("/sous"):
+                        noting.clear()
+                        raise OSError(errno.EIO, os.strerror(errno.EIO), path)
+                    return scandir(path)
+
+                def noted(*a):
+                    noting.append(1)
+                    note(*a)
+                    noting.clear()
+
+                def later(path):
+                    flush(path)
+                    if way == "vide disparu":
+                        os.rmdir(f"{self.disk}/Lot/vide")
+                    elif way == "illisible" and os.path.exists(f"{self.disk}/Lot/sous/a"):
+                        os.truncate(f"{self.disk}/Lot/sous/a", 7)
+                job, kept = self.extracted(kind, gvfs, patches=[mock.patch.object(os, "scandir", scanning), mock.patch.object(
+                    archive, "_note_contents", noted), mock.patch.object(fileops, "flush_to_disk", later)])
+                self.assertEqual((job.state, kept), ("done", False) if way == "rien" else ("failed", True), job.error)
+
+    def test_archive_reread_against_the_originals(self):
+        """Un octet abîmé dans l'archive avant que personne ne l'ait relevée. 7-Zip le voit dans un 7z ou un ZIP, jamais dans un TAR,
+        qui n'a pas de somme de contrôle : les originaux partaient (rapport de Codex). Tous les formats, volumes ou pas."""
+        mark, find = fileops.mark, tools.find_volumes
+        for fmt, volume, damage in itertools.product(("7z", "zip", "tar", "wim", "tar.gz", "tar.zst", "gz"), ("", "2048"), (True, False)):
+            if fmt == "wim" and volume or fmt == "tar.zst" and not shutil.which("zstd"):
+                continue
+            with self.subTest(fmt=fmt, volume=volume, damage=damage):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                self.write(self.src, "Lot/petit", data="a")
+                with open(f"{self.src}/Lot/gros", "wb") as fh:
+                    fh.write(os.urandom(10000))
+                os.symlink("petit", f"{self.src}/Lot/lien"), os.mkdir(f"{self.src}/Lot/vide")
+                source, done = f"{self.src}/Lot/gros" if fmt == "gz" else f"{self.src}/Lot", []
+
+                def spoil(path, at):
+                    if damage and not done:
+                        with open(path, "r+b") as fh:
+                            fh.seek(at)
+                            byte = fh.read(1)
+                            fh.seek(at)
+                            fh.write(bytes([byte[0] ^ 1]))
+                    done.append(path)
+
+                def marked(path):                # juste avant son premier relevé
+                    if not volume or fmt[-2:] in ("gz", "st"):
+                        spoil(path, 5000)
+                    return mark(path)
+
+                def volumes(first):
+                    if fmt in ("7z", "zip", "tar"):
+                        spoil(first[:-1] + "2", 0)
+                    return find(first)
+                with mock.patch.object(fileops, "mark", marked), mock.patch.object(tools, "find_volumes", volumes), \
+                        mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                    job = Job("", lambda j: archive.create(j, [source], f"{self.disk}/sac.{fmt}", archive.CreateOptions(
+                        fmt=fmt, volume_size=volume, delete_after=True))).run_sync()
+                self.assertTrue(done)
+                self.assertEqual((job.state, os.path.exists(source), bool(os.listdir(self.disk))),
+                                 ("failed", True, False) if damage else ("done", False, True), job.error)
 
     def test_extracted_folder_replaced(self):
         """Extraire, puis supprimer l'archive : ce qu'on en a sorti a disparu, ou un autre en a pris le nom, avant qu'elle parte."""

@@ -10,6 +10,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import tarfile
 import tempfile
 import threading
 import time
@@ -330,7 +331,7 @@ def list_archive(path: str, password: Optional[str] = None, job: Optional[Job] =
         e = Entry(det.inner_name or "contenu", size=None, packed=size,
                   modified=datetime.fromtimestamp(os.path.getmtime(path)))
         return ArchiveListing(path, [e], {"Type": det.stream, "Physical Size": str(size)}, "stream")
-    argv = [_7z(), "l", "-slt", "-sccUTF-8"] + _pw_args(password) + ["--", path]
+    argv = [_7z(), "l", "-slt", "-sccUTF-8", "-spd"] + _pw_args(password) + ["--", path]
     job.commands.append(quote_cmd(argv))
     proc = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
     text = proc.stdout.decode("utf-8", "surrogateescape") + proc.stderr.decode("utf-8", "replace")
@@ -417,11 +418,11 @@ def build_7z_create(sources: list[str], out: str, o: CreateOptions) -> list[str]
         argv.append("-uq0")      # supprime de l'archive ce qui n'existe plus sur disque
     elif o.update_mode == "fresh":
         argv.append("-ur0")      # ne met à jour que les fichiers déjà présents
+    # liens symboliques stockés comme liens, dans TOUS les formats : suivis, un lien « up -> .. » ou vers / faisait archiver le disque
+    # entier, en boucle ; et un TAR, un WIM emportaient le document privé que l'un d'eux visait (rapport de Codex)
+    argv.append("-snl")
     if fmt.key in ("7z", "zip"):
         argv.append(f"-mx={o.level}")
-        # liens symboliques stockés comme liens (comme tar) : suivis, un lien « up -> .. » ou vers / faisait
-        # archiver le disque entier, en boucle
-        argv.append("-snl")
     if o.method and fmt.methods:
         if fmt.key == "7z":
             argv.append(f"-m0={o.method}")
@@ -457,9 +458,13 @@ def build_7z_create(sources: list[str], out: str, o: CreateOptions) -> list[str]
     if o.extra_args.strip():
         import shlex
         argv += shlex.split(o.extra_args)
-    argv += ["-sccUTF-8", "-scsUTF-8"] + SEVENZ_PROGRESS + ["--", out]
-    argv += [os.path.abspath(s).rstrip("/") for s in sources]
-    return argv
+    names = [os.path.abspath(s).rstrip("/") for s in sources]
+    if any(c in name for name in names for c in "?*"):
+        # « image?.txt » est un nom, pas un motif : il emportait aussi image1.txt (rapport de Codex). Pas « -spd », qui prend
+        # aussi à la lettre les exclusions voulues (« *.log »)
+        argv += ["-iw-!" + name for name in names]
+        names = []
+    return argv + ["-sccUTF-8", "-scsUTF-8"] + SEVENZ_PROGRESS + ["--", out] + names
 
 
 def build_tar_create(sources: list[str], o: CreateOptions) -> tuple[list[str], list[str]]:
@@ -665,13 +670,18 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # tar.*, gz… ne savent pas mettre à jour ; en 7z / zip, « a » modifiait sans question
         # l'archive existante (une sauvegarde…) : on garde les deux, comme Nautilus
         out = free_output(out, volumes=bool(o.volume_size))
-    from .fileops import WORK_DIR, discard, hidden_folder, laid, mark, place_new, placed, split_ext, trail, work_dir, work_name
+    from .fileops import WORK_DIR, discard, hidden_folder, laid, mark, place_new, placed, split_ext, still_laid, trail, work_dir, work_name
     folder = os.path.dirname(os.path.abspath(out))
     here = work_dir(folder, big=True) != folder       # partage : tout est fait ici, puis envoyé
     making, sending = (job.part(0, 0.5), job.part(0.5, 0.5)) if here else (job, job)
     testing = making
-    if fmt.engine == "7z" and o.volume_size and o.delete_after:
+    if states is not None or fmt.engine == "7z" and o.volume_size:
         making, testing = making.part(0, 0.8), making.part(0.8, 0.2)
+
+    def prove(files: list, states, known: bool = True):
+        """Relue, elle rend tout ce qu'on lui a confié ; sinon les originaux restent."""
+        if not known or not _whole(testing, files, o, sources, states):
+            job.sources_doubt = tr("L'archive ne contient peut-être pas tout, tel quel : les originaux sont conservés.")
 
     def bench() -> str:
         """Où faire les volumes : écrits l'un après l'autre sous leurs vrais noms, le premier pouvait être échangé contre un
@@ -692,12 +702,22 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             if not fresh and os.path.exists(target):          # mise à jour voulue d'une archive existante
                 text = _edit(job, target, lambda real: build_7z_create(sources, real, o)[1:], tr("Compression"))
                 made = {out: mark(out)}
+                if states is not None:
+                    try:
+                        prove([out], states)
+                    except ToolError:        # ce qu'elle contenait déjà a peut-être un autre mot de passe
+                        prove([out], states, known=False)
             else:
                 text = making.run_tool(build_7z_create(sources, target, o), label=tr("Compression"))
+                if unreadable_from_7z(text):
+                    states = None            # il y manque quelque chose : rien ne partira, inutile de la relire
                 if fresh and o.volume_size:
-                    made = _send_volumes(sending, target, out, check=lambda first: _whole(testing, first, o))
+                    made = _send_volumes(sending, target, out, check=lambda volumes: prove(volumes, states))
                 else:
                     was = mark(target)
+                    if states is not None:
+                        prove([target], states)
+                        still_laid({target: was}, job)
                     if fresh:
                         out = place_new(target, out, sending)
                     made = {out: laid(was, out)}
@@ -740,6 +760,10 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                                  stdout=fout, stderr=subprocess.PIPE)
                 _compress(making, fin, comp, total)
             job.check_cancel()
+        was = mark(tmp_out)
+        if states is not None and not getattr(job, "skipped_files", []):
+            prove([tmp_out], states)
+            still_laid({tmp_out: was}, job)
         if o.volume_size:
             from .tools import split_file, parse_size
             work = bench()
@@ -758,7 +782,6 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             finally:
                 tidy(work)
         else:
-            was = mark(tmp_out)
             out = place_new(tmp_out, out, sending)      # nom pris entre-temps : « nom (2) », jamais d'écrasement
             made = {out: laid(was, out)}
     finally:
@@ -779,10 +802,20 @@ def _drop(work: str):
             os.remove(volume)
 
 
-def _whole(job: Job, first: str, o: CreateOptions):
-    """Les volumes que 7-Zip vient d'écrire font-ils une archive entière ? Rien d'autre ne dit qu'il en manque le dernier (rapport
-    de Codex). Les originaux partent ensuite : tout est relu ; sinon, le sommaire, qui est à la fin."""
-    argv = [_7z(), "t" if o.delete_after else "l"] + _pw_args(o.password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", first]
+def _whole(job: Job, files: list, o: CreateOptions, sources: list, states: Optional[dict]) -> bool:
+    """L'archive que l'on vient d'écrire (ses volumes, dans l'ordre) est-elle entière ? Rien d'autre ne dit qu'il en manque le dernier
+    (rapport de Codex). states : les originaux partent ensuite (`_source_snapshot`), tout est donc relu ; None : le sommaire,
+    qui est à la fin. Abîmée : ToolError. False : on ne peut pas l'affirmer."""
+    engine = formats.FORMATS_BY_KEY[o.fmt].engine
+    if states is not None and (engine != "7z" or o.fmt == "tar"):
+        try:
+            same = _same_inside(job, files, o, sources, states)
+        except (tarfile.TarError, EOFError):
+            same = False
+        if same is False and _source_snapshot(job, sources) == states:       # sinon c'est l'original qui a changé, et on le dira
+            raise ToolError(tr("L'archive produite est incomplète ou abîmée : rien n'a été supprimé"))
+        return same is True
+    argv = [_7z(), "l" if states is None else "t", "-spd"] + _pw_args(o.password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", files[0]]
     try:
         text = job.run_tool(argv, label=tr("Test"))
         # sans extension, une archive illisible n'est pour 7-Zip qu'une pile de morceaux (« Type = Split »), et « tout va bien »
@@ -790,12 +823,89 @@ def _whole(job: Job, first: str, o: CreateOptions):
             raise ToolError("", text, 2)
     except ToolError as e:
         raise ToolError(tr("L'archive produite est incomplète ou abîmée : rien n'a été supprimé"), e.output, e.code) from None
+    return True
 
 
-def _send_volumes(job: Job, work: str, out: str, made: Optional[dict] = None, check: Callable = lambda _first: None) -> dict:
+class _Flow:
+    """Ce que contiennent ces fichiers bout à bout, décompressé, à lire comme un seul."""
+
+    def __init__(self, job: Job, files: list, stream: str = ""):
+        self.job, self.done, self.total = job, 0, sum(os.stat(f).st_size for f in files) or 1
+        self.chunks, self.left = self._unpacked(files[0], stream) if stream else self._read(files), b""
+
+    def _read(self, files):
+        for path in files:
+            with fsinfo.reading(path) as f:
+                for data in read_blocks(f):
+                    self.done += len(data)
+                    self.job.progress(self.done / self.total, tr("Test"))
+                    yield data
+
+    def _unpacked(self, path, stream):
+        self.job.progress(None, tr("Test"))
+        with fsinfo.reading(path) as f:
+            dec = self.job.popen(_decompress_cmd(stream), stdin=f, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                with dec.stdout:
+                    yield from iter(lambda: dec.stdout.read(1 << 20), b"")
+            finally:
+                dec.wait()
+            if dec.returncode:
+                raise EOFError
+
+    def read(self, size: int) -> bytes:
+        while len(self.left) < size and (data := next(self.chunks, b"")):
+            self.job.check_cancel()
+            self.left += data
+        out, self.left = self.left[:size], self.left[size:]
+        return out
+
+
+def _same_inside(job: Job, files: list, o: CreateOptions, sources: list, states: dict) -> Optional[bool]:
+    """TAR, GZ… : comparés aux originaux, octet par octet. Un TAR n'a aucune somme de contrôle de ce qu'il contient : abîmé, 7-Zip le
+    trouvait bon, et les originaux partaient (rapport de Codex). None : un nom manque, ou n'est pas reconnu."""
+    def same(member, path):
+        with fsinfo.reading(path) as f:
+            while True:
+                data, ours = member.read(1 << 20), f.read(1 << 20)
+                if data != ours:
+                    return False
+                if not data:
+                    return True
+    if formats.FORMATS_BY_KEY[o.fmt].engine == "stream":
+        return same(_Flow(job, files, o.fmt), sources[0])
+    flow, tops, due = _Flow(job, files, o.fmt[4:]), {os.path.basename(p): p for p in map(os.path.abspath, sources)}, set(states)
+
+    def original(name):
+        top, slash, rest = name.partition("/")
+        return tops.get(top, "") + slash + rest
+    with tarfile.open(fileobj=flow, mode="r|", bufsize=1 << 20, encoding="utf-8", errors="surrogateescape") as tar:
+        for m in tar:
+            tar.members = []                     # cent mille fichiers n'ont pas à tenir en mémoire
+            path = original(m.name)
+            if path not in states:
+                continue                         # y était avant
+            mode, good = states[path][2], False
+            if m.isreg():
+                good = stat.S_ISREG(mode) and same(tar.extractfile(m), path)
+            elif m.issym():
+                good = stat.S_ISLNK(mode) and os.readlink(path) == m.linkname
+            elif m.islnk():                      # le même fichier sous un autre nom
+                good = original(m.linkname) in states and os.path.samefile(path, original(m.linkname))
+            else:
+                good = m.isdir() and stat.S_ISDIR(mode) or m.isfifo() and stat.S_ISFIFO(mode) or m.isdev() and not m.isfifo()
+            if not good:
+                return False
+            due.discard(path)
+    while flow.read(1 << 20):                    # jusqu'au bout : la somme de contrôle d'un GZ y est
+        pass
+    return None if due else True
+
+
+def _send_volumes(job: Job, work: str, out: str, made: Optional[dict] = None, check: Callable = lambda _volumes: None) -> dict:
     """Volumes tout faits (work.001…), posés sous le nom out : tous, ou aucun. {chemin : ce qu'il est (`laid`)}. made : ce qu'ils
     étaient, tous, dès qu'ils ont été écrits ; relevé à son tour seulement, le troisième avait pu changer pendant l'envoi du
-    premier (rapport de Codex). check(premier volume) : l'archive est-elle entière ?"""
+    premier (rapport de Codex). check(volumes) : l'archive est-elle entière ?"""
     from .fileops import laid, mark, pose, still_laid, take_up
     from .tools import find_volumes, numbered
     volumes, sent = find_volumes(work + ".001"), {}
@@ -803,7 +913,7 @@ def _send_volumes(job: Job, work: str, out: str, made: Optional[dict] = None, ch
     sizes = [seen[1] if seen[0] == "fichier" else -1 for seen in made.values()]
     if list(made) != volumes or any(size != sizes[0] for size in sizes[:-1]) or not 0 <= sizes[-1] <= sizes[0]:
         raise ToolError(tr("Il manque un volume : {0}").format(os.path.basename(out)))
-    check(volumes[0])
+    check(volumes)
     try:
         for i, volume in enumerate(volumes):
             name, was = out + volume[len(work):], made[volume]
@@ -845,7 +955,7 @@ def _delete_sources_after(job: Job, sources: list[str], o: CreateOptions, out: s
     courant), et si elle contient TOUT. made : {ses fichiers : ce qu'ils étaient en arrivant (`laid`)}. Les originaux vont à la corbeille : Ctrl+Z les rend."""
     if not o.delete_after:
         return
-    job.sources_kept, job.sources_kept_reason = True, _keep_sources_reason(sources, o, out)
+    job.sources_kept, job.sources_kept_reason = True, _keep_sources_reason(sources, o, out) or getattr(job, "sources_doubt", "")
     if job.sources_kept_reason or getattr(job, "skipped_files", []):
         return                       # l'archive ne contient pas forcément tout : on ne supprime rien, et on le dit
     from . import fileops
@@ -943,9 +1053,8 @@ def build_7z_extract(archive: str, dest: str, o: ExtractOptions, stdin_tar=False
     else:
         argv += _pw_args(o.password)
     argv += [OVERWRITE_FLAGS.get(o.overwrite, "-aou"), "-o" + dest, "-sccUTF-8"] + SEVENZ_PROGRESS
-    if o.files:
-        argv.append("-spd")       # noms exacts : « *.txt » est un fichier, pas un motif
-    argv += ["--"] + ([] if stdin_tar else [archive]) + list(o.files)
+    # noms exacts : « *.txt » est un fichier, pas un motif ; et « sac?.zip » faisait extraire aussi sac1.zip
+    argv += ["-spd", "--"] + ([] if stdin_tar else [archive]) + list(o.files)
     return argv
 
 
@@ -1160,6 +1269,7 @@ def _extract_then_send(job: Job, archive: str, det, o: ExtractOptions, dest: str
             if not os.path.islink(path):
                 raise ToolError(f"{os.path.basename(path)} : {why}")
             links.append((os.path.relpath(path, here), ""))
+        _note_contents(job, o, dest, sent.copies)        # tant qu'on a de quoi comparer
         if links:
             job.skipped_links = getattr(job, "skipped_links", []) + links
     finally:
@@ -1280,7 +1390,7 @@ def _contents(job: Job, path: str) -> dict:
     """{chemin sous path : état} de ce qu'on vient d'extraire. Hors d'un disque ordinaire : taille, date, début et
     fin du contenu (FAT : dates à 2 secondes près ; SMB, Linux 7.0 : réécrit d'ici, un fichier garde sa date
     une ou deux secondes, même redemandée au serveur)."""
-    from .fileops import FOLDER, _files, _marks, mark, snapshot
+    from .fileops import FOLDER, _marks, mark, snapshot
     if not fsinfo.is_gvfs(path):
         seen = snapshot(path)
         if fsinfo.trust(path) != "firm":
@@ -1290,27 +1400,38 @@ def _contents(job: Job, path: str) -> dict:
                     with contextlib.suppress(PermissionError):           # extrait sans droit de lecture : taille et date
                         seen[p] = mark(path + p)
         return seen
-    top = {"": FOLDER} if fsinfo.is_real_folder(path) else {}
-    return top | {p[len(path):]: state for p, state in _marks(job, _files([path])).items()}
+    folders, files = fsinfo.tree(path)
+    return {p[len(path):]: FOLDER for p in folders} | {p[len(path):]: s for p, s in _marks(job, files).items()}
 
 
-def _note_contents(job: Job, o: ExtractOptions, tmp: str):
-    """« Supprimer l'archive après » : relève tout ce qui vient d'en sortir, avant de le ranger."""
-    if not o.delete_after:
+def _note_contents(job: Job, o: ExtractOptions, tmp: str, copies: Optional[dict] = None):
+    """« Supprimer l'archive après » : relève tout ce qui vient d'en sortir, avant de le ranger. copies : {fait ici : envoyé là-bas},
+    à comparer ; ce serveur-là ne dit que la taille, et mille X valaient mille A (rapport de Codex)."""
+    from .fileops import mark
+    if not o.delete_after or hasattr(job, "contents"):
         return
-    job.contents, job.settled = {tmp + p: state for p, state in _contents(job, tmp).items()}, []
-    if fsinfo.trust(tmp + "/") == "network" and not fsinfo.is_gvfs(tmp):
-        for p, state in job.contents.items():            # sans quoi la date bouge encore, dans la seconde
+    seen, was = _contents(job, tmp), {}
+    if copies is not None:
+        was = {there[len(tmp):]: mark(here) for here, there in copies.items()}
+    elif fsinfo.trust(tmp + "/") == "network" and not fsinfo.is_gvfs(tmp):
+        was = seen
+        for p, state in was.items():                     # sans quoi la date bouge encore, dans la seconde
             if state[0] == "fichier":
-                settle_date(p)
-        job.contents = {tmp + p: state for p, state in _contents(job, tmp).items()}
+                settle_date(tmp + p)
+        seen = _contents(job, tmp)
+    for p, state in was.items():                         # seule la date a pu changer (rapport de Codex)
+        now = seen.get(p, ("",))
+        ends, sums = [[x for x in s if isinstance(x, bytes)] for s in (state, now)]      # d'un FTP, le début seulement
+        if now[:2] != state[:2] or any(a != b for a, b in zip(ends, sums)):
+            raise OSError(0, tr("Modifié depuis : laissé tel quel"), tmp + p)
+    job.contents, job.settled = {tmp + p: state for p, state in seen.items()}, []
 
 
 def _check_contents(job: Job) -> dict:
     """Tout ce qui est sorti de l'archive est encore là, tel quel. Seuls les dossiers étaient reconnus : un fichier retiré,
     vidé ou remplacé dedans pendant la mise sur le disque, et l'archive partait (rapport de Codex). Un ajout ne gêne pas.
     Rend {chemin : état}, pour `for_good`."""
-    from .fileops import FOLDER, _files, _marks
+    from .fileops import FOLDER, _marks
     within, left, seen = {src: [] for src, _final, _state in job.settled}, [], {}
     for p, state in job.contents.items():        # rangé sous celui qui l'a emporté : tout reparcourir pour chacun, 5 000 fichiers
         top = p                                  # à plat demandaient 25 millions de comparaisons (mesuré par Codex)
@@ -1322,18 +1443,16 @@ def _check_contents(job: Job) -> dict:
             left.append(p)
     if left:
         raise OSError(0, tr("Modifié depuis : laissé tel quel"), min(left))
-    away = [final for _src, final, _state in job.settled if fsinfo.is_gvfs(final)]
-    sent = _marks(job, _files(away)) if away else {}             # en une fois : un seul regard par dossier
+    trees = [fsinfo.tree(final) for _src, final, _state in job.settled if fsinfo.is_gvfs(final)]
+    sent = _marks(job, [p for _folders, files in trees for p in files]) if trees else {}     # d'un coup : un seul regard par dossier
+    sent |= {p: FOLDER for folders, _files in trees for p in folders}
     for src, final, posed in job.settled:
         job.check_cancel()
         gvfs = fsinfo.is_gvfs(final)
         now = {} if gvfs else _contents(job, final)
         for p, state in within[src]:
             path = final + p[len(src):]
-            if not gvfs:
-                there = now.get(p[len(src):])
-            else:
-                there = sent.get(path) or (FOLDER if state == FOLDER and fsinfo.is_real_folder(path) else None)
+            there = sent.get(path) if gvfs else now.get(p[len(src):])
             same = there == (posed if posed and p == src else state)
             if gvfs and there and p == src:      # certains serveurs, en le renommant, changent sa date
                 same = (there[:2], there[3:]) == (state[:2], state[3:])
@@ -1383,6 +1502,7 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
         with contextlib.suppress(OSError):
             ids.add(fsinfo.identity(v, os.stat(v)))
     _protect.ids = ids
+    vars(job).pop("contents", None)
     # le rangement est celui d'une copie : mêmes questions, l'ancien à la corbeille, de quoi tout annuler
     from .fileops import _Copier, folder_prefs, trail, trashed_uris
     copier = job.extract_copier = _Copier(job, o.ask or _both, 0, 0, False)
@@ -1567,24 +1687,24 @@ def volume_set(archive: str) -> list[str]:
     """Tous les volumes d'une archive découpée, ou l'archive seule : .001 / .002…, RAR « .part1.rar »
     (et l'ancien .rar + .r00…), ZIP découpé .z01… + .zip. « Supprimer l'archive après » ne retirait que
     le premier volume des RAR et ZIP découpés."""
-    def series(fmt, start):
-        out, i = [], start
-        while fsinfo.exists(fmt.format(i)):
-            out.append(fmt.format(i))
+    def series(base, number, start):
+        out, i = [], start           # base à part : « sac{tof} » n'est pas un gabarit (rapport de Codex)
+        while fsinfo.exists(name := base + number.format(i)):
+            out.append(name)
             i += 1
         return out
     if archive.endswith(".001"):
-        return series(archive[:-4] + ".{:03d}", 1) or [archive]
+        return series(archive[:-4], ".{:03d}", 1) or [archive]
     m = re.match(r"(.*)\.part(\d+)\.rar$", archive, re.IGNORECASE)
     if m:
         width, ext = len(m.group(2)), archive[-4:]
-        return series(m.group(1) + ".part{:0%dd}" % width + ext, 1) or [archive]
+        return series(m.group(1), ".part{:0%dd}" % width + ext, 1) or [archive]
     low = archive.lower()
     if low.endswith(".rar"):
-        old = series(archive[:-4] + ".r{:02d}", 0)
+        old = series(archive[:-4], ".r{:02d}", 0)
         return [archive] + old
     if low.endswith(".zip"):
-        return series(archive[:-4] + ".z{:02d}", 1) + [archive]
+        return series(archive[:-4], ".z{:02d}", 1) + [archive]
     return [archive]
 
 
@@ -1594,7 +1714,7 @@ def _own_volumes(archive: str, found: list, password: str, extra: bool) -> list:
     ordinaire partaient avec elle (rapport de Codex). extra : l'extraction a trouvé des données en trop."""
     if len(found) == 1:
         return found
-    argv = [_7z(), "l", "-slt", "-sccUTF-8"] + _pw_args(password) + ["--", archive]
+    argv = [_7z(), "l", "-slt", "-sccUTF-8", "-spd"] + _pw_args(password) + ["--", archive]
     r = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
     head, sep, _entries = r.stdout.decode("utf-8", "surrogateescape").partition("\n----------\n")
     if r.returncode not in (0, 1) or not sep:
@@ -1637,7 +1757,7 @@ def test(job: Job, archive: str, password: str = "") -> str:
         with open(os.devnull, "wb") as null:
             _run_decompress_into(job, archive, det.stream, [], tr("Test") + " ", consumer_stdout=null)
         return tr("Flux valide")
-    argv = [_7z(), "t"] + _pw_args(password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", archive]
+    argv = [_7z(), "t", "-spd"] + _pw_args(password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", archive]
     return job.run_tool(argv, label=tr("Test"))
 
 
