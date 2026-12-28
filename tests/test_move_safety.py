@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -1212,6 +1213,7 @@ class InterruptedMoveTest(Supports):
         with contextlib.ExitStack() as mocks:
             for p in (mock.patch.object(fsinfo, "trust", lambda _p: kind), mock.patch.object(fileops, "_trust", lambda _p: kind),
                       mock.patch.object(fileops, "outwait", lambda *_a: None),
+                      mock.patch.object(fileops, "throw", lambda _j, items: list(items)),        # support sans corbeille, où que l'on soit
                       mock.patch.object(fsinfo, "is_gvfs", lambda p: gvfs and p.startswith(self.disk)),
                       mock.patch.object(fsinfo, "answers_late", lambda p: sent and p.startswith(self.disk)), *patches):
                 mocks.enter_context(p)
@@ -1376,6 +1378,112 @@ class InterruptedMoveTest(Supports):
                         fmt=fmt, delete_after=True, **more))).run_sync()
                 self.assertTrue(done)
                 self.assertEqual(os.path.exists(source + "/gros"), way != "rien", (job.state, job.error))
+
+    def test_second_archive_changes_while_the_first_original_leaves(self):
+        """« Chaque élément dans sa propre archive », sur un NAS : les deux archives étaient contrôlées ensemble, et la deuxième changeait
+        pendant que le premier original partait (rapport de Codex). Une seule archive, deux originaux : pareil."""
+        for each, unsure, change in itertools.product((True, False), (True, False), (True, False)):
+            with self.subTest(each=each, unsure=unsure, change=change):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                names = [self.src + "/a.txt", self.src + "/b.txt"]
+                for p in names:
+                    self.write(p, data="x" * 1000)
+                left, remove, o = [], os.remove, archive.CreateOptions(fmt="zip", delete_after=True)
+
+                def removing(path, **kw):
+                    remove(path, **kw)
+                    if path in names:
+                        left.append(path)
+                        for other in os.listdir(self.disk) if change else ():
+                            if not each or other[0] != os.path.basename(path)[0]:
+                                os.truncate(f"{self.disk}/{other}", 7)
+
+                def work(j):
+                    archive.create_each(j, names, self.disk, o) if each else archive.create(j, names, self.disk + "/s.zip", o)
+                    fileops.leave(j)
+                with mock.patch.object(fileops, "throw", lambda _j, items: list(items)), mock.patch.object(os, "remove", removing), \
+                        mock.patch.object(fileops, "outwait", lambda *_a: None), mock.patch.object(fsinfo, "unsure", lambda _p: unsure):
+                    job = Job("", work).run_sync()
+                if each and not unsure:              # l'une après l'autre : la deuxième n'est pas encore faite
+                    continue
+                self.assertEqual(len([p for p in names if os.path.exists(p)]), change, (job.state, job.error))
+                self.assertEqual(job.state, "failed" if change else "done")
+                self.assertEqual([p for p, _uri in fileops.trail(job).thrown], left)
+
+    def test_both_readings_cut_short(self):
+        """L'archive n'a que les 300 premiers octets, et la relecture de l'original s'arrête aussi à 300 : ils se donnaient raison (rapport de
+        Codex)."""
+        mark, reading = fileops.mark, fsinfo.reading
+        for fmt in "zip", "7z", "wim", "tar", "tar.gz", "gz":
+            with self.subTest(fmt=fmt):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                doc, short = self.src + "/doc", tempfile.mkdtemp(dir=self.d) + "/doc"
+                self.write(doc, data="A" * 1000), self.write(short, data="A" * 300)
+                made = Job("", lambda j: archive.create(j, [short], f"{short}.{fmt}", archive.CreateOptions(fmt=fmt))).run_sync().result
+                done = []
+
+                def marked(path):
+                    if not done:
+                        done.append(shutil.copyfile(made, path))
+                    return mark(path)
+                with mock.patch.object(fileops, "mark", marked), mock.patch.object(fileops, "throw", lambda _j, items: list(items)), \
+                        mock.patch.object(fsinfo, "reading", lambda p: reading(short if p == doc and done else p)):
+                    job = Job("", lambda j: archive.create(j, [doc], f"{self.disk}/s.{fmt}", archive.CreateOptions(
+                        fmt=fmt, delete_after=True))).run_sync()
+                self.assertTrue(done)
+                self.assertTrue(os.path.exists(doc), job.state)
+
+    def test_hard_links_that_lead_nowhere(self):
+        """Un TAR où deux liens physiques se renvoient l'un à l'autre, sans aucune donnée (rapport de Codex)."""
+        mark = fileops.mark
+        for way in "en rond", "vers lui-même", "avant son fichier", "bon":
+            with self.subTest(way):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                self.write(self.src, "Lot/a", data="A" * 1000), os.link(self.src + "/Lot/a", self.src + "/Lot/b")
+                other, done = self.d + "/autre.tar", []
+                with tarfile.open(other, "w") as tar:
+                    tar.add(self.src + "/Lot", "Lot", recursive=False)
+                    for name, to in {"en rond": ("ab", "ba"), "vers lui-même": ("aa", "bb"), "avant son fichier": ("ba", ("a", "")),
+                                     "bon": (("a", ""), "ba")}[way]:
+                        info = tarfile.TarInfo("Lot/" + name)
+                        if to:
+                            info.type, info.linkname = tarfile.LNKTYPE, "Lot/" + to
+                        else:
+                            info.size = 1000
+                        tar.addfile(info, None if to else io.BytesIO(b"A" * 1000))
+
+                def marked(path):
+                    if not done:
+                        done.append(shutil.copyfile(other, path))
+                    return mark(path)
+                with mock.patch.object(fileops, "mark", marked), mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                    job = Job("", lambda j: archive.create(j, [self.src + "/Lot"], self.disk + "/s.tar", archive.CreateOptions(
+                        fmt="tar", delete_after=True))).run_sync()
+                self.assertEqual(os.path.exists(self.src + "/Lot/a"), way != "bon", (job.state, job.error))
+
+    def test_extracted_file_damaged_before_it_is_noted(self):
+        """Changé entre la fin de 7-Zip et notre premier relevé : comparé aux empreintes de l'archive (piste de Codex)."""
+        raw = archive._extract_raw
+        for fmt, damage in itertools.product(("7z", "zip", "wim", "tar", "tar.gz", "gz"), ("réécrit", "coupé", "absent", "rien")):
+            with self.subTest(fmt=fmt, damage=damage):
+                source = self.archived(fmt)
+                sac = f"{self.disk}/sac.{fmt}"
+                Job("", lambda j: archive.create(j, [source], sac, archive.CreateOptions(fmt=fmt))).run_sync()
+
+                def extracting(job, arch, det, o, dest):
+                    raw(job, arch, det, o, dest)
+                    path = next(os.path.join(top, n) for top, _d, names in os.walk(dest) for n in names if n in ("gros", "sac"))
+                    if damage == "absent":
+                        os.remove(path)
+                    elif damage == "coupé":
+                        os.truncate(path, 7)
+                    elif damage == "réécrit":
+                        with open(path, "r+b") as fh:
+                            fh.seek(5000), fh.write(b"abc")
+                with mock.patch.object(archive, "_extract_raw", extracting), mock.patch.object(fileops, "throw", lambda _j, i: list(i)):
+                    job = Job("", lambda j: archive.extract(j, sac, archive.ExtractOptions(delete_after=True))).run_sync()
+                self.assertEqual((job.state, os.path.exists(sac), bool(getattr(job, "archive_doubt", ""))),
+                                 ("done", damage != "rien", damage != "rien"), job.error)
 
     def test_split_part_damaged_before_it_is_noted(self):
         """Découper, et retirer l'original, ou noter son SHA-256 : un octet abîmé dans un volume avant son premier relevé (rapport de

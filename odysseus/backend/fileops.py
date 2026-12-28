@@ -1033,15 +1033,36 @@ def must_hold(made: Iterable[str], job: Optional[Job] = None):
         raise OSError(0, said)
 
 
-def for_good(job: Job, made: Iterable[str], remove: Callable[[], None], marks: Optional[dict] = None):
-    """remove() supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
+def _standing(made: dict) -> Callable[[], None]:
+    """De quoi redemander, avant CHAQUE original retiré, si tout ce qu'on en a tiré est encore là : {chemin : son `mark`}. Contrôlées
+    ensemble puis retirées ensemble, la deuxième archive changeait pendant le retrait du premier original (rapport de Codex).
+    Beaucoup de fichiers : au plus un tiers du temps."""
+    until = 0.0
+
+    def still():
+        nonlocal until
+        asked = time.monotonic()
+        if len(made) > 3 and asked < until:
+            return
+        now = latest(made, {})
+        for p, was in made.items():
+            if p not in now or (*now[p][:2], _date(now[p])) != was[:3]:
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"), p)
+        until = asked + max(FRESH_S, 3 * (time.monotonic() - asked))
+    return still
+
+
+def for_good(job: Job, made: Iterable[str], remove: Callable[[Callable[[], None]], None], marks: Optional[dict] = None):
+    """remove(still) supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
     Sur un NAS de la barre latérale, qui ne l'a peut-être encore qu'en mémoire (`fsinfo.unsure`) : à la fin de la tâche, une
-    fois pour toutes ses étapes (`leave`). marks : relevés dès leur arrivée (`laid`)."""
+    fois pour toutes ses étapes (`leave`). marks : relevés dès leur arrivée (`laid`). still() : à appeler avant chaque retrait."""
     made = [f for p in made for part in fsinfo.tree(p) for f in part]        # dossiers compris, même vides
     if made and fsinfo.unsure(made[0]):
         job.shared.setdefault("leaving", []).append((marks if marks and fsinfo.is_gvfs(made[0]) else _marks(job, made), remove))
     else:
-        remove()
+        # d'ici, `laid` note la date en nanosecondes
+        remove(_standing({p: m if m[0] == "dossier" or fsinfo.is_gvfs(p) else (*m[:2], _date(m)) for p, m in marks.items()}
+                         if marks else _marks(job, made)))
 
 
 def leave(job: Job):
@@ -1054,15 +1075,19 @@ def leave(job: Job):
     try:
         kept = all(_marks(job, made) == made for made, _remove in leaving)
         for made, _remove in leaving if kept else ():        # les relire toutes a pris du temps
-            now = latest(made, {})
-            kept = kept and all(p in now and (*now[p][:2], _date(now[p])) == mark[:3] for p, mark in made.items())
+            _standing(made)()
     except (OSError, GLib.Error):                # disparu, ou le serveur ne répond plus
         kept = False
+    missing = tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé") + "\n"
     if not kept:
-        raise OSError(0, tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé") + "\n"
-                      + tr("Rien n'a été supprimé."))
-    for _made, remove in leaving:
-        remove()
+        raise OSError(0, missing + tr("Rien n'a été supprimé."))
+    for made, remove in leaving:
+        try:
+            remove(_standing(made))
+        except (OSError, GLib.Error):            # les autres n'y sont pour rien
+            kept = False
+    if not kept:
+        raise OSError(0, missing + tr("Des originaux ont été conservés."))
 
 
 def _marks(job: Job, paths: Iterable[str]) -> dict:

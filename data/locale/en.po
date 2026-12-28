@@ -6308,3 +6308,12 @@ msgstr "“{0}” is a symbolic link, which the {1} format cannot keep; use TAR.
 
 msgid "les volumes, relus, ne rendent pas l'original"
 msgstr "the volumes, read back, do not give the original"
+
+msgid "Des originaux ont été conservés."
+msgstr "Some originals were kept."
+
+msgid "La nouvelle archive est incomplète ou abîmée : l'ancienne est conservée telle quelle"
+msgstr "The new archive is incomplete or damaged: the old one was kept as it is"
+
+msgid "Ce qui est sorti de l'archive n'est peut-être pas tout ce qu'elle contient."
+msgstr "What came out of the archive may not be everything it contains."

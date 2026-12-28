@@ -389,8 +389,8 @@ tous les formats, volumes ou pas, et comparée aux originaux octet par octet (`a
 flux (`_tar_items`) ; un TAR n'a AUCUNE somme de contrôle de son contenu, et 7-Zip le dit bon même abîmé. 7z, ZIP, WIM (`_7z_items`) :
 `7z x -so` rend tout le contenu dans l'ordre du sommaire (`l -slt`), on le découpe d'après les tailles (essayé, 23.01, 25.01, 26.00,
 chiffrés compris ; un lien y est le texte de sa cible) ; « 7z t » ne disait pas que c'est la BONNE archive : une autre, valide, mise à sa
-place, passait. Abîmée → rien n'est posé ; un nom manque ou n'est pas reconnu (prise de réseau ; 7-Zip écrit « _ » pour un caractère de
-contrôle) → tout reste, et c'est dit (`sources_doubt`). Coûte une lecture de l'archive, seulement avec cette option.
+place, passait. Abîmée → rien n'est posé ; un nom manque ou n'est pas reconnu (prise de réseau ; 7-Zip écrit « _ » pour un retour à la ligne, et
+lui seul : son sommaire se coupe à « \n », jamais par splitlines) → tout reste, et c'est dit (`sources_doubt`). Coûte une lecture de l'archive, seulement avec cette option.
 DÉCOUPÉE, on relit les VOLUMES, pas l'archive d'avant : un octet abîmé dans le deuxième avant son premier relevé, et GZ, TAR.GZ… ne
 s'extrayaient plus, originaux partis. `tools.split_file` : l'empreinte des volumes relus doit être celle de ce qu'on a lu (retirer
 l'original, ou .sha256 ; idée de Tof). GZ, XZ… d'un raccourci : refusé, ils ne savent pas le garder.
@@ -398,15 +398,29 @@ Extraire puis supprimer : `fsinfo.tree` pour tout inventaire dont dépend une su
 illisible y est une ERREUR (oublié, il pouvait se vider), et les dossiers vides comptent. NAS : relevé avant ET après avoir fixé les
 dates, seule la date a pu changer. Partage de la barre latérale : ce qui est arrivé est comparé à ce qu'on a envoyé tant qu'on l'a
 encore (`_note_contents(copies=)`) ; mille X valaient mille A. LIMITE : début et fin seulement ; une extraction simple ne le fait pas. Lisible puis illisible : changé.
-Les deux minutes laissées au serveur (`for_good`, `leave`) : dossiers relus aussi. LIMITE : ce qu'un autre changerait dans notre dossier
-caché entre la fin de 7-Zip et le premier relevé ; le fermer demanderait de tout décompresser deux fois.
+Les deux minutes laissées au serveur (`for_good`, `leave`) : dossiers relus aussi.
+CE QUI EST SORTI EST-IL CE QUE L'ARCHIVE CONTIENT ? (piste de Codex ; `archive._all_out`, extraire puis supprimer) Comparé aux empreintes de
+son sommaire (CRC, SHA-1 d'un WIM), sinon à son contenu relu (TAR, GZ : deux décompressions), sinon aux tailles (LIMITE : ZIP en AES,
+ISO…) ; sans les noms, que le support change. Trouvé ainsi : 7-Zip rend faux un fichier à trous d'un TAR pax (`tar --format=pax -S`), et
+l'archive partait. Un doute : extraction gardée, archive aussi, et c'est dit (`archive_doubt`, le texte).
+MODIFIER UNE ARCHIVE (rapport suivant de Codex) : l'ancienne n'est gardée nulle part, la nouvelle est donc relue AVANT de prendre sa place,
+`_check_edit` : tout ce qui y était doit y être encore, même taille, même empreinte (TAR, AES : contenu relu), et `7z t` ne trouve rien
+d'abîmé qui ne l'était déjà. Toute nouvelle modification passe par `_edit` ou `_on_copy` avec son `_Plan` (ce qu'elle a le droit de
+changer). TAR : retirer ou renommer un fichier dont un autre nom n'est qu'un lien physique laissait celui-ci sans contenu → refusé.
+Coût, 300 Mo : une demi-seconde en 7z et ZIP, quatre en TAR.
+CONTRÔLER, PUIS RETIRER, encore : `_standing` redemande ce qu'on a tiré d'un original avant CHAQUE retrait, plus une fois pour toutes les
+archives d'un lot (`leave`, `_remove_sources`). Comparer deux lectures : compter aussi les octets, la taille d'origine à l'appui
+(`_same_inside`) ; un lien physique ne vaut que s'il mène à un fichier déjà lu.
 7-ZIP PREND TOUT NOM POUR UN MOTIF : « image?.txt » emportait image1.txt, extraire « sac?.zip » ouvrait aussi sac1.zip → `-spd` partout ;
 ajouter à une archive aussi (le voisin y écrasait un document) ; à la création, `-iw-!NOM`, car `-spd` prend aussi à la lettre les exclusions voulues. `-snl` dans TOUS les formats : TAR et WIM
 emportaient le document visé par un lien. Jamais `.format()` sur un chemin (« sac{tof}.zip » : KeyError). `test_changed_while_dates_settle`,
 `test_server_keeps_other_bytes`, `test_folder_not_read_in_the_inventory`, `test_archive_reread_against_the_originals`,
 `test_link_stays_a_link_in_every_format`, `test_names_that_look_like_patterns`, `test_braces_in_the_name`, `test_another_valid_archive`,
 `test_split_part_damaged_before_it_is_noted`, `test_unreadable_between_the_two_looks`, `test_empty_folder_gone_while_the_server_writes`,
-`test_adding_a_name_that_looks_like_a_pattern`, `test_a_link_is_not_compressed_alone`.
+`test_adding_a_name_that_looks_like_a_pattern`, `test_a_link_is_not_compressed_alone`,
+`test_edited_archive_checked_before_it_replaces_the_old_one`, `test_hard_link_whose_file_is_removed`, `test_both_readings_cut_short`,
+`test_second_archive_changes_while_the_first_original_leaves`, `test_hard_links_that_lead_nowhere`, `test_sparse_file_of_a_pax_tar`,
+`test_extracted_file_damaged_before_it_is_noted`, `test_control_characters_in_a_name`.
 CE QU'UN OUTIL POSE EST RELEVÉ DÈS SON ARRIVÉE (rapport suivant de Codex, déjà là en 3.0.2) : `mark` avant (sous le nom caché), `laid`
 après (OSError si c'est déjà autre chose), `still_laid` avant qu'un original parte, `take_up` pour retirer les nôtres, et eux seuls.
 État, début et fin du contenu. Relevé à la fin, le fichier de 7 octets mis à la place du premier volume pendant l'envoi du deuxième

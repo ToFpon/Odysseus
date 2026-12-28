@@ -1,4 +1,5 @@
 import contextlib
+import filecmp
 import os
 import shutil
 import stat
@@ -10,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from odysseus.backend import archive, fileops, formats, tools  # noqa: E402
+from odysseus.backend import archive, fileops, formats, fsinfo, tools  # noqa: E402
 from odysseus.backend.engine import Job, PasswordRequired  # noqa: E402
 
 
@@ -1004,6 +1005,113 @@ class AuditArchiveTest(unittest.TestCase):
                             with open(os.path.join(top, n)) as f:
                                 found[os.path.relpath(os.path.join(top, n), dest)] = f.read()
                     self.assertEqual(found, {near: "PRÉCIEUX", os.path.join(inner, name): "choisi"})
+
+    def test_edited_archive_checked_before_it_replaces_the_old_one(self):
+        """Ajouter, supprimer, renommer… : la nouvelle archive prenait la place de l'ancienne sans avoir été relue. Réduite, ou sans
+        le document qui n'était que là, il était perdu (rapport de Codex)."""
+        doc, new = os.path.join(self.src, "seul.txt"), os.path.join(self.src, "nouveau.txt")
+        dup = os.path.join(self.src, "x.txt")
+        for path, text in (doc, "PRÉCIEUX" * 50), (new, "nouveau"), (dup, "autre"):
+            with open(path, "w") as f:
+                f.write(text)
+        edits = {"ajouter": lambda j, a, pw: archive.add_to_archive(j, a, [new], "", pw),
+                 "ajouter dedans": lambda j, a, pw: archive.add_to_archive(j, a, [new], "là/dedans", pw),
+                 "supprimer": lambda j, a, pw: archive.delete_from_archive(j, a, ["x.txt"], pw),
+                 "renommer": lambda j, a, pw: archive.rename_in_archive(j, a, "x.txt", "y.txt", pw),
+                 "dossier": lambda j, a, pw: archive.new_folder_in_archive(j, a, "neuf", pw),
+                 "mettre à jour": lambda j, a, pw: archive.create(j, [new], a, archive.CreateOptions(
+                     fmt=a.rsplit(".")[-1], update_mode="add", password=pw))}
+        ways = "réduite", "sans lui", "un autre à sa place", "un octet", "rien"
+        fsync = fsinfo.fsync
+        cases = [(f, "", e, w, late) for f in ("7z", "zip", "tar", "wim") for e in edits for w in ways for late in (False, True)]
+        cases += [("zip", "a b", e, w, False) for e in edits for w in ways]
+        for fmt, pw, edit, way, late in cases:
+            if late and edit != "ajouter":
+                continue
+            with self.subTest(fmt=fmt, pw=pw, edit=edit, way=way, late=late):
+                out, o, done = os.path.join(self.root, "sac." + fmt), archive.CreateOptions(fmt=fmt, password=pw), []
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(out)
+                run(lambda j: archive.create(j, [doc, dup], out, o))
+                other = tempfile.mkdtemp(dir=self.root)
+                with open(os.path.join(other, "seul.txt"), "w") as f:
+                    f.write("X" * os.path.getsize(doc))
+                inside = [new, dup] + [os.path.join(other, "seul.txt")] * (way == "un autre à sa place")
+                spare = os.path.join(other, "autre." + fmt)
+                run(lambda j: archive.create(j, inside, spare, o))
+                with open(out, "rb") as f:
+                    before = f.read()
+
+                def spoil(path):
+                    if done or way == "rien" or os.path.isdir(path):
+                        return fsync(path)
+                    done.append(path)
+                    if way == "réduite":
+                        os.truncate(path, 7)
+                    elif way == "un octet":
+                        with open(path, "r+b") as f:
+                            whole = f.read()
+                            at = whole.find(b"PR") if fmt == "tar" else whole.find(b"seul.txt") + (42 if pw else 13) if fmt == "zip" else \
+                                {"7z": 45, "wim": 220}[fmt]
+                            f.seek(at)
+                            f.write(bytes([whole[at] ^ 1]))
+                    else:
+                        shutil.copyfile(spare, path)
+                    return fsync(path)
+                with mock.patch.object(fsinfo, "fsync", spoil), mock.patch.object(fsinfo, "answers_late", lambda _p: late):
+                    job = Job("", lambda j: edits[edit](j, out, pw)).run_sync()
+                with open(out, "rb") as f:
+                    same = f.read() == before
+                self.assertEqual((job.state, same), ("done", False) if way == "rien" else ("failed", True), job.error)
+
+    def test_hard_link_whose_file_is_removed(self):
+        """TAR : supprimer un fichier dont un autre nom n'est qu'un lien physique laissait celui-ci vide, contenu perdu."""
+        out = os.path.join(self.root, "s.tar")
+        for name in "un", "deux":
+            with self.subTest(name):
+                for path in out, self.src + "/un", self.src + "/deux":
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(path)
+                with open(self.src + "/un", "w") as f:
+                    f.write("PRÉCIEUX")
+                os.link(self.src + "/un", self.src + "/deux")
+                subprocess.run(["tar", "-cf", out, "un", "deux"], cwd=self.src, check=True)
+                job = Job("", lambda j: archive.delete_from_archive(j, out, [name])).run_sync()
+                self.assertEqual(job.state, "failed" if name == "un" else "done", job.error)
+                dest = tempfile.mkdtemp(dir=self.root)
+                run(lambda j: archive.extract(j, out, archive.ExtractOptions(dest=dest, subfolder="never")))
+                with open(os.path.join(dest, "deux" if name == "un" else "un")) as f:
+                    self.assertEqual(f.read(), "PRÉCIEUX")
+
+    def test_sparse_file_of_a_pax_tar(self):
+        """« tar --format=pax -S » (image de machine virtuelle) : 7-Zip n'en rend pas les vides, le fichier sort faux, et l'archive partait."""
+        doc, out = os.path.join(self.src, "disque"), os.path.join(self.root, "s.tar")
+        with open(doc, "wb") as f:
+            f.truncate(3000000)
+            f.seek(2000000)
+            f.write(b"PRECIEUX")
+        subprocess.run(["tar", "--format=pax", "-S", "-cf", out, "disque"], cwd=self.src, check=True)
+        dest = tempfile.mkdtemp(dir=self.root)
+        with mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+            job = Job("", lambda j: archive.extract(j, out, archive.ExtractOptions(dest=dest, delete_after=True))).run_sync()
+        found = [os.path.join(top, n) for top, _dirs, names in os.walk(dest) for n in names]
+        self.assertEqual((job.state, len(found)), ("done", 1), job.error)
+        self.assertTrue(os.path.exists(out) or filecmp.cmp(doc, found[0], shallow=False))
+
+    def test_control_characters_in_a_name(self):
+        """Un retour chariot (ou \x85…) dans un nom : le sommaire de 7-Zip était coupé là, l'élément introuvable."""
+        odd = ["a\rb", "a\x85b", "a\x0bb", "a\u2028b", "a\tb", "a\nb"]
+        for name in odd:
+            with open(os.path.join(self.src, name), "w") as f:
+                f.write(name)
+        for fmt in "7z", "zip", "tar", "wim":
+            with self.subTest(fmt):
+                out = os.path.join(self.root, "s." + fmt)
+                run(lambda j: archive.create(j, [os.path.join(self.src, n) for n in odd], out, archive.CreateOptions(fmt=fmt)))
+                self.assertEqual({e.path for e in archive.list_archive(out).entries}, {n.replace("\n", "_") for n in odd})
+                run(lambda j: archive.add_to_archive(j, out, [os.path.join(self.src, n) for n in odd]))
+                run(lambda j: archive.delete_from_archive(j, out, [odd[0]]))
+                self.assertEqual(len(archive.list_archive(out).entries), len(odd) - 1)
 
     def test_a_link_is_not_compressed_alone(self):
         """Compresser un raccourci en GZ emportait le document visé, et « supprimer après » retirait le raccourci (rapport de Codex)."""

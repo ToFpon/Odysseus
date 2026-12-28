@@ -6365,3 +6365,12 @@ msgstr "„{0}“ ist eine symbolische Verknüpfung, die das Format {1} nicht sp
 
 msgid "les volumes, relus, ne rendent pas l'original"
 msgstr "die zurückgelesenen Teile ergeben nicht das Original"
+
+msgid "Des originaux ont été conservés."
+msgstr "Einige Originale wurden behalten."
+
+msgid "La nouvelle archive est incomplète ou abîmée : l'ancienne est conservée telle quelle"
+msgstr "Das neue Archiv ist unvollständig oder beschädigt: Das alte bleibt unverändert"
+
+msgid "Ce qui est sorti de l'archive n'est peut-être pas tout ce qu'elle contient."
+msgstr "Was aus dem Archiv entpackt wurde, ist möglicherweise nicht alles, was es enthält."

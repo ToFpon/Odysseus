@@ -244,7 +244,7 @@ class ArchiveActions:
                     if getattr(job, "extract_skipped", False):
                         details.append(tr("Des éléments déjà présents ont été ignorés : l'archive en garde la seule copie."))
                     if getattr(job, "archive_doubt", False):
-                        details.append(tr("Un fichier numéroté, à côté, n'en fait peut-être pas partie."))
+                        details.append(job.archive_doubt)
                     alert(self, title, "\n\n".join(details))
                 if o.open_after and dest:
                     self.open_location(dest, "tab")

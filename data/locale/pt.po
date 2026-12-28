@@ -6353,3 +6353,12 @@ msgstr "“{0}” é um link simbólico, que o formato {1} não consegue guardar
 
 msgid "les volumes, relus, ne rendent pas l'original"
 msgstr "os volumes, relidos, não reproduzem o original"
+
+msgid "Des originaux ont été conservés."
+msgstr "Alguns originais foram mantidos."
+
+msgid "La nouvelle archive est incomplète ou abîmée : l'ancienne est conservée telle quelle"
+msgstr "O novo arquivo está incompleto ou danificado: o antigo foi mantido como está"
+
+msgid "Ce qui est sorti de l'archive n'est peut-être pas tout ce qu'elle contient."
+msgstr "O que saiu do arquivo talvez não seja tudo o que ele contém."
