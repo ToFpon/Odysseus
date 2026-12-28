@@ -534,9 +534,12 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
     free()
     tmp = hidden(path, "envoi")
     try:
-        wanted = target.build_attribute_list_for_copy(Gio.FileCopyFlags.ALL_METADATA, prog.cancellable)
-        info = child.query_info(f"standard::type,standard::symlink-target,{wanted}", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
-                                prog.cancellable)
+        # pas « metadata::* », les réglages de Nautilus : une question de plus par fichier (6 000 petits, 5 s au lieu de 0,6),
+        # et ils seraient notés pour /proc/self/fd/N
+        wanted = [a for a in target.build_attribute_list_for_copy(Gio.FileCopyFlags.ALL_METADATA, prog.cancellable).split(",")
+                  if not a.startswith("metadata::")]
+        info = child.query_info(",".join(("standard::type,standard::symlink-target", *wanted)),
+                                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, prog.cancellable)
         kind = info.get_file_type()
         if kind == Gio.FileType.SYMBOLIC_LINK:
             os.symlink(info.get_symlink_target(), path)
