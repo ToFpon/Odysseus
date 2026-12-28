@@ -26,7 +26,7 @@ GVFSD = fake_share.prepare(BASE)
 
 from gi.repository import Gio  # noqa: E402
 
-from odysseus.backend import archive, fileops, gioops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
+from odysseus.backend import archive, fileops, fsinfo, gioops, images, keep, pdf, playlist, search, tags, tools  # noqa: E402
 from odysseus.backend.engine import Job, Original  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 
@@ -389,6 +389,25 @@ class OnShare:
                 self.assertEqual(left, {seen[0]: b"neuf!"} if replaced else {})
                 self.assertEqual([os.path.basename(p) for p, _m in job.partial.errors], list(left))
                 self.assertEqual(sorted(os.listdir(f"{home}/{n}")), ["a", "b", "c"])
+
+    def test_writing_program_there(self):
+        """Un programme d'ici a encore le fichier du serveur ouvert pour y écrire, par le chemin de GVfs : il ne part pas."""
+        uri = f"{self.share.uri.rstrip('/')}/{self._testMethodName}"
+        for n, (module, top) in enumerate(((fileops, self.far), (gioops, uri))):
+            for name in "abc":
+                write(f"{self.there}/{n}/{name}", b"avant")
+            with self.subTest(module.__name__):
+                try:
+                    program = open(f"{self.far}/{n}/b", "ab")
+                except OSError as e:
+                    self.skipTest(f"ce serveur n'ajoute rien à un fichier : {e}")
+                fsinfo._writers = (0.0, 0.0, {}, {})
+                more = ((lambda _c: ("merge", True)),) if module is fileops else ()
+                with program:
+                    res = self.run_job(lambda j: module.transfer(j, [f"{top}/{n}"], self.here, *more, True)).result
+                    self.assertEqual(os.listdir(f"{self.there}/{n}"), ["b"])
+                self.assertEqual([(os.path.basename(p), why) for p, why in res.errors],
+                                 [("b", tr("Encore ouvert dans un programme : original gardé"))])
 
 
 class AnswersLate(OnShare):

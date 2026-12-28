@@ -364,7 +364,7 @@ def _foreign() -> OSError:
     return OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
 
 
-def _busy() -> OSError:
+def busy() -> OSError:
     """Un programme peut encore y écrire (`fsinfo.alone`) : ce qu'il y mettrait partirait avec lui."""
     return OSError(0, tr("Encore ouvert dans un programme : original gardé"))
 
@@ -1166,6 +1166,13 @@ def why(e: Exception) -> str:
     return getattr(e, "strerror", None) or getattr(e, "message", None) or str(e)
 
 
+def left_alone(f: Gio.File):
+    """`fsinfo.alone`, d'un Gio.File : un partage de la barre latérale a un chemin ici, par où passent les programmes. Pas Google
+    Drive, qu'il faudrait interroger."""
+    path = f.get_path()
+    return fsinfo.alone(path) if path and not fsinfo.is_gio_only(path) else contextlib.nullcontext(True)
+
+
 def take_back(top: str, items: list, same: Callable) -> list:
     """Déplacement arrêté en route : l'original est encore entier, sa copie entamée (top) est retirée — sauf ce qui n'est
     plus identique à l'original : modifié depuis, c'est peut-être le seul exemplaire de ce travail. items : [(copie,
@@ -1198,7 +1205,7 @@ def take_back(top: str, items: list, same: Callable) -> list:
                 continue
             message = ""
             try:
-                with fsinfo.alone(copy.get_path()) if key is not None and copy.is_native() else contextlib.nullcontext(True) as free:
+                with left_alone(copy) if key is not None else contextlib.nullcontext(True) as free:
                     verdict = key is None or (same(key, cancel) if free else None)       # un programme peut encore y écrire
                     if verdict:
                         delete(copy, key is None)
@@ -1322,13 +1329,13 @@ def take_out(top: str, seen: dict):
             if not same_state(path, (trust, state), os.lstat(name, **at)):
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"))
             if not free:
-                raise _busy()
+                raise busy()
             os.remove(name, **at)
     for key, state in seen.items():
         if state[0] == "fichier":
             with fsinfo.alone(top + key) as free:
                 if not free:
-                    raise _busy()            # avant d'en avoir retiré un seul
+                    raise busy()            # avant d'en avoir retiré un seul
     try:
         for key in sorted(seen, reverse=True):               # le contenu avant son dossier
             try:
@@ -2569,7 +2576,7 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
         with fsinfo.alone(old) as free:
             original.check(path)
             if not free:
-                raise _busy()
+                raise busy()
             if job is not None:
                 job.check_cancel()
             try:
@@ -2951,7 +2958,7 @@ def _prune_moved(copier: "_Copier", src: str) -> list:
             elif not there:
                 kept.append((path, tr("Sa copie a changé ou disparu : original gardé")))
             elif not free:
-                kept.append((path, _busy().strerror))
+                kept.append((path, busy().strerror))
             else:
                 try:
                     if not copier.unsure:

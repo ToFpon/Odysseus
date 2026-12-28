@@ -275,20 +275,79 @@ def alone(path: str, name: str = "", **at):
     """« with alone(original) as free », le temps de le retirer. free : aucun programme d'ici ne l'a ouvert pour y écrire, et
     aucun ne le peut avant la fin (un « bail » du noyau, qui fait attendre les autres). Contrôlé puis retiré, un original
     emportait ce qu'on y enregistrait entre les deux, ou ensuite : téléchargement, enregistrement, machine virtuelle. Vrai
-    aussi quand le noyau n'en sait rien : un NAS, le fichier d'un autre utilisateur. name, dir_fd : voir `rmdir`."""
+    aussi quand personne n'en sait rien. NAS, fichier d'un autre utilisateur : pas de bail, mais on regarde quand même
+    (`_written_here`). name, dir_fd : voir `rmdir`."""
     fd, free = -1, True
     try:
-        if trust(path) != "network":
+        if trust(path) == "network":
+            free = not _written_here(path, name, **at)
+        else:
             try:
                 fd = os.open(name or path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, **at)
                 fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)       # un autre l'attend : dit par SIGIO, qui nous arrêterait
                 fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
             except OSError as e:
-                free = e.errno != errno.EAGAIN
+                free = e.errno != errno.EAGAIN and not _written_here(path, name, **at)
         yield free
     finally:
         if fd >= 0:
             os.close(fd)
+
+
+# quand, en combien de temps, {disque : numéros des fichiers ouverts en écriture}, {point de montage : disque}
+_writers: tuple = (0.0, 0.0, {}, {})
+
+
+def _written_here(path: str, name: str = "", **at) -> bool:
+    """Un programme de cette session a-t-il ce fichier ouvert pour y écrire, d'après /proc ? Pour un NAS, où le noyau n'accorde
+    aucun bail : un téléchargement qu'on déplaçait de là vers ici continuait dans un fichier supprimé (idée de Codex). Un
+    indice, pas une garantie : ni un autre PC, ni un autre utilisateur ne s'y voient, et tout relire prend parfois 0,2 s,
+    donc une fois par rafale, et sans y passer plus d'un dixième du temps. Un oui, lui, est toujours revérifié : fermé depuis, un
+    fichier a pu laisser son numéro à celui-ci. Rien n'est demandé au serveur, sauf si l'un de ses fichiers est ouvert ainsi."""
+    global _writers
+    while True:
+        asked = time.monotonic()
+        if fresh := asked - _writers[0] > 10 * _writers[1]:
+            ours = _disks("self")
+            found, disks = _open_for_writing(ours), {point: disk for disk, point in ours.values()}
+            _writers = time.monotonic(), time.monotonic() - asked, found, disks
+        _when, _took, found, disks = _writers
+        disk = disks.get(mount_point(path))
+        if not found or disk is not None and disk not in found:
+            return False
+        try:
+            s = os.lstat(name or path, **at)
+        except OSError:
+            return False
+        if s.st_ino not in found.get(f"{os.major(s.st_dev)}:{os.minor(s.st_dev)}", ()):
+            return False
+        if fresh:
+            return True
+        _writers = (0.0, 0.0, {}, {})
+
+
+def _open_for_writing(ours: dict) -> dict:
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        disks = ours
+        with contextlib.suppress(OSError):           # parti, ou à un autre utilisateur
+            for fd in os.listdir(f"/proc/{pid}/fdinfo"):
+                with contextlib.suppress(OSError, KeyError, ValueError):
+                    with open(f"/proc/{pid}/fdinfo/{fd}", "rb") as f:
+                        info = dict(line.split(b":", 1) for line in f.read(400).split(b"\n")[:4] if b":" in line)
+                    if not int(info[b"flags"], 8) & os.O_ACCMODE:
+                        continue
+                    mount = info[b"mnt_id"].strip().decode()
+                    if mount not in disks and disks is ours:         # un Flatpak a ses propres montages
+                        disks = _disks(pid)
+                    found.setdefault(disks[mount][0], set()).add(int(info[b"ino"]))
+    return found
+
+
+def _disks(pid: str) -> dict:
+    """{numéro de montage : (disque, point de montage)}, tels que ce programme les voit."""
+    with open(f"/proc/{pid}/mountinfo", encoding="utf-8", errors="replace") as f:
+        return {fields[0]: (fields[2], _unescape(fields[4])) for fields in map(str.split, f) if len(fields) > 4}
 
 
 _listed: dict = {}       # dossier d'un NAS -> (son état, lu quand, en combien de temps, son disque, {nom : numéro})

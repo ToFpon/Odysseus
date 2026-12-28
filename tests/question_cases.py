@@ -126,8 +126,11 @@ def taken_for(kind: str, where: str):
     « barre », un NAS ouvert par la barre latérale, qui peut encore tout perdre (`fsinfo.unsure`). Rien n'y est sûr que la
     taille et la date. (Les vrais ont été essayés dans une machine virtuelle : voir CLAUDE.md.)"""
     mounts, where, unsure = fsinfo.mounts, os.path.realpath(where), kind == "barre"
-    # joué sur un vrai NAS : le noyau y refuse tout bail, et cela n'y dit rien
-    alone = (lambda *_a, **_at: contextlib.nullcontext(True)) if fsinfo.trust(where + "/") == "network" else fsinfo.alone
+
+    @contextlib.contextmanager
+    def alone(path, name="", **at):          # un vrai NAS pris pour une clé : pas de bail à y demander, Samba le refuse parfois
+        yield not fsinfo._written_here(path, name, **at)
+    alone = alone if fsinfo.trust(where + "/") == "network" else fsinfo.alone
     with mock.patch.object(fsinfo, "mounts", lambda: [(where, "cifs" if unsure else kind)] + mounts()), \
             mock.patch.object(fsinfo, "alone", alone), \
             mock.patch.object(fsinfo, "unsure", lambda p: unsure and f"{os.path.realpath(p)}/".startswith(where + "/")), \
@@ -1523,6 +1526,23 @@ class ColleagueTest(_Quiet):
                 write(f"{top}/{f}", f"{where} {f}")
                 os.utime(f"{top}/{f}", (time.time() - 60,) * 2)
         return Host()
+
+    def test_open_here(self):
+        """Un programme de CE PC écrit encore dans un fichier du NAS qu'on déplace, ou qu'un outil réécrit : /proc le dit, le
+        noyau n'y accorde aucun bail (idée de Codex ; vérifié sur de vrais Samba et NFS)."""
+        for name in "doc", "P/note":
+            self.w = self.fresh("doc P/note autre")
+            path = f"{self.nas}/{name}"
+            program = subprocess.Popen([sys.executable, "-c", "import sys; f = open(sys.argv[1], 'a'); print(1, flush=True); input();"
+                                        "f.write(', la suite')", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            program.stdout.read(1)
+            fsinfo._writers = (0.0, 0.0, {}, {})
+            self.w.run_transfer([f"{self.nas}/{n}" for n in ("doc", "P", "autre")], self.here, move=True)
+            program.communicate(b"\n")
+            with colleague(self.nas) as nas:
+                self.assertEqual(tree(nas), {name: f"nas {name}, la suite"})
+            self.assertEqual(sorted(tree(self.here)), ["P/note", "autre", "doc"])
+            self.assertIn(tr("Encore ouvert dans un programme : original gardé"), str(SAID))
 
     def saves(self, name: str, how: str):
         """Le collègue enregistre (ou retire) ce fichier du NAS."""
@@ -3418,8 +3438,8 @@ class Marathon:
         files = [f for f in originals if os.path.isfile(f)]
         for path in rnd.sample(files, min(len(files), rnd.choice([0, 1, 1, 2]))):
             program = None
-            # ouvert par un programme de ce PC : sur un NAS, le noyau n'en sait rien (limite écrite dans CLAUDE.md)
-            if rnd.random() < 0.6 and fsinfo.trust(path) != "network":
+            if rnd.random() < 0.6:
+                fsinfo._writers = (0.0, 0.0, {}, {})         # sur un NAS, /proc n'est relu qu'une fois par rafale
                 with opened(path), contextlib.suppress(OSError):
                     program = open(path, "r+", encoding="utf-8")            # avant le déplacement, ou depuis
             todo.append((rnd.randint(1, 2 * len(files) + 2), path, program))

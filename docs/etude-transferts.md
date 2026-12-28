@@ -175,7 +175,8 @@ Odysseus s'en charge :
   (un NAS ouvert par la barre latérale ne sait pas répondre là-dessus : deux minutes d'attente, puis un contrôle) ;
 - « terminé » veut dire écrit sur la clé, noms compris ;
 - une opération coupée net est rangée au démarrage suivant ;
-- un original qu'un programme de ce PC a encore ouvert pour y écrire (téléchargement, enregistrement) reste, avec sa copie ;
+- un original qu'un programme de ce PC a encore ouvert pour y écrire (téléchargement, enregistrement) reste, avec sa copie, même sur un
+  NAS ;
 - dans le doute, les deux restent, et c'est dit.
 
 Dépend d'autrui, et reste écrit comme limite :

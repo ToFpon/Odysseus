@@ -91,6 +91,13 @@ class MoveAway:
         transfer([f"{here}/Photos"], there, "skip", move=True)
 
 
+class MoveByGio(MoveAway):
+    """Par GIO, comme depuis Google Drive : il écrivait sous le vrai nom, tronqué si l'on s'arrêtait là."""
+    def go(here, there):
+        from odysseus.backend import gioops
+        job(lambda j: gioops.transfer(j, [f"{here}/Photos"], there, True))
+
+
 class MoveReplace:
     """… et y remplacer : pas de corbeille là-bas (/dev/shm), l'ancien est supprimé, comme le disait la question."""
     gone = {"à remplacer ", "à remplacer aussi "}
@@ -200,8 +207,8 @@ class Undo:
         job(lambda j: fileops.move_new(f"{there}/Photos", f"{here}/Photos", j))
 
 
-OPS = {c.__name__: c for c in (Copy, CopyReplace, FolderReplace, MoveAway, MoveReplace, MoveReplaceNas, Merge, Case, Round,
-                               Extract, Compress, AddToArchive, ReplaceText, Undo)}
+OPS = {c.__name__: c for c in (Copy, CopyReplace, FolderReplace, MoveAway, MoveByGio, MoveReplace, MoveReplaceNas, Merge,
+                               Case, Round, Extract, Compress, AddToArchive, ReplaceText, Undo)}
 
 
 # -- l'essai -----------------------------------------------------------------------------------------------------------

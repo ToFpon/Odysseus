@@ -554,27 +554,47 @@ class InterruptedMoveTest(Supports):
         elif what == "retirée" and os.path.exists(copy):
             os.remove(copy)
 
-    def test_cut_copy_replaced(self):
-        """Envoi par GIO (Drive vers ici) coupé en route : le fichier entamé est retiré, pas celui qu'on vient de mettre à sa place."""
-        for replaced in (False, True):
-            with self.subTest(replaced):
-                name = f"film{replaced}"
-                with open(os.path.join(self.src, name), "wb") as fh:
-                    fh.write(os.urandom(12_000_000))
-                target, step, cut = os.path.join(self.disk, name), gioops._Progress.step, []
+    def test_someone_at_the_last_byte(self):
+        """Copie par GIO (Drive vers ici) : au dernier octet, quelqu'un range un document au nom de la copie, ou écrit dedans, de la
+        même taille. Il recevait notre sceau : l'original partait ; et à l'annulation, c'est lui qui partait (rapport de Codex)."""
+        size, ends = 2_400_000, ("fini", "annulé", "coupé")
+        for what, end, top in itertools.product(("", "même taille", "autre taille", "sur place"), ends, ("", "Lot/")):
+            with self.subTest(what=what, end=end, top=top):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk)
+                os.makedirs(f"{self.src}/{top}"), os.mkdir(self.disk)
+                with open(f"{self.src}/{top}film", "wb") as fh:
+                    fh.write(ours := os.urandom(size))
+                target, step, done, theirs = f"{self.disk}/{top}film", gioops._Progress.step, [], b""
+                if what:
+                    theirs = b"Z" * (size if what != "autre taille" else 100)
 
-                def stop(prog, label, current=0):
+                def at_the_end(prog, label, current=0):
                     step(prog, label, current)
-                    if current and not cut:
-                        cut.append(current)
-                        if replaced:
-                            self.put_instead(target, "remplacée", [])
-                        prog.job.cancel()
-                with mock.patch.object(gioops._Progress, "step", stop):
-                    job = Job("test", lambda j: gioops.transfer(j, [os.path.join(self.src, name)], self.disk, True)).run_sync()
-                self.assertEqual((job.state, len(cut), cut[0] < 12_000_000), ("cancelled", 1, True))
-                self.assertEqual(self.content(self.disk), {"/" + name: "nouveau document"} if replaced else {})
-                self.assertTrue(os.path.exists(os.path.join(self.src, name)))
+                    if not done and (current == size if end != "coupé" else 0 < current < size):
+                        done.append(current)
+                        if what == "sur place" and os.path.exists(target):
+                            with open(target, "r+b") as fh:
+                                fh.write(theirs)
+                        elif what:
+                            with open(target + ".neuf", "wb") as fh:
+                                fh.write(theirs)
+                            os.replace(target + ".neuf", target)
+                        if end != "fini":
+                            prog.job.cancel()
+                with mock.patch.object(gioops._Progress, "step", at_the_end):
+                    job = Job("test", lambda j: gioops.transfer(j, [f"{self.src}/{(top or 'film').rstrip('/')}"], self.disk,
+                                                                True)).run_sync()
+                self.assertEqual((job.state, len(done)), ("done" if end == "fini" else "cancelled", 1), job.error)
+                held = {p: open(p, "rb").read() for d in (self.src, self.disk) for r, _d, names in os.walk(d)
+                        for p in (os.path.join(r, n) for n in names)}
+                home = f"{self.src}/{top}film"
+                if what:
+                    self.assertEqual({p: c == ours for p, c in held.items()}, {home: True, target: False})
+                    self.assertEqual(held[target], theirs)
+                    if end == "fini":
+                        self.assertEqual(len(job.result.errors), 1)
+                else:
+                    self.assertEqual(held, {target if end == "fini" else home: ours})
 
     def test_no_time_to_read_again(self):
         """Gros volumes : passé le délai, une clé ou un NAS se contentent de la taille et de la date exacte relevées en
@@ -769,19 +789,19 @@ class InterruptedMoveTest(Supports):
                                  ("cancelled", {got["first"]: got["there"]}, [self.dst + got["first"]]))
 
     def test_gio_saved_while_downloading(self):
-        """GIO écrit sous le vrai nom : un éditeur a pu y enregistrer sa version avant la fin de la copie. Ce n'est plus
-        la nôtre, quel que soit l'état relevé juste après."""
+        """À peine la copie a-t-elle son vrai nom, un éditeur y enregistre sa version. Ce n'est plus la nôtre, quel que soit
+        l'état relevé juste après."""
         self.disk, kind = self.dst, type(gioops.gfile(self.d))
         for remote in (False, True):
             with self.subTest(remote=remote):
-                real, got = gioops._state, []
+                real, got = gioops.seal, []
 
-                def state(path, trust):
+                def seal(path, trust, seen):
                     if not got and not os.path.islink(path):
                         got.append(path)
                         self.write(path, data="version de l'éditeur")
-                    return real(path, trust)
-                with mock.patch.object(gioops, "_state", state), mock.patch.object(fileops, "SMALL", 1), \
+                    return real(path, trust, seen)
+                with mock.patch.object(gioops, "seal", seal), mock.patch.object(fileops, "SMALL", 1), \
                         mock.patch.object(kind, "is_native", lambda f: not remote or f.get_path().startswith(self.dst),
                                           create=True):
                     job = self.stop_gio(None, 4)
@@ -1123,6 +1143,41 @@ class StillOpenTest(Supports):
                         self.assertEqual(self.content(self.src).keys(), whole.keys())
                     shutil.rmtree(self.src), os.mkdir(self.src)
                     self.fill()
+
+    def test_writing_program_on_a_nas(self):
+        """L'original est sur un NAS, où le noyau n'accorde aucun bail : /proc dit qu'un autre programme d'ici y écrit encore
+        (idée de Codex). Il lit seulement, ou écrit dans le voisin : rien à redire."""
+        real = fsinfo.mounts
+        for way, move in self.ways():
+            for mode, name, stays in (("r+", "a", True), ("a", "Hiver/loin/e", True), ("r", "a", False), ("r+", "autre", False)):
+                with self.subTest(way, mode=mode, fichier=name):
+                    self.write("src", "autre")
+                    path = f"{self.src}/{'' if name == 'autre' else 'Photos/'}{name}"
+                    program = subprocess.Popen([sys.executable, "-c", "import sys; f = open(*sys.argv[1:]); print(1, flush=True); input()",
+                                                path, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                    program.stdout.read(1)
+                    fsinfo._writers = (0.0, 0.0, {}, {})
+                    with mock.patch.object(fsinfo, "mounts", lambda: [(os.path.realpath(self.src), "cifs"), *real()]):
+                        errors = move(f"{self.disk}/{way} {mode} {len(name)}")
+                    program.communicate(b"\n")
+                    self.assertEqual(os.path.exists(path), stays or name == "autre")
+                    self.assertEqual([why for _path, why in errors],
+                                     [tr("Encore ouvert dans un programme : original gardé")] * stays)
+                    shutil.rmtree(self.src), os.mkdir(self.src)
+                    self.fill()
+
+    def test_number_given_to_another(self):
+        """Fermé depuis la dernière lecture de /proc, un fichier a laissé son numéro à celui-ci : personne ne l'a ouvert."""
+        path, seen = f"{self.src}/Photos/a", []
+        with mock.patch.object(fsinfo, "trust", lambda _p: "network"):
+            with open(path, "r+"):
+                fsinfo._writers = (0.0, 0.0, {}, {})
+                with fsinfo.alone(path) as free:
+                    seen.append(free)
+            fsinfo._writers = (time.monotonic(), 60.0, *fsinfo._writers[2:])         # et cette lecture vaudrait encore
+            with fsinfo.alone(path) as free:
+                seen.append(free)
+        self.assertEqual(seen, [False, True])
 
     def test_copy_open_there(self):
         """« Annuler » en route retire la copie entamée : pas celle qu'un programme a déjà ouverte là-bas pour y écrire."""

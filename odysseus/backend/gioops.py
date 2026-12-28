@@ -17,11 +17,11 @@ from typing import Optional
 from gi.repository import Gio, GLib
 
 from ..i18n import tr
-from . import fsinfo, scanner
+from . import fsinfo, scanner, unfinished
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      _date, _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children,
-                      flush_to_disk, gio_state, interruption, landed, last_look, must_hold, outwait, placed as marked,
+                      _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
+                      flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
                       really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
                       vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
@@ -399,7 +399,9 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
             if not far:
                 take_out(src.get_path(), {key: now[key]})
             else:
-                with Patience(ANSWER_S) as limit:
+                with left_alone(child) if p.seal != FOLDER else contextlib.nullcontext(True) as free, Patience(ANSWER_S) as limit:
+                    if not free:
+                        raise busy()
                     child.delete(limit)
         except (OSError, GLib.Error) as e:
             if _io_code(e) == Gio.IOErrorEnum.CANCELLED:             # serveur muet : inutile d'essayer un par un
@@ -484,35 +486,28 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                 placed[rel] = _Placed(_under(made[()], target), target, child, FOLDER, trust)
             else:
                 prog.step(label)
-                sent, ours = [0], []
+                sent = [0]
 
                 def step(current, total, *_):
-                    if current and not ours:
-                        ours.append(_inode(target))
                     sent[0] = current
                     prog.step(label, current)
                     if job.cancelled and current != total:
                         prog.cancellable.cancel()
-                try:
-                    child.copy(target, COPY_FLAGS, prog.cancellable, step, None)
-                except GLib.Error as e:
-                    # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
-                    # Rien d'envoyé, nom pris, ou autre fichier mis là pendant l'envoi : ce n'est pas le nôtre
-                    if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS) and ours == [_inode(target)]:
-                        with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
-                            target.delete(limit)
-                    raise
-                prog.finished(size)
-                target = _real(target)
                 mark = ("fichier", size) if size else ("fichier",)      # ce qui a été envoyé (Drive : parfois inconnu)
-                if trust:
+                if target.is_native():
+                    mark = _arrive(child, target, mark, trust, prog, step)
+                else:
                     try:
-                        seen = _state(target.get_path(), trust)
-                    except OSError:
-                        continue                  # déjà disparue : jamais tenue pour copiée
-                    # GIO écrit sous le vrai nom : une autre taille, quelqu'un a déjà enregistré par-dessus
-                    ours = seen[0] == "lien" or seen[:len(mark)] == mark
-                    mark = seal(target.get_path(), trust, seen) if ours else OTHER
+                        child.copy(target, COPY_FLAGS, prog.cancellable, step, None)
+                    except GLib.Error as e:
+                        # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
+                        # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
+                        if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
+                            with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
+                                target.delete(limit)
+                        raise
+                    target = _real(target)
+                prog.finished(size)
                 placed[rel] = _Placed(_under(made[()], target) if rel else "", target, child, mark, trust)
         except GLib.Error as e:
             job.check_cancel()                    # annulé : Cancelled, pas une erreur de plus
@@ -522,11 +517,35 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
     return placed
 
 
-def _inode(f: Gio.File) -> Optional[tuple]:
-    """De quoi reconnaître, sur un disque d'ici, le fichier qu'on est en train d'écrire. None : ailleurs, ou disparu."""
-    with contextlib.suppress(OSError):
-        return fsinfo.identity(f.get_path(), os.lstat(f.get_path())) if f.is_native() else None
-    return None
+def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _Progress, step) -> tuple:
+    """Copie child vers un disque d'ici : sous un nom caché, puis le vrai d'un coup, sans rien écraser. Rend son sceau. GIO
+    écrivait sous le vrai nom : un document qu'on y rangeait au dernier octet, de la même taille, passait pour notre copie,
+    recevait son sceau, et l'original partait (rapport de Codex). mark : ce qu'elle doit être."""
+    path = target.get_path()
+
+    def free():
+        if os.path.lexists(path):                 # avant de tout télécharger pour rien
+            raise GLib.Error.new_literal(Gio.io_error_quark(), tr("« {0} » existe déjà").format(target.get_basename()),
+                                         Gio.IOErrorEnum.EXISTS)
+    free()
+    tmp = hidden(path, "envoi")
+    try:
+        child.copy(Gio.File.new_for_path(tmp), COPY_FLAGS, prog.cancellable, step, None)
+        seen = _state(tmp, trust)
+        try:
+            _rename_new(tmp, path)
+        except FileExistsError:
+            free()
+            raise
+    except BaseException as e:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        unfinished.forget(tmp)
+        if isinstance(e, OSError):
+            raise GLib.Error.new_literal(Gio.io_error_quark(), why(e), Gio.io_error_from_errno(e.errno or 0)) from None
+        raise
+    # une autre taille que l'annoncée : l'original a changé pendant l'envoi
+    return seal(path, trust, seen) if seen[0] == "lien" or seen[:len(mark)] == mark else OTHER
 
 
 def delete_tree(f: Gio.File):

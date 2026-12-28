@@ -262,7 +262,12 @@ par GIO, pour « Supprimer définitivement » mille fichiers. RÈGLE : chacun es
   le déplacement partait avec un fichier déjà supprimé (mv et Nautilus aussi) → « Encore ouvert dans un programme : original gardé »,
   sa copie reste aussi. Partout où quelque chose part d'ici pour de bon (`_prune_moved`, `take_out`, `take_back`, `_remove_sources`), et
   quand un outil remplace un fichier (`swap_in` : F8 dans un journal). 5 µs par fichier ; essayé sur ext4, btrfs, FAT, exFAT, NTFS,
-  noyaux 6.8 et 7.0. Le noyau n'en sait rien (NAS, fichier d'un autre utilisateur) : comme avant. PIÈGES : il prévient par SIGIO, qui nous
+  noyaux 6.8 et 7.0. PAS DE BAIL (NAS, partage de la barre latérale, fichier d'un autre utilisateur) : `_written_here` cherche dans
+  /proc/PID/fdinfo (mode, montage, numéro ; idée de Codex) si un programme de cette session l'a ouvert en écriture. Vérifié sur de vrais
+  Samba, NFS, FAT, exFAT, NTFS, 6.8 et 7.0, mémoire du noyau vidée (`test_open_here`, `test_writing_program_on_a_nas`,
+  `test_writing_program_there` : vrai SFTP). 16 µs par fichier ouvert dans la session : relu une fois par rafale, un dixième du temps au
+  plus (un essai qui ouvre un fichier remet `_writers` à zéro) ; un oui est toujours revérifié à l'instant : le numéro d'un fichier fermé
+  depuis est redonné aussitôt, et l'opération était refusée pour rien ; rien n'est demandé au serveur si rien n'y est ouvert ainsi. PIÈGES : il prévient par SIGIO, qui nous
   arrêterait (F_SETSIG) ; écrire dans ce fichier depuis le même fil attend 45 s (vu dans un essai).
 - `take_out(top, vu)`, jamais rmtree sur un original (`discard` ne sert plus qu'à nos morceaux) : dossiers ouverts depuis le haut sans
   suivre un raccourci (un dossier rangé ailleurs, un lien à sa place : il y était vidé), un dossier ne part que vide, le premier fichier
@@ -274,7 +279,8 @@ par GIO, pour « Supprimer définitivement » mille fichiers. RÈGLE : chacun es
   qu'elle a pris (`stale`). `latest` : toutes les copies d'un élément, juste avant qu'il parte (`let_go`, `leave`). Toute nouvelle liste
   gardée d'un tour de boucle à l'autre doit passer par là.
 LIMITES : sur un NAS, le temps d'une question entre le dernier regard et le retrait (FTP, téléphone : une seconde, ou une lecture du
-dossier), et un programme de ce PC qui y écrit. Rien à faire d'ici : GVfs 1.54 supprime par le NOM, sans condition (WebDAV : DELETE sans
+dossier), et un programme qui y écrit d'un autre PC, d'un autre compte, sans passer par un chemin (smb:// par GIO), ou qui vient de
+l'ouvrir (la rafale). Rien à faire d'ici : GVfs 1.54 supprime par le NOM, sans condition (WebDAV : DELETE sans
 If-Match ; SMB : smbc_unlink), et GIO n'a rien pour le demander ; en NFS, un COMPOUND n'est pas atomique (RFC 8881). Renommer, regarder,
 puis supprimer : écarté, un nom caché de plus par original chez un collègue si l'on est coupé là. Google Drive,
 dont GVfs garde une minute la liste d'un dossier ; un dossier qu'on supprime définitivement : lui est reconnu, pas ce qu'on y enregistre.
@@ -307,9 +313,11 @@ disparu pendant qu'on lisait les deux, la copie partait, peut-être le dernier e
 `test_original_changes_while_compared`). Il ne répond plus : la copie reste. Puis la COPIE, tout à la fin (`look(True)`, toutes les voies,
 « sans relire » et « délai » compris) : remplacée pendant qu'on redemandait l'original, c'est le nouveau document qui partait ; le bail
 ne tient que l'ancien fichier, pas son nom (rapport de Codex ; `test_copy_replaced_during_the_last_look`). FTP : `last_look`, jamais
-`ask_state`, GVfs y redit l'ancien état. Envoi GIO coupé vers un disque d'ici : le fichier entamé ne part que si c'est encore le nôtre
-(`gioops._inode`, `test_cut_copy_replaced`) ; vers un téléphone ou un serveur, limite : rien ne l'y distingue. GIO écrit sous le vrai nom : une autre taille que
-l'annoncée = déjà enregistrée par quelqu'un, `OTHER` à la place du sceau.
+`ask_state`, GVfs y redit l'ancien état. Copie par GIO vers un disque d'ici (Drive, admin://…) :
+`gioops._arrive`, sous un nom caché, scellée, puis son vrai nom sans rien écraser. GIO écrivait sous le vrai nom : un document mis là au
+dernier octet, de la même taille, recevait notre sceau et l'original partait, ou lui à l'annulation (rapport de Codex ;
+`test_someone_at_the_last_byte`) ; et Odysseus tué en route y laissait un fichier tronqué (`killed_cases`, `MoveByGio`). Vers un
+téléphone ou un serveur, GIO écrit toujours sous le vrai nom, limite : un autre document de la même taille ne s'y distingue pas.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie
@@ -564,7 +572,7 @@ l'utilisateur → jamais jeté : sa place, sinon l'autre nom, sinon « (2) ». `
 autres sont à un autre PC qui copie en ce moment. Disque absent, NAS éteint (un dossier illisible n'est pas vide) : une autre
 fois, un an au plus. Travail hors d'une tâche (`Job`) : l'entourer de `unfinished.task()`, sinon le carnet reste ouvert
 (`images.write_safely`). Nouvelle opération qui pose un nom caché → l'ajouter à `tests/killed_cases.py`, qui tue Odysseus
-(strace) à CHAQUE étape de chacune : 14 opérations, plus de 300 arrêts, une minute. Anciens restes, chez quelqu'un d'une version
+(strace) à CHAQUE étape de chacune : 15 opérations, plus de 300 arrêts, une minute. Anciens restes, chez quelqu'un d'une version
 d'avant : `find ~ -name '.odysseus-*'`, à regarder à la main. Une opération qui dure retient aussi la veille et la fermeture de la
 session, comme Nautilus (`app._stay_awake`).
 Coupure de courant (le cache du noyau est perdu, pas seulement le processus) : un original n'est
