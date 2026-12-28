@@ -641,6 +641,8 @@ class InterruptedMoveTest(Supports):
                 with mock.patch.object(unfinished, "note", noted), mock.patch.object(gioops._Progress, "step", at_the_end), \
                         contextlib.suppress(OSError):
                     act()
+                if folder:                       # à la fin, GIO pose les droits de l'original par le nom : contenu intact
+                    os.chmod(spots[0], 0o755)
                 self.assertEqual(self.read(f"{spots[0]}/doc" if folder else spots[0]), theirs)
                 held = []
                 for p in film, there:

@@ -3513,7 +3513,11 @@ class Marathon:
                 return f"touché sans avoir été montré : {doc}, posé en {self.short(place)} ({count} en tout), est en " \
                        f"{[self.short(p) for p in held[doc]]}"
         # le dossier où l'on extrait, emporté ailleurs pendant la question, part avec notre dossier de travail
-        hidden = [p for p in self.everything() if "/.odysseus-" in p and "/ailleurs/" not in p]
+        for _ in range(20):          # « Annuler » n'attend pas la mise sur disque : elle finit derrière, et retire son nom
+            hidden = [p for p in self.everything() if "/.odysseus-" in p and "/ailleurs/" not in p]
+            if not any("-noms-" in p for p in hidden):
+                break
+            time.sleep(0.1)
         return f"resté caché : {hidden}" if hidden else ""
 
     def differs(self, wanted: dict, what: str) -> str:
