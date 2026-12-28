@@ -183,6 +183,8 @@ Dépend d'autrui, et reste écrit comme limite :
 - la mémoire propre à la clé, qui peut mentir une fois retirée ;
 - sur un NAS, un document échangé par un collègue contre un autre de même taille et de même date, à la nanoseconde près ;
 - un NAS dont le disque est usé, ou réglé pour répondre « écrit » sans écrire (« strict sync = no », NFS « async ») ;
+- sur un NAS, ce qu'un collègue enregistre entre le dernier regard sur un fichier et son retrait : le temps d'une question (FTP : une
+  seconde). GVfs supprime par le nom, sans pouvoir y mettre de condition ;
 - sur un NAS ouvert par la barre latérale, ce qu'on **réécrit** (photo pivotée, texte remplacé) : là, rien n'attend à la corbeille ;
   Ctrl+Z d'un déplacement entre deux de ces NAS n'attend pas non plus. Et le milieu d'une copie n'y est relu que si sa date a changé,
   à la seconde près.

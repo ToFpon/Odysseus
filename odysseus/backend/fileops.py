@@ -636,6 +636,7 @@ DATES = ("time::modified", "time::modified-usec", "etag::value")
 LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "standard::size",
                  "standard::symlink-target", *DATES))
 GONE = (Gio.IOErrorEnum.NOT_FOUND, Gio.IOErrorEnum.NOT_DIRECTORY)
+LISTED = ("ftp", "ftps", "ftpis", "mtp", "gphoto2", "afc")      # voir `last_look`
 VERIFY_S = 20                 # relire des copies : ce temps au plus, en tout
 READ_BACK = 0.75              # ce que prend la copie dans la barre ; le reste, à tout relire (`_Copier.read_back`), à attendre
 SPOT, SPOTS = 64 * 1024, 100  # ou seulement ces morceaux-là (`probe`)
@@ -643,6 +644,7 @@ ASIDE_S = 120                 # ce que met un serveur, largement, à écrire sur
 NO_TRASH = (Gio.IOErrorEnum.NOT_SUPPORTED, Gio.IOErrorEnum.NO_SPACE, Gio.IOErrorEnum.FILENAME_TOO_LONG)
 CUT_S = 10                    # opération annulée : laisser finir l'envoi en cours, ce temps au plus
 ANSWER_S = 120                # attendre une réponse : un serveur modeste met longtemps à lister un grand dossier
+FRESH_S = 1                   # la liste d'un dossier de serveur, pendant qu'on retire des originaux : relue passé ce temps
 SMALL = 1024 * 1024
 
 
@@ -767,9 +769,9 @@ def interruption(job: Job) -> Gio.Cancellable:
     return cancel
 
 
-def ask_state(f: Gio.File) -> tuple:
+def ask_state(f: Gio.File, seconds: Optional[float] = None) -> tuple:
     """`gio_state` d'un élément, demandé à l'instant."""
-    with Patience() as limit:
+    with Patience(seconds) as limit:
         return gio_state(f.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, limit))
 
 
@@ -788,20 +790,69 @@ def children(folder: Gio.File, seconds: float):
 class Listing(dict):
     """{nom ou chemin : état}. Un nom absent est cherché écrit autrement : iPhone et Mac décomposent les accents."""
 
-    def __init__(self, states=()):
+    def __init__(self, states=(), asked: Optional[float] = None):
         super().__init__(states)
         self._plain = {unicodedata.normalize("NFC", name): state for name, state in self.items()}
+        # demandée quand (AVANT de la lire : cela prend parfois des minutes), et jusqu'à quand la croire
+        now = time.monotonic()
+        self.asked = now if asked is None else asked
+        self.until = self.asked + max(FRESH_S, 2 * (now - self.asked))
 
     @classmethod
     def read(cls, folder: str, seconds: float) -> Listing:
         """Tout le dossier : d'un FTP, GVfs redit sinon les tailles qu'il connaissait."""
-        return cls({info.get_name(): gio_state(info) for info in children(_gio(folder + "/"), seconds)})
+        return cls.of(_gio(folder + "/"), seconds)
+
+    @classmethod
+    def of(cls, folder: Gio.File, seconds: float) -> Listing:
+        asked = time.monotonic()
+        return cls({info.get_name(): gio_state(info) for info in children(folder, seconds)}, asked)
+
+    @property
+    def stale(self) -> bool:
+        return time.monotonic() > self.until
 
     def __missing__(self, name: str) -> tuple:
         state = self._plain.get(unicodedata.normalize("NFC", name))
         if state is None:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
         return state
+
+
+def last_look(f: Gio.File, lists: dict) -> tuple:
+    """Un élément de serveur, demandé à l'instant où un original va partir. FTP, téléphone : GVfs redit ce qu'il savait
+    d'un fichier, ou relit tout son dossier ; on relit donc le dossier, gardé un instant dans lists (`Listing.stale`)."""
+    if f.get_uri_scheme() not in LISTED or (folder := f.get_parent()) is None:
+        return ask_state(f, ANSWER_S)
+    if (known := lists.get(folder.get_uri())) is None or known.stale:
+        known = lists[folder.get_uri()] = Listing.of(folder, ANSWER_S)
+    return known[f.get_basename()]
+
+
+def latest(paths: Iterable[str], lists: dict) -> dict:
+    """{chemin : son état, demandé à l'instant} ; ce qui n'y est plus n'y figure pas. À appeler juste avant de retirer un
+    original : relire ses copies a pris du temps, et l'état d'avant ne dit rien de ce qu'un collègue y a fait depuis
+    (rapport de Codex). Serveur : une requête par dossier, ou pour le seul fichier qui compte (`last_look`, lists). Lève une
+    erreur s'il ne répond plus."""
+    out, folders = {}, {}
+    for p in paths:
+        folders.setdefault(os.path.split(p)[0], []).append(p)
+    for folder, items in folders.items():
+        there = None
+        for p in items:
+            try:
+                if not fsinfo.is_gvfs(p):
+                    fsinfo.ask_server(p)
+                    out[p] = _state(p, "")
+                elif len(items) == 1:
+                    out[p] = last_look(_gio(p), lists)
+                else:
+                    there = Listing.read(folder, ANSWER_S) if there is None else there
+                    out[p] = there[os.path.basename(p)]
+            except (OSError, GLib.Error) as e:
+                if _io_code(e) not in GONE:
+                    raise
+    return out
 
 
 def reads_back(origin: str, copy: str, block: mmap.mmap, told: Callable[[int], None]) -> bool:
@@ -949,7 +1000,10 @@ def leave(job: Job):
         job.progress(None, tr("Vérification des copies…"))
     try:
         kept = all(_marks(job, made) == made for made, _remove in leaving)
-    except OSError:                              # disparu, ou le serveur ne répond plus
+        for made, _remove in leaving if kept else ():        # les relire toutes a pris du temps
+            now = latest(made, {})
+            kept = kept and all(p in now and (*now[p][:2], _date(now[p])) == mark[:3] for p, mark in made.items())
+    except (OSError, GLib.Error):                # disparu, ou le serveur ne répond plus
         kept = False
     if not kept:
         raise OSError(0, tr("Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé") + "\n"
@@ -1509,7 +1563,7 @@ class _Copier:
             raise self.lost
         folder, name = os.path.split(c.dst)
         try:
-            if folder not in self.lists:
+            if folder not in self.lists or self.lists[folder].stale:
                 self.lists[folder] = Listing()
                 self.lists[folder] = Listing.read(folder, self.answer)
             state = self.lists[folder][name]
@@ -1602,8 +1656,8 @@ class _Copier:
         there = arrived(path, c.dst, lambda fresh: self._now(c, fresh), c.seal, c.trust, self.patience)
         if self.outlived and there and there[0] == "fichier":
             size = c.src_state[1][1]
-            if there[1] != size or not really_there(c.dst, path, size):
-                return None
+            if there[1] != size or not really_there(c.dst, path, size) or self.gio_device and self._now(c, True) != there:
+                return None                      # retouchée pendant qu'on la relisait
         if there and not c.trust:
             c.seal = there[:4]                   # vue par GIO : son sceau n'avait que sa taille, il a maintenant sa date
         return there
@@ -3619,23 +3673,11 @@ def let_go(job: Job, aside: list) -> list:
     infos, lists, silent = look_in_trash(uri for _place, uri, *_rest in aside), {}, None
     ours = {Gio.File.new_for_uri(uri): (place, uri, label, copies) for place, uri, label, copies in aside if uri in infos}
 
-    def there(copy: str, origin: str, state: tuple, posed: tuple = ()) -> bool:
-        """copy est-elle encore ce qu'était origin (state) ? posed : ce qu'elle était en la posant ; elle a changé de date
-        depuis, tout son contenu est relu. Lève une erreur si le serveur ne répond plus."""
-        folder, name = os.path.split(copy)
-        try:
-            if not fsinfo.is_gvfs(copy):
-                now = _state(copy, "")
-            else:
-                if folder not in lists:
-                    lists[folder] = Listing.read(folder, ANSWER_S)
-                now = lists[folder][name]
-        except (OSError, GLib.Error) as e:
-            if _io_code(e) in GONE:
-                return False
-            raise
-        if now[:2] != state[:2] or state[0] != "fichier":        # une autre taille, un autre genre, un lien vers ailleurs
-            return now[:2] == state[:2]
+    def there(copy: str, now: Optional[tuple], origin: str, state: tuple, posed: tuple = ()) -> bool:
+        """copy (now : son état) est-elle encore ce qu'était origin (state) ? posed : ce qu'elle était en la posant ; elle a
+        changé de date depuis, tout son contenu est relu. Lève une erreur si le serveur ne répond plus."""
+        if now is None or now[:2] != state[:2] or state[0] != "fichier":     # une autre taille, un autre genre
+            return now is not None and now[:2] == state[:2]
         if _date(posed) in (None, _date(now)):
             return really_there(copy, origin, state[1])
         try:
@@ -3664,8 +3706,15 @@ def let_go(job: Job, aside: list) -> list:
         # ouvert n'ont pas de copie. Pas son ctime : le mettre à la corbeille l'a changé
         safe = now.keys() == was.keys() and all(now[key][:4] == state[:4] for key, (state, *_where) in was.items())
         try:
-            safe = safe and all(there(copy, top + key, state, posed) or there(path, top + key, state)
-                                for key, (state, copy, path, posed) in was.items())
+            seen = latest((copy for _state_, copy, *_rest in was.values()), lists) if safe else {}
+            for key, (state, copy, path, posed) in was.items() if safe else ():
+                if not there(copy, seen.get(copy), top + key, state, posed):     # ou Ctrl+Z l'a ramené chez lui
+                    seen.pop(copy, None)
+                    seen.update(latest([path], lists))
+                    if not there(path, seen.get(path), top + key, state):
+                        safe = False
+                        break
+            safe = safe and latest(seen, lists) == seen                 # retouchées pendant qu'on relisait les autres
         except (OSError, GLib.Error) as e:
             silent = e
             raise

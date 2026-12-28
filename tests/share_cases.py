@@ -266,12 +266,45 @@ class OnShare:
             if not saved:                                # le premier vient de partir
                 saved.append(sorted(os.listdir(lot))[0])
                 write(f"{lot}/{saved[0]}", b"du collegue")
-        with mock.patch.object(Gio.File, "delete", delete), mock.patch.object(gioops, "FRESH_S", 0, create=True):
+        with mock.patch.object(Gio.File, "delete", delete), mock.patch.object(fileops.Listing, "stale", True, create=True):
             res = self.run_job(lambda j: gioops.transfer(j, [f"{self.share.uri.rstrip('/')}/{self._testMethodName}/Lot"],
                                                          self.here, True)).result
         self.assertEqual((self.tree(), [why for _p, why in res.errors]),
                          ({f"Lot/{saved[0]}": 11}, [tr("Modifié depuis : laissé tel quel")]))
         self.assertEqual([os.path.getsize(f"{self.here}/Lot/{name}") for name in "abc"], [5, 5, 5])
+
+    def test_saved_during_the_last_look(self):
+        """Le dernier regard sur les originaux est lui-même long (tous les dossiers d'un serveur lent). Celui qu'un collègue
+        enregistre à ce moment-là, déjà lu, partait ; pareil pour une copie qu'il retouche là-bas pendant qu'on retire les
+        premiers originaux (rapport de Codex sur la 3.0.3 à venir)."""
+        base = f"{self.share.uri.rstrip('/')}/{self._testMethodName}"
+        for what in ("original", "copie"):
+            top, far = (self.there, self.here) if what == "original" else (self.here, self.there)
+            for name in ("a", "b", "S/c"):
+                write(f"{top}/{what}/{name}", b"avant")
+            look, out, touched = gioops._look, gioops.take_out, []
+
+            def last_look(root, *args):
+                seen = look(root, *args)
+                if root.get_uri().endswith("/original") and root.get_uri().startswith(base):
+                    touched.append(1)
+                    if len(touched) == 2:                # avant de copier ; puis juste avant de retirer
+                        write(f"{self.there}/original/a", b"du collegue")
+                return seen
+
+            def take_out(path, seen):
+                out(path, seen)
+                if not touched:                          # le premier original vient de partir
+                    left = [n for n in "ab" if os.path.exists(f"{top}/{what}/{n}")]
+                    touched.append(left[0])
+                    write(f"{far}/{what}/{left[0]}", b"du collegue")
+            with self.subTest(what), mock.patch.object(gioops, "_look", last_look), \
+                    mock.patch.object(gioops, "take_out", take_out), mock.patch.object(fileops.Listing, "stale", True, create=True), \
+                    mock.patch.object(gioops, "outwait", lambda _job: None):
+                ends = (f"{base}/original", self.here) if what == "original" else (f"{self.here}/copie", base)
+                res = self.run_job(lambda j: gioops.transfer(j, [ends[0]], ends[1], True)).result
+                self.assertEqual(len(res.errors), 1)
+                self.assertTrue(os.path.exists(f"{top}/{what}/{'a' if what == 'original' else touched[0]}"))
 
 
 class AnswersLate(OnShare):

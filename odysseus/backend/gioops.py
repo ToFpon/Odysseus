@@ -20,13 +20,13 @@ from ..i18n import tr
 from . import fsinfo, scanner
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children, flush_to_disk,
-                      gio_state, interruption, landed, must_hold, outwait, placed as marked, really_there, remake_home,
-                      same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched, vacant, why)
+                      _date, _io_code, _real_location, _state, _trust, arrived, ask_state, away, check_ours, children,
+                      flush_to_disk, gio_state, interruption, landed, last_look, must_hold, outwait, placed as marked,
+                      really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
+                      vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
-FRESH_S = 1                   # retirer des originaux d'un serveur : leur dossier est relu, s'il ne l'a pas été depuis
 
 
 def gfile(location: str) -> Gio.File:
@@ -364,42 +364,39 @@ def _remove_copied(src: Gio.File, dst: Gio.File, entries: list, placed: dict, be
     for rel, now in there.items() if outlived else ():
         if now and now[0] == "fichier" and not really_there(placed[rel].copy, placed[rel].origin, now[1]):
             there[rel] = None
-    now, asked, start = _look(src), {}, time.monotonic()      # en dernier : relire une copie a pu prendre du temps
+    now, lists = _look(src), {}               # en dernier : relire une copie a pu prendre du temps
+    far = not src.is_native()
 
     def keep(child, rel, message):
         errors.append((place(child), message))
         blocked.update(rel[:n] for n in range(len(rel)))      # ses dossiers restent, sans une erreur chacun
 
-    def look_again(child, key):
-        """Sur un serveur : son dossier est relu, une fois par seconde au plus."""
-        folder = key.rpartition("/")[0]
-        if src.is_native() or time.monotonic() - asked.get(folder, start) < FRESH_S:
-            return
-        if not key:
-            now[key] = ask_state(child)
-        else:
-            fresh = {f"{folder}/{info.get_name()}": gio_state(info) for info in children(child.get_parent(), ANSWER_S)}
-            for old in [k for k in now if k and k.rpartition("/")[0] == folder]:
-                del now[old]
-            now.update(fresh)
-        asked[folder] = time.monotonic()
+    def changed(p: _Placed, was: tuple) -> bool:
+        """La copie n'est plus celle qu'on a contrôlée ?"""
+        if p.trust:
+            return not same_state(p.copy.get_path(), (p.trust, was))
+        try:
+            fresh = last_look(p.copy, lists)
+        except (OSError, GLib.Error) as e:
+            if _io_code(e) in GONE:
+                return True
+            raise
+        return (*fresh[:2], _date(fresh)) != (*was[:2], _date(was))
     for child, rel, is_dir, _size_ in reversed(entries):
         key, p = _under(src, child), placed.get(rel)
         if rel in blocked:
             continue
         try:
-            look_again(child, key)
             if key not in now:
                 gone.add(rel)             # retiré par un autre programme
                 continue
-            if now[key] != before.get(key):
-                keep(child, rel, tr("Modifié depuis : laissé tel quel"))
-                continue
-            # sur un disque, regardée à l'instant : retirer d'un serveur les originaux un par un prend du temps
-            if not there.get(rel) or p.trust and not same_state(p.copy.get_path(), (p.trust, there[rel])):
+            if not there.get(rel) or changed(p, there[rel]):
                 keep(child, rel, tr("Sa copie a changé ou disparu : original gardé"))
                 continue
-            if src.is_native():
+            if (last_look(child, lists) if far else now[key]) != before.get(key):      # ici, `take_out` regardera
+                keep(child, rel, tr("Modifié depuis : laissé tel quel"))
+                continue
+            if not far:
                 take_out(src.get_path(), {key: now[key]})
             else:
                 with Patience(ANSWER_S) as limit:
@@ -434,7 +431,7 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
     n'est plus identique à l'original (`fileops.take_back`). Renvoie ce qui est resté [(emplacement, message)]."""
     if not placed:
         return []
-    now, top = None, placed[()].copy
+    now, top, lists = None, placed[()].copy, {}
     look = _looker(top, VERIFY_S)
 
     def same(rel, cancel):
@@ -443,6 +440,10 @@ def _withdraw(src: Gio.File, placed: dict, before: dict) -> list:
 
         def intact():
             nonlocal now
+            if not p.origin.is_native():
+                with contextlib.suppress(OSError, GLib.Error):
+                    return last_look(p.origin, lists) == before.get(key)
+                return False                      # disparu de son serveur : cette copie est peut-être la dernière
             if now is None:                       # une fois pour tout le dossier, et seulement s'il le faut
                 now = _try_look(src)
             return key in now and now[key] == before.get(key)

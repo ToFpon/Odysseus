@@ -267,8 +267,16 @@ par GIO, pour « Supprimer définitivement » mille fichiers. RÈGLE : chacun es
 - `take_out(top, vu)`, jamais rmtree sur un original (`discard` ne sert plus qu'à nos morceaux) : dossiers ouverts depuis le haut sans
   suivre un raccourci (un dossier rangé ailleurs, un lien à sa place : il y était vidé), un dossier ne part que vide, le premier fichier
   qui a changé arrête tout.
-- Sur un serveur, `gioops._remove_copied` relit chaque dossier une fois par seconde au plus pendant qu'il en retire les originaux.
-LIMITES : sur un NAS, quelques millisecondes entre le dernier regard et le retrait, et un programme de ce PC qui y écrit ; Google Drive,
+- Sur un serveur, l'état lu au début ne vaut rien quand arrive le tour d'un fichier : lire tous les dossiers, relire toutes les copies
+  prend des minutes (rapport de Codex, décembre 2026 : « le chronomètre démarre trop tard », `test_saved_during_the_last_look`,
+  `test_copy_changed_while_the_others_are_read`). `fileops.last_look` le demande à l'instant, pour l'original ET pour sa copie ; FTP et
+  téléphone, où GVfs ne répond bien que par dossier : `Listing`, datée d'AVANT sa lecture, périmée au bout d'une seconde ou du temps
+  qu'elle a pris (`stale`). `latest` : toutes les copies d'un élément, juste avant qu'il parte (`let_go`, `leave`). Toute nouvelle liste
+  gardée d'un tour de boucle à l'autre doit passer par là.
+LIMITES : sur un NAS, le temps d'une question entre le dernier regard et le retrait (FTP, téléphone : une seconde, ou une lecture du
+dossier), et un programme de ce PC qui y écrit. Rien à faire d'ici : GVfs 1.54 supprime par le NOM, sans condition (WebDAV : DELETE sans
+If-Match ; SMB : smbc_unlink), et GIO n'a rien pour le demander ; en NFS, un COMPOUND n'est pas atomique (RFC 8881). Renommer, regarder,
+puis supprimer : écarté, un nom caché de plus par original chez un collègue si l'on est coupé là. Google Drive,
 dont GVfs garde une minute la liste d'un dossier ; un dossier qu'on supprime définitivement : lui est reconnu, pas ce qu'on y enregistre.
 Téléphone, serveur : une énumération par DOSSIER (`children`, `Listing` : iPhone et Mac décomposent « é »), tout est réglé à la fin (un dossier
 relu une fois), jamais une question par fichier (GVfs relit chaque fois tout le dossier du téléphone) ; débranché ou muet

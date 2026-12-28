@@ -2028,7 +2028,7 @@ class SidebarNasTest(_Quiet):
         """Compresser ou extraire sur ce NAS en supprimant l'original, qui y est aussi : pas de corbeille, il partait pour de bon
         alors que ce qu'on en avait tiré n'était encore que dans la mémoire du serveur. Une seule attente par tâche."""
         mute = GLib.Error.new_literal(Gio.io_error_quark(), "il ne répond plus", Gio.IOErrorEnum.TIMED_OUT)
-        for what in ("gardé", "perdu", "retouché", "muet", "annulé"):
+        for what in ("gardé", "perdu", "retouché", "retouché après", "muet", "annulé"):
             for tool in ("compresser", "une par élément", "extraire"):
                 d, waited = tempfile.mkdtemp(dir=self.nas), []
                 for f in ("note", "P/doc"):
@@ -2057,8 +2057,16 @@ class SidebarNasTest(_Quiet):
                                 f.write(b"un collegue")
                         if what == "retouché":
                             os.utime(f"{d}/{p}", (time.time() + 60,) * 2)
+                marks = fileops._marks
+
+                def looked(job, made, marks=marks):                    # tout vient d'être relu : il en retouche un
+                    out = marks(job, made)
+                    if what == "retouché après" and waited:
+                        os.utime(sorted(made)[-1], (time.time() + 60,) * 2)
+                    return out
                 cases.LOG.clear()
                 with self.subTest(what, tool=tool), mock.patch.object(fileops, "outwait", outwait), \
+                        mock.patch.object(fileops, "_marks", looked), \
                         mock.patch.object(fileops, "children", fileops.children):
                     if tool == "extraire":
                         Host()._extract_one(f"{d}/x.zip", archive.ExtractOptions(dest=d, delete_after=True))
@@ -2197,6 +2205,43 @@ class SidebarNasTest(_Quiet):
                         self.move(name)
                     self.assertEqual((os.path.exists(f"{self.d}/{name}"), len(SAID)), (bool(kept), len(kept)))
                     SAID.clear()
+
+    def test_copy_changed_while_the_others_are_read(self):
+        """Pendant qu'on relit une copie, un collègue en retouche une autre au milieu, date nouvelle. On la jugeait sur la liste
+        du dossier lue au début, et l'original partait (rapport de Codex sur la 3.0.3 à venir)."""
+        refuse = GLib.Error.new_literal(Gio.io_error_quark(), "pas de corbeille", Gio.IOErrorEnum.NOT_SUPPORTED)
+
+        def touch(path):
+            with open(path, "r+b") as f:
+                f.seek(100_000)
+                f.write(b"un collegue")
+            os.utime(path, (time.time() + 60,) * 2)
+        there = mock.patch.object(fsinfo, "is_gvfs", lambda p: p.startswith(self.nas))       # vu par GIO, liste du dossier
+        for n, (inside, at, other) in enumerate(((False, 1, "b"), (True, 1, "b"), (True, 2, "a"))):
+            with self.subTest(dossier=inside, pendant=at):
+                names = [f"{n}/a", f"{n}/b"] if inside else [f"{n}a", f"{n}b"]
+                for name in names:
+                    write(f"{self.d}/{name}", "x" * 200_000)
+                self.move(*dict.fromkeys(name.split("/")[0] for name in names))
+                with there:
+                    left = self.meanwhile(lambda n=n, inside=inside, other=other: touch(
+                        f"{self.nas}/{n}{'/' if inside else ''}{other}"), at)
+                self.assertEqual(left, [f"{n}"] if inside else [f"{n}{other}"])
+        with self.subTest("sans corbeille"):             # l'opération attend elle-même, et relit chaque copie
+            write(f"{self.d}/ya", "x" * 200_000), write(f"{self.d}/yb", "x" * 200_000)
+            real, asked = fileops.really_there, []
+
+            def really_there(*args):
+                asked.append(args)
+                if len(asked) == 1:
+                    touch(f"{self.nas}/yb")
+                return real(*args)
+            with mock.patch.object(fileops, "outwait", lambda _job: None), mock.patch.object(fileops, "_to_trash", side_effect=refuse), \
+                    mock.patch.object(fsinfo, "copies_by_gio", lambda p: p.startswith(self.nas)), \
+                    mock.patch.object(fileops.Listing, "stale", True, create=True), mock.patch.object(fileops, "really_there", really_there):
+                self.move("ya", "yb")
+            self.assertEqual([os.path.exists(f"{self.d}/{name}") for name in ("ya", "yb")], [False, True])
+            SAID.clear()
 
     def test_undo_from_there(self):
         """Ctrl+Z ramène un dossier du NAS : l'y vider prend des minutes. Le document qu'un collègue y range pendant ce temps,
