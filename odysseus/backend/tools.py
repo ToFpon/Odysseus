@@ -421,6 +421,8 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
 
     # Un .002 isolé échappe au choix du nom par .001. Vérifier aussi le suivant :
     # find_volumes le recollerait à tort à la fin de notre série.
+    for name in numbered(base):              # même plus loin : le jour où l'archive part, il partirait avec elle
+        check_free(name)
     count = max(1, (size + chunk - 1) // chunk)
     for i in range(1, count + 2):
         job.check_cancel()
@@ -520,17 +522,33 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     return parts
 
 
+def numbered(base: str, folded: bool = False) -> list[str]:
+    """Les fichiers « base.001 », « base.002 »… qui se trouvent là, dans l'ordre, d'après la liste de leur dossier. folded : dans
+    une autre casse aussi (clé, NAS Windows)."""
+    folder, name = os.path.split(base)
+    fold = str.casefold if folded else str
+    found = {}
+    for entry in os.listdir(folder or "."):
+        stem, dot, number = entry.rpartition(".")
+        if dot and number.isascii() and number.isdigit() and number == f"{int(number):03d}" and fold(stem) == fold(name):
+            found[int(number)] = os.path.join(folder, entry)
+    return [found[n] for n in sorted(found) if n]
+
+
 def find_volumes(first: str) -> list[str]:
-    m = re.match(r"^(.*)\.(\d{3})$", first)
+    """Toute la série, ou une erreur. Une erreur de lecture du .002 passait pour son absence : un volume sur trois était posé,
+    « réussi », et les originaux partaient (rapport de Codex) ; de même pour un trou dans la numérotation."""
+    m = re.match(r"^(.*)\.(\d{3})$", first, re.DOTALL)
     if not m:
         raise ToolError(tr("Choisissez le premier volume (fichier se terminant par .001)"))
     root = m.group(1)
-    vols, i = [], 1
-    while os.path.exists(f"{root}.{i:03d}"):
-        vols.append(f"{root}.{i:03d}")
-        i += 1
+    vols = numbered(root)
     if not vols:
         raise ToolError(tr("Aucun volume trouvé"))
+    for i, volume in enumerate(vols, 1):
+        if volume != f"{root}.{i:03d}":
+            raise ToolError(tr("Il manque un volume : {0}").format(f"{os.path.basename(root)}.{i:03d}"))
+        os.stat(volume)
     return vols
 
 

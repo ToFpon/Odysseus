@@ -359,6 +359,17 @@ RÈGLE : ce qu'on LIT pour remplacer un fichier, en supprimer un, ou dire que de
 (ou `all_read`), jamais `f.read()` ni `shutil.copy2` / `copyfile` : F8, version gardée pour Ctrl+Z, liste de lecture, signets, photos,
 découpage (l'original partait), recollage, doublons, empreintes, compression (`relay`) ; `test_every_reader_reads_to_the_end`. LIMITE :
 ce que lit un AUTRE programme (tar, 7-Zip, ffmpeg, Ghostscript).
+« JE N'AI PAS PU REGARDER » N'EST PAS « IL N'EST PAS LÀ » (rapport suivant de Codex). `os.path.exists` rend non pour une erreur de
+lecture : un EIO sur le .002, un volume posé sur trois, « réussi », originaux supprimés (défaut de 83df918, jamais publié). Dès qu'une
+absence décide de ce qu'on supprime : `fsinfo.exists`, ou la liste du dossier. Une série de volumes (`tools.find_volumes`, `numbered`)
+est complète ou refusée. Et un numéro qui suit n'est pas forcément à nous : un vieux « sac.7z.004 » après trois volumes, un « sac.z01 »
+à côté d'un ZIP ordinaire partaient avec l'archive (3.0.2 aussi) → à la création, le nom est pris (« sac (2) ») ; avant de supprimer,
+`archive._own_volumes` demande à 7-Zip ce qui fait partie de l'archive ; dans le doute (.gz, .tar découpés), rien ne part, et c'est dit.
+Extraire puis supprimer : TOUT ce qui est sorti est relevé avant d'être rangé, et comparé juste avant que l'archive parte
+(`_note_contents`, `_check_contents`), plus seulement les dossiers. `kept_whole` : même taille ne suffit pas, début et fin aussi (LIMITE :
+même taille, seul le milieu change). `retract` : une taille de 0 veut dire aussi « inconnue », donc lu, puis redemandé juste avant de
+retirer. Voir `test_a_volume_that_cannot_be_read`, `test_numbered_file_of_someone_else`, `test_extracted_content_changed`,
+`test_piece_of_unknown_size`.
 CE QU'UN OUTIL POSE EST RELEVÉ DÈS SON ARRIVÉE (rapport suivant de Codex, déjà là en 3.0.2) : `mark` avant (sous le nom caché), `laid`
 après (OSError si c'est déjà autre chose), `still_laid` avant qu'un original parte, `take_up` pour retirer les nôtres, et eux seuls.
 État, début et fin du contenu. Relevé à la fin, le fichier de 7 octets mis à la place du premier volume pendant l'envoi du deuxième

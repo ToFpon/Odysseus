@@ -6290,3 +6290,9 @@ msgstr "The server went away during the copy, and did not keep everything"
 
 msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
 msgstr "The server went away while this was being written, and may not have kept everything"
+
+msgid "Il manque un volume : {0}"
+msgstr "A volume is missing: {0}"
+
+msgid "Un fichier numéroté, à côté, n'en fait peut-être pas partie."
+msgstr "A numbered file next to it may not belong to it."

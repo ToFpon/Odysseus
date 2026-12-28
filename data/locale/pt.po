@@ -6335,3 +6335,9 @@ msgstr "O servidor saiu do ar durante a cópia e não guardou tudo"
 
 msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
 msgstr "O servidor saiu do ar durante a gravação e talvez não tenha guardado tudo"
+
+msgid "Il manque un volume : {0}"
+msgstr "Falta um volume: {0}"
+
+msgid "Un fichier numéroté, à côté, n'en fait peut-être pas partie."
+msgstr "Um arquivo numerado ao lado talvez não faça parte dele."

@@ -1151,16 +1151,21 @@ def take_up(made: dict):
 def retract(src: Gio.File, there: Gio.File) -> bool:
     """Envoi arrêté ou refusé : retire ce morceau, si c'en est un, le début de src. Sinon, il est à qui a pris ce nom entre-temps
     (rapport de Codex) : False. Lève une erreur si l'on ne peut pas le dire."""
-    now = last_look(there, {}, CUT_S)
-    if now[0] != "fichier":
-        return False
-    with Patience(CUT_S) as cancel:
-        if size := now[1]:
-            ours = ends(src, size, cancel)
-            if any(a[:size] != b for a, b in zip(ours, ends(there, size, cancel))):
-                return False
-        there.delete(cancel)
-    return True
+    for _attempt in range(3):
+        now = last_look(there, {}, CUT_S)
+        if now[0] != "fichier":
+            return False
+        with Patience(CUT_S) as cancel:
+            size, seen = now[1], ends(there, now[1], cancel)
+            if size:
+                if any(a[:size] != b for a, b in zip(ends(src, size, cancel), seen)):
+                    return False
+            elif seen[0] and (len(seen[0]) == SPOT or not ends(src, 0, cancel)[0].startswith(seen[0])):
+                return False                     # « 0 » veut dire aussi « je ne sais pas » : jamais sans l'avoir lu
+            if last_look(there, {}, CUT_S) == now:           # le lire a pris du temps
+                there.delete(cancel)
+                return True
+    return False
 
 
 def ends(f: Gio.File, size: int, cancel: Gio.Cancellable) -> list:
@@ -2048,9 +2053,9 @@ class _Copier:
         size = os.lstat(src).st_size
         try:
             now = last_look(_gio(there), {})
-            if now[:2] == ("fichier", size):
+            if now[:2] == ("fichier", size) and really_there(there, src, size):
                 return
-            if now[0] != "fichier":
+            if now[0] != "fichier" or now[1] == size:            # mille X à la place de nos mille B
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"), there)
             with Patience(ANSWER_S) as cancel:
                 if same_bytes(_gio(src), _gio(there), cancel, size):

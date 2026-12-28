@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 from . import formats, fsinfo
 from ..i18n import ntr, tr
-from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay,
+from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay, settle_date,
                      normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
 SEVENZ_PROGRESS = ["-bsp1", "-bso0", "-bse1", "-y"]
@@ -574,11 +574,14 @@ def free_output(out: str, volumes: bool = False) -> str:
     """Nom de sortie libre : « nom (2).ext » si l'archive (ou son premier volume) existe déjà.
     Jamais d'écrasement ni de mise à jour silencieuse d'une archive existante (une sauvegarde…)."""
     from .fileops import split_ext
+    from .tools import numbered
     folder, name = os.path.dirname(out) or ".", os.path.basename(out)
+    folded = fsinfo.is_windows_like(folder + "/") or fsinfo.is_samba(folder + "/")
 
     def taken(n):
+        # un vieux « nom.004 » suivrait nos trois volumes : pris pour l'un d'eux, il partait avec l'archive (rapport de Codex)
         p = os.path.join(folder, n)
-        return os.path.lexists(p) or (volumes and os.path.lexists(p + ".001"))
+        return os.path.lexists(p) or (volumes and bool(numbered(p, folded)))
     if not taken(name):
         return out
     base, ext = split_ext(name)
@@ -680,7 +683,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
         # nouvelle archive : écrite sous un nom temporaire puis posée sans écraser. Écrite sous son
         # nom final, une autre compression lancée en même temps vers ce nom y AJOUTAIT ses fichiers
         # (« a » met à jour une archive existante)
-        fresh = o.update_mode == "new" or bool(o.volume_size) and not any(map(os.path.lexists, (out, out + ".001")))
+        fresh = o.update_mode == "new" or bool(o.volume_size) and free_output(out, True) == out
         target = out if not fresh else bench() if o.volume_size else work_name(out, "archive", big=True) + split_ext(out)[1]
         try:
             if not fresh and os.path.exists(target):          # mise à jour voulue d'une archive existante
@@ -775,14 +778,19 @@ def _drop(work: str):
 def _send_volumes(job: Job, work: str, out: str) -> dict:
     """Volumes tout faits (work.001…), posés sous le nom out : tous, ou aucun. {chemin : ce qu'il est (`laid`)}."""
     from .fileops import laid, mark, pose, still_laid, take_up
-    from .tools import find_volumes
+    from .tools import find_volumes, numbered
     volumes, sent = find_volumes(work + ".001"), {}
+    sizes = [os.stat(v).st_size for v in volumes]
+    if any(size != sizes[0] for size in sizes[:-1]) or sizes[-1] > sizes[0]:
+        raise ToolError(tr("Il manque un volume : {0}").format(os.path.basename(out)))
     try:
         for i, volume in enumerate(volumes):
             name, was = out + volume[len(work):], mark(volume)
             pose(volume, name, job.part(i / len(volumes), 1 / len(volumes)))
             sent[name] = laid(was, name)
             job.progress((i + 1) / len(volumes), os.path.basename(name))
+        if extra := set(numbered(out)) - set(sent):      # arrivé entre-temps : il passerait pour l'un des nôtres
+            raise ToolError(tr("Le fichier existe déjà : {out}").format(out=sorted(extra)[0]))
         still_laid(sent, job)            # envoyer les autres a pris du temps, et il les faut tous
     except BaseException:
         take_up(sent)
@@ -1214,7 +1222,8 @@ def _extract_raw(job: Job, archive: str, det, o: ExtractOptions, dest: str):
             if os.path.exists(part):
                 os.remove(part)
     else:
-        job.run_tool(build_7z_extract(archive, dest, o), label=tr("Extraction"))
+        text = job.run_tool(build_7z_extract(archive, dest, o), label=tr("Extraction"))
+        job.shared["extra data"] = "data after the end of" in (text or "")
 
 
 def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool = False) -> str:
@@ -1230,6 +1239,7 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
     try:
         _extract_into(job, archive, det, o, tmp)
         job.check_cancel()
+        _note_contents(job, o, tmp)
         entries = os.listdir(tmp)
         if len(entries) == 1 and not folder:
             final = _put(job, o, os.path.join(tmp, entries[0]), os.path.join(parent, entries[0]))
@@ -1242,6 +1252,52 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
     finally:
         if os.path.isdir(tmp):
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _contents(job: Job, path: str) -> dict:
+    """{chemin sous path : état} de ce qu'on vient d'extraire. Partage de GVfs : taille, date, début et fin du contenu."""
+    from .fileops import FOLDER, _files, _marks, snapshot
+    if not fsinfo.is_gvfs(path):
+        return snapshot(path)
+    top = {"": FOLDER} if fsinfo.is_real_folder(path) else {}
+    return top | {p[len(path):]: state for p, state in _marks(job, _files([path])).items()}
+
+
+def _note_contents(job: Job, o: ExtractOptions, tmp: str):
+    """« Supprimer l'archive après » : relève tout ce qui vient d'en sortir, avant de le ranger."""
+    if not o.delete_after:
+        return
+    job.contents, job.settled = {tmp + p: state for p, state in _contents(job, tmp).items()}, []
+    if fsinfo.trust(tmp + "/") == "network" and not fsinfo.is_gvfs(tmp):
+        for p, state in job.contents.items():            # sans quoi la date bouge encore, dans la seconde
+            if state[0] == "fichier":
+                settle_date(p)
+        job.contents = {tmp + p: state for p, state in _contents(job, tmp).items()}
+
+
+def _check_contents(job: Job) -> dict:
+    """Tout ce qui est sorti de l'archive est encore là, tel quel. Seuls les dossiers étaient reconnus : un fichier retiré,
+    vidé ou remplacé dedans pendant la mise sur le disque, et l'archive partait (rapport de Codex). Un ajout ne gêne pas.
+    Rend {chemin : état}, pour `for_good`."""
+    left, seen = {p for p, state in job.contents.items() if state[0] != "dossier"}, {}
+    for src, final in job.settled:
+        job.check_cancel()
+        now = _contents(job, final)
+        for p, state in job.contents.items():
+            if p != src and not p.startswith(src + "/"):
+                continue
+            there = now.get(p[len(src):])
+            same = there == state
+            if there and p == src:               # renommé, il change de ctime ; sur certains serveurs, de date
+                same = (there[:2], there[3:]) == (state[:2], state[3:]) if fsinfo.is_gvfs(final) else there[:4] == state[:4]
+            if not same:
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"), final + p[len(src):])
+            left.discard(p)
+            if there[0] != "dossier":
+                seen[final + p[len(src):]] = there
+    if left:
+        raise OSError(0, tr("Modifié depuis : laissé tel quel"), min(left))
+    return seen
 
 
 _protect = threading.local()
@@ -1304,6 +1360,7 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
         try:
             _extract_into(job, archive, det, o, tmp)
             job.check_cancel()
+            _note_contents(job, o, tmp)
             if o.files and o.keep_paths and det.kind != "stream":
                 _put_chosen(job, o, tmp, dest)
             else:
@@ -1327,15 +1384,24 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
             for _src, place in job.extract_copier.roots:         # encore là, et encore à nous
                 os.lstat(place)
                 check_ours(place)
-            # Valider toute la série avant le premier retrait, même si seul le dernier a changé.
-            job.check_cancel()
-            if volume_set(archive) != list(originals):
-                raise ToolError(tr("Modifié depuis : laissé tel quel"))
-            for v, original in originals.items():
-                original.check(v)
-            job.check_cancel()
+            seen = _check_contents(job)
+
+            def unchanged():             # toute la série avant le premier retrait, même si seul le dernier a changé
+                job.check_cancel()
+                if volume_set(archive) != list(originals):
+                    raise ToolError(tr("Modifié depuis : laissé tel quel"))
+                for v, original in originals.items():
+                    original.check(v)
+                job.check_cancel()
+            unchanged()
+            mine = _own_volumes(archive, list(originals), o.password, job.shared.pop("extra data", False))
+            if not mine:
+                job.archive_kept = job.archive_doubt = True
+                return dest
+            if len(originals) > 1:
+                unchanged()              # 7-Zip vient de la relire
             # à la corbeille, d'où Ctrl+Z la sort ; toujours NOTRE archive (pas un élément extrait à sa place)
-            left = throw(job, [v for v in originals if _protected(v)])
+            left = throw(job, [v for v in mine if _protected(v)])
 
             def remove():
                 for v in left:           # l'attente a pu être longue
@@ -1348,13 +1414,15 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
                         trail(job).thrown.append((placed(v), None))
                         os.remove(v)
             if left:                     # partage réseau : supprimée
-                for_good(job, [place for _src, place in job.extract_copier.roots], remove)
+                for_good(job, [place for _src, place in job.extract_copier.roots], remove, seen)
     return dest
 
 
 def _posed(job: Job, src: str, final: str) -> str:
     """src, extrait, est arrivé en final : noté pour Ctrl+Z, et pour une clé FAT, où « A » et « a » sont un seul nom."""
     job.extract_copier._made(src, final)
+    if hasattr(job, "settled"):
+        job.settled.append((src, final))
     job.extract_copier._created(final)
     return final
 
@@ -1419,10 +1487,12 @@ def _put_chosen(job: Job, o: ExtractOptions, tmp: str, dest: str):
     avec leur chemin, donc dans le dossier source « projet » s'il existait à côté de l'archive."""
     seen = set()                         # « a/n.txt » et « b/n.txt » choisis ensemble : le second ne remplace pas
     for inner in (path.strip("/") for path in o.files):
-        if job.extract_copier.windows and not os.path.lexists(os.path.join(tmp, inner)):
+        if job.extract_copier.windows and not fsinfo.exists(os.path.join(tmp, inner)):
             inner = _there(inner)
         src, name = os.path.join(tmp, inner), os.path.basename(inner)
-        if os.path.lexists(src):
+        if not fsinfo.exists(src):
+            job.extract_skipped = True           # choisi, et pas sorti : l'archive reste
+        else:
             _put(job, replace(o, overwrite="rename") if name in seen else o, src, os.path.join(dest, name))
             seen.add(name)
 
@@ -1439,7 +1509,7 @@ def volume_set(archive: str) -> list[str]:
     le premier volume des RAR et ZIP découpés."""
     def series(fmt, start):
         out, i = [], start
-        while os.path.exists(fmt.format(i)):
+        while fsinfo.exists(fmt.format(i)):
             out.append(fmt.format(i))
             i += 1
         return out
@@ -1456,6 +1526,35 @@ def volume_set(archive: str) -> list[str]:
     if low.endswith(".zip"):
         return series(archive[:-4] + ".z{:02d}", 1) + [archive]
     return [archive]
+
+
+def _own_volumes(archive: str, found: list, password: str, extra: bool) -> list:
+    """Ceux de ces fichiers (`volume_set`) qui sont vraiment les volumes de cette archive, d'après 7-Zip, avant de les supprimer ;
+    vide : on ne sait pas, rien ne part. Un vieux « sac.7z.004 » après trois volumes, un « sac.z01 » à côté d'un ZIP
+    ordinaire partaient avec elle (rapport de Codex). extra : l'extraction a trouvé des données en trop."""
+    if len(found) == 1:
+        return found
+    argv = [_7z(), "l", "-slt", "-sccUTF-8"] + _pw_args(password) + ["--", archive]
+    r = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL)
+    head, sep, _entries = r.stdout.decode("utf-8", "surrogateescape").partition("\n----------\n")
+    if r.returncode not in (0, 1) or not sep:
+        return []
+    blocks = [_parse_block(b) for b in head.split("\n--\n")[1:]]
+    if not archive.endswith(".001"):
+        count = _parse_int(blocks[0].get("Volumes")) or 1
+        rest = [v for v in found if v != archive]
+        if count > len(found):
+            return []
+        return [archive] + rest[:count - 1] if re.search(r"\.part\d+\.rar$", archive, re.IGNORECASE) is None else found[:count]
+    sizes = [os.stat(v).st_size for v in found]
+    tail = max((_parse_int(b.get("Tail Size")) or 0 for b in blocks), default=0)
+    extra = extra and not tail
+    while tail and len(found) > 1 and tail >= sizes[-1]:         # tout entier après la fin de l'archive
+        tail -= sizes.pop()
+        found = found[:-1]
+    if tail or extra or any(size != sizes[0] for size in sizes[:-1]) or sizes[-1] > sizes[0]:
+        return []
+    return found
 
 
 def test(job: Job, archive: str, password: str = "") -> str:

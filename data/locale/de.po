@@ -6347,3 +6347,9 @@ msgstr "Der Server war während des Kopierens nicht erreichbar und hat nicht all
 
 msgid "Le serveur s'est absenté pendant l'écriture, et n'a peut-être pas tout gardé"
 msgstr "Der Server war während des Schreibens nicht erreichbar und hat vielleicht nicht alles behalten"
+
+msgid "Il manque un volume : {0}"
+msgstr "Ein Teil fehlt: {0}"
+
+msgid "Un fichier numéroté, à côté, n'en fait peut-être pas partie."
+msgstr "Eine nummerierte Datei daneben gehört möglicherweise nicht dazu."

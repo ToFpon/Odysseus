@@ -449,6 +449,16 @@ def identity(path: str, s: os.stat_result):
     return (s.st_dev, s.st_ino) if trust(path + "/") == "firm" else os.path.realpath(path)
 
 
+def exists(path: str) -> bool:
+    """os.path.lexists, sauf qu'une erreur de lecture en est une : prise pour une absence, elle amputait une archive de ses
+    volumes (rapport de Codex)."""
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def mount_point(path: str) -> str:
     """Point de montage qui contient path (sans stat) ; pour une URI, son service (« google-drive://moi@example.com »)."""
     return "/".join(path.split("/", 3)[:3]) if "://" in path else place(path)[1]
