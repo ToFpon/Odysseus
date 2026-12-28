@@ -6353,3 +6353,6 @@ msgstr "Ein Teil fehlt: {0}"
 
 msgid "Un fichier numéroté, à côté, n'en fait peut-être pas partie."
 msgstr "Eine nummerierte Datei daneben gehört möglicherweise nicht dazu."
+
+msgid "L'archive produite est incomplète ou abîmée : rien n'a été supprimé"
+msgstr "Das erstellte Archiv ist unvollständig oder beschädigt: Es wurde nichts gelöscht"

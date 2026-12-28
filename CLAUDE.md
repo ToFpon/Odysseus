@@ -372,6 +372,18 @@ date pour sceau : réécrit là-bas, même taille, dans ces deux secondes-là, �
 même taille, seul le milieu change). `retract` : une taille de 0 veut dire aussi « inconnue », donc lu, puis redemandé juste avant de
 retirer. Voir `test_a_volume_that_cannot_be_read`, `test_numbered_file_of_someone_else`, `test_extracted_content_changed`,
 `test_piece_of_unknown_size`.
+« SONT-ILS TOUS LÀ ? » (rapport suivant de Codex). .001 et .002 présents ne disent pas qu'il fallait un .003 : dernier volume retiré,
+coupé ou échangé, archive inutilisable, « réussi », originaux supprimés. → les volumes sont relevés TOUS ensemble dès qu'ils sont
+écrits (`split_file(made=)`), chacun recomparé juste avant d'être posé ; ceux de 7-Zip sont relus en entier (`archive._whole` : `7z t`
+si les originaux partent, `7z l` sinon). PIÈGE : sous un nom sans extension, 7-Zip ne reconnaît plus une archive abîmée et « teste »
+la pile de morceaux, code 0 → exiger « Type = 7z » dans sa réponse. ORDRE avant de supprimer l'archive : 7-Zip (`_own_volumes`), PUIS
+ce qui en est sorti, PUIS les volumes : rien de long après un contrôle. Fichier posé directement (pas dans un dossier) : le renommer
+change son ctime → contrôlé juste avant, relevé juste après (`_still_here`) ; son empreinte de fin était ignorée, indice pris pour le
+ctime. Volumes de même taille : un vide n'est jamais à nous ; un dernier plein de zéros (tar), un qui commence comme le premier (gzip
+bout à bout) → tout reste, et c'est dit (LIMITE : un vrai tar découpé qui finit ainsi reste aussi). `_check_contents` range d'abord
+les chemins par élément posé : jamais une boucle sur tout dans une boucle sur chacun (5 000 fichiers à plat : 2,7 s → 0,5).
+Voir `test_last_volume_gone_or_changed`, `test_volumes_still_made`, `test_volume_that_may_be_another`,
+`test_extracted_while_7zip_looks`, `test_last_byte_of_a_file_at_the_top`.
 CE QU'UN OUTIL POSE EST RELEVÉ DÈS SON ARRIVÉE (rapport suivant de Codex, déjà là en 3.0.2) : `mark` avant (sous le nom caché), `laid`
 après (OSError si c'est déjà autre chose), `still_laid` avant qu'un original parte, `take_up` pour retirer les nôtres, et eux seuls.
 État, début et fin du contenu. Relevé à la fin, le fichier de 7 octets mis à la place du premier volume pendant l'envoi du deuxième

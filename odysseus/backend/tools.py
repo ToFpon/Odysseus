@@ -407,7 +407,8 @@ def parse_size(text: str) -> int:
 
 
 def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_original: bool = False,
-               write_hash: bool = False) -> list[str]:
+               write_hash: bool = False, made: Optional[dict] = None) -> list[str]:
+    """made : reçoit {volume posé : ce qu'il était en arrivant (`laid`)}."""
     original = Original.read(path) if remove_original else None
     size = original.size if original else os.path.getsize(path)
     out_dir = out_dir or os.path.dirname(os.path.abspath(path))
@@ -430,7 +431,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     if write_hash:
         check_free(base + ".sha256")
 
-    made = {}           # {volume posé : ce qu'il était en arrivant (`laid`)}
+    made = {} if made is None else made
     parts = []
     done = 0
     # WebDAV, FTP… : volume écrit ici, puis envoyé. Écrit là-bas, il pouvait être refusé (quota) sans un mot, et

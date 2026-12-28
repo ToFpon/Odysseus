@@ -6341,3 +6341,6 @@ msgstr "Falta um volume: {0}"
 
 msgid "Un fichier numéroté, à côté, n'en fait peut-être pas partie."
 msgstr "Um arquivo numerado ao lado talvez não faça parte dele."
+
+msgid "L'archive produite est incomplète ou abîmée : rien n'a été supprimé"
+msgstr "O arquivo compactado criado está incompleto ou danificado: nada foi excluído"

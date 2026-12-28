@@ -6296,3 +6296,6 @@ msgstr "A volume is missing: {0}"
 
 msgid "Un fichier numéroté, à côté, n'en fait peut-être pas partie."
 msgstr "A numbered file next to it may not belong to it."
+
+msgid "L'archive produite est incomplète ou abîmée : rien n'a été supprimé"
+msgstr "The archive created is incomplete or damaged: nothing was deleted"

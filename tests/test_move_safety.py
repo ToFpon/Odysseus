@@ -4,6 +4,8 @@
 import contextlib
 import errno
 import fcntl
+import glob
+import gzip
 import io
 import itertools
 import mmap
@@ -960,6 +962,57 @@ class InterruptedMoveTest(Supports):
                 self.assertEqual(self.read(out + ".001/témoin" if act is folder else out + ".001"),
                                  "précieux" if act is folder else "A" * 7)
 
+    def test_last_volume_gone_or_changed(self):
+        """Le dernier volume manque, est coupé, ou devient autre chose, avant que le premier soit posé, ou pendant : rien ne disait
+        qu'il en fallait trois. « Réussi », original supprimé, archive inutilisable (rapport de Codex)."""
+        find, pose = tools.find_volumes, fileops.pose
+        ways = {"retiré": os.remove, "coupé": lambda p: os.truncate(p, 7),
+                "autre": lambda p: self.swapped(p, size=os.path.getsize(p))}
+        for fmt, (way, act), when, delete in itertools.product(("7z", "zip", "tar", "gz"), ways.items(), ("avant", "pendant"), (True, False)):
+            if way == "autre" and when == "avant" and fmt in ("zip", "tar") and not delete:
+                continue                         # sans rien supprimer, seul le sommaire est relu
+            with self.subTest(fmt=fmt, way=way, when=when, delete=delete):
+                shutil.rmtree(self.disk), os.mkdir(self.disk)
+                film, on = f"{self.src}/film", []
+                with open(film, "wb") as fh:
+                    fh.write(os.urandom(2000))
+
+                def last(first):
+                    return sorted(p for p in glob.glob(glob.escape(first[:-1]) + "?"))[-1]
+
+                def volumes(first):
+                    if when == "avant":
+                        act(last(first))
+                    on.append(1)
+                    return find(first)
+
+                def posing(work, name, *a):
+                    done = pose(work, name, *a)
+                    if on and when == "pendant" and name.endswith(".001"):
+                        act(last(work[:-1] + "1"))
+                    return done
+                o = archive.CreateOptions(fmt=fmt, volume_size="1200" if fmt == "tar" else "800", delete_after=delete)
+                with mock.patch.object(tools, "find_volumes", volumes), mock.patch.object(fileops, "pose", posing), \
+                        mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                    job = Job("", lambda j: archive.create(j, [film], f"{self.disk}/film.{fmt}", o)).run_sync()
+                self.assertEqual((job.state, os.path.exists(film)), ("failed", True))
+                self.assertEqual([n for n in os.listdir(self.disk) if n.endswith(".001")], [])
+
+    def test_volumes_still_made(self):
+        """Témoins : avec mot de passe, noms chiffrés, auto-extractible, l'archive entière est acceptée, et l'original part."""
+        for fmt, more in (("7z", {}), ("7z", dict(password="a b")), ("7z", dict(password="é", encrypt_names=True)), ("7z", dict(sfx=True)),
+                          ("zip", {}), ("zip", dict(password="x")), ("tar", {}), ("gz", {})):
+            for delete in True, False:
+                with self.subTest(fmt=fmt, delete=delete, **more):
+                    shutil.rmtree(self.disk), os.mkdir(self.disk)
+                    film = f"{self.src}/film"
+                    with open(film, "wb") as fh:
+                        fh.write(os.urandom(2000))
+                    o = archive.CreateOptions(fmt=fmt, volume_size="1200" if fmt == "tar" else "800", delete_after=delete, **more)
+                    with mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                        job = Job("", lambda j: archive.create(j, [film], f"{self.disk}/film.{fmt}", o)).run_sync()
+                    self.assertEqual((job.state, os.path.exists(film)), ("done", not delete), job.error)
+
     def test_a_volume_that_cannot_be_read(self):
         """Une seule erreur de lecture sur le .002 passait pour son absence : un volume posé sur trois, « réussi », et l'original
         supprimé ; de même s'il en manque un au milieu (rapport de Codex)."""
@@ -1032,6 +1085,89 @@ class InterruptedMoveTest(Supports):
                     self.assertIn(job.state, ("done", "failed") if not gone and not alone else ("done",), job.error)
                     left = set(os.listdir(self.disk))
                     self.assertEqual(left, (set() if gone or alone else ours) | (set() if alone else {intruder}))
+
+    def test_volume_that_may_be_another(self):
+        """Volumes de même taille : rien ne dit où la série finit. Vide, plein de zéros après un tar, ou autre flux gzip : jamais
+        supprimé avec l'archive (rapport de Codex)."""
+        film = f"{self.src}/film"
+        for fmt, extra in (("7z", b""), ("zip", b""), ("tar", b""), ("gz", b""), ("tar", bytes(512)), ("gz", None)):
+            with self.subTest(fmt=fmt, extra=extra and len(extra)):
+                shutil.rmtree(self.disk), os.mkdir(self.disk)
+                with open(film, "wb") as fh:
+                    fh.write(os.urandom(1000))
+                whole = f"{self.src}/sac.{fmt}"
+                if fmt == "gz":
+                    subprocess.run(["gzip", "-k", film], check=True), os.rename(film + ".gz", whole)
+                else:
+                    subprocess.run([*(["tar", "-cf", whole] if fmt == "tar" else ["7z", "a", whole]), "film"], cwd=self.src, check=True,
+                                   stdout=subprocess.DEVNULL)
+                size = os.path.getsize(whole)
+                chunk = size // 2 if size % 2 == 0 else size
+                tools.split_file(Job("", None), whole, chunk, self.disk)
+                os.remove(whole)
+                intruder = f"{self.disk}/sac.{fmt}.{len(os.listdir(self.disk)) + 1:03d}"
+                with open(intruder, "wb") as fh:
+                    fh.write(gzip.compress(b"autre") if extra is None else extra)
+                Job("", lambda j: archive.extract(j, f"{self.disk}/sac.{fmt}.001", archive.ExtractOptions(
+                    dest=f"{self.d}/sorti", delete_after=True))).run_sync()
+                self.assertTrue(os.path.exists(intruder))
+
+    def test_extracted_while_7zip_looks(self):
+        """Pendant qu'on demande à 7-Zip quels volumes sont à elle, le document sorti disparaît, ou est coupé : l'archive partait quand
+        même (rapport de Codex)."""
+        for fmt, act in itertools.product(("7z", "zip"), (os.remove, lambda p: os.truncate(p, 7))):
+            with self.subTest(fmt=fmt, act=act):
+                shutil.rmtree(self.disk), os.mkdir(self.disk)
+                with open(f"{self.src}/film", "wb") as fh:
+                    fh.write(os.urandom(1000))
+                subprocess.run(["7z", "a", "-v400", f"{self.disk}/sac.{fmt}", "film"], cwd=self.src, check=True, stdout=subprocess.DEVNULL)
+                own, before = archive._own_volumes, sorted(os.listdir(self.disk))
+
+                def looked(*a):
+                    found = own(*a)
+                    act(f"{self.d}/sorti/film")
+                    return found
+                shutil.rmtree(f"{self.d}/sorti", ignore_errors=True)
+                with mock.patch.object(archive, "_own_volumes", looked):
+                    job = Job("", lambda j: archive.extract(j, f"{self.disk}/sac.{fmt}.001", archive.ExtractOptions(
+                        dest=f"{self.d}/sorti", subfolder="never", delete_after=True))).run_sync()
+                self.assertEqual((job.state, sorted(os.listdir(self.disk))), ("failed", before))
+
+    def test_last_byte_of_a_file_at_the_top(self):
+        """Seul le dernier octet change, même taille, même date : vu dans un dossier, pas pour un fichier posé directement (rapport
+        de Codex). Avant d'être rangé, ou après."""
+        flush, note = fileops.flush_to_disk, archive._note_contents
+
+        def touch(path, where=-1):
+            s = os.stat(path)
+            with open(path, "r+b") as fh:
+                fh.seek(where, 2)
+                fh.write(b"!")
+            os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
+        for kind, gvfs, inside, when in itertools.product(("firm", "loose", "network"), (False, True), ("", "Lot/"), ("avant", "après", "jamais")):
+            for where in (-1, -65536) if kind == "firm" and not gvfs else (-1,):     # ailleurs, seuls le début et la fin sont lus
+                with self.subTest(kind=kind, gvfs=gvfs, inside=inside, when=when, where=where):
+                    shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+                    self.write(self.src, inside + "a", data="x" * (128 << 10))
+                    subprocess.run(["tar", "-cf", f"{self.disk}/sac.tar", inside[:-1] or "a"], cwd=self.src, check=True)
+
+                    def noted(job, o, tmp):
+                        note(job, o, tmp)
+                        if when == "avant":
+                            touch(f"{tmp}/{inside}a", where)
+
+                    def later(path):
+                        flush(path)
+                        if when == "après":
+                            touch(f"{self.disk}/sorti/{inside}a", where)
+                    with mock.patch.object(fsinfo, "trust", lambda _p, kind=kind: kind), \
+                            mock.patch.object(fileops, "_trust", lambda _p, kind=kind: kind), mock.patch.object(fileops, "outwait", lambda *_a: None), \
+                            mock.patch.object(fileops, "flush_to_disk", later), mock.patch.object(archive, "_note_contents", noted), \
+                            mock.patch.object(fsinfo, "is_gvfs", lambda p: gvfs and p.startswith(self.disk)):
+                        job = Job("", lambda j: (archive.extract(j, f"{self.disk}/sac.tar", archive.ExtractOptions(
+                            dest=f"{self.disk}/sorti", subfolder="never", delete_after=True)), fileops.leave(j))).run_sync()
+                    self.assertEqual((job.state, os.path.exists(f"{self.disk}/sac.tar")), ("done", False) if when == "jamais" else ("failed", True),
+                                     job.error)
 
     def test_extracted_content_changed(self):
         """Le dossier extrait est bien le nôtre, mais un fichier dedans a été retiré, vidé ou remplacé pendant la mise sur le

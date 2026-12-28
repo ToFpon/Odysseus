@@ -19,8 +19,8 @@ from typing import Callable, Optional
 
 from . import formats, fsinfo
 from ..i18n import ntr, tr
-from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, raise_for_7z, relay, settle_date,
-                     normal_mode, sevenzip_path, sfx_module, quote_cmd)
+from .engine import (Cancelled, Job, Original, PasswordRequired, ToolError, blocks as read_blocks, raise_for_7z, relay,
+                     settle_date, normal_mode, sevenzip_path, sfx_module, quote_cmd)
 
 SEVENZ_PROGRESS = ["-bsp1", "-bso0", "-bse1", "-y"]
 
@@ -669,6 +669,9 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
     folder = os.path.dirname(os.path.abspath(out))
     here = work_dir(folder, big=True) != folder       # partage : tout est fait ici, puis envoyé
     making, sending = (job.part(0, 0.5), job.part(0.5, 0.5)) if here else (job, job)
+    testing = making
+    if fmt.engine == "7z" and o.volume_size and o.delete_after:
+        making, testing = making.part(0, 0.8), making.part(0.8, 0.2)
 
     def bench() -> str:
         """Où faire les volumes : écrits l'un après l'autre sous leurs vrais noms, le premier pouvait être échangé contre un
@@ -692,7 +695,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             else:
                 text = making.run_tool(build_7z_create(sources, target, o), label=tr("Compression"))
                 if fresh and o.volume_size:
-                    made = _send_volumes(sending, target, out)
+                    made = _send_volumes(sending, target, out, check=lambda first: _whole(testing, first, o))
                 else:
                     was = mark(target)
                     if fresh:
@@ -742,8 +745,9 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             work = bench()
             try:
                 os.rename(tmp_out, work)
-                split_file(making, work, parse_size(o.volume_size))
-                made = _send_volumes(sending, work, out)
+                arrived = {}
+                split_file(making, work, parse_size(o.volume_size), made=arrived)
+                made = _send_volumes(sending, work, out, arrived)
             except Cancelled:
                 raise                    # annuler : ni archive ni morceaux
             except BaseException:
@@ -775,17 +779,35 @@ def _drop(work: str):
             os.remove(volume)
 
 
-def _send_volumes(job: Job, work: str, out: str) -> dict:
-    """Volumes tout faits (work.001…), posés sous le nom out : tous, ou aucun. {chemin : ce qu'il est (`laid`)}."""
+def _whole(job: Job, first: str, o: CreateOptions):
+    """Les volumes que 7-Zip vient d'écrire font-ils une archive entière ? Rien d'autre ne dit qu'il en manque le dernier (rapport
+    de Codex). Les originaux partent ensuite : tout est relu ; sinon, le sommaire, qui est à la fin."""
+    argv = [_7z(), "t" if o.delete_after else "l"] + _pw_args(o.password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", first]
+    try:
+        text = job.run_tool(argv, label=tr("Test"))
+        # sans extension, une archive illisible n'est pour 7-Zip qu'une pile de morceaux (« Type = Split »), et « tout va bien »
+        if f"Type = {formats.FORMATS_BY_KEY[o.fmt].sevenz_type}" not in text.splitlines() or "Unexpected end of" in text:
+            raise ToolError("", text, 2)
+    except ToolError as e:
+        raise ToolError(tr("L'archive produite est incomplète ou abîmée : rien n'a été supprimé"), e.output, e.code) from None
+
+
+def _send_volumes(job: Job, work: str, out: str, made: Optional[dict] = None, check: Callable = lambda _first: None) -> dict:
+    """Volumes tout faits (work.001…), posés sous le nom out : tous, ou aucun. {chemin : ce qu'il est (`laid`)}. made : ce qu'ils
+    étaient, tous, dès qu'ils ont été écrits ; relevé à son tour seulement, le troisième avait pu changer pendant l'envoi du
+    premier (rapport de Codex). check(premier volume) : l'archive est-elle entière ?"""
     from .fileops import laid, mark, pose, still_laid, take_up
     from .tools import find_volumes, numbered
     volumes, sent = find_volumes(work + ".001"), {}
-    sizes = [os.stat(v).st_size for v in volumes]
-    if any(size != sizes[0] for size in sizes[:-1]) or sizes[-1] > sizes[0]:
+    made = made or {v: mark(v) for v in volumes}
+    sizes = [seen[1] if seen[0] == "fichier" else -1 for seen in made.values()]
+    if list(made) != volumes or any(size != sizes[0] for size in sizes[:-1]) or not 0 <= sizes[-1] <= sizes[0]:
         raise ToolError(tr("Il manque un volume : {0}").format(os.path.basename(out)))
+    check(volumes[0])
     try:
         for i, volume in enumerate(volumes):
-            name, was = out + volume[len(work):], mark(volume)
+            name, was = out + volume[len(work):], made[volume]
+            still_laid({volume: was}, job)
             pose(volume, name, job.part(i / len(volumes), 1 / len(volumes)))
             sent[name] = laid(was, name)
             job.progress((i + 1) / len(volumes), os.path.basename(name))
@@ -1288,26 +1310,51 @@ def _check_contents(job: Job) -> dict:
     """Tout ce qui est sorti de l'archive est encore là, tel quel. Seuls les dossiers étaient reconnus : un fichier retiré,
     vidé ou remplacé dedans pendant la mise sur le disque, et l'archive partait (rapport de Codex). Un ajout ne gêne pas.
     Rend {chemin : état}, pour `for_good`."""
-    left, seen = {p for p, state in job.contents.items() if state[0] != "dossier"}, {}
-    for src, final in job.settled:
-        job.check_cancel()
-        now = _contents(job, final)
-        for p, state in job.contents.items():
-            if p != src and not p.startswith(src + "/"):
-                continue
-            there = now.get(p[len(src):])
-            same = there == state
-            if there and p == src:               # renommé, il change de ctime ; sur certains serveurs, de date
-                same = (there[:2], there[3:]) == (state[:2], state[3:]) if fsinfo.is_gvfs(final) else \
-                    there[:4] == state[:4] and there[5:] == state[5:]
-            if not same:
-                raise OSError(0, tr("Modifié depuis : laissé tel quel"), final + p[len(src):])
-            left.discard(p)
-            if there[0] != "dossier":
-                seen[final + p[len(src):]] = there
+    from .fileops import FOLDER, _files, _marks
+    within, left, seen = {src: [] for src, _final, _state in job.settled}, [], {}
+    for p, state in job.contents.items():        # rangé sous celui qui l'a emporté : tout reparcourir pour chacun, 5 000 fichiers
+        top = p                                  # à plat demandaient 25 millions de comparaisons (mesuré par Codex)
+        while top not in within and top != os.path.dirname(top):
+            top = os.path.dirname(top)
+        if top in within:
+            within[top].append((p, state))
+        elif state[0] != "dossier":
+            left.append(p)
     if left:
         raise OSError(0, tr("Modifié depuis : laissé tel quel"), min(left))
+    away = [final for _src, final, _state in job.settled if fsinfo.is_gvfs(final)]
+    sent = _marks(job, _files(away)) if away else {}             # en une fois : un seul regard par dossier
+    for src, final, posed in job.settled:
+        job.check_cancel()
+        gvfs = fsinfo.is_gvfs(final)
+        now = {} if gvfs else _contents(job, final)
+        for p, state in within[src]:
+            path = final + p[len(src):]
+            if not gvfs:
+                there = now.get(p[len(src):])
+            else:
+                there = sent.get(path) or (FOLDER if state == FOLDER and fsinfo.is_real_folder(path) else None)
+            same = there == (posed if posed and p == src else state)
+            if gvfs and there and p == src:      # certains serveurs, en le renommant, changent sa date
+                same = (there[:2], there[3:]) == (state[:2], state[3:])
+            if not same:
+                raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
+            if there[0] != "dossier":
+                seen[path] = there
     return seen
+
+
+def _still_here(job: Job, src: str, after: str = "") -> Optional[tuple]:
+    """Fichier sorti de l'archive, sur un disque ordinaire, juste avant d'être rangé, puis (after) juste après : le renommer change
+    son ctime, on relève donc le nouveau. Une réécriture à date remise ne se voyait plus (rapport de Codex)."""
+    from .fileops import _state
+    was = getattr(job, "contents", {}).get(src)
+    if was is None or was[0] != "fichier" or fsinfo.is_gvfs(src) or fsinfo.trust(after or src) != "firm":
+        return None
+    now = _state(after or src, "firm")
+    if after and now[:4] != was[:4] or not after and now != was:
+        raise OSError(0, tr("Modifié depuis : laissé tel quel"), after or src)
+    return now
 
 
 _protect = threading.local()
@@ -1391,10 +1438,6 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
             from .fileops import busy, check_ours, flush_to_disk, for_good, must_hold, placed, throw, trail
             flush_to_disk(dest)          # le contenu extrait sur le disque AVANT de retirer l'archive
             must_hold((place for _src, place in job.extract_copier.roots), job)
-            for _src, place in job.extract_copier.roots:         # encore là, et encore à nous
-                os.lstat(place)
-                check_ours(place)
-            seen = _check_contents(job)
 
             def unchanged():             # toute la série avant le premier retrait, même si seul le dernier a changé
                 job.check_cancel()
@@ -1408,8 +1451,12 @@ def _extract(job: Job, archive: str, o: ExtractOptions, originals: dict[str, Ori
             if not mine:
                 job.archive_kept = job.archive_doubt = True
                 return dest
-            if len(originals) > 1:
-                unchanged()              # 7-Zip vient de la relire
+            # APRÈS 7-Zip : pendant qu'il relisait la série, un document sorti pouvait disparaître (rapport de Codex)
+            for _src, place in job.extract_copier.roots:         # encore là, et encore à nous
+                os.lstat(place)
+                check_ours(place)
+            seen = _check_contents(job)
+            unchanged()                  # tout ça a pris du temps
             # à la corbeille, d'où Ctrl+Z la sort ; toujours NOTRE archive (pas un élément extrait à sa place)
             left = throw(job, [v for v in mine if _protected(v)])
 
@@ -1432,7 +1479,7 @@ def _posed(job: Job, src: str, final: str) -> str:
     """src, extrait, est arrivé en final : noté pour Ctrl+Z, et pour une clé FAT, où « A » et « a » sont un seul nom."""
     job.extract_copier._made(src, final)
     if hasattr(job, "settled"):
-        job.settled.append((src, final))
+        job.settled.append((src, final, _still_here(job, src, final)))
     job.extract_copier._created(final)
     return final
 
@@ -1449,6 +1496,7 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
         if copier.windows:
             final = os.path.join(folder, copier._existing(final) or name)        # l'élément tel qu'il est nommé
         if not os.path.lexists(final):
+            _still_here(job, src)
             try:
                 _rename_new(src, final)
                 return _posed(job, src, final)
@@ -1482,12 +1530,14 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
             continue
         if choice == "rename" or choice == "overwrite" and dst_dir:
             break
+        _still_here(job, src)
         try:
             copier.take_place(src, final)
             return _posed(job, src, final)
         except _Taken:                   # un autre vient d'y arriver : à son tour
             again = 0
     # gardés tous les deux ; changé quatre fois pendant la question aussi
+    _still_here(job, src)
     return _posed(job, src, _place(src, os.path.join(folder, copier._free_name(folder, name, src_dir))))
 
 
@@ -1562,9 +1612,20 @@ def _own_volumes(archive: str, found: list, password: str, extra: bool) -> list:
     while tail and len(found) > 1 and tail >= sizes[-1]:         # tout entier après la fin de l'archive
         tail -= sizes.pop()
         found = found[:-1]
+    while len(found) > 1 and not sizes[-1]:      # vide : aucun découpage n'en fait
+        sizes.pop()
+        found = found[:-1]
     if tail or extra or any(size != sizes[0] for size in sizes[:-1]) or sizes[-1] > sizes[0]:
         return []
-    return found
+    # Le dernier tombe juste après la fin d'une archive entière ? gzip et les siens les lisent bout à bout, tar ignore les zéros :
+    # un volume qui commence comme le premier, ou un dernier plein de zéros, est peut-être à quelqu'un d'autre. Tout reste.
+    heads = []
+    for v in found:
+        with fsinfo.reading(v) as f:
+            heads.append(f.read(3))
+            if v == found[-1] and len(found) > 1 and not any(heads[-1]) and not f.seek(0) and not any(map(any, read_blocks(f))):
+                return []
+    return [] if heads[0] in heads[1:] else found
 
 
 def test(job: Job, archive: str, password: str = "") -> str:
