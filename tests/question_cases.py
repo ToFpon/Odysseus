@@ -2774,7 +2774,7 @@ class ToolTest(_Quiet):
         def half(_src, dst):
             write(dst, "un bout")
             raise full
-        for why in (mock.patch.object(keep, "COPY_LIMIT", 10), mock.patch.object(keep.shutil, "copy2", half),
+        for why in (mock.patch.object(keep, "COPY_LIMIT", 10), mock.patch.object(keep.fileops, "copy2", half),
                     mock.patch.object(keep.os, "makedirs", side_effect=full)):
             before = self.fresh("note")
             with why, mock.patch.object(keep.os, "link", side_effect=OSError(18, "")):

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from . import fileops
-from .engine import Original, normal_mode, whole
+from .engine import Original, blocks, normal_mode
 
 BOOKMARKS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                               "gtk-3.0", "bookmarks")
@@ -58,7 +58,7 @@ def _same(a: "Bookmark", uri: str) -> bool:
 
 def load(path: str = BOOKMARKS_FILE, *, for_update: bool = False) -> list[Bookmark]:
     """Affichage tolérant. Avant modification, seule l'absence du fichier vaut une liste vide."""
-    out = []
+    out, data = [], b""
     try:
         # ligne non UTF-8 (fichier retouché à la main, vieil outil) : lue quand même ; avant, l'erreur
         # empêchait la fenêtre de s'ouvrir
@@ -67,15 +67,16 @@ def load(path: str = BOOKMARKS_FILE, *, for_update: bool = False) -> list[Bookma
         except FileNotFoundError:
             return []
         with stream as fh:
-            for line in io.TextIOWrapper(io.BytesIO(whole(fh)), encoding="utf-8", errors="replace"):
-                line = line.strip()
-                if not line:
-                    continue
-                uri, _, label = line.partition(" ")
-                out.append(Bookmark(uri, label.strip()))
+            for block in blocks(fh):
+                data += block
     except OSError:
         if for_update:
             raise
+    for line in io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace"):
+        line = line.strip()
+        if line:
+            uri, _, label = line.partition(" ")
+            out.append(Bookmark(uri, label.strip()))
     return out
 
 

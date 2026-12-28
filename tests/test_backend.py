@@ -1099,12 +1099,14 @@ class MiscTest(unittest.TestCase):
 
     def test_bookmarks_read_error_preserves_file(self):
         """Un fichier illisible ne vaut pas une liste vide, même en cours de lecture."""
-        from contextlib import nullcontext
+        from io import FileIO
         from unittest.mock import patch
 
-        def interrupted():
-            yield "file:///tmp/a A\n"
-            raise OSError("lecture interrompue")
+        class Interrupted(FileIO):
+            def read(self, _size=-1):
+                if self.tell():
+                    raise OSError("lecture interrompue")
+                return super().read(len("file:///tmp/a A\n"))
 
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "bookmarks")
@@ -1112,7 +1114,7 @@ class MiscTest(unittest.TestCase):
 
             def read_error(name, *args, **kwargs):
                 if name == path:
-                    return nullcontext(interrupted())
+                    return Interrupted(name)
                 return open(name, *args, **kwargs)
 
             for operation, args in ((bookmarks.toggle, ("/tmp/c",)),
