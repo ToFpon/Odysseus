@@ -785,6 +785,97 @@ class InterruptedMoveTest(Supports):
                     job = Job("", lambda j: gioops.transfer(j, [film], self.disk, True)).run_sync()
                 self.assertEqual((os.path.exists(film), bool(job.result.errors)), (size == 300,) * 2)
 
+    def test_bytes_sent_are_remembered(self):
+        """D'un service à un autre, 1000 octets transmis, 300 gardés là-bas : l'original reste, même si aucune taille n'est jamais
+        annoncée, ou si le serveur annonce ce qu'il n'a pas reçu (rapport de Codex). Et les compteurs d'un téléphone, qui ajoutent
+        24 octets d'en-têtes à un fichier d'ici, ne font pas garder un original bien arrivé."""
+        film, there, copy, state = f"{self.src}/film", f"{self.disk}/film", Gio.File.copy, fileops.gio_state
+        refused = GLib.Error.new_literal(Gio.io_error_quark(), "", Gio.IOErrorEnum.NOT_SUPPORTED)
+        # (d'un service ?, avancement annoncé, octets gardés là-bas, taille qu'en dit le serveur, l'original peut partir ?)
+        cases = {"rien d'annoncé": (True, (1000, 0), 300, None, False), "arrivé, rien d'annoncé": (True, (1000, 0), 1000, None, True),
+                 "écourté, taille promise": (True, (300, 1000), 300, 1000, False),
+                 "en-têtes du téléphone": (False, (1024, 1024), 1000, None, True)}
+        for way, (what, (far, told, kept, said, leaves)) in itertools.product((gioops, fileops), cases.items()):
+            for move in (True, False):
+                with self.subTest(what, way=way.__name__, move=move):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(there)
+                    self.write(film, data="x" * 1000)
+
+                    def send(f, target, flags, cancel, progress, *data, told=told, kept=kept):
+                        if target.get_path() != there:
+                            return copy(f, target, flags, cancel, progress, *data)
+                        self.write(there, data="x" * kept)
+                        progress(*told)
+                        return True
+
+                    def seen(info, far=far, said=said):
+                        kind, size, *dates = state(info)
+                        if info.get_name() != "film" or kind != "fichier":
+                            return kind, size, *dates
+                        return kind, said or (0 if far and size == 1000 else size), *dates
+                    args = (lambda _c: ("skip", True), move) if way is fileops else (move,)
+                    with mock.patch.object(Gio.File, "copy", send), mock.patch.object(gioops, "gio_state", seen), \
+                            mock.patch.object(fileops, "gio_state", seen), \
+                            mock.patch.object(gioops, "_size", lambda _i, far=far: 0 if far else 1000), \
+                            mock.patch.object(gioops, "_onedrive", lambda _f: False), \
+                            mock.patch.object(Gio.File, "move", mock.Mock(side_effect=refused)), \
+                            mock.patch.object(Gio.File, "is_native", lambda f, far=far: not (
+                                f.get_path().startswith(self.disk) or far and f.get_path().startswith(self.src))), \
+                            mock.patch.object(fsinfo, "volume_key", lambda p: p[:len(self.src)]), \
+                            self.support("téléphone") if way is fileops else contextlib.nullcontext():
+                        job = Job("", lambda j: way.transfer(j, [film], self.disk, *args)).run_sync()
+                    res = job.result or job.partial
+                    if move:
+                        self.assertEqual((os.path.exists(film), bool(res.errors)), (not leaves,) * 2, (job.error, res.errors))
+                    else:                        # le serveur n'est pas relu : seule une lecture écourtée se sait
+                        self.assertEqual((os.path.exists(film), bool(res.errors)), (True, what.startswith("écourté")), res.errors)
+
+    def test_short_copy_is_said(self):
+        """Copie simple depuis Google Drive, qui s'arrête au milieu : l'original reste, mais on l'effacerait, confiant. C'est dit
+        (rapport de Codex)."""
+        for name in "film", "suite":
+            self.write(f"{self.src}/Lot/{name}", data="x" * 1000)
+        read = Gio.File.read
+
+        def by_gio(f, cancel=None):
+            if f.get_basename() != "film":
+                return read(f, cancel)
+            return Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(b"x" * 300))
+        with mock.patch.object(Gio.File, "read", by_gio), mock.patch.object(fsinfo, "is_gio_only_uri", lambda _u: True):
+            job = Job("", lambda j: gioops.transfer(j, [f"{self.src}/Lot"], self.disk)).run_sync()
+        self.assertEqual([os.path.basename(p) for p, _why in job.result.errors], ["film"])
+        self.assertEqual([os.path.getsize(f"{self.disk}/Lot/{n}") for n in ("film", "suite")], [300, 1000])
+
+    def test_tool_reads_half_a_file(self):
+        """Copie de travail d'un fichier de partage, lue à moitié : un outil la remettait ensuite à la place de l'original."""
+        film = f"{self.disk}/film"
+        self.write(film, data="x" * 1000)
+
+        def send(_copier, src, dst):
+            with open(dst, "w") as fh:
+                fh.write("x" * 300)
+        with mock.patch.object(fileops.fsinfo, "is_gvfs", lambda p: p.startswith(self.disk)), \
+                mock.patch.object(fileops._Copier, "send", send), self.assertRaises(OSError):
+            fileops.work_copy(film, "essai")
+
+    def test_folder_for_a_moment(self):
+        """Un dossier prend la place de notre copie cachée pendant qu'on la regarde : il reste, l'original aussi, et le reste du lot
+        arrive. Un dossier n'a pas de taille : la demander arrêtait tout (rapport de Codex)."""
+        for name in "ab":
+            self.write(f"{self.src}/Lot/{name}")
+        state, spots = gioops._state, []
+
+        def look(path, trust, *more):
+            if "odysseus-" in path and not spots:
+                spots.append(path)
+                os.remove(path), os.mkdir(path)
+            return state(path, trust, *more)
+        with mock.patch.object(gioops, "_state", look):
+            job = Job("", lambda j: gioops.transfer(j, [f"{self.src}/Lot"], self.disk)).run_sync()
+        self.assertEqual((job.state, len(job.result.errors), os.path.isdir(spots[0])), ("done", 1, True), job.error)
+        self.assertEqual(len(os.listdir(f"{self.disk}/Lot")), 2, "l'autre fichier, et le dossier de l'intrus")
+
     def test_hidden_name_taken(self):
         """Notre nom caché est déjà pris, ou un autre y met son fichier pendant l'envoi : le sien n'est ni retiré, ni pris pour
         notre copie, et garde ses droits et sa date (rapports de Codex : 0600 devenait 0644, lisible par tous). Même si la source

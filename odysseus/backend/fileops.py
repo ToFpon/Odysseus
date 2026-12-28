@@ -742,6 +742,36 @@ def expected(seal: tuple) -> int:
     return seal[1] if len(seal) > 1 and seal[0] in ("fichier", *OTHER) else 0
 
 
+class Sent:
+    """Un envoi de GIO : ce qu'il a transmis (last), et la taille que la copie doit avoir (size), la plus grande annoncée ou
+    transmise (rapports de Codex). Seulement quand GIO lit d'un service et écrit chez un autre : il compte alors les octets lui-même.
+    D'ici, on connaît la taille, et un téléphone ajoute 24 octets d'en-têtes aux siens (libmtp) ; sur un même service, c'est lui qui
+    copie, et GVfs peut taire le dernier compte."""
+
+    def __init__(self, src: Gio.File, dst: Gio.File, size: int):
+        self.size, self.last = size, 0
+        self.counts = not src.is_native() and not dst.is_native() and \
+            fsinfo.volume_key(fsinfo.location(src)) != fsinfo.volume_key(fsinfo.location(dst))
+
+    def __call__(self, current: int, total: int):
+        self.last = current
+        if self.counts:
+            self.size = max(self.size, current, total)
+
+    @property
+    def short(self) -> bool:
+        return self.counts and 0 < self.last < self.size
+
+    @property
+    def seal(self) -> tuple:
+        """Le sceau de la copie. Écourtée : à relire en entier avant que l'original parte, quoi qu'en dise son serveur."""
+        return (*OTHER, self.size) if self.short else ("fichier", self.size) if self.size else ("fichier",)
+
+
+def cut_short(size: int) -> str:
+    return tr("Copie plus courte que les {0} annoncés : peut-être incomplète, gardez l'original").format(human_size(size))
+
+
 def alike(now: tuple, seal: tuple, trust: str) -> bool:
     """Ce n'est plus tout à fait l'état du sceau, et le contenu ne peut pas être relu. Disque ordinaire : seuls ses
     droits ont pu changer. Clé, NAS : la date est la même, à l'arrondi près (FAT : 2 s)."""
@@ -1712,10 +1742,13 @@ class _Copier:
             c.seal = there[:4]                   # vue par GIO : son sceau n'avait que sa taille, il a maintenant sa date
         return there
 
-    def _note(self, src: str, dst: str, look: Optional[tuple], seal: tuple, trust: str = "", **more):
-        """Le fichier ou le lien src est copié en dst."""
-        if look is not None and look[1][0] == seal[0] == "fichier" and seal[1] < look[1][1]:
-            seal = *OTHER, look[1][1]            # envoyée par GIO, plus courte que lui (`all_read`) : à relire avant qu'il parte
+    def _note(self, src: str, dst: str, look: Optional[tuple], seal: tuple, trust: str = "", sent: Optional[Sent] = None, **more):
+        """Le fichier ou le lien src est copié en dst. sent : par GIO."""
+        least = max(look[1][1] if look is not None and look[1][0] == "fichier" else 0, sent.size if sent else 0)
+        if seal[0] == "fichier" and seal[1] < least or sent and sent.short:
+            seal = *OTHER, least                 # envoyée par GIO, plus courte que lui (`all_read`) : à relire avant qu'il parte
+            if not self.move:
+                self.errors.append((src, cut_short(least)))
         self.done_files += 1
         self.copied[src] = _Copied(dst, look, seal, trust, **more)
         self._created(dst)
@@ -1902,13 +1935,15 @@ class _Copier:
             raise
         self._note(src, dst, src_state, seal(dst, trust, seen), trust)
 
-    def send(self, src: str, dst: str, overwrite: bool = False):
+    def send(self, src: str, dst: str, overwrite: bool = False) -> Sent:
         """Envoi d'un fichier par GIO : contrairement au chemin FUSE, il attend la réponse du serveur et la donne."""
         fsrc, fdst = _gio(src), _gio(dst)
         base, size = self.done, os.lstat(src).st_size
+        sent = Sent(fsrc, fdst, size)
         self.job.check_cancel()
 
         def progress(current, total, *_):
+            sent(current, total)
             self.done = base + current
             self.tick()
             if self.job.cancelled and current != total:
@@ -1930,12 +1965,13 @@ class _Copier:
                 raise Cancelled() from None
             raise OSError(errno.EIO, e.message) from None
         self.done = base + size
+        return sent
 
     def by_hidden_name(self, src: str, dst: str, put=None):
         """Envoi par GIO sous un nom caché, puis dst d'un coup, sans écraser (ou par `put`, os.replace)."""
         tmp, src_state = hidden(dst, "envoi"), self._look(src)
         try:
-            self.send(src, tmp)
+            sent = self.send(src, tmp)
             trust, seen = self._look(tmp) or ("", OTHER)
             self.job.check_cancel()
             (put or _rename_new)(tmp, dst)
@@ -1947,16 +1983,16 @@ class _Copier:
                 os.remove(tmp)
                 unfinished.forget(tmp)
             raise
-        self._note(src, dst, src_state, seal(dst, trust, seen), trust)
+        self._note(src, dst, src_state, seal(dst, trust, seen), trust, sent)
 
     def _gio_copy(self, src: str, dst: str, overwrite: bool = False):
         """Téléphone (MTP), appareil photo, iPhone : envoi du fichier par GIO directement sous son nom,
         comme Nautilus (GVfs reconnaît le chemin FUSE et parle à l'appareil). Écrire un nom caché puis le
         renommer échouait à la fin (« Erreur d'entrée/sortie » : le MTP des recovery ne renomme pas)."""
-        size, src_state = os.lstat(src).st_size, self._look(src)
-        self.send(src, dst, overwrite)
+        src_state = self._look(src)
+        sent = self.send(src, dst, overwrite)
         # son sceau : ce qui a été envoyé. La regarder serait une requête de plus à l'appareil ou au serveur
-        self._note(src, dst, src_state, ("fichier", size), over=overwrite)
+        self._note(src, dst, src_state, ("fichier", sent.size), sent=sent, over=overwrite)
         # annulé alors que l'envoi s'achevait : ce fichier est arrivé en entier. Un déplacement le retire (`withdraw`),
         # sauf s'il a été retouché depuis ; une copie le garde, avec ceux d'avant
         self.job.check_cancel()
@@ -2561,6 +2597,8 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
     try:
         if copier:
             copier.send(src, tmp)
+            if os.stat(tmp).st_size < os.stat(src).st_size:      # lu à moitié : ce morceau remplacerait l'original
+                raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
             os.chmod(tmp, 0o600)
         else:
             copy2(src, tmp, bare=True)

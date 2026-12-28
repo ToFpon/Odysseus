@@ -22,8 +22,8 @@ from ..i18n import tr
 from . import fsinfo, scanner, unfinished
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      UMASK, _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
-                      expected, flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
+                      UMASK, Sent, _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
+                      cut_short, expected, flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
                       really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
                       vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
@@ -489,28 +489,27 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                 placed[rel] = _Placed(_under(made[()], target), target, child, FOLDER, trust)
             else:
                 prog.step(label)
-                sent, told = [0], [size]
+                sent = Sent(child, target, size)
 
                 def step(current, total, *_):
-                    sent[0], told[0] = current, max(told[0], total)
+                    sent(current, total)
                     prog.step(label, current)
                     if job.cancelled and current != total:
                         prog.cancellable.cancel()
-                mark = ("fichier", size) if size else ("fichier",)      # ce qui a été envoyé (Drive : parfois inconnu)
                 if target.is_native():
-                    mark = _arrive(child, target, mark, trust, prog, step)
+                    mark = _arrive(child, target, sent.seal, trust, prog, step)
                 else:
                     try:
                         child.copy(target, COPY_FLAGS, prog.cancellable, step, None)
                     except GLib.Error as e:
                         # GIO laisse le fichier entamé sous son vrai nom (film tronqué, vu avec un montage GVfs).
                         # Rien d'envoyé, ou nom pris : ce fichier peut être celui d'un autre
-                        if sent[0] and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
+                        if sent.last and not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS):
                             with contextlib.suppress(GLib.Error), Patience(CUT_S) as limit:
                                 target.delete(limit)
                         raise
                     target = _real(target)
-                    mark = ("fichier", told[0]) if told[0] else mark
+                    mark = sent.seal
                 prog.finished(size)
                 placed[rel] = _Placed(_under(made[()], target) if rel else "", target, child, mark, trust)
         except GLib.Error as e:
@@ -574,9 +573,9 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
             if not mode & 0o200:
                 fsinfo.keep_date(held.path, dated)
         seen = _state(tmp, trust)
-        if seen[1] != done:
-            raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
         held.check(tmp)
+        if seen[:2] != ("fichier", done):            # le dossier d'un autre, un instant à sa place : il n'a pas de taille
+            raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
         _rename_new(tmp, path)
     except BaseException as e:
         with contextlib.suppress(OSError):
@@ -783,6 +782,7 @@ def _copy_all(job: Job, sources: list[str], folder: Gio.File, prog: _Progress, r
                 res.created.append(place(placed[()].copy))
                 res.new_items.append(res.created[-1])
             res.errors.extend(missed)
+            res.errors.extend((place(p.origin), cut_short(expected(p.seal))) for p in placed.values() if p.seal[:1] == OTHER)
     if folder.is_native():
         landed(res, job)
         if said := away(res.new_items, job):

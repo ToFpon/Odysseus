@@ -343,8 +343,15 @@ d'avoir rien écrit. Ce qu'il y avait mis avant est recouvert, ou la taille le t
 l'original partait. → `all_read` (copie, outils), `_arrive`, et `same_bytes(size=)` : deux lectures écourtées ne se valident plus l'une
 l'autre. Copie plus courte que l'original : jamais de sceau (`_note`). Google et OneDrive annoncent parfois une fausse taille : la copie
 reste, l'original aussi. La plus grande taille annoncée, au recensement ou pendant l'envoi, reste dans le sceau, même « différente »
-(`expected`) : Drive la donnait un instant puis l'oubliait, et la copie courte passait (`test_size_known_for_a_moment`). LIMITE : une
-taille que le service ne donne à aucun moment. Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
+(`expected`) : Drive la donnait un instant puis l'oubliait, et la copie courte passait (`test_size_known_for_a_moment`). LIMITE :
+une taille que le service ne donne à aucun moment. Ce que GIO a TRANSMIS compte aussi (rapport suivant, `fileops.Sent`,
+`test_bytes_sent_are_remembered`) : 1000 octets partis sans taille annoncée, 300 gardés là-bas ; ou 300 partis sur 1000, et un serveur
+qui annonce 1000 : relue en entier avant que l'original parte. SEULEMENT d'un service à un autre, où GIO compte lui-même. PIÈGE : d'ici
+vers un téléphone, ses compteurs ajoutent 24 octets d'en-têtes (libmtp), plus aucun original ne partait (défaut de 69fa738, jamais
+publié, trouvé en lisant GVfs) ; et GVfs peut taire le dernier compte. COPIE SIMPLE écourtée : elle reste, et c'est dit (`cut_short`), car
+on effacerait l'original, confiant ; vers un téléphone ou un serveur, ce qu'il a gardé n'est pas redemandé après une copie simple, limite.
+Copie de travail d'un partage lue à moitié : l'outil s'arrête (`work_copy`), elle aurait remplacé l'original. Un dossier n'a pas de
+taille : comparer `seen[:2]`, jamais `seen[1]` seul (`test_folder_for_a_moment`). Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie
