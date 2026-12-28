@@ -21,12 +21,13 @@ from ..i18n import tr
 from . import fsinfo, scanner, unfinished
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
+                      UMASK, _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
                       flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
                       really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
                       vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
 
+READ = 1 << 20                           # lu d'un coup, au plus
 COPY_FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.ALL_METADATA
 
 
@@ -519,11 +520,12 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
 
 
 def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _Progress, step) -> tuple:
-    """Copie child vers un disque d'ici : sous un nom caché, puis le vrai d'un coup, sans rien écraser. Rend son sceau. GIO
-    écrivait sous le vrai nom : un document qu'on y rangeait au dernier octet, de la même taille, passait pour notre copie,
-    recevait son sceau, et l'original partait (rapport de Codex). mark : ce qu'elle doit être. Le nom caché lui-même, si un
-    autre l'a pris, ou y a mis son fichier pendant l'envoi : rien n'y est retiré, et ce n'est pas notre copie."""
-    path, held = target.get_path(), None         # held : le fichier que GIO vient de créer, tenu jusqu'au bout
+    """Copie child vers un disque d'ici : sous un nom caché, puis le vrai d'un coup, sans rien écraser. Rend son sceau. mark :
+    ce qu'elle doit être. GIO ne fait que lire : tout ce qu'il écrivait passait par un NOM. Le vrai : un document rangé là au
+    dernier octet, de la même taille, recevait notre sceau, et l'original partait. Le caché : le fichier d'un autre, mis à sa
+    place, était retiré, ou recevait les droits de l'original (0600 devenu 0644, lisible par tous). Contenu, droits, date et
+    étiquettes vont donc au fichier que NOUS avons créé, par son descripteur (rapports de Codex)."""
+    path, held = target.get_path(), None
 
     def free():
         if os.path.lexists(path):                 # avant de tout télécharger pour rien
@@ -531,40 +533,46 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
                                          Gio.IOErrorEnum.EXISTS)
     free()
     tmp = hidden(path, "envoi")
-
-    def look(*args):
-        nonlocal held
-        if held is None:
-            with contextlib.suppress(OSError):
-                held = _Held(tmp)
-        step(*args)
-
-    def ours() -> bool:
-        with contextlib.suppress(FileNotFoundError):
-            return held is None or held.at(tmp)
-        return False
     try:
-        child.copy(Gio.File.new_for_path(tmp), COPY_FLAGS, prog.cancellable, look, None)
+        wanted = target.build_attribute_list_for_copy(Gio.FileCopyFlags.ALL_METADATA, prog.cancellable)
+        info = child.query_info(f"standard::type,standard::symlink-target,{wanted}", Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+                                prog.cancellable)
+        kind = info.get_file_type()
+        if kind == Gio.FileType.SYMBOLIC_LINK:
+            os.symlink(info.get_symlink_target(), path)
+            unfinished.forget(tmp)
+            return ("lien", info.get_symlink_target())
+        if kind == Gio.FileType.SPECIAL:
+            raise OSError(errno.EINVAL, tr("Fichier spécial ignoré"))
+        size = info.get_attribute_uint64("standard::size") if info.has_attribute("standard::size") else 0
+        stream, done = child.read(prog.cancellable), 0
+        with contextlib.closing(stream), os.fdopen(fsinfo.create(tmp), "wb") as out:
+            held = _Held(tmp, out.fileno())
+            while data := stream.read_bytes(READ, prog.cancellable).get_data():
+                out.write(data)
+                done += len(data)
+                step(done, size)
+        step(done, done)
+        if not info.has_attribute("unix::mode"):     # Drive n'en donne pas : ceux d'un fichier ordinaire
+            os.chmod(held.path, 0o666 & ~UMASK)
+        with contextlib.suppress(GLib.Error):        # comme GIO : ce que ce disque ne sait pas noter ne l'arrête pas
+            Gio.File.new_for_path(held.path).set_attributes_from_info(info, Gio.FileQueryInfoFlags.NONE, None)
         seen = _state(tmp, trust)
-        if not ours():
-            raise OSError(errno.EBUSY, tr("Modifié depuis : laissé tel quel"))
-        try:
-            _rename_new(tmp, path)
-        except FileExistsError:
-            free()
-            raise
+        held.check(tmp)
+        _rename_new(tmp, path)
     except BaseException as e:
-        taken = held is None and isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS)
         with contextlib.suppress(OSError):
-            if not taken and ours():
+            if held is not None and held.at(tmp):
                 held = None                      # NFS ne supprime pas ce que l'on tient, il le cache (« .nfs… »)
                 os.remove(tmp)
         unfinished.forget(tmp)
+        if isinstance(e, FileExistsError):
+            free()
         if isinstance(e, OSError):
             raise GLib.Error.new_literal(Gio.io_error_quark(), why(e), Gio.io_error_from_errno(e.errno or 0)) from None
         raise
     # une autre taille que l'annoncée : l'original a changé pendant l'envoi
-    return seal(path, trust, seen) if seen[0] == "lien" or seen[:len(mark)] == mark else OTHER
+    return seal(path, trust, seen) if seen[:len(mark)] == mark else OTHER
 
 
 def delete_tree(f: Gio.File):

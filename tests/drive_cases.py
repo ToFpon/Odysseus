@@ -104,6 +104,17 @@ class DriveTest(unittest.TestCase):
         real = [DRIVE.uri(self.folder, DRIVE.find(os.path.basename(s), self.folder)) for s in sources]
         self.assertEqual(res.moved, list(zip(sources, real)), "à sa vraie adresse, pas à son titre")
 
+    def test_rights_and_date(self):
+        """Google ne donne pas de droits : ceux d'un fichier ordinaire, pas les nôtres du temps de l'envoi (0600)."""
+        top = DRIVE.add("Lot", self.folder)
+        DRIVE.add("a.txt", top, b"a")
+        umask = os.umask(0)
+        os.umask(umask)
+        self.go([DRIVE.uri(self.folder, top)], self.here)
+        found = os.stat(self.here + "/Lot/a.txt")
+        self.assertEqual(oct(found.st_mode & 0o777), oct(0o666 & ~umask))
+        self.assertEqual(found.st_mtime_ns % 10**9, 0, "la date de Google, à la seconde")
+
     def test_copy_twice(self):
         sources = self.put({"note.txt": b"une"})
         self.assertEqual(self.go(sources, self.uri, move=False)[1].created,

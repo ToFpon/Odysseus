@@ -316,14 +316,20 @@ disparu pendant qu'on lisait les deux, la copie partait, peut-être le dernier e
 « sans relire » et « délai » compris) : remplacée pendant qu'on redemandait l'original, c'est le nouveau document qui partait ; le bail
 ne tient que l'ancien fichier, pas son nom (rapport de Codex ; `test_copy_replaced_during_the_last_look`). FTP : `last_look`, jamais
 `ask_state`, GVfs y redit l'ancien état. Copie par GIO vers un disque d'ici (Drive, admin://…) :
-`gioops._arrive`, sous un nom caché, scellée, puis son vrai nom sans rien écraser. GIO écrivait sous le vrai nom : un document mis là au
+`gioops._arrive`, sous un nom caché, scellée, puis son vrai nom sans rien écraser ; GIO ne fait que LIRE (plus bas). Il écrivait sous le vrai nom : un document mis là au
 dernier octet, de la même taille, recevait notre sceau et l'original partait, ou lui à l'annulation (rapport de Codex ;
 `test_someone_at_the_last_byte`) ; et Odysseus tué en route y laissait un fichier tronqué (`killed_cases`, `MoveByGio`). Vers un
 téléphone ou un serveur, GIO écrit toujours sous le vrai nom, limite : un autre document de la même taille ne s'y distingue pas.
 NOM CACHÉ DÉJÀ PRIS (même rapport, `test_hidden_name_taken`) : ce que NOUS n'avons pas créé ne se retire pas, même sous un nom à nous.
-Création refusée (`_Taken`, EXISTS) → `unfinished.forget`, jamais `os.remove` ni `discard` ; `_arrive` tient en plus le fichier que GIO vient
-de créer (`_Held`) : un autre à sa place pendant l'envoi n'est ni retiré, ni pris pour notre copie. Ne pas y remettre un `except
-BaseException: os.remove(tmp)` nu. Les outils qui écrivent par un autre programme (7-Zip, ffmpeg…) s'en remettent au nom, tiré au hasard.
+Création refusée (`_Taken`, FileExistsError) → `unfinished.forget`, jamais `os.remove` ni `discard`.
+CE QUI PASSE PAR UN NOM PEUT TOMBER SUR LE FICHIER D'UN AUTRE (rapport suivant de Codex) : GIO posait les droits de l'original par le nom,
+donc sur le fichier mis entre-temps sous notre nom caché (0600 devenu 0644, lisible par tous). `_arrive` crée donc lui-même son fichier
+(`fsinfo.create`), y verse ce que GIO lit, puis pose droits, date et étiquettes par le descripteur (`_Held.path` = /proc/self/fd/N, que
+`set_attributes_from_info` suit) ; il ne retire que ce qu'il a créé (`held.at`). `copy_file` (copie ordinaire) : `held.check` avant de poser
+les attributs, puis avant de renommer ; un intrus y était posé pour notre copie, et l'original partait. Ne jamais y revenir à `Gio.File.copy`.
+Google et OneDrive ne donnent pas de droits : ceux d'un fichier ordinaire (`test_rights_and_date`), sinon il restait en 0600. Essayé sur de
+vrais cifs, nfs, vfat, exfat, ntfs3, ntfs-3g, 6.8 et 7.0.
+ Les outils qui écrivent par un autre programme (7-Zip, ffmpeg…) s'en remettent au nom, tiré au hasard.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie

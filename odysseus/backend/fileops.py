@@ -388,11 +388,13 @@ def replaced(path: str) -> bool:
 class _Held:
     """L'élément que montre une question, tenu par une référence O_PATH (idée de Codex) sur une clé ou un NAS. Son numéro
     n'y dure pas : tant qu'on le tient, le noyau le lui garde, et ne le donne à aucun autre. Rien n'est lu, verrouillé, ni
-    ouvert chez le serveur ; mais une clé ne s'éjecte pas : lâché dès que la question ne sert plus."""
+    ouvert chez le serveur ; mais une clé ne s'éjecte pas : lâché dès que la question ne sert plus. fd : un fichier que nous
+    venons de créer, tenu par son descripteur ; `path` y mène toujours, quoi qu'il soit arrivé à son nom."""
     fd = -1
 
-    def __init__(self, path: str):
-        self.fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    def __init__(self, path: str, fd: int = -1):
+        self.fd = os.open(path, os.O_PATH | os.O_NOFOLLOW) if fd < 0 else os.open(f"/proc/self/fd/{fd}", os.O_PATH)
+        self.path = f"/proc/self/fd/{self.fd}"
 
     def __del__(self):
         if self.fd >= 0:
@@ -400,6 +402,13 @@ class _Held:
 
     def at(self, path: str) -> bool:
         return os.path.samestat(os.fstat(self.fd), os.lstat(path))
+
+    def check(self, path: str):
+        """Un autre a mis son fichier sous notre nom caché : il n'est ni retiré, ni posé pour notre copie."""
+        with contextlib.suppress(FileNotFoundError):
+            if self.at(path):
+                return
+        raise OSError(errno.EBUSY, tr("Sa copie a changé ou disparu : original gardé"))
 
 
 def _seen(path: str, homes: dict, again: int = 0) -> Place:
@@ -1781,14 +1790,14 @@ class _Copier:
             tmp = _tmp_name(os.path.dirname(dst), unfinished.SMALL)
         else:
             tmp = hidden(dst, "copie")
-        tmp_created, nas = False, fsinfo.is_mounted_samba(os.path.dirname(tmp) + "/")
+        held, nas = None, fsinfo.is_mounted_samba(os.path.dirname(tmp) + "/")
         connections = nas and fsinfo.connections()
         try:
             with fsinfo.reading(src) as fin:
                 src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
                 fd = fsinfo.create(tmp, st.S_IMODE(s.st_mode) | 0o200)
-                tmp_created = True
                 try:
+                    held = _Held(tmp, fd)
                     use_cfr = hasattr(os, "copy_file_range")
                     written = 0
                     flow = {"waited": 0}         # écriture au rythme du support (_flush_range)
@@ -1840,20 +1849,23 @@ class _Copier:
                 # il a redémarré, et le début, qui n'était que dans sa mémoire, y est resté : la suite s'est écrite, la
                 # taille est la bonne, et le fichier est troué. Personne ne l'a dit
                 raise OSError(errno.EIO, tr("Le serveur s'est absenté pendant la copie, et n'a pas tout gardé"))
+            held.check(tmp)
             self._attributes(src, tmp, s)
             trust, seen = self._look(tmp) or ("", OTHER)
+            held.check(tmp)
             self.job.check_cancel()        # annulé pendant la mise sur disque : rien n'est posé
             try:
                 if tmp != dst:
                     _rename_new(tmp, dst)
             except FileExistsError:
                 raise _Taken(dst) from None
-            tmp_created = False
         except BaseException:
             # annulation, disque plein, nom pris… : pas de fichier à moitié copié. Clé retirée : `unfinished` s'en souvient
-            if tmp_created:
+            if held is not None:
                 try:
-                    os.remove(tmp)
+                    if held.at(tmp):             # sinon c'est le fichier d'un autre
+                        held = None              # NFS ne supprime pas ce que l'on tient, il le cache (« .nfs… »)
+                        os.remove(tmp)
                     unfinished.forget(tmp)
                 except OSError:
                     if tmp != dst:

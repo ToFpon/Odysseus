@@ -169,20 +169,25 @@ class GioTransferTest(unittest.TestCase):
         self.assertEqual((len(res.errors), res.moved), (1, []))
 
     def interrupted(self, code, sent):
-        """Copie par flux (montage GVfs) coupée après `sent` octets : GIO laisse le fichier entamé."""
+        """Copie par flux (montage GVfs) coupée après `sent` octets."""
         self.file("src/film.mkv", "x" * 1000)
         os.makedirs(os.path.join(self.d, "dst"), exist_ok=True)
 
-        def copy(_src, target, _flags, _cancel, progress, _data=None):
-            if sent:
-                with open(target.get_path(), "w", encoding="utf-8") as f:
-                    f.write("x" * sent)
-                progress(sent, 1000)
-            if code == Gio.IOErrorEnum.CANCELLED:
-                self.job.cancel()
-            raise GLib.Error.new_literal(Gio.io_error_quark(), "coupé", code)
+        class Stream:
+            left = sent
+
+            def read_bytes(stream, _count, _cancel):
+                if stream.left:
+                    stream.left = 0
+                    return GLib.Bytes.new(b"x" * sent)
+                if code == Gio.IOErrorEnum.CANCELLED:
+                    self.job.cancel()
+                raise GLib.Error.new_literal(Gio.io_error_quark(), "coupé", code)
+
+            def close(_stream):
+                pass
         self.job = Job("t", lambda j: gioops.transfer(j, [uri(self.d + "/src/film.mkv")], uri(self.d + "/dst")))
-        with mock.patch.object(Gio.File, "copy", copy):
+        with mock.patch.object(Gio.File, "read", lambda _f, _cancel: Stream()):
             self.job.run_sync()
 
     def test_interrupted_copy_leaves_no_truncated_file(self):

@@ -596,9 +596,28 @@ class InterruptedMoveTest(Supports):
                 else:
                     self.assertEqual(held, {target if end == "fini" else home: ours})
 
+    def test_gio_keeps_what_the_file_had(self):
+        """Copie par GIO vers un disque d'ici : droits, date, étiquettes et liens de l'original, par le descripteur."""
+        self.write("src", "Lot/privé"), self.write("src", "Lot/programme"), self.write("src", "Lot/vide", data="")
+        for name, mode in (("privé", 0o600), ("programme", 0o755), ("vide", 0o444)):
+            path = f"{self.src}/Lot/{name}"
+            with contextlib.suppress(OSError):
+                os.setxattr(path, "user.note", name.encode())
+            os.chmod(path, mode), os.utime(path, ns=(10**18, 10**18 + 123456789))
+        os.symlink("privé", f"{self.src}/Lot/lien")
+
+        def look(top):
+            return {n: (oct((s := os.lstat(p := f"{top}/Lot/{n}")).st_mode), s.st_size, s.st_mtime_ns if n != "lien" else os.readlink(p),
+                        {x: os.getxattr(p, x) for x in os.listxattr(p, follow_symlinks=False)}) for n in os.listdir(f"{top}/Lot")}
+        before = look(self.src)
+        there = tempfile.mkdtemp(dir=self.d)             # étiquettes : le même disque les garde, /dev/shm non
+        job = Job("", lambda j: gioops.transfer(j, [f"{self.src}/Lot"], there)).run_sync()
+        self.assertEqual((job.state, job.result.errors, look(there)), ("done", [], before))
+
     def test_hidden_name_taken(self):
         """Notre nom caché est déjà pris, ou un autre y met son fichier pendant l'envoi : le sien n'est ni retiré, ni pris pour
-        notre copie (rapport de Codex). Par toutes les voies qui créent sous un nom caché."""
+        notre copie, et garde ses droits et sa date (rapports de Codex : 0600 devenait 0644, lisible par tous). Même si la source
+        disparaît, ou si l'on annule, avant le premier octet. Par toutes les voies qui créent sous un nom caché."""
         size, note, theirs, spots = 300_000, unfinished.note, "à un autre", []
         film, there = f"{self.src}/film", f"{self.disk}/film"
 
@@ -612,7 +631,8 @@ class InterruptedMoveTest(Supports):
         def replace(name="film"):
             self.write(there, data="ancien"), self.write(f"{self.src}/Lot/a"), self.write(f"{self.disk}/Lot/a")
             move(fileops, lambda _c: ("replace", True), name=name)
-        ways = {"gio": lambda: move(gioops), "gio, pendant": lambda: move(gioops), "tardif": late, "remplacer": replace,
+        ways = {**dict.fromkeys(("gio", "gio, pendant", "gio, source partie", "gio, annulé"), lambda: move(gioops)),
+                "copie, pendant": lambda: move(fileops, lambda _c: ("skip", True)), "tardif": late, "remplacer": replace,
                 "remplacer un dossier": lambda: replace("Lot"), "Ctrl+Z": lambda: fileops.move_new(film, there),
                 "outil": lambda: fileops.work_copy(film, "essai")}
         for (way, act), folder in itertools.product(ways.items(), (False, True)):
@@ -626,26 +646,44 @@ class InterruptedMoveTest(Supports):
                     with contextlib.suppress(FileNotFoundError):
                         os.remove(spots[0])
                     self.write(f"{spots[0]}/doc" if folder else spots[0], data=theirs)
+                    os.chmod(spots[0], 0o700 if folder else 0o600)
+                    os.utime(spots[0], (10**9, 10**9))
 
                 def noted(tmp, *args, way=way, **more):
                     if not spots and "odysseus-" in tmp:
                         spots.append(tmp)
-                        way == "gio, pendant" or put()
+                        way.endswith("pendant") or put()
+                        if way == "gio, source partie":
+                            os.rename(film, film + " ailleurs")
                     return note(tmp, *args, **more)
-                step, done = gioops._Progress.step, []
+                step, tick, done = gioops._Progress.step, fileops._Copier.tick, []
 
                 def at_the_end(prog, label, current=0, way=way, step=step, done=done):
                     step(prog, label, current)
                     if way == "gio, pendant" and current == size and not done:
                         done.append(put())
+
+                def ticks(copier, way=way, tick=tick, done=done):
+                    tick(copier)
+                    if way == "copie, pendant" and spots and copier.done >= size and not done:
+                        done.append(put())
+                real = gioops.interruption
+
+                def interruption(job, way=way, real=real):
+                    if way == "gio, annulé":
+                        job.on_cancel(lambda: None)
+                        (cancel := Gio.Cancellable()).cancel()
+                        return cancel
+                    return real(job)
                 with mock.patch.object(unfinished, "note", noted), mock.patch.object(gioops._Progress, "step", at_the_end), \
-                        contextlib.suppress(OSError):
+                        mock.patch.object(fileops._Copier, "tick", ticks), contextlib.suppress(OSError), \
+                        mock.patch.object(gioops, "interruption", interruption):
                     act()
-                if folder:                       # à la fin, GIO pose les droits de l'original par le nom : contenu intact
-                    os.chmod(spots[0], 0o755)
+                kept = os.lstat(spots[0])
+                self.assertEqual((oct(kept.st_mode & 0o7777), kept.st_mtime), ("0o700" if folder else "0o600", 10**9))
                 self.assertEqual(self.read(f"{spots[0]}/doc" if folder else spots[0]), theirs)
                 held = []
-                for p in film, there:
+                for p in film, film + " ailleurs", there:
                     with contextlib.suppress(FileNotFoundError), open(p, "rb") as fh:
                         held.append(fh.read())
                 self.assertIn(ours, held)
@@ -794,20 +832,22 @@ class InterruptedMoveTest(Supports):
         shutil.rmtree(self.src), shutil.rmtree(self.dst)
         self.fill(), os.mkdir(self.dst)
         kind, seen = type(gioops.gfile(self.d)), []
-        real = kind.copy
 
-        def copy(f, target, *a):
-            seen.append(1)
-            if len(seen) == at:
-                just_before()
-                job.cancel()
-            return real(f, target, *a)
+        def stopped(real):               # vers un serveur, GIO copie ; vers un disque d'ici, `_arrive`
+            def copy(f, target, *a):
+                seen.append(1)
+                if len(seen) == at:
+                    just_before()
+                    job.cancel()
+                return real(f, target, *a)
+            return copy
 
         def move(*_a):
             raise gioops.GLib.Error.new_literal(gioops.Gio.io_error_quark(), "récursif",
                                                 gioops.Gio.IOErrorEnum.WOULD_RECURSE)
         job = Job("test", lambda j: gioops.transfer(j, [self.src + "/Photos"], self.dst, True))
-        with mock.patch.object(kind, "copy", copy, create=True), mock.patch.object(kind, "move", move, create=True), \
+        with mock.patch.object(kind, "copy", stopped(kind.copy), create=True), \
+                mock.patch.object(gioops, "_arrive", stopped(gioops._arrive)), mock.patch.object(kind, "move", move, create=True), \
                 mock.patch.object(kind, "is_native", (lambda f: False) if remote else kind.is_native, create=True):
             return job.run_sync()
 
@@ -1366,8 +1406,7 @@ class SingleByGioTest(Supports):
         """during() est joué pendant la copie du premier ; after() juste après ; watch(job) à chaque avancement."""
         self.write("src", "un")
         self.write("src", "deux", data="2")
-        kind = type(Gio.File.new_for_path(self.d))
-        real = kind.copy
+        real = gioops._arrive
 
         def copy(f, *a):
             out = real(f, *a)
@@ -1381,7 +1420,7 @@ class SingleByGioTest(Supports):
         job = Job("test", lambda j: gioops.transfer(j, [self.src + "/un", self.src + "/deux"], self.disk, True))
         if watch:
             job.subscribe(watch)
-        with mock.patch.object(kind, "copy", copy, create=True), mock.patch.object(gioops, "flush_to_disk", flush):
+        with mock.patch.object(gioops, "_arrive", copy), mock.patch.object(gioops, "flush_to_disk", flush):
             return job.run_sync()
 
     def test_moved(self):
