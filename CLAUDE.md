@@ -554,6 +554,9 @@ seulement pour ce qui était là à la question (`told`, `_later` : date de modi
 depuis par un autre programme, même pendant la copie, la question est reposée pour lui — sur un partage sans corbeille, la
 version d'un collègue était perdue. Redit « pour tous » : plus rien n'est demandé, sinon une question par fichier quand une
 autre copie arrive au même endroit. `test_saved_after_the_answer`, `test_saved_by_someone_else` (vrais WebDAV et SFTP).
+Sur un disque d'ici, le noyau ne change d'heure que toutes les 4 à 10 ms : enregistré aussitôt après la question, un fichier paraissait
+d'avant elle, et partait (un essai sur cent ; `TICK_NS`, `test_saved_during_the_question`). Ce que nous avons posé nous-mêmes juste
+avant est reconnu à son état (`ours`). Un essai qui écrit ses fichiers à l'instant doit attendre 20 ms avant de lancer l'opération.
 Ni pour ce que contient un dossier arrivé, ou touché, depuis (`entered` : dossier où l'on verse, y compris pendant sa propre
 question), ni pour ce qu'un autre met à la place d'un homonyme que nous venions de poser (`ours` : son état en le posant).
 Dossier d'arrivée ou de fusion échangé contre un autre entre deux de ses fichiers (`homes`) : tout s'arrête, et c'est dit (NAS :

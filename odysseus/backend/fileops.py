@@ -1530,6 +1530,9 @@ def snapshot(path: str) -> dict:
     return {p[len(path):]: FOLDER for p in folders} | {p[len(path):]: _state(p, trust) for p in files}
 
 
+TICK_NS = 10**7                   # 10 ms : le noyau date les fichiers à cela près
+
+
 class _Copier:
     def __init__(self, job: Job, ask: Asker, total: int, files: int, move: bool):
         self.job = job
@@ -1543,7 +1546,7 @@ class _Copier:
         self.told: dict = {}         # « Remplacer » pour tous : date de la question ; 0, redit malgré un changement
         self.listed: dict = {}       # … dossier -> ce qu'il contenait alors (`_around`), sur une clé ou un NAS
         self.entered: dict = {}      # … dossier où l'on verse -> quand ; 0, rien n'y avait changé depuis cette date
-        self.ours: dict = {}         # … posé par nous depuis cette date -> son `_state` : homonymes choisis ensemble
+        self.ours: dict = {}         # … fichier posé par nous -> son `_state` : homonymes choisis ensemble
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
@@ -1633,7 +1636,8 @@ class _Copier:
         if (then := self.listed.get(os.path.dirname(dst))) is not None:
             return then.get(os.path.basename(dst)) != (s.st_size, s.st_mtime_ns)
         changed = s.st_ctime_ns if trust != "loose" and (s.st_nlink == 1 or st.S_ISDIR(s.st_mode)) else 0
-        since, until = told - (0 if trust == "firm" else margin), time.time_ns() + margin
+        # sur un disque d'ici, le noyau ne change d'heure que toutes les 4 à 10 ms : enregistré aussitôt, il paraissait d'avant
+        since, until = told - (TICK_NS if trust == "firm" else margin), time.time_ns() + margin
         return any(since < date < until for date in (s.st_mtime_ns, changed))
 
     def decide(self, c: Conflict, answer: tuple = ()) -> tuple:
@@ -1860,9 +1864,10 @@ class _Copier:
         """src est posé en dst."""
         self.made[dst] = src
         self._another(dst)
-        if any(self.told.values()):
+        trust = "" if self.gio_device else _trust(dst)
+        if any(self.told.values()) or trust == "firm" and not os.path.isdir(dst):      # juste avant la question : voir TICK_NS
             with contextlib.suppress(OSError):           # téléphone, WebDAV : une requête par fichier, on s'en passe
-                self.ours[dst] = None if self.gio_device else _state(dst, _trust(dst))
+                self.ours[dst] = None if self.gio_device else _state(dst, trust)
 
     def _another(self, folder: str):
         """Ce dossier n'est plus celui que nous connaissions sous ce nom, ses sous-dossiers non plus."""

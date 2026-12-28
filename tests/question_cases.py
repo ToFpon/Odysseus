@@ -12,6 +12,7 @@ import contextlib
 import ctypes
 import errno
 import io
+import itertools
 import os
 import random
 import shutil
@@ -664,6 +665,7 @@ class AllTest(_Quiet):
         self.d, self.w, asked = tempfile.mkdtemp(dir=self.d), Window(), []
         for f in files:
             write(f"{self.d}/{f}", f)
+        time.sleep(0.02)                             # écrits à l'instant, on les croirait arrivés pendant la question
 
         def ask(c):
             asked.append(os.path.relpath(c.dst, self.d))
@@ -778,9 +780,11 @@ class AllTest(_Quiet):
                                          kept if how["move"] else set(names))
 
     def test_saved_during_the_question(self):
-        """Un des suivants, enregistré pendant que la première question attend : elle ne le montrait pas."""
-        for how in self.WAYS:
-            with self.subTest(**how):
+        """Un des suivants, enregistré pendant que la première question attend : elle ne le montrait pas. Même aussitôt : le noyau, qui
+        ne change d'heure que toutes les 4 ms, le date alors d'un peu avant la question."""
+        now = time.time_ns
+        for how, ahead in itertools.product(self.WAYS, (0, 3 * 10**6)):
+            with self.subTest(ahead=ahead, **how), mock.patch.object(fileops.time, "time_ns", lambda: now() + ahead):
                 asked = self.go(["A/un", "A/deux", "A/trois", "B/un", "B/deux", "B/trois"], ["A/un", "A/deux", "A/trois"],
                                 [("replace", True), ("skip", False)], **how,
                                 meanwhile=lambda: write(f"{self.d}/B/deux", "enregistré"))
@@ -2317,6 +2321,7 @@ class ExtractionTest(_Quiet):
         """Range l'archive dans B, où there est déjà."""
         for f in there:
             write(f"{self.d}/B/{f}", f)
+        time.sleep(0.02)                             # voir AllTest.go
         self.w._extract_one(f"{self.d}/x.zip", archive.ExtractOptions(dest=f"{self.d}/B", **options))
         return tree(f"{self.d}/B")
 
