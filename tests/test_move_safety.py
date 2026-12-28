@@ -1463,27 +1463,58 @@ class InterruptedMoveTest(Supports):
 
     def test_extracted_file_damaged_before_it_is_noted(self):
         """Changé entre la fin de 7-Zip et notre premier relevé : comparé aux empreintes de l'archive (piste de Codex)."""
+        def rewritten(lot, name="gros"):
+            with open(f"{lot}/{name}", "r+b") as fh:
+                fh.seek(5000), fh.write(b"abc")
+        ways = {"réécrit": rewritten, "coupé": lambda lot: os.truncate(lot + "/gros", 7), "absent": lambda lot: os.remove(lot + "/gros"),
+                "dossier absent": lambda lot: os.rmdir(lot + "/vide"), "lien absent": lambda lot: os.remove(lot + "/lien"),
+                "lien ailleurs": lambda lot: (os.remove(lot + "/lien"), os.symlink("autre", lot + "/lien")), "rien": lambda _lot: None}
         raw = archive._extract_raw
-        for fmt, damage in itertools.product(("7z", "zip", "wim", "tar", "tar.gz", "gz"), ("réécrit", "coupé", "absent", "rien")):
-            with self.subTest(fmt=fmt, damage=damage):
-                source = self.archived(fmt)
-                sac = f"{self.disk}/sac.{fmt}"
+        for (fmt, more), (way, act), sent in itertools.product((("7z", {}), ("zip", {}), ("zip", {"password": "a b"}), ("wim", {}), ("tar", {}),
+                                                                ("tar.gz", {}), ("tar", {"volume_size": "4000"}), ("iso", {})), ways.items(), (False, True)):
+            if fmt == "iso" and not shutil.which("genisoimage"):
+                continue
+            with self.subTest(fmt=fmt, way=way, sent=sent, **more):
+                source, sac = self.archived(fmt), f"{self.disk}/sac.{fmt}"
+                if fmt == "iso":
+                    subprocess.run(["genisoimage", "-quiet", "-R", "-graft-points", "-o", sac, "Lot=" + source], check=True)
+                else:
+                    sac = Job("", lambda j: archive.create(j, [source], sac, archive.CreateOptions(fmt=fmt, **more))).run_sync().result
+                sac += ".001" * ("volume_size" in more)
+
+                def extracting(job, arch, det, o, dest):
+                    raw(job, arch, det, o, dest)
+                    act(dest + "/Lot")
+                with mock.patch.object(archive, "_extract_raw", extracting), mock.patch.object(fileops, "throw", lambda _j, i: list(i)), \
+                        mock.patch.object(fileops, "outwait", lambda *_a: None), mock.patch.object(
+                            fsinfo, "is_gvfs", lambda p: sent and p.startswith(self.disk)), mock.patch.object(
+                            fsinfo, "answers_late", lambda p: sent and p.startswith(self.disk)):
+                    job = Job("", lambda j: (archive.extract(j, sac, archive.ExtractOptions(
+                        delete_after=True, password=more.get("password", ""))), fileops.leave(j))).run_sync()
+                self.assertEqual((job.state, os.path.exists(sac), bool(getattr(job, "archive_doubt", ""))),
+                                 ("done", way != "rien", way != "rien"), job.error)
+
+    def test_unreadable_file_covers_a_damaged_one(self):
+        """Deux fichiers de même taille : l'un devenu illisible, l'autre retouché. Le premier faisait passer le second (rapport de Codex)."""
+        raw, reading = archive._extract_raw, fsinfo.reading
+        for fmt in "7z", "zip", "wim", "tar", "tar.gz":
+            with self.subTest(fmt):
+                source, sac = self.archived(fmt), f"{self.disk}/sac.{fmt}"
+                self.write(source, "un", data="A" * 500), self.write(source, "deux", data="B" * 500)
                 Job("", lambda j: archive.create(j, [source], sac, archive.CreateOptions(fmt=fmt))).run_sync()
 
                 def extracting(job, arch, det, o, dest):
                     raw(job, arch, det, o, dest)
-                    path = next(os.path.join(top, n) for top, _d, names in os.walk(dest) for n in names if n in ("gros", "sac"))
-                    if damage == "absent":
-                        os.remove(path)
-                    elif damage == "coupé":
-                        os.truncate(path, 7)
-                    elif damage == "réécrit":
-                        with open(path, "r+b") as fh:
-                            fh.seek(5000), fh.write(b"abc")
-                with mock.patch.object(archive, "_extract_raw", extracting), mock.patch.object(fileops, "throw", lambda _j, i: list(i)):
+                    self.write(dest, "Lot/deux", data="X" * 500)
+
+                def refused(path):
+                    if path.endswith("/Lot/un"):
+                        raise PermissionError(errno.EACCES, "refusé", path)
+                    return reading(path)
+                with mock.patch.object(archive, "_extract_raw", extracting), mock.patch.object(fsinfo, "reading", refused), \
+                        mock.patch.object(fileops, "throw", lambda _j, i: list(i)):
                     job = Job("", lambda j: archive.extract(j, sac, archive.ExtractOptions(delete_after=True))).run_sync()
-                self.assertEqual((job.state, os.path.exists(sac), bool(getattr(job, "archive_doubt", ""))),
-                                 ("done", damage != "rien", damage != "rien"), job.error)
+                self.assertEqual((job.state, os.path.exists(sac)), ("done", True), job.error)
 
     def test_split_part_damaged_before_it_is_noted(self):
         """Découper, et retirer l'original, ou noter son SHA-256 : un octet abîmé dans un volume avant son premier relevé (rapport de

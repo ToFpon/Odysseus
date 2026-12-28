@@ -400,13 +400,18 @@ dates, seule la date a pu changer. Partage de la barre latérale : ce qui est ar
 encore (`_note_contents(copies=)`) ; mille X valaient mille A. LIMITE : début et fin seulement ; une extraction simple ne le fait pas. Lisible puis illisible : changé.
 Les deux minutes laissées au serveur (`for_good`, `leave`) : dossiers relus aussi.
 CE QUI EST SORTI EST-IL CE QUE L'ARCHIVE CONTIENT ? (piste de Codex ; `archive._all_out`, extraire puis supprimer) Comparé aux empreintes de
-son sommaire (CRC, SHA-1 d'un WIM), sinon à son contenu relu (TAR, GZ : deux décompressions), sinon aux tailles (LIMITE : ZIP en AES,
-ISO…) ; sans les noms, que le support change. Trouvé ainsi : 7-Zip rend faux un fichier à trous d'un TAR pax (`tar --format=pax -S`), et
-l'archive partait. Un doute : extraction gardée, archive aussi, et c'est dit (`archive_doubt`, le texte).
+son sommaire (CRC, SHA-1 d'un WIM) si tous les fichiers en ont une, sinon à son contenu relu (TAR, GZ, et par `7z x -so` ZIP en AES,
+ISO, cpio, squashfs) ; les liens à leur cible, les dossiers un par un, vides compris ; sans se fier aux noms des fichiers, que le
+support change. Trouvé ainsi : 7-Zip rend faux un fichier à trous d'un TAR pax (`tar --format=pax -S`), et l'archive partait, découpée
+aussi. Un seul fichier illisible : doute (de même taille, il en couvrait un autre, abîmé ; rapport de Codex). Un doute : extraction
+gardée, archive aussi, et c'est dit (`archive_doubt`, le texte). RAR : un lien physique n'a pas d'empreinte, celle de son jumeau (`Entry.same`).
 MODIFIER UNE ARCHIVE (rapport suivant de Codex) : l'ancienne n'est gardée nulle part, la nouvelle est donc relue AVANT de prendre sa place,
 `_check_edit` : tout ce qui y était doit y être encore, même taille, même empreinte (TAR, AES : contenu relu), et `7z t` ne trouve rien
 d'abîmé qui ne l'était déjà. Toute nouvelle modification passe par `_edit` ou `_on_copy` avec son `_Plan` (ce qu'elle a le droit de
 changer). TAR : retirer ou renommer un fichier dont un autre nom n'est qu'un lien physique laissait celui-ci sans contenu → refusé.
+Fichier ILLISIBLE à l'ajout ou à la mise à jour : refusé AVANT l'échange (`_adding`, `_Plan.still`). L'erreur était bien dite, mais
+l'ancienne version, seul exemplaire, avait déjà quitté l'archive (rapport de Codex ; `test_unreadable_replacement_keeps_the_old_one`,
+par `setpriv` : root passe outre les droits).
 Coût, 300 Mo : une demi-seconde en 7z et ZIP, quatre en TAR.
 CONTRÔLER, PUIS RETIRER, encore : `_standing` redemande ce qu'on a tiré d'un original avant CHAQUE retrait, plus une fois pour toutes les
 archives d'un lot (`leave`, `_remove_sources`). Comparer deux lectures : compter aussi les octets, la taille d'origine à l'appui
@@ -420,7 +425,7 @@ emportaient le document visé par un lien. Jamais `.format()` sur un chemin (« 
 `test_adding_a_name_that_looks_like_a_pattern`, `test_a_link_is_not_compressed_alone`,
 `test_edited_archive_checked_before_it_replaces_the_old_one`, `test_hard_link_whose_file_is_removed`, `test_both_readings_cut_short`,
 `test_second_archive_changes_while_the_first_original_leaves`, `test_hard_links_that_lead_nowhere`, `test_sparse_file_of_a_pax_tar`,
-`test_extracted_file_damaged_before_it_is_noted`, `test_control_characters_in_a_name`.
+`test_extracted_file_damaged_before_it_is_noted`, `test_control_characters_in_a_name`, `test_unreadable_file_covers_a_damaged_one`.
 CE QU'UN OUTIL POSE EST RELEVÉ DÈS SON ARRIVÉE (rapport suivant de Codex, déjà là en 3.0.2) : `mark` avant (sous le nom caché), `laid`
 après (OSError si c'est déjà autre chose), `still_laid` avant qu'un original parte, `take_up` pour retirer les nôtres, et eux seuls.
 État, début et fin du contenu. Relevé à la fin, le fichier de 7 octets mis à la place du premier volume pendant l'envoi du deuxième

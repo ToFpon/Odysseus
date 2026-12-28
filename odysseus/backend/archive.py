@@ -61,6 +61,8 @@ class Entry:
     encrypted: bool = False
     crc: str = ""
     sha1: str = ""             # WIM
+    link: str = ""             # cible d'un lien, quand le sommaire la dit
+    same: str = ""             # RAR : ce fichier est celui-là, sous un autre nom
     stream: bool = False       # flux de données de Windows, rangé à côté d'un fichier
     method: str = ""
     attributes: str = ""
@@ -203,6 +205,8 @@ def parse_slt(text: str, default_name: str = "contenu") -> tuple[dict, list[Entr
             encrypted=d.get("Encrypted") == "+",
             crc=d.get("CRC", ""),
             sha1=d.get("SHA-1", ""),
+            link=d.get("Symbolic Link", ""),
+            same=d.get("Hard Link", "") or d.get("Copy Link", ""),
             stream=d.get("Alternate Stream") == "+",
             method=d.get("Method", ""),
             attributes=attrs,
@@ -810,6 +814,7 @@ def _updating(sources: list, o: CreateOptions, text: str) -> _Plan:
     names = _added(sources)
     whole = not o.excludes and not o.extra_args.strip() and o.update_mode != "fresh" and not unreadable_from_7z(text)
     return _Plan(lambda name: None if o.update_mode == "sync" or name in names else name, names if whole else (),
+                 names if o.update_mode != "sync" or whole else (),
                  {} if o.update_mode in ("add", "new") else {n: size for n, size in names.items() if size is not None})
 
 
@@ -899,13 +904,14 @@ class _Flow:
     """Une suite de blocs, à lire comme un fichier."""
 
     def __init__(self, job: Job, chunks):
-        self.job, self.chunks, self.left = job, chunks, b""
+        self.job, self.chunks, self.left, self.count = job, chunks, b"", 0
 
     def read(self, size: int) -> bytes:
         while len(self.left) < size and (data := next(self.chunks, b"")):
             self.job.check_cancel()
             self.left += data
         out, self.left = self.left[:size], self.left[size:]
+        self.count += len(out)
         return out
 
     def part(self, size: int) -> Callable[[int], bytes]:
@@ -959,15 +965,21 @@ def _7z_items(job: Job, files: list, o: CreateOptions, tops: list):
     ordre. Son propre test (« 7z t ») ne dit pas que c'est la bonne archive (rapport de Codex)."""
     common = ["-y", "-sccUTF-8", "-spd"] + _pw_args(o.password) + ["--", files[0]] + tops
     text = b"".join(_piped(job, [_7z(), "l", "-slt"] + common)).decode("utf-8", "surrogateescape")
-    _right_type(text, o)
+    if o.fmt:
+        _right_type(text, o)
     job.progress(None, tr("Test"))
     flow = _Flow(job, _piped(job, [_7z(), "x", "-so", "-bso0", "-bsp0"] + common))
-    for e in parse_slt(text)[1]:
-        read = flow.part(e.size or 0)
+    entries, due = parse_slt(text)[1], 0
+    for e in entries:
+        size = 1 << 62 if e.size is None and len(entries) == 1 else e.size or 0          # .Z, .lzma : il ne la dit pas
+        read, due = flow.part(size), due + size
         yield e.path, _kind(e), read
         while read(1 << 20):                     # pas à nous, ou déjà jugé : au suivant
             pass
-    flow.finish()
+        if flow.count != due and size < 1 << 62:
+            raise EOFError                       # le suivant serait lu de travers
+    if flow.read(1):
+        raise EOFError
 
 
 def _same_inside(job: Job, files: list, o: CreateOptions, sources: list, states: dict) -> Optional[bool]:
@@ -1383,9 +1395,9 @@ def _extract_then_send(job: Job, archive: str, det, o: ExtractOptions, dest: str
             if not os.path.islink(path):
                 raise ToolError(f"{os.path.basename(path)} : {why}")
             links.append((os.path.relpath(path, here), ""))
-        _note_contents(job, archive, det, o, dest, sent.copies)        # tant qu'on a de quoi comparer
         if links:
             job.skipped_links = getattr(job, "skipped_links", []) + links
+        _note_contents(job, archive, det, o, dest, sent.copies, here)        # tant qu'on a de quoi comparer
     finally:
         discard(here)
 
@@ -1518,8 +1530,8 @@ def _contents(job: Job, path: str) -> dict:
     return {p[len(path):]: FOLDER for p in folders} | {p[len(path):]: s for p, s in _marks(job, files).items()}
 
 
-def _note_contents(job: Job, archive: str, det, o: ExtractOptions, tmp: str, copies: Optional[dict] = None):
-    """« Supprimer l'archive après » : relève tout ce qui vient d'en sortir, avant de le ranger. copies : {fait ici : envoyé là-bas},
+def _note_contents(job: Job, archive: str, det, o: ExtractOptions, tmp: str, copies: Optional[dict] = None, here: str = ""):
+    """« Supprimer l'archive après » : relève tout ce qui vient d'en sortir, avant de le ranger. copies : {fait ici (here) : envoyé là-bas},
     à comparer ; ce serveur-là ne dit que la taille, et mille X valaient mille A (rapport de Codex)."""
     from .fileops import mark
     if not o.delete_after or hasattr(job, "contents"):
@@ -1539,36 +1551,67 @@ def _note_contents(job: Job, archive: str, det, o: ExtractOptions, tmp: str, cop
         if now[:2] != state[:2] or bool(ends) != bool(sums) or any(a != b for a, b in zip(ends, sums)):
             raise OSError(0, tr("Modifié depuis : laissé tel quel"), tmp + p)
     job.contents, job.settled = {tmp + p: state for p, state in seen.items()}, []
-    if not o.files:
-        files = copies if copies is not None else [tmp + p for p in seen]
-        if not _all_out(job, archive, det, o, [p for p in files if stat.S_ISREG(os.lstat(p).st_mode)]):
-            job.archive_doubt = tr("Ce qui est sorti de l'archive n'est peut-être pas tout ce qu'elle contient.")
+    if getattr(job, "skipped_links", []):
+        return                                   # l'archive reste
+    top = here or tmp
+    sent = copies is None or all(p in copies for part in fsinfo.tree(top) for p in part if p != top)       # tout est parti là-bas
+    if not sent or not _all_out(job, archive, det, o, top):
+        job.archive_doubt = tr("Ce qui est sorti de l'archive n'est peut-être pas tout ce qu'elle contient.")
 
 
-def _all_out(job: Job, archive: str, det, o: ExtractOptions, files: list) -> bool:
+def _all_out(job: Job, archive: str, det, o: ExtractOptions, top: str) -> bool:
     """Ce qui est sorti est-il ce que l'archive contient ? Relevé après coup seulement, un fichier changé dès la fin de 7-Zip passait pour
-    bon (piste de Codex). Comparé aux empreintes de son sommaire (CRC, SHA-1), à défaut à son contenu relu (TAR, GZ), sinon aux
-    tailles. Sans les noms, que le support ou l'absence d'arborescence ont pu changer."""
-    items, how = [], "blake2b"
+    bon (piste de Codex). Fichiers et liens : comparés aux empreintes du sommaire (CRC, SHA-1) si tous en ont une, sinon au contenu
+    relu (TAR, GZ, ZIP en AES, ISO…) ; dossiers : tous là. Sans se fier aux noms, que le support ou l'absence d'arborescence ont pu changer.
+    Un seul fichier illisible, et l'on ne peut rien affirmer : il en couvrait un autre, abîmé (rapport de Codex)."""
+    (folders, others), how, links = fsinfo.tree(top), "blake2b", {}
     try:
         if det.kind == "stream":
             items = [_Item("", "fichier", *_summed(_Flow(job, _piped(job, _decompress_cmd(det.stream), [archive])).read))]
         elif det.kind == "tar-stream":
-            items = list({i.name: i for i in _tar_inventory(job, [archive], "tar." + det.stream)}.values())     # la dernière version vaut
+            items = _last_ones(_tar_inventory(job, [archive], "tar." + det.stream))
         else:
             listing = list_archive(archive, o.password or None)
-            if listing.info.get("Type") == "tar" and len(volume_set(archive)) == 1:
-                items = list({i.name: i for i in _tar_inventory(job, [archive])}.values())
+            entries = [e for e in listing.entries if not e.stream and not e.implicit]
+            if listing.info.get("Type") == "tar":        # découpé aussi : 7-Zip y rend faux un fichier à trous (rapport de Codex)
+                items = _last_ones(_tar_inventory(job, volume_set(archive)))
+            elif any(e.size != 0 and not (e.crc or e.sha1) for e in entries if _kind(e) == "fichier"):
+                read = _7z_items(job, [archive], CreateOptions(fmt="", password=o.password), [])
+                items = [_Item(name, kind, *(_summed(inside) if kind == "fichier" else (0, inside(1 << 20).hex()))) for name, kind, inside in read]
             else:
-                how = "sha1" if any(e.sha1 for e in listing.entries) else "crc32"
-                items = [_Item("", _kind(e), e.size, (e.sha1 or e.crc).lower()) for e in listing.entries if e.size is not None and not e.stream]
+                how = "sha1" if any(e.sha1 for e in entries) else "crc32"
+                twin = {e.path: e for e in entries}
+                items = [_Item(e.path, _kind(e), e.size or 0, (s.sha1 or s.crc).lower())
+                         for e in entries for s in (twin.get(e.same, e),)]
+            links = {e.path: os.fsencode(e.link).hex() for e in entries if e.link}
     except (tarfile.TarError, EOFError, ToolError):
         return False
-    need, there = Counter(i[2:] for i in items if i.kind == "fichier"), Counter()
-    for path in files:
+
+    def summed(data: bytes) -> str:
+        return f"{zlib.crc32(data):08x}" if how == "crc32" else hashlib.sha1(data).hexdigest()
+    need, there, dirs, within = Counter(), Counter(), set(), set()
+    for i in items:
+        parts = [p for p in i.name.split("/") if p not in ("", ".", "..")]
+        within.update("/".join(parts[:n]) for n in range(1, len(parts) + 1))
+        if i.kind == "dossier" and parts:
+            dirs.add("/".join(parts))
+        elif i.kind == "fichier":
+            need[i.size, i.sum if i.size else ""] += 1
+        elif i.kind == "lien":
+            need["lien", links.get(i.name, i.sum)] += 1
+    found = {_told(p[len(top):].strip("/")) for p in folders} - {""}
+    if o.keep_paths and len(dirs - found) > len(found - within):
+        return False                             # il manque un dossier, vide peut-être ; renommé pour ce support, non
+    for path in others:
         job.check_cancel()
-        size, crc, sha = 0, 0, hashlib.sha1() if how == "sha1" else hashlib.blake2b(digest_size=20)
         try:
+            if os.path.islink(path):
+                target = os.fsencode(_told(os.readlink(path)))
+                there["lien", target.hex() if links or how == "blake2b" else summed(target)] += 1
+                continue
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                continue
+            size, crc, sha = 0, 0, hashlib.sha1() if how == "sha1" else hashlib.blake2b(digest_size=20)
             with fsinfo.reading(path) as f:
                 for data in read_blocks(f):
                     size += len(data)
@@ -1576,19 +1619,15 @@ def _all_out(job: Job, archive: str, det, o: ExtractOptions, files: list) -> boo
                         crc = zlib.crc32(data, crc)
                     else:
                         sha.update(data)
-        except PermissionError:                  # extrait sans droit de lecture : sa taille
-            there[os.lstat(path).st_size, ""] += 1
-            continue
-        there[size, f"{crc:08x}" if how == "crc32" else sha.hexdigest()] += 1
-    left, spare = need - there, Counter()
-    for (size, _sum), n in (there - need).items():
-        spare[size] += n
-    short = Counter()
-    for (size, wanted), n in left.items():
-        short[size] += n
-        if wanted and not there[size, ""]:
-            return False                         # de la bonne taille, avec un autre contenu, ou absent
-    return not short - spare
+        except OSError:
+            return False
+        there[size, "" if not size else f"{crc:08x}" if how == "crc32" else sha.hexdigest()] += 1
+    return not need - there
+
+
+def _last_ones(items: list) -> list:
+    """TAR complété par « tar -r » : de deux du même nom, le dernier vaut."""
+    return list({i.name: i for i in items}.values())
 
 
 def _check_contents(job: Job) -> dict:
@@ -2044,9 +2083,11 @@ def _broken(job: Job, path: str, password: str) -> set:
 
 class _Plan(NamedTuple):
     """Ce qu'une modification a le droit de changer. place(nom) : où se trouve ensuite ce qui était là, tel quel ; None : remplacé,
-    ou retiré. due : les noms qui doivent y être. sizes : {nom : taille} de ce qui a pu, ou non, remplacer l'ancien."""
+    ou retiré. due : les noms qui doivent y être ; still : ceux qui doivent y être encore, s'ils y étaient.
+    sizes : {nom : taille} de ce qui a pu, ou non, remplacer l'ancien."""
     place: Callable[[str], Optional[str]] = lambda name: name
     due: Iterable[str] = ()
+    still: Iterable[str] = ()
     sizes: dict = {}
 
 
@@ -2066,6 +2107,8 @@ def _check_edit(job: Job, old: list, new: str, ext: str, password: str, plan: _P
     for i in old:
         if (name := plan.place(i.name)) is not None:
             need[i._replace(name=name)] += 1
+        elif i.name in plan.still and i.name not in there:
+            raise bad                            # il devait être remplacé, et ne l'est pas
         elif i.name in plan.sizes and not any(n[1:] == i[1:] or n.size == plan.sizes[i.name] for n in there.get(i.name, ())):
             raise bad                            # ni l'ancien, ni celui qui le remplaçait peut-être
     if any(n > (have if i.sum else blind)[i] for i, n in need.items()) or any(name not in there for name in plan.due):
@@ -2196,10 +2239,9 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
         # -snl : liens stockés comme liens, comme à la création — suivis, un « up -> .. » rangeait le dossier
         # parent (l'archive comprise) des dizaines de fois (audit 2026)
         # -spd : « image?.txt » ajoutait aussi son voisin image1.txt, par-dessus celui de l'archive (rapport de Codex)
-        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl", "-spd"] + SEVENZ_PROGRESS +
-                     ["--", real] + [os.path.abspath(f).rstrip("/") for f in files], tr("Ajout"), password=password,
-                     plan=lambda text: _adding(_added(files), text))
-        _report_unreadable(text)
+        _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl", "-spd"] + SEVENZ_PROGRESS +
+              ["--", real] + [os.path.abspath(f).rstrip("/") for f in files], tr("Ajout"), password=password,
+              plan=lambda text: _adding(_added(files), text))
         return
     # 7-Zip n'a pas d'option « ajouter dans un sous-dossier » : on prépare l'arborescence, à côté de l'archive
     # (même disque : liens durs, rien n'est copié ; jamais dans /tmp, parfois en mémoire)
@@ -2210,14 +2252,14 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
         for f in files:
             _stage_tree(os.path.abspath(f.rstrip("/")), os.path.join(stage, os.path.basename(f.rstrip("/"))))
         top = inner_dir.split("/", 1)[0]
-        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl", "-spd"] + SEVENZ_PROGRESS +
-                     ["--", real, top], tr("Ajout"), cwd=tmp, password=password,
-                     plan=lambda text: _adding(_added(files, inner_dir), text))
-        _report_unreadable(text)
+        _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl", "-spd"] + SEVENZ_PROGRESS +
+              ["--", real, top], tr("Ajout"), cwd=tmp, password=password,
+              plan=lambda text: _adding(_added(files, inner_dir), text))
 
 
 def _adding(names: dict, text: str) -> _Plan:
-    return _Plan(lambda name: None if name in names else name, () if unreadable_from_7z(text) else names)
+    _report_unreadable(text)                     # AVANT l'échange : illisible, il emportait aussi l'ancien (rapport de Codex)
+    return _Plan(lambda name: None if name in names else name, names)
 
 
 def _report_unreadable(text: str):

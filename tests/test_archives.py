@@ -1085,18 +1085,65 @@ class AuditArchiveTest(unittest.TestCase):
 
     def test_sparse_file_of_a_pax_tar(self):
         """« tar --format=pax -S » (image de machine virtuelle) : 7-Zip n'en rend pas les vides, le fichier sort faux, et l'archive partait."""
-        doc, out = os.path.join(self.src, "disque"), os.path.join(self.root, "s.tar")
+        doc = os.path.join(self.src, "disque")
         with open(doc, "wb") as f:
             f.truncate(3000000)
             f.seek(2000000)
             f.write(b"PRECIEUX")
-        subprocess.run(["tar", "--format=pax", "-S", "-cf", out, "disque"], cwd=self.src, check=True)
-        dest = tempfile.mkdtemp(dir=self.root)
-        with mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
-            job = Job("", lambda j: archive.extract(j, out, archive.ExtractOptions(dest=dest, delete_after=True))).run_sync()
-        found = [os.path.join(top, n) for top, _dirs, names in os.walk(dest) for n in names]
-        self.assertEqual((job.state, len(found)), ("done", 1), job.error)
-        self.assertTrue(os.path.exists(out) or filecmp.cmp(doc, found[0], shallow=False))
+        with open(os.path.join(self.src, "suite"), "w") as f:       # le dernier volume n'est pas fait que de zéros
+            f.write("suite " * 2000)
+        for chunk in 0, 9000:                            # découpé, il partait encore (rapport de Codex)
+            with self.subTest(chunk=chunk):
+                out, dest = os.path.join(self.root, f"s{chunk}.tar"), tempfile.mkdtemp(dir=self.root)
+                subprocess.run(["tar", "--format=pax", "-S", "-b1", "-cf", out, "disque", "suite"], cwd=self.src, check=True)
+                parts = run(lambda j: tools.split_file(j, out, chunk, remove_original=True)) if chunk else [out]
+                with mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                    job = Job("", lambda j: archive.extract(j, parts[0], archive.ExtractOptions(dest=dest, delete_after=True))).run_sync()
+                found = [os.path.join(top, n) for top, _dirs, names in os.walk(dest) for n in names if n != "suite"]
+                self.assertEqual((job.state, len(found)), ("done", 1), job.error)
+                self.assertTrue(all(map(os.path.exists, parts)) or filecmp.cmp(doc, found[0], shallow=False))
+
+    def test_unreadable_replacement_keeps_the_old_one(self):
+        """Une nouvelle version illisible de paie.txt : l'ajout échouait, mais l'ancienne, seul exemplaire, avait déjà quitté l'archive
+        (rapport de Codex)."""
+        here = shutil.which("7z") or shutil.which("7zz")
+        plain = os.path.join(self.root, "7z")               # root passe outre les droits : sans ce privilège
+        with open(plain, "w") as f:
+            f.write(f"""#!/bin/sh\nexec setpriv --bounding-set -dac_override,-dac_read_search --inh-caps -all {here} "$@"\n""")
+        os.chmod(plain, 0o755)
+        folder = os.path.join(self.src, "Lot")
+        os.mkdir(folder)
+        doc, other = os.path.join(folder, "paie.txt"), os.path.join(folder, "autre.txt")
+
+        def update(mode, **more):
+            return lambda j, a: archive.create(j, [folder], a, archive.CreateOptions(fmt=a.rsplit(".")[-1], update_mode=mode, **more))
+        ways = {"ajouter": lambda j, a: archive.add_to_archive(j, a, [folder]),
+                "ajouter dedans": lambda j, a: archive.add_to_archive(j, a, [doc], "Lot")} | {
+                    mode: update(mode) for mode in ("add", "update", "fresh", "sync")} | {"exclusion": update("add", excludes=["*.bak"])}
+        for fmt in "zip", "7z", "tar", "wim":
+            for way, act in ways.items():
+                for closed in True, False:
+                    with self.subTest(fmt=fmt, way=way, closed=closed):
+                        out = os.path.join(self.root, "sac." + fmt)
+                        with contextlib.suppress(FileNotFoundError):
+                            os.remove(out)
+                        for path in doc, other:
+                            with contextlib.suppress(FileNotFoundError):
+                                os.remove(path)
+                            with open(path, "w") as f:
+                                f.write("PRÉCIEUX")
+                            os.utime(path, (1e9, 1e9))
+                        run(lambda j: archive.create(j, [folder], out, archive.CreateOptions(fmt=fmt)))
+                        with open(doc, "w") as f:
+                            f.write("nouveau")
+                        os.chmod(doc, 0 if closed else 0o644)
+                        with mock.patch.object(archive, "_7z", lambda: plain if os.geteuid() == 0 else here):
+                            job = Job("", lambda j: act(j, out)).run_sync()
+                        self.assertEqual(job.state, "failed" if closed else "done", job.error)
+                        dest = tempfile.mkdtemp(dir=self.root)
+                        run(lambda j: archive.extract(j, out, archive.ExtractOptions(dest=dest, subfolder="never")))
+                        with open(os.path.join(dest, "Lot/paie.txt")) as f:
+                            self.assertEqual(f.read(), "PRÉCIEUX" if closed else "nouveau")
 
     def test_control_characters_in_a_name(self):
         """Un retour chariot (ou \x85…) dans un nom : le sommaire de 7-Zip était coupé là, l'élément introuvable."""
