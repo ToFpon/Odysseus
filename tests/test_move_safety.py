@@ -143,7 +143,7 @@ class Supports(Base):
     @staticmethod
     def too_late():
         """Plus le temps de relire quoi que ce soit."""
-        def read(_a, _b, cancel):
+        def read(_a, _b, cancel, _size):
             cancel.cancel()
             raise GLib.Error.new_literal(Gio.io_error_quark(), "délai", Gio.IOErrorEnum.CANCELLED)
         return mock.patch.object(fileops, "same_bytes", read)
@@ -479,7 +479,7 @@ class InterruptedMoveTest(Supports):
                 self.fill(), os.mkdir(self.disk)
                 real, seen = fileops.same_bytes, []
 
-                def compared(origin, copy, cancel):
+                def compared(origin, copy, cancel, size):
                     same = real(origin, copy, cancel)
                     if not seen:
                         seen.append(copy.get_path())
@@ -510,10 +510,10 @@ class InterruptedMoveTest(Supports):
                 self.fill(), os.mkdir(self.disk)
                 seen, told, last = [], [], 1 if how == "sans relire" else 2
 
-                def compared(origin, copy, cancel):
+                def compared(origin, copy, cancel, size):
                     code = {"délai": Gio.IOErrorEnum.CANCELLED, "illisible": Gio.IOErrorEnum.FAILED}.get(how)
                     if code is None:
-                        return compare(origin, copy, cancel)
+                        return compare(origin, copy, cancel, size)
                     if how == "délai":
                         cancel.cancel()
                     raise GLib.Error.new_literal(Gio.io_error_quark(), "", code)
@@ -681,7 +681,7 @@ class InterruptedMoveTest(Supports):
             with open(film, "rb") as fh:
                 return Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(fh.read(300)))
 
-        def refused(*_a):
+        def refused(*_a, **_more):
             raise OSError(errno.EXDEV, "")
 
         def late():

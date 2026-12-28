@@ -316,8 +316,8 @@ class OnShare:
                     write(f"{self.there}/{n}/{name}", b"avant")
                 compare, copy, seen, copied = fileops.same_bytes, gioops._Progress.finished, [], []
 
-                def compared(origin, target, cancel):
-                    same = compare(origin, target, cancel)
+                def compared(origin, target, cancel, size):
+                    same = compare(origin, target, cancel, size)
                     if not seen:
                         seen.append(origin.get_basename())
                         path = f"{self.there}/{n}/{seen[0]}"
@@ -359,8 +359,8 @@ class OnShare:
                         os.utime(path + ".neuf", (1e9, 1e9))
                         os.replace(path + ".neuf", path)
 
-                def compared(origin, target, cancel):
-                    same = compare(origin, target, cancel)
+                def compared(origin, target, cancel, size):
+                    same = compare(origin, target, cancel, size)
                     if not seen:
                         seen.append(origin.get_basename())
                         if way != "de là-bas":
