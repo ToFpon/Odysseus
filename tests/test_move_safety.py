@@ -601,8 +601,9 @@ class InterruptedMoveTest(Supports):
         self.write("src", "Lot/privé"), self.write("src", "Lot/programme"), self.write("src", "Lot/vide", data="")
         for name, mode in (("privé", 0o600), ("programme", 0o755), ("vide", 0o444)):
             path = f"{self.src}/Lot/{name}"
-            with contextlib.suppress(OSError):
-                os.setxattr(path, "user.note", name.encode())
+            if mode & 0o200:                     # d'un fichier protégé, GIO perd l'étiquette, sauf en root
+                with contextlib.suppress(OSError):
+                    os.setxattr(path, "user.note", name.encode())
             os.chmod(path, mode), os.utime(path, ns=(10**18, 10**18 + 123456789))
         os.symlink("privé", f"{self.src}/Lot/lien")
 
