@@ -4,6 +4,7 @@
 import contextlib
 import errno
 import fcntl
+import io
 import itertools
 import mmap
 import os
@@ -601,9 +602,8 @@ class InterruptedMoveTest(Supports):
         self.write("src", "Lot/privé"), self.write("src", "Lot/programme"), self.write("src", "Lot/vide", data="")
         for name, mode in (("privé", 0o600), ("programme", 0o755), ("vide", 0o444)):
             path = f"{self.src}/Lot/{name}"
-            if mode & 0o200:                     # d'un fichier protégé, GIO perd l'étiquette, sauf en root
-                with contextlib.suppress(OSError):
-                    os.setxattr(path, "user.note", name.encode())
+            with contextlib.suppress(OSError):
+                os.setxattr(path, "user.note", name.encode())
             os.chmod(path, mode), os.utime(path, ns=(10**18, 10**18 + 123456789))
         os.symlink("privé", f"{self.src}/Lot/lien")
 
@@ -614,6 +614,99 @@ class InterruptedMoveTest(Supports):
         there = tempfile.mkdtemp(dir=self.d)             # étiquettes : le même disque les garde, /dev/shm non
         job = Job("", lambda j: gioops.transfer(j, [f"{self.src}/Lot"], there)).run_sync()
         self.assertEqual((job.state, job.result.errors, look(there)), ("done", [], before))
+
+    def test_someone_writes_in_our_copy(self):
+        """Un autre programme ouvre notre copie cachée pendant qu'elle se remplit, et y change six octets : c'est bien notre
+        fichier, plus son contenu, et l'original partait (rapport de Codex). S'il ne fait que la lire, elle est bonne."""
+        code = """if True:
+            import os, sys
+            path, mode = sys.argv[1:]
+            print(1, flush=True)
+            with open(path, mode) as f:
+                f.read(1) if mode == "rb" else f.seek(1000) and f.write(b"INTRUS")
+        """
+        film, there, ours = f"{self.src}/film", f"{self.disk}/film", os.urandom(9 << 20)
+        for way, mode in itertools.product(("gio", "copie"), ("r+b", "rb")):
+            with self.subTest(way, mode=mode):
+                for path in film, there:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(path)
+                with open(film, "wb") as fh:
+                    fh.write(ours)
+                programs, step, tick = [], gioops._Progress.step, fileops._Copier.tick
+
+                def meddle(programs=programs, mode=mode):
+                    hid = [n for n in os.listdir(self.disk) if n.startswith(".odysseus-")]
+                    if hid and not programs:
+                        programs.append(subprocess.Popen([sys.executable, "-c", code, f"{self.disk}/{hid[0]}", mode],
+                                                         stdout=subprocess.PIPE))
+                        programs[0].stdout.read(1)
+                        with contextlib.suppress(subprocess.TimeoutExpired):
+                            programs[0].wait(1)              # il attend que nous ayons fini, ou il a déjà écrit
+
+                def steps(prog, label, current=0, step=step, meddle=meddle):
+                    step(prog, label, current)
+                    current and meddle()
+
+                def ticks(copier, *force, tick=tick, meddle=meddle, **more):
+                    tick(copier, *force, **more)
+                    meddle()
+                with mock.patch.object(gioops._Progress, "step", steps), mock.patch.object(fileops._Copier, "tick", ticks):
+                    job = Job("", lambda j, way=way: gioops.transfer(j, [film], self.disk, True) if way == "gio" else
+                              fileops.transfer(j, [film], self.disk, lambda _c: ("skip", True), True)).run_sync()
+                programs[0].communicate()
+                self.assertEqual(len(programs), 1)
+                kept = there if mode == "rb" else film
+                with open(kept, "rb") as fh:
+                    self.assertTrue(fh.read() == ours)
+                self.assertEqual(os.listdir(self.disk), ["film"] if mode == "rb" else [])
+                self.assertEqual(job.state == "done" and not job.result.errors, mode == "rb")
+
+    def test_reading_stops_early(self):
+        """Un support en panne rend 300 octets sur 1000, puis « c'est fini », sans erreur : l'original reste, et c'est dit, même
+        si le relire s'arrête au même endroit (rapport de Codex). Un fichier de /sys, plus court qu'annoncé, se copie."""
+        film, there = f"{self.src}/film", f"{self.disk}/film"
+        reading, cfr, read = fsinfo.reading, os.copy_file_range, Gio.File.read
+
+        class Short(io.FileIO):
+            def read(self, size=-1):
+                return super().read(max(300 - self.tell(), 0))
+
+        def short(path):
+            return Short(path) if path == film else reading(path)
+
+        def by_gio(f, cancel=None):
+            if f.get_path() != film:
+                return read(f, cancel)
+            with open(film, "rb") as fh:
+                return Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(fh.read(300)))
+
+        def refused(*_a):
+            raise OSError(errno.EXDEV, "")
+
+        def late():
+            with mock.patch.object(fsinfo, "answers_late", lambda _p: True), \
+                    mock.patch.object(fileops._Copier, "send", lambda _c, src, dst: shutil.copyfile(src, dst) and os.truncate(dst, 300)):
+                return Job("", lambda j: fileops.transfer(j, [film], self.disk, lambda _c: ("skip", True), True)).run_sync()
+        ways = {"gio": lambda: Job("", lambda j: gioops.transfer(j, [film], self.disk, True)).run_sync(),
+                "copie": lambda: Job("", lambda j: fileops.transfer(j, [film], self.disk, lambda _c: ("skip", True), True)).run_sync(),
+                "envoi": late}
+        for way, act in ways.items():
+            with self.subTest(way):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(there)
+                self.write(film, data="x" * 1000)
+                with mock.patch.object(fsinfo, "reading", short), mock.patch.object(os, "copy_file_range", refused), \
+                        mock.patch.object(Gio.File, "read", by_gio):
+                    job = act()
+                self.assertEqual(self.read(film), "x" * 1000)
+                self.assertTrue(job.state == "error" or job.result.errors, job.state)
+        self.assertIs(os.copy_file_range, cfr)
+        with mock.patch.object(fsinfo, "reading", short), self.assertRaises(OSError):
+            fileops.copy2(film, f"{self.disk}/outil")
+        if os.path.exists(small := "/sys/kernel/mm/transparent_hugepage/enabled"):
+            self.assertEqual(Job("", lambda j: fileops.transfer(j, [small], self.disk, lambda _c: ("skip", True))).run_sync().state, "done")
+            self.assertEqual(self.read(f"{self.disk}/enabled"), self.read(small))
 
     def test_hidden_name_taken(self):
         """Notre nom caché est déjà pris, ou un autre y met son fichier pendant l'envoi : le sien n'est ni retiré, ni pris pour

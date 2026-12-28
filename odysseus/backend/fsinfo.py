@@ -294,6 +294,24 @@ def alone(path: str, name: str = "", **at):
             os.close(fd)
 
 
+def sole(path: str, fd: int) -> int:
+    """fd : notre copie, que nous venons de créer. Le noyau nous dira si un programme l'ouvre aussi (un « bail » d'écriture, le
+    même qu'`alone`) : ce qu'il y écrivait pendant l'envoi passait pour la copie, et l'original partait. Il attend alors que
+    nous ayons fini, 45 secondes au plus. Rend le descripteur à garder ouvert pour cela ; -1 : pas ici (NAS, ou un antivirus la
+    lit déjà)."""
+    if trust(path) != "network":
+        with contextlib.suppress(OSError):
+            fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            return os.dup(fd)
+    return -1
+
+
+def shared(lease: int) -> bool:
+    """Un programme a ouvert cette copie pour y écrire, ou attend de le faire (`sole`). Pour la lire : ce n'est rien."""
+    return fcntl.fcntl(lease, fcntl.F_GETLEASE) == fcntl.F_UNLCK
+
+
 # quand, en combien de temps, {disque : numéros des fichiers ouverts en écriture}, {point de montage : disque}
 _writers: tuple = (0.0, 0.0, {}, {})
 

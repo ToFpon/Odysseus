@@ -330,6 +330,16 @@ les attributs, puis avant de renommer ; un intrus y était posé pour notre copi
 Google et OneDrive ne donnent pas de droits : ceux d'un fichier ordinaire (`test_rights_and_date`), sinon il restait en 0600. Essayé sur de
 vrais cifs, nfs, vfat, exfat, ntfs3, ntfs-3g, 6.8 et 7.0.
  Les outils qui écrivent par un autre programme (7-Zip, ffmpeg…) s'en remettent au nom, tiré au hasard.
+LE BON FICHIER, AVEC LE MAUVAIS CONTENU (rapport suivant de Codex, `test_someone_writes_in_our_copy`) : un programme qui ouvrait notre
+copie cachée et y changeait six octets passait inaperçu, le sceau étant relevé après. → `fsinfo.sole` : un bail d'ÉCRITURE dès la
+création, tenu par `_Held` jusqu'au vrai nom ; `check` demande (F_GETLEASE) si quelqu'un l'a ouverte pour y écrire, même refermée depuis.
+Le lire ne compte pas (sauvegarde, antivirus), mais attend que nous ayons fini, 45 s au plus. Marche sur tout disque d'ici, FAT et NTFS
+compris. O_TMPFILE (sa piste, un fichier sans nom) écarté : ni FAT, ni NTFS, ni NAS, et les programmes qui guettent un dossier
+(close_write, moved_to) ne voient rien arriver. LIMITE : NAS, pas de bail. PIÈGE d'essai : ouvrir notre copie depuis le même fil attend 45 s.
+« C'EST FINI », AU MILIEU (même rapport, panne simulée, `test_reading_stops_early`) : 300 octets rendus sur 1000 annoncés, sans erreur ;
+l'original partait. → `all_read` (copie, outils), `_arrive`, et `same_bytes(size=)` : deux lectures écourtées ne se valident plus l'une
+l'autre. Copie plus courte que l'original : jamais de sceau (`_note`). Google et OneDrive annoncent parfois une fausse taille : la copie
+reste, l'original aussi. Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie

@@ -389,24 +389,29 @@ class _Held:
     """L'élément que montre une question, tenu par une référence O_PATH (idée de Codex) sur une clé ou un NAS. Son numéro
     n'y dure pas : tant qu'on le tient, le noyau le lui garde, et ne le donne à aucun autre. Rien n'est lu, verrouillé, ni
     ouvert chez le serveur ; mais une clé ne s'éjecte pas : lâché dès que la question ne sert plus. fd : un fichier que nous
-    venons de créer, tenu par son descripteur ; `path` y mène toujours, quoi qu'il soit arrivé à son nom."""
-    fd = -1
+    venons de créer, tenu par son descripteur ; `path` y mène toujours, quoi qu'il soit arrivé à son nom. Personne d'autre n'a
+    à y écrire : le noyau nous le dirait (`fsinfo.sole`)."""
+    fd = sole = -1
 
     def __init__(self, path: str, fd: int = -1):
         self.fd = os.open(path, os.O_PATH | os.O_NOFOLLOW) if fd < 0 else os.open(f"/proc/self/fd/{fd}", os.O_PATH)
         self.path = f"/proc/self/fd/{self.fd}"
+        if fd >= 0:
+            self.sole = fsinfo.sole(path, fd)
 
     def __del__(self):
-        if self.fd >= 0:
-            os.close(self.fd)
+        for fd in self.fd, self.sole:
+            if fd >= 0:
+                os.close(fd)
 
     def at(self, path: str) -> bool:
         return os.path.samestat(os.fstat(self.fd), os.lstat(path))
 
     def check(self, path: str):
-        """Un autre a mis son fichier sous notre nom caché : il n'est ni retiré, ni posé pour notre copie."""
+        """Un autre a mis son fichier sous notre nom caché : il n'est ni retiré, ni posé pour notre copie. Ou il a ouvert le nôtre
+        pour y écrire : c'est bien lui, mais plus l'original (rapports de Codex)."""
         with contextlib.suppress(FileNotFoundError):
-            if self.at(path):
+            if self.at(path) and not (self.sole >= 0 and fsinfo.shared(self.sole)):
                 return
         raise OSError(errno.EBUSY, tr("Sa copie a changé ou disparu : original gardé"))
 
@@ -1073,9 +1078,17 @@ def _volume_name(path: str) -> str:
     return os.path.basename(fsinfo.mount_point(path)) or path
 
 
-def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> bool:
+def all_read(fin, size: int, done: int):
+    """fin est lu jusqu'au bout, done octets ; il en annonçait size en l'ouvrant. Un support en panne dit parfois « c'est fini »
+    au milieu, sans erreur : la copie tronquée passait pour bonne, et l'original partait (rapport de Codex). Raccourci
+    entre-temps, il en a moins à rendre ; rallongé (journal), il n'est pas en faute ; /sys annonce toujours 4096."""
+    if done < min(size, os.fstat(fin.fileno()).st_size) and fsinfo.fs_type(fin.name) not in ("sysfs", "configfs"):
+        raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
+
+
+def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable, size: int = 0) -> bool:
     """Deux fichiers sont-ils identiques, à l'octet près ? Par GIO : un téléphone, un serveur muet s'interrompent aussi.
-    Les tailles annoncées ne comptent pas : certains serveurs n'en donnent pas de bonnes."""
+    size : ce que l'un d'eux annonce ; lus tous deux moins loin que cela, ils ne prouvent rien (`all_read`)."""
     def blocks(f):
         stream = f.read(cancel)
         try:
@@ -1084,14 +1097,14 @@ def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable) -> bool:
         finally:
             with contextlib.suppress(GLib.Error):
                 stream.close(cancel)             # serveur muet : on n'attend pas non plus sa réponse ici
-    one = two = b""
+    one, two, done = b"", b"", 0
     with contextlib.closing(blocks(a)) as left, contextlib.closing(blocks(b)) as right:
         while True:
             one, two = one or next(left, b""), two or next(right, b"")
             n = min(len(one), len(two))          # un flux rend ce qu'il a : pas forcément la même longueur
             if not n or one[:n] != two[:n]:
-                return not one and not two
-            one, two = one[n:], two[n:]
+                return not one and not two and done >= size
+            one, two, done = one[n:], two[n:], done + n
 
 
 # origin, copy : chemins, ou Gio.File. look(fresh) : l'état de la copie, à l'instant si fresh, sinon peut-être d'après
@@ -1108,7 +1121,7 @@ def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellab
         source = gio_state(origin.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancel))
         if state[0] != "fichier" or source[0] != "fichier":
             return state if state[0] == "lien" and state == source else OTHER
-        same = same_bytes(origin, copy, cancel)
+        same = same_bytes(origin, copy, cancel, max(state[1], source[1]))
     except GLib.Error as e:
         if _io_code(e) in GONE:
             look(True)                           # l'original, ou elle ? Disparue, elle le dit
@@ -1692,6 +1705,8 @@ class _Copier:
 
     def _note(self, src: str, dst: str, look: Optional[tuple], seal: tuple, trust: str = "", **more):
         """Le fichier ou le lien src est copié en dst."""
+        if look is not None and look[1][0] == seal[0] == "fichier" and seal[1] < look[1][1]:
+            seal = OTHER                         # envoyée par GIO, plus courte que lui (`all_read`) : à relire avant qu'il parte
         self.done_files += 1
         self.copied[src] = _Copied(dst, look, seal, trust, **more)
         self._created(dst)
@@ -1795,6 +1810,7 @@ class _Copier:
         try:
             with fsinfo.reading(src) as fin:
                 src_state = self._look(src, fin.fileno())      # avant la lecture : modifié pendant ou après, il restera
+                size = os.fstat(fin.fileno()).st_size
                 fd = fsinfo.create(tmp, st.S_IMODE(s.st_mode) | 0o200)
                 try:
                     held = _Held(tmp, fd)
@@ -1838,6 +1854,7 @@ class _Copier:
                     # fichier de /proc (taille 0) étaient refusés comme « copie incomplète »
                     if os.fstat(fd).st_size != written:
                         raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
+                    all_read(fin, size, written)
                     if self.sync:
                         os.fsync(fd)       # contenu réellement écrit avant l'échange
                     elif self.stream:
@@ -2550,7 +2567,9 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
 def copy2(src: str, tmp: str, bare: bool = False):
     """shutil.copy2 vers un nom caché à nous, dont la date tient (`fsinfo.create`). bare : sans ses droits ni ses étiquettes."""
     with fsinfo.reading(src) as fin, os.fdopen(fsinfo.create(tmp), "wb") as out:
+        size = os.fstat(fin.fileno()).st_size
         shutil.copyfileobj(fin, out, CHUNK)
+        all_read(fin, size, out.tell())
     if not bare:
         shutil.copystat(src, tmp)
     fsinfo.keep_date(tmp, os.stat(src))
@@ -3732,7 +3751,7 @@ def let_go(job: Job, aside: list) -> list:
             return really_there(copy, origin, state[1])
         try:
             with Patience(ANSWER_S) as cancel:
-                return same_bytes(_gio(copy), _gio(origin), cancel)
+                return same_bytes(_gio(copy), _gio(origin), cancel, state[1])
         except GLib.Error as e:
             if _io_code(e) in (*GONE, Gio.IOErrorEnum.CANCELLED):                # trop gros pour tout relire
                 return False

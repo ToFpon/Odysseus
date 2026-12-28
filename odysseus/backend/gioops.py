@@ -11,6 +11,7 @@ import contextlib
 import errno
 import itertools
 import os
+import stat
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -555,11 +556,21 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
                 out.write(data)
                 done += len(data)
                 step(done, size)
+        if done < size and not fsinfo.is_gio_only_uri(child.get_uri()):
+            # « c'est fini », au milieu (`all_read`). Google et OneDrive n'annoncent pas toujours la bonne taille : la copie reste,
+            # mais ne vaut pas l'original, qui reste aussi (`same_bytes`)
+            raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
         step(done, done)
-        if not info.has_attribute("unix::mode"):     # Drive n'en donne pas : ceux d'un fichier ordinaire
-            os.chmod(held.path, 0o666 & ~UMASK)
+        # ses droits après ses étiquettes : un fichier protégé n'en accepte plus. Drive n'en donne pas : ceux d'un fichier ordinaire
+        mode = info.get_attribute_uint32("unix::mode") if info.has_attribute("unix::mode") else 0o666 & ~UMASK
+        info.remove_attribute("unix::mode")
         with contextlib.suppress(GLib.Error):        # comme GIO : ce que ce disque ne sait pas noter ne l'arrête pas
             Gio.File.new_for_path(held.path).set_attributes_from_info(info, Gio.FileQueryInfoFlags.NONE, None)
+        dated = os.stat(held.path)
+        with contextlib.suppress(OSError):
+            os.chmod(held.path, stat.S_IMODE(mode))
+            if not mode & 0o200:
+                fsinfo.keep_date(held.path, dated)
         seen = _state(tmp, trust)
         held.check(tmp)
         _rename_new(tmp, path)
