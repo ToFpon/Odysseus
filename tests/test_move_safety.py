@@ -708,6 +708,83 @@ class InterruptedMoveTest(Supports):
             self.assertEqual(Job("", lambda j: fileops.transfer(j, [small], self.disk, lambda _c: ("skip", True))).run_sync().state, "done")
             self.assertEqual(self.read(f"{self.disk}/enabled"), self.read(small))
 
+    def test_someone_before_the_lease(self):
+        """Un programme a ouvert notre copie entre sa création et le bail, que le noyau refuse alors : l'original reste, et c'est
+        dit (rapport de Codex). Un antivirus qui n'a fait que passer, lui, ne gêne pas."""
+        code = """if True:
+            import sys
+            with open(sys.argv[1], sys.argv[2]) as f:
+                print(1, flush=True)
+                sys.stdin.readline()
+                if sys.argv[2] != "rb":
+                    f.seek(1000), f.write(b"INTRUS"), f.flush()
+                    print(1, flush=True), sys.stdin.readline()
+        """
+        film, there, ours, create = f"{self.src}/film", f"{self.disk}/film", os.urandom(9 << 20), fsinfo.create
+        for way, mode in itertools.product(("gio", "copie"), ("r+b", "rb")):
+            with self.subTest(way, mode=mode):
+                for path in film, there:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(path)
+                with open(film, "wb") as fh:
+                    fh.write(ours)
+                programs, step, tick = [], gioops._Progress.step, fileops._Copier.tick
+
+                def created(path, *a, programs=programs, mode=mode):
+                    fd = create(path, *a)
+                    if not programs:
+                        programs.append(subprocess.Popen([sys.executable, "-c", code, path, mode], stdin=subprocess.PIPE,
+                                                         stdout=subprocess.PIPE))
+                        programs[0].stdout.read(2)
+                        if mode == "rb":
+                            threading.Timer(0.05, lambda: programs[0].communicate(b"\n")).start()
+                    return fd
+
+                def meddle(programs=programs, mode=mode, done=[]):  # noqa: B006
+                    if mode != "rb" and programs and programs[0] not in done:
+                        done.append(programs[0])
+                        programs[0].stdin.write(b"\n"), programs[0].stdin.flush(), programs[0].stdout.read(2)
+
+                def steps(prog, label, current=0, step=step, meddle=meddle):
+                    step(prog, label, current)
+                    current and meddle()
+
+                def ticks(copier, *force, tick=tick, meddle=meddle, **more):
+                    tick(copier, *force, **more)
+                    meddle()
+                with mock.patch.object(gioops._Progress, "step", steps), mock.patch.object(fileops._Copier, "tick", ticks), \
+                        mock.patch.object(fsinfo, "create", created):
+                    job = Job("", lambda j, way=way: gioops.transfer(j, [film], self.disk, True) if way == "gio" else
+                              fileops.transfer(j, [film], self.disk, lambda _c: ("skip", True), True)).run_sync()
+                if mode != "rb":
+                    programs[0].communicate(b"\n\n")
+                with open(there if mode == "rb" else film, "rb") as fh:
+                    self.assertTrue(fh.read() == ours)
+                self.assertEqual(os.listdir(self.disk), ["film"] if mode == "rb" else [])
+                self.assertEqual(job.state == "done" and not job.result.errors, mode == "rb")
+
+    def test_size_known_for_a_moment(self):
+        """Google Drive ne sait pas toujours la taille d'un fichier : inconnue au recensement, 1000 octets pendant l'envoi, qui
+        s'arrête à 300, puis de nouveau inconnue. Le relire s'arrête au même endroit : l'original reste (rapport de Codex)."""
+        film, read, state = f"{self.src}/film", Gio.File.read, fileops.gio_state
+
+        def by_gio(f, cancel=None, size=300):
+            if f.get_path() != film:
+                return read(f, cancel)
+            with open(film, "rb") as fh:
+                return Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(fh.read(size)))
+        for size, first in itertools.product((300, 1000), (0, 1000)):
+            with self.subTest(size=size, first=first):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(f"{self.disk}/film")
+                self.write(film, data="x" * 1000)
+                with mock.patch.object(Gio.File, "read", lambda f, c=None, size=size: by_gio(f, c, size)), \
+                        mock.patch.object(gioops, "_size", lambda _i, first=first: first), \
+                        mock.patch.object(fsinfo, "is_gio_only_uri", lambda uri: uri.endswith("/src/film")), \
+                        mock.patch.object(fileops, "gio_state", lambda info: (s := state(info)) and (s[0], 0, *s[2:])):
+                    job = Job("", lambda j: gioops.transfer(j, [film], self.disk, True)).run_sync()
+                self.assertEqual((os.path.exists(film), bool(job.result.errors)), (size == 300,) * 2)
+
     def test_hidden_name_taken(self):
         """Notre nom caché est déjà pris, ou un autre y met son fichier pendant l'envoi : le sien n'est ni retiré, ni pris pour
         notre copie, et garde ses droits et sa date (rapports de Codex : 0600 devenait 0644, lisible par tous). Même si la source

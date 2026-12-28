@@ -23,7 +23,7 @@ from . import fsinfo, scanner, unfinished
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
                       UMASK, _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
-                      flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
+                      expected, flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
                       really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
                       vacant, why)
 from .fsinfo import location as place      # emplacement d'un élément, dans un résultat ou une erreur : chemin ou URI
@@ -489,10 +489,10 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                 placed[rel] = _Placed(_under(made[()], target), target, child, FOLDER, trust)
             else:
                 prog.step(label)
-                sent = [0]
+                sent, told = [0], [size]
 
                 def step(current, total, *_):
-                    sent[0] = current
+                    sent[0], told[0] = current, max(told[0], total)
                     prog.step(label, current)
                     if job.cancelled and current != total:
                         prog.cancellable.cancel()
@@ -510,6 +510,7 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
                                 target.delete(limit)
                         raise
                     target = _real(target)
+                    mark = ("fichier", told[0]) if told[0] else mark
                 prog.finished(size)
                 placed[rel] = _Placed(_under(made[()], target) if rel else "", target, child, mark, trust)
         except GLib.Error as e:
@@ -552,6 +553,7 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
         stream, done = child.read(prog.cancellable), 0
         with contextlib.closing(stream), os.fdopen(fsinfo.create(tmp), "wb") as out:
             held = _Held(tmp, out.fileno())
+            held.check(tmp)
             while data := stream.read_bytes(READ, prog.cancellable).get_data():
                 out.write(data)
                 done += len(data)
@@ -572,6 +574,8 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
             if not mode & 0o200:
                 fsinfo.keep_date(held.path, dated)
         seen = _state(tmp, trust)
+        if seen[1] != done:
+            raise OSError(errno.EIO, tr("copie incomplète (taille différente de l'original)"))
         held.check(tmp)
         _rename_new(tmp, path)
     except BaseException as e:
@@ -585,8 +589,9 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
         if isinstance(e, OSError):
             raise GLib.Error.new_literal(Gio.io_error_quark(), why(e), Gio.io_error_from_errno(e.errno or 0)) from None
         raise
-    # une autre taille que l'annoncée : l'original a changé pendant l'envoi
-    return seal(path, trust, seen) if seen[:len(mark)] == mark else OTHER
+    # une autre taille que l'annoncée, au recensement ou à l'instant : l'original a changé pendant l'envoi, ou n'a pas tout rendu
+    size = max(size, expected(mark))
+    return seal(path, trust, seen) if done == size or not size else (*OTHER, size)
 
 
 def delete_tree(f: Gio.File):

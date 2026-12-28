@@ -336,10 +336,15 @@ création, tenu par `_Held` jusqu'au vrai nom ; `check` demande (F_GETLEASE) si 
 Le lire ne compte pas (sauvegarde, antivirus), mais attend que nous ayons fini, 45 s au plus. Marche sur tout disque d'ici, FAT et NTFS
 compris. O_TMPFILE (sa piste, un fichier sans nom) écarté : ni FAT, ni NTFS, ni NAS, et les programmes qui guettent un dossier
 (close_write, moved_to) ne voient rien arriver. LIMITE : NAS, pas de bail. PIÈGE d'essai : ouvrir notre copie depuis le même fil attend 45 s.
+Bail REFUSÉ (EAGAIN) n'est pas bail ABSENT (rapport suivant, `test_someone_before_the_lease`) : un programme l'a ouverte entre la
+création et le bail → redemandé `SOLE_S` (0,5 s ; un antivirus ne fait que passer), puis la copie est refusée, original gardé, avant
+d'avoir rien écrit. Ce qu'il y avait mis avant est recouvert, ou la taille le trahit.
 « C'EST FINI », AU MILIEU (même rapport, panne simulée, `test_reading_stops_early`) : 300 octets rendus sur 1000 annoncés, sans erreur ;
 l'original partait. → `all_read` (copie, outils), `_arrive`, et `same_bytes(size=)` : deux lectures écourtées ne se valident plus l'une
 l'autre. Copie plus courte que l'original : jamais de sceau (`_note`). Google et OneDrive annoncent parfois une fausse taille : la copie
-reste, l'original aussi. Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
+reste, l'original aussi. La plus grande taille annoncée, au recensement ou pendant l'envoi, reste dans le sceau, même « différente »
+(`expected`) : Drive la donnait un instant puis l'oubliait, et la copie courte passait (`test_size_known_for_a_moment`). LIMITE : une
+taille que le service ne donne à aucun moment. Droits posés APRÈS les étiquettes dans `_arrive` : un fichier protégé perdait les siennes, sauf en root.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie

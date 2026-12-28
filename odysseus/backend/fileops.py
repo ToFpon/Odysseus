@@ -391,7 +391,7 @@ class _Held:
     ouvert chez le serveur ; mais une clé ne s'éjecte pas : lâché dès que la question ne sert plus. fd : un fichier que nous
     venons de créer, tenu par son descripteur ; `path` y mène toujours, quoi qu'il soit arrivé à son nom. Personne d'autre n'a
     à y écrire : le noyau nous le dirait (`fsinfo.sole`)."""
-    fd = sole = -1
+    fd, sole = -1, None
 
     def __init__(self, path: str, fd: int = -1):
         self.fd = os.open(path, os.O_PATH | os.O_NOFOLLOW) if fd < 0 else os.open(f"/proc/self/fd/{fd}", os.O_PATH)
@@ -401,7 +401,7 @@ class _Held:
 
     def __del__(self):
         for fd in self.fd, self.sole:
-            if fd >= 0:
+            if fd is not None and fd >= 0:
                 os.close(fd)
 
     def at(self, path: str) -> bool:
@@ -411,7 +411,7 @@ class _Held:
         """Un autre a mis son fichier sous notre nom caché : il n'est ni retiré, ni posé pour notre copie. Ou il a ouvert le nôtre
         pour y écrire : c'est bien lui, mais plus l'original (rapports de Codex)."""
         with contextlib.suppress(FileNotFoundError):
-            if self.at(path) and not (self.sole >= 0 and fsinfo.shared(self.sole)):
+            if self.at(path) and not (self.sole is not None and fsinfo.shared(self.sole)):
                 return
         raise OSError(errno.EBUSY, tr("Sa copie a changé ou disparu : original gardé"))
 
@@ -645,7 +645,8 @@ def measure(job: Optional[Job], paths: list[str]) -> tuple[int, int]:
 # Sceau d'une copie : son état en la posant. L'original n'est retiré, ou la copie d'un déplacement annulé, que si les
 # deux sont encore identiques. Le sceau évite de tout relire ; il a changé, ou ne prouve pas assez → le contenu décide.
 FOLDER = ("dossier",)
-OTHER = ("différente",)       # à la place d'un sceau : ce n'est plus la copie de l'original
+OTHER = ("différente",)       # à la place d'un sceau : ce n'est plus la copie de l'original. Peut-être suivi de la taille qu'elle
+#                               devrait avoir (`expected`)
 DATES = ("time::modified", "time::modified-usec", "etag::value")
 LOOK = ",".join(("standard::name", "standard::display-name", "standard::type", "standard::size",
                  "standard::symlink-target", *DATES))
@@ -733,6 +734,12 @@ def seal(path: str, trust: str, seen: tuple) -> tuple:
 def sealed(now: tuple, seal: tuple) -> bool:
     """Est-ce encore l'état du sceau ? Celui d'une copie envoyée par GIO n'a d'abord que sa taille."""
     return now[:len(seal)] == seal
+
+
+def expected(seal: tuple) -> int:
+    """La taille que doit avoir cette copie. À retenir : Google Drive la donne pendant l'envoi, puis ne sait plus, et une copie
+    écourtée passait pour bonne (rapport de Codex)."""
+    return seal[1] if len(seal) > 1 and seal[0] in ("fichier", *OTHER) else 0
 
 
 def alike(now: tuple, seal: tuple, trust: str) -> bool:
@@ -1111,17 +1118,18 @@ def same_bytes(a: Gio.File, b: Gio.File, cancel: Gio.Cancellable, size: int = 0)
 # une liste relevée un peu avant ; lève une erreur si elle a disparu, ou si son support ne répond plus. seal, trust :
 # son sceau, et ce qu'il vaut (`_trust` ; vide : téléphone, serveur).
 
-def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellable, last: bool = True) -> Optional[tuple]:
+def identical(origin, copy, look: Callable[[bool], tuple], cancel: Gio.Cancellable, last: bool = True,
+              size: int = 0) -> Optional[tuple]:
     """Relit la copie en la comparant à l'original. Renvoie son nouveau sceau : son état, ou OTHER si elle n'est plus
     l'original, à l'octet près, ou vient d'être enregistrée (last faux : à l'appelant de la regarder encore, en dernier).
-    None : impossible à dire (illisible, plus le temps)."""
+    None : impossible à dire (illisible, plus le temps). size : ce qu'il annonçait pendant la copie (`expected`)."""
     state = look(False)
     origin, copy = (_gio(f) if isinstance(f, str) else f for f in (origin, copy))
     try:
         source = gio_state(origin.query_info(LOOK, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancel))
         if state[0] != "fichier" or source[0] != "fichier":
             return state if state[0] == "lien" and state == source else OTHER
-        same = same_bytes(origin, copy, cancel, max(state[1], source[1]))
+        same = same_bytes(origin, copy, cancel, max(size, state[1], source[1]))
     except GLib.Error as e:
         if _io_code(e) in GONE:
             look(True)                           # l'original, ou elle ? Disparue, elle le dit
@@ -1138,7 +1146,7 @@ def arrived(origin, copy, look: Callable[[bool], tuple], seal: tuple, trust: str
         if sealed(now, seal):
             return now
         with patience as cancel:
-            now = identical(origin, copy, look, cancel)
+            now = identical(origin, copy, look, cancel, size=expected(seal))
         if now is None:
             now = look(True)
             return now if alike(now, seal, trust) else None
@@ -1161,7 +1169,7 @@ def untouched(origin, copy, look: Callable[[bool], tuple], seal: tuple, trust: s
     same = trust != "" and sealed(was, seal) and intact()
     # avant Linux 6.13, le ctime n'avance que toutes les 4 ms : un petit fichier est relu quand même
     if not (same and trust == "firm" and (seal[0] == "lien" or seal[1] > SMALL or far)):
-        now = identical(origin, copy, look, cancel, last=False)
+        now = identical(origin, copy, look, cancel, last=False, size=expected(seal))
         if now == OTHER:
             return False
         if now is None and not (same and (trust == "firm" or cancel.is_cancelled())):
@@ -1631,7 +1639,8 @@ class _Copier:
             for path, c in todo:
                 try:
                     # enregistrée pendant qu'on la relit : ce nouveau sceau ne lui ira plus au moment du retrait
-                    c.seal = identical(path, c.dst, lambda _fresh: self._now(c), cancel) or c.seal
+                    now = identical(path, c.dst, lambda _fresh: self._now(c), cancel, size=expected(c.seal))
+                    c.seal = (*OTHER, expected(c.seal)) if now == OTHER else now or c.seal
                 except (OSError, GLib.Error):
                     pass                         # disparue, support parti : dit au moment de retirer l'original
                 if cancel.is_cancelled():
@@ -1706,7 +1715,7 @@ class _Copier:
     def _note(self, src: str, dst: str, look: Optional[tuple], seal: tuple, trust: str = "", **more):
         """Le fichier ou le lien src est copié en dst."""
         if look is not None and look[1][0] == seal[0] == "fichier" and seal[1] < look[1][1]:
-            seal = OTHER                         # envoyée par GIO, plus courte que lui (`all_read`) : à relire avant qu'il parte
+            seal = *OTHER, look[1][1]            # envoyée par GIO, plus courte que lui (`all_read`) : à relire avant qu'il parte
         self.done_files += 1
         self.copied[src] = _Copied(dst, look, seal, trust, **more)
         self._created(dst)
@@ -1814,6 +1823,7 @@ class _Copier:
                 fd = fsinfo.create(tmp, st.S_IMODE(s.st_mode) | 0o200)
                 try:
                     held = _Held(tmp, fd)
+                    held.check(tmp)
                     use_cfr = hasattr(os, "copy_file_range")
                     written = 0
                     flow = {"waited": 0}         # écriture au rythme du support (_flush_range)

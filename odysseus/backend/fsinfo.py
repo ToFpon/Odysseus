@@ -294,22 +294,34 @@ def alone(path: str, name: str = "", **at):
             os.close(fd)
 
 
-def sole(path: str, fd: int) -> int:
+SOLE_S = 0.5
+
+
+def sole(path: str, fd: int) -> Optional[int]:
     """fd : notre copie, que nous venons de créer. Le noyau nous dira si un programme l'ouvre aussi (un « bail » d'écriture, le
     même qu'`alone`) : ce qu'il y écrivait pendant l'envoi passait pour la copie, et l'original partait. Il attend alors que
-    nous ayons fini, 45 secondes au plus. Rend le descripteur à garder ouvert pour cela ; -1 : pas ici (NAS, ou un antivirus la
-    lit déjà)."""
-    if trust(path) != "network":
-        with contextlib.suppress(OSError):
+    nous ayons fini, 45 secondes au plus. Rend le descripteur à garder ouvert pour cela ; None : ce support n'en a pas (NAS) ; -1 :
+    un programme l'a déjà ouverte, et ne la lâche pas. Rien n'y est encore écrit : tout ce qu'il y a mis avant sera recouvert."""
+    if trust(path) == "network":
+        return None
+    until = time.monotonic() + SOLE_S            # un antivirus la regarde passer : quelques millièmes
+    while True:
+        try:
             fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
             fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
             return os.dup(fd)
-    return -1
+        except OSError as e:
+            if e.errno != errno.EAGAIN:
+                return None
+        if time.monotonic() > until:
+            return -1
+        time.sleep(0.005)
 
 
 def shared(lease: int) -> bool:
-    """Un programme a ouvert cette copie pour y écrire, ou attend de le faire (`sole`). Pour la lire : ce n'est rien."""
-    return fcntl.fcntl(lease, fcntl.F_GETLEASE) == fcntl.F_UNLCK
+    """Un programme a ouvert cette copie pour y écrire, ou attend de le faire (`sole`). Pour la lire : ce n'est rien. -1 : avant
+    nous, on ne sait pas pour quoi faire."""
+    return lease < 0 or fcntl.fcntl(lease, fcntl.F_GETLEASE) == fcntl.F_UNLCK
 
 
 # quand, en combien de temps, {disque : numéros des fichiers ouverts en écriture}, {point de montage : disque}
