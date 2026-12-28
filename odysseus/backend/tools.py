@@ -441,7 +441,7 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
     # WebDAV, FTP… : volume écrit ici, puis envoyé. Écrit là-bas, il pouvait être refusé (quota) sans un mot, et
     # l'original était supprimé
     here = work_dir(out_dir, big=True) != out_dir
-    sha = hashlib.sha256() if write_hash else None
+    sha = hashlib.sha256() if write_hash else hashlib.blake2b() if original else None
 
     def lay(name: str, tag: str, write, step: Job):
         """Écrit sous un nom caché, puis posé sans rien écraser, et relevé aussitôt : relu plus tard sous son nom, le fichier qu'un
@@ -500,6 +500,17 @@ def split_file(job: Job, path: str, chunk: int, out_dir: str = "", remove_origin
             all_read(fin, there, done)           # arrêté en route, l'original partait, et il en manquait la fin
         check_free(f"{base}.{len(parts) + 1:03d}")
         if sha:
+            # relus, dans l'ordre : un volume abîmé avant son premier relevé passait pour bon (idée de Tof : comparer les empreintes ;
+            # rapport de Codex)
+            again = hashlib.new(sha.name)
+            for name in parts:
+                with fsinfo.reading(name) as fin:
+                    for data in blocks(fin):
+                        job.check_cancel()
+                        again.update(data)
+            if again.digest() != sha.digest():
+                raise ToolError(f"{os.path.basename(path)} : " + tr("les volumes, relus, ne rendent pas l'original"))
+        if write_hash:
             line = f"{sha.hexdigest()}  {os.path.basename(path)}\n".encode("utf-8", "surrogateescape")
             lay(base + ".sha256", "sha256", lambda fout: fout.write(line), job)
         if original is None:

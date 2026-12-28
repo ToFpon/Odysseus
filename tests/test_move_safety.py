@@ -1306,16 +1306,12 @@ class InterruptedMoveTest(Supports):
         """Un octet abîmé dans l'archive avant que personne ne l'ait relevée. 7-Zip le voit dans un 7z ou un ZIP, jamais dans un TAR,
         qui n'a pas de somme de contrôle : les originaux partaient (rapport de Codex). Tous les formats, volumes ou pas."""
         mark, find = fileops.mark, tools.find_volumes
-        for fmt, volume, damage in itertools.product(("7z", "zip", "tar", "wim", "tar.gz", "tar.zst", "gz"), ("", "2048"), (True, False)):
+        for fmt, volume, damage in itertools.product(("7z", "zip", "tar", "wim", "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "gz"), ("", "2048"),
+                                                     (True, False)):
             if fmt == "wim" and volume or fmt == "tar.zst" and not shutil.which("zstd"):
                 continue
             with self.subTest(fmt=fmt, volume=volume, damage=damage):
-                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
-                self.write(self.src, "Lot/petit", data="a")
-                with open(f"{self.src}/Lot/gros", "wb") as fh:
-                    fh.write(os.urandom(10000))
-                os.symlink("petit", f"{self.src}/Lot/lien"), os.mkdir(f"{self.src}/Lot/vide")
-                source, done = f"{self.src}/Lot/gros" if fmt == "gz" else f"{self.src}/Lot", []
+                source, done = self.archived(fmt), []
 
                 def spoil(path, at):
                     if damage and not done:
@@ -1326,22 +1322,116 @@ class InterruptedMoveTest(Supports):
                             fh.write(bytes([byte[0] ^ 1]))
                     done.append(path)
 
-                def marked(path):                # juste avant son premier relevé
-                    if not volume or fmt[-2:] in ("gz", "st"):
-                        spoil(path, 5000)
+                def marked(path):                # juste avant son premier relevé ; d'une série, le deuxième
+                    if not volume or fmt not in ("7z", "zip", "tar") and ".002" in path:
+                        spoil(path, 0 if volume else 5000)
                     return mark(path)
 
                 def volumes(first):
                     if fmt in ("7z", "zip", "tar"):
                         spoil(first[:-1] + "2", 0)
                     return find(first)
-                with mock.patch.object(fileops, "mark", marked), mock.patch.object(tools, "find_volumes", volumes), \
-                        mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                name = fileops.work_name
+                with mock.patch.object(fileops, "mark", marked), mock.patch.object(tools, "mark", marked), \
+                        mock.patch.object(tools, "work_name", lambda p, *a, **k: name(p, *a, **k) + p[-4:]), \
+                        mock.patch.object(tools, "find_volumes", volumes), mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
                     job = Job("", lambda j: archive.create(j, [source], f"{self.disk}/sac.{fmt}", archive.CreateOptions(
                         fmt=fmt, volume_size=volume, delete_after=True))).run_sync()
                 self.assertTrue(done)
                 self.assertEqual((job.state, os.path.exists(source), bool(os.listdir(self.disk))),
                                  ("failed", True, False) if damage else ("done", False, True), job.error)
+
+    def archived(self, fmt):
+        """De quoi faire une archive de ce format : src/Lot, ou src/Lot/gros."""
+        shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
+        self.write(self.src, "Lot/petit", data="a")
+        with open(f"{self.src}/Lot/gros", "wb") as fh:
+            fh.write(os.urandom(10000))
+        os.symlink("petit", f"{self.src}/Lot/lien"), os.mkdir(f"{self.src}/Lot/vide")
+        return f"{self.src}/Lot/gros" if fmt == "gz" else f"{self.src}/Lot"
+
+    def test_another_valid_archive(self):
+        """Une autre archive, valide, à la place de la nôtre avant son premier relevé : le document n'y est pas, il y est différent, ou
+        le lien mène ailleurs. « 7z t » la trouvait bonne, et l'original partait (rapport de Codex)."""
+        mark = fileops.mark
+        ways = {"absent": lambda lot: os.remove(lot + "/petit"), "différent": lambda lot: self.write(lot + "/petit", data="X"),
+                "dossier absent": lambda lot: os.rmdir(lot + "/vide"), "rien": lambda lot: None,
+                "lien ailleurs": lambda lot: (os.remove(lot + "/lien"), os.symlink("gros!", lot + "/lien"))}
+        for fmt, more, (way, act) in itertools.chain(itertools.product(("7z", "zip", "tar", "wim", "tar.gz"), ({},), ways.items()), itertools.product(
+                ("7z", "zip"), ({"password": "a b"},), ways.items())):
+            with self.subTest(fmt=fmt, way=way, **more):
+                source, done = self.archived(fmt), []
+                other = tempfile.mkdtemp(dir=self.d)
+                shutil.copytree(source, other + "/Lot", symlinks=True)
+                act(other + "/Lot")
+                o = archive.CreateOptions(fmt=fmt, **more)
+                made = Job("", lambda j: archive.create(j, [other + "/Lot"], f"{other}/x.{fmt}", o)).run_sync().result
+
+                def marked(path):
+                    if not done:
+                        done.append(shutil.copyfile(made, path))
+                    return mark(path)
+                with mock.patch.object(fileops, "mark", marked), mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                    job = Job("", lambda j: archive.create(j, [source], f"{self.disk}/sac.{fmt}", archive.CreateOptions(
+                        fmt=fmt, delete_after=True, **more))).run_sync()
+                self.assertTrue(done)
+                self.assertEqual(os.path.exists(source + "/gros"), way != "rien", (job.state, job.error))
+
+    def test_split_part_damaged_before_it_is_noted(self):
+        """Découper, et retirer l'original, ou noter son SHA-256 : un octet abîmé dans un volume avant son premier relevé (rapport de
+        Codex). Les volumes, relus, doivent rendre l'original."""
+        mark = tools.mark
+        for remove, sha, damage in itertools.product((True, False), (True, False), (True, False)):
+            with self.subTest(remove=remove, sha=sha, damage=damage):
+                film, seen = self.archived("gz"), []
+
+                def marked(path):
+                    seen.append(path)
+                    if damage and len(seen) == 2:
+                        with open(path, "r+b") as fh:
+                            fh.write(b"abc")
+                    return mark(path)
+                with mock.patch.object(tools, "mark", marked):
+                    job = Job("", lambda j: tools.split_file(j, film, 4000, self.disk, remove_original=remove, write_hash=sha)).run_sync()
+                bad = damage and (remove or sha)
+                self.assertEqual((job.state, os.path.exists(film), len(os.listdir(self.disk))),
+                                 ("failed", True, 0) if bad else ("done", not remove, 3 + sha), job.error)
+
+    def test_unreadable_between_the_two_looks(self):
+        """NAS : réécrit, puis rendu illisible entre les deux relevés ; plus d'empreintes à comparer, et l'archive partait (rapport de
+        Codex). Illisible dès sa sortie de l'archive : ce n'est la faute de personne."""
+        mark, settle = fileops.mark, archive.settle_date
+        for way in "entre-temps", "dès le début":
+            with self.subTest(way):
+                closed = [1] if way == "dès le début" else []
+
+                def settling(path):
+                    settle(path)
+                    if path.endswith("/sous/a") and not closed:
+                        with open(path, "w") as fh:
+                            fh.write("X" * 1000)
+                        closed.append(1)
+
+                def marked(path):
+                    if closed and path.endswith("/sous/a"):
+                        raise PermissionError(errno.EACCES, "refusé", path)
+                    return mark(path)
+                job, kept = self.extracted("network", patches=[mock.patch.object(archive, "settle_date", settling),
+                                                               mock.patch.object(fileops, "mark", marked)])
+                self.assertEqual((job.state, kept), ("done", False) if closed and way == "dès le début" else ("failed", True), job.error)
+
+    def test_empty_folder_gone_while_the_server_writes(self):
+        """Les deux minutes laissées au serveur : un dossier vide y disparaît, seuls les fichiers étaient relus (rapport de Codex)."""
+        for way, sent in itertools.product(("vide", "fichier", "rien"), (False, True)):
+            with self.subTest(way, sent=sent):
+                def waiting(_job, way=way):
+                    if way == "vide":
+                        os.rmdir(f"{self.disk}/Lot/vide")
+                    elif way == "fichier":
+                        os.truncate(f"{self.disk}/Lot/sous/a", 7)
+                job, kept = self.extracted("network", True, sent, [mock.patch.object(fileops, "outwait", waiting),
+                                                                   mock.patch.object(fsinfo, "unsure", lambda _p: True)])
+                self.assertEqual((job.state, kept), ("done", False) if way == "rien" else ("failed", True), job.error)
 
     def test_extracted_folder_replaced(self):
         """Extraire, puis supprimer l'archive : ce qu'on en a sorti a disparu, ou un autre en a pris le nom, avant qu'elle parte."""

@@ -6347,3 +6347,9 @@ msgstr "O arquivo compactado criado está incompleto ou danificado: nada foi exc
 
 msgid "L'archive ne contient peut-être pas tout, tel quel : les originaux sont conservés."
 msgstr "O arquivo compactado pode não conter tudo exatamente como estava: os originais foram mantidos."
+
+msgid "« {0} » est un lien symbolique, que le format {1} ne sait pas garder ; utilisez TAR.GZ"
+msgstr "“{0}” é um link simbólico, que o formato {1} não consegue guardar; use TAR.GZ"
+
+msgid "les volumes, relus, ne rendent pas l'original"
+msgstr "os volumes, relidos, não reproduzem o original"

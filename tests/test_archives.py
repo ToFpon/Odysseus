@@ -1,3 +1,4 @@
+import contextlib
 import os
 import shutil
 import stat
@@ -976,6 +977,46 @@ class AuditArchiveTest(unittest.TestCase):
         with open(os.path.join(self.root, "lot1.zip"), "w") as f:
             f.write("abîmé")
         run(lambda j: archive.test(j, lot))
+
+    def test_adding_a_name_that_looks_like_a_pattern(self):
+        """Ajouter « image?.txt » à une archive ajoutait aussi son voisin image1.txt, par-dessus celui qu'elle contenait, peut-être le
+        seul exemplaire (rapport de Codex)."""
+        there = os.path.join(self.root, "avant")
+        os.mkdir(there)
+        for fmt in "7z", "zip", "tar", "wim":
+            for name, near, inner in ("image?.txt", "image1.txt", ""), ("image*.txt", "images.txt", ""), ("image?.txt", "image1.txt", "là"):
+                with self.subTest(fmt=fmt, name=name, inner=inner):
+                    out = os.path.join(self.root, "sac." + fmt)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(out)
+                    for folder, text in (there, "PRÉCIEUX"), (self.src, "voisin"):
+                        with open(os.path.join(folder, near), "w") as f:
+                            f.write(text)
+                    with open(os.path.join(self.src, name), "w") as f:
+                        f.write("choisi")
+                    run(lambda j: archive.create(j, [os.path.join(there, near)], out, archive.CreateOptions(fmt=fmt)))
+                    run(lambda j: archive.add_to_archive(j, out, [os.path.join(self.src, name)], inner))
+                    dest = tempfile.mkdtemp(dir=self.root)
+                    run(lambda j: archive.extract(j, out, archive.ExtractOptions(dest=dest, subfolder="never")))
+                    found = {}
+                    for top, _dirs, files in os.walk(dest):
+                        for n in files:
+                            with open(os.path.join(top, n)) as f:
+                                found[os.path.relpath(os.path.join(top, n), dest)] = f.read()
+                    self.assertEqual(found, {near: "PRÉCIEUX", os.path.join(inner, name): "choisi"})
+
+    def test_a_link_is_not_compressed_alone(self):
+        """Compresser un raccourci en GZ emportait le document visé, et « supprimer après » retirait le raccourci (rapport de Codex)."""
+        target, link = os.path.join(self.src, "garde.txt"), os.path.join(self.src, "lien")
+        os.symlink("garde.txt", link)
+        for fmt in "gz", "bz2", "xz":
+            for delete in False, True:
+                with self.subTest(fmt=fmt, delete=delete):
+                    job = Job("", lambda j: archive.create(j, [link], link + "." + fmt, archive.CreateOptions(
+                        fmt=fmt, delete_after=delete))).run_sync()
+                    self.assertEqual((job.state, os.path.islink(link), os.path.exists(target), os.path.exists(link + "." + fmt)),
+                                     ("failed", True, True, False))
+                    self.assertIn("TAR.GZ", str(job.error))
 
     def test_braces_in_the_name(self):
         """« sac{tof}.zip » : KeyError à l'extraction (rapport de Codex) ; de même pour un dossier, et pour chaque sorte de volumes."""

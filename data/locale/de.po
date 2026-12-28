@@ -6359,3 +6359,9 @@ msgstr "Das erstellte Archiv ist unvollständig oder beschädigt: Es wurde nicht
 
 msgid "L'archive ne contient peut-être pas tout, tel quel : les originaux sont conservés."
 msgstr "Das Archiv enthält möglicherweise nicht alles unverändert: Die Originale wurden behalten."
+
+msgid "« {0} » est un lien symbolique, que le format {1} ne sait pas garder ; utilisez TAR.GZ"
+msgstr "„{0}“ ist eine symbolische Verknüpfung, die das Format {1} nicht speichern kann; verwenden Sie TAR.GZ"
+
+msgid "les volumes, relus, ne rendent pas l'original"
+msgstr "die zurückgelesenen Teile ergeben nicht das Original"

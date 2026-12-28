@@ -6302,3 +6302,9 @@ msgstr "The archive created is incomplete or damaged: nothing was deleted"
 
 msgid "L'archive ne contient peut-être pas tout, tel quel : les originaux sont conservés."
 msgstr "The archive may not contain everything exactly as it was: the originals were kept."
+
+msgid "« {0} » est un lien symbolique, que le format {1} ne sait pas garder ; utilisez TAR.GZ"
+msgstr "“{0}” is a symbolic link, which the {1} format cannot keep; use TAR.GZ"
+
+msgid "les volumes, relus, ne rendent pas l'original"
+msgstr "the volumes, read back, do not give the original"

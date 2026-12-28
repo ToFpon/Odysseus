@@ -1037,7 +1037,7 @@ def for_good(job: Job, made: Iterable[str], remove: Callable[[], None], marks: O
     """remove() supprime des originaux là où il n'y a pas de corbeille : il n'en reste que made, qu'un outil vient d'en tirer.
     Sur un NAS de la barre latérale, qui ne l'a peut-être encore qu'en mémoire (`fsinfo.unsure`) : à la fin de la tâche, une
     fois pour toutes ses étapes (`leave`). marks : relevés dès leur arrivée (`laid`)."""
-    made = [f for p in made for f in fsinfo.tree(p)[1]]
+    made = [f for p in made for part in fsinfo.tree(p) for f in part]        # dossiers compris, même vides
     if made and fsinfo.unsure(made[0]):
         job.shared.setdefault("leaving", []).append((marks if marks and fsinfo.is_gvfs(made[0]) else _marks(job, made), remove))
     else:

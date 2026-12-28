@@ -753,6 +753,9 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                 job.skipped_files = getattr(job, "skipped_files", []) + skipped
         else:  # flux d'un seul fichier
             src = sources[0]
+            if os.path.islink(src):              # l'archive emportait le document visé, et « supprimer après », le lien
+                raise ToolError(tr("« {0} » est un lien symbolique, que le format {1} ne sait pas garder ; utilisez TAR.GZ").format(
+                    os.path.basename(src), fmt.label))
             if not os.path.isfile(src) or len(sources) > 1:
                 raise ToolError(tr("Le format {0} ne compresse qu'un seul fichier ; utilisez TAR.* pour un dossier").format(fmt.label))
             with open(tmp_out, "wb") as fout, open(src, "rb") as fin:
@@ -760,10 +763,7 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                                  stdout=fout, stderr=subprocess.PIPE)
                 _compress(making, fin, comp, total)
             job.check_cancel()
-        was = mark(tmp_out)
-        if states is not None and not getattr(job, "skipped_files", []):
-            prove([tmp_out], states)
-            still_laid({tmp_out: was}, job)
+        proof = states if not getattr(job, "skipped_files", []) else None
         if o.volume_size:
             from .tools import split_file, parse_size
             work = bench()
@@ -771,9 +771,10 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
                 os.rename(tmp_out, work)
                 arrived = {}
                 split_file(making, work, parse_size(o.volume_size), made=arrived)
-                made = _send_volumes(sending, work, out, arrived)
-            except Cancelled:
-                raise                    # annuler : ni archive ni morceaux
+                # relue une fois découpée : un morceau abîmé avant son premier relevé passait (rapport de Codex)
+                made = _send_volumes(sending, work, out, arrived, lambda volumes: proof is not None and prove(volumes, proof))
+            except (Cancelled, ToolError):
+                raise                    # annuler, archive abîmée : ni archive ni morceaux
             except BaseException:
                 if not here:             # pas de place pour les morceaux : elle reste entière
                     with contextlib.suppress(OSError):
@@ -782,6 +783,10 @@ def create(job: Job, sources: list[str], out: str, o: CreateOptions) -> str:
             finally:
                 tidy(work)
         else:
+            was = mark(tmp_out)
+            if proof is not None:
+                prove([tmp_out], proof)
+                still_laid({tmp_out: was}, job)
             out = place_new(tmp_out, out, sending)      # nom pris entre-temps : « nom (2) », jamais d'écrasement
             made = {out: laid(was, out)}
     finally:
@@ -804,54 +809,80 @@ def _drop(work: str):
 
 def _whole(job: Job, files: list, o: CreateOptions, sources: list, states: Optional[dict]) -> bool:
     """L'archive que l'on vient d'écrire (ses volumes, dans l'ordre) est-elle entière ? Rien d'autre ne dit qu'il en manque le dernier
-    (rapport de Codex). states : les originaux partent ensuite (`_source_snapshot`), tout est donc relu ; None : le sommaire,
-    qui est à la fin. Abîmée : ToolError. False : on ne peut pas l'affirmer."""
-    engine = formats.FORMATS_BY_KEY[o.fmt].engine
-    if states is not None and (engine != "7z" or o.fmt == "tar"):
+    (rapport de Codex). states : les originaux partent ensuite (`_source_snapshot`), tout est donc relu et comparé ; None : le
+    sommaire, qui est à la fin. Abîmée : ToolError. False : on ne peut pas l'affirmer."""
+    bad = tr("L'archive produite est incomplète ou abîmée : rien n'a été supprimé")
+    if states is not None:
         try:
             same = _same_inside(job, files, o, sources, states)
         except (tarfile.TarError, EOFError):
             same = False
         if same is False and _source_snapshot(job, sources) == states:       # sinon c'est l'original qui a changé, et on le dira
-            raise ToolError(tr("L'archive produite est incomplète ou abîmée : rien n'a été supprimé"))
+            raise ToolError(bad)
         return same is True
-    argv = [_7z(), "l" if states is None else "t", "-spd"] + _pw_args(o.password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", files[0]]
+    argv = [_7z(), "l", "-spd"] + _pw_args(o.password) + ["-bsp1", "-bso1", "-bse1", "-y", "--", files[0]]
     try:
-        text = job.run_tool(argv, label=tr("Test"))
-        # sans extension, une archive illisible n'est pour 7-Zip qu'une pile de morceaux (« Type = Split »), et « tout va bien »
-        if f"Type = {formats.FORMATS_BY_KEY[o.fmt].sevenz_type}" not in text.splitlines() or "Unexpected end of" in text:
-            raise ToolError("", text, 2)
-    except ToolError as e:
-        raise ToolError(tr("L'archive produite est incomplète ou abîmée : rien n'a été supprimé"), e.output, e.code) from None
+        _right_type(job.run_tool(argv, label=tr("Test")), o)
+    except (ToolError, EOFError) as e:
+        raise ToolError(bad, getattr(e, "output", ""), getattr(e, "code", 2)) from None
     return True
 
 
-class _Flow:
-    """Ce que contiennent ces fichiers bout à bout, décompressé, à lire comme un seul."""
+def _right_type(text: str, o: CreateOptions):
+    """Sans extension, une archive illisible n'est pour 7-Zip qu'une pile de morceaux (« Type = Split »), et « tout va bien »."""
+    if f"Type = {formats.FORMATS_BY_KEY[o.fmt].sevenz_type}" not in text.splitlines() or "Unexpected end of" in text:
+        raise EOFError
 
-    def __init__(self, job: Job, files: list, stream: str = ""):
-        self.job, self.done, self.total = job, 0, sum(os.stat(f).st_size for f in files) or 1
-        self.chunks, self.left = self._unpacked(files[0], stream) if stream else self._read(files), b""
 
-    def _read(self, files):
-        for path in files:
-            with fsinfo.reading(path) as f:
-                for data in read_blocks(f):
-                    self.done += len(data)
-                    self.job.progress(self.done / self.total, tr("Test"))
-                    yield data
-
-    def _unpacked(self, path, stream):
-        self.job.progress(None, tr("Test"))
+def _read_all(job: Job, files: list):
+    """Le contenu de ces fichiers, bout à bout."""
+    done, total = 0, sum(os.stat(f).st_size for f in files) or 1
+    for path in files:
         with fsinfo.reading(path) as f:
-            dec = self.job.popen(_decompress_cmd(stream), stdin=f, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            try:
-                with dec.stdout:
-                    yield from iter(lambda: dec.stdout.read(1 << 20), b"")
-            finally:
-                dec.wait()
-            if dec.returncode:
-                raise EOFError
+            for data in read_blocks(f):
+                job.check_cancel()
+                done += len(data)
+                job.progress(done / total, tr("Test"))
+                yield data
+
+
+def _piped(job: Job, argv: list, files: list = ()):
+    """Ce que ce programme en tire. EOFError s'il échoue."""
+    errors: list = []
+    proc = job.popen(argv, stdin=subprocess.PIPE if files else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def feed():
+        try:
+            for data in _read_all(job, files):
+                proc.stdin.write(data)
+        except BrokenPipeError:
+            pass
+        except Exception as e:                   # remonté à qui lit
+            errors.append(e)
+        finally:
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+    feeder = threading.Thread(target=feed, daemon=True)
+    if files:
+        feeder.start()
+    try:
+        with proc.stdout:
+            yield from iter(lambda: proc.stdout.read(1 << 20), b"")
+    finally:
+        proc.wait()
+        if files:
+            feeder.join()
+    if errors:
+        raise errors[0]
+    if proc.returncode:
+        raise EOFError
+
+
+class _Flow:
+    """Une suite de blocs, à lire comme un fichier."""
+
+    def __init__(self, job: Job, chunks):
+        self.job, self.chunks, self.left = job, chunks, b""
 
     def read(self, size: int) -> bytes:
         while len(self.left) < size and (data := next(self.chunks, b"")):
@@ -860,45 +891,90 @@ class _Flow:
         out, self.left = self.left[:size], self.left[size:]
         return out
 
+    def part(self, size: int) -> Callable[[int], bytes]:
+        """De quoi en lire les size octets suivants, pas un de plus."""
+        def read(n: int) -> bytes:
+            nonlocal size
+            data = self.read(min(n, size))
+            size -= len(data)
+            return data
+        return read
+
+    def finish(self):
+        """Jusqu'au bout : la somme de contrôle d'un GZ y est, et 7-Zip y dit s'il a échoué."""
+        while self.read(1 << 20):
+            pass
+
+
+def _tar_items(job: Job, files: list, o: CreateOptions):
+    """(nom, genre, ce qu'il contient : de quoi le lire, ou la cible d'un lien) de tout ce que contient un TAR."""
+    stream = o.fmt[4:]
+    flow = _Flow(job, _piped(job, _decompress_cmd(stream), files) if stream else _read_all(job, files))
+    with tarfile.open(fileobj=flow, mode="r|", bufsize=1 << 20, encoding="utf-8", errors="surrogateescape") as tar:
+        for m in tar:
+            tar.members = []                     # cent mille fichiers n'ont pas à tenir en mémoire
+            if m.isreg():
+                yield m.name, "fichier", tar.extractfile(m).read
+            elif m.issym():
+                yield m.name, "lien", lambda _n, target=m.linkname: os.fsencode(target)
+            elif m.islnk():
+                yield m.name, "autre nom", m.linkname
+            else:
+                yield m.name, "dossier" if m.isdir() else "tube" if m.isfifo() else "spécial", None
+    flow.finish()
+
+
+def _7z_items(job: Job, files: list, o: CreateOptions, tops: list):
+    """De même, pour les éléments tops d'un 7z, ZIP ou WIM : son sommaire, puis tout son contenu, que 7-Zip rend dans le même
+    ordre. Son propre test (« 7z t ») ne dit pas que c'est la bonne archive (rapport de Codex)."""
+    common = ["-y", "-sccUTF-8", "-spd"] + _pw_args(o.password) + ["--", files[0]] + tops
+    text = b"".join(_piped(job, [_7z(), "l", "-slt"] + common)).decode("utf-8", "surrogateescape")
+    _right_type(text, o)
+    job.progress(None, tr("Test"))
+    flow = _Flow(job, _piped(job, [_7z(), "x", "-so", "-bso0", "-bsp0"] + common))
+    for e in parse_slt(text)[1]:
+        read = flow.part(e.size or 0)
+        yield e.path, "dossier" if e.is_dir else "lien" if e.attributes.split(" ")[-1][:1] == "l" else "fichier", read
+        while read(1 << 20):                     # pas à nous, ou déjà jugé : au suivant
+            pass
+    flow.finish()
+
 
 def _same_inside(job: Job, files: list, o: CreateOptions, sources: list, states: dict) -> Optional[bool]:
-    """TAR, GZ… : comparés aux originaux, octet par octet. Un TAR n'a aucune somme de contrôle de ce qu'il contient : abîmé, 7-Zip le
-    trouvait bon, et les originaux partaient (rapport de Codex). None : un nom manque, ou n'est pas reconnu."""
-    def same(member, path):
+    """L'archive, relue et comparée aux originaux, octet par octet, dans tous les formats. Un TAR n'a aucune somme de contrôle de son
+    contenu ; un ZIP, un 7z en ont, mais une autre archive, tout aussi valide, passait pour la nôtre (rapports de Codex).
+    None : un nom manque, ou n'est pas reconnu."""
+    def same(read, path):
         with fsinfo.reading(path) as f:
             while True:
-                data, ours = member.read(1 << 20), f.read(1 << 20)
+                data, ours = read(1 << 20), f.read(1 << 20)
                 if data != ours:
                     return False
                 if not data:
                     return True
-    if formats.FORMATS_BY_KEY[o.fmt].engine == "stream":
-        return same(_Flow(job, files, o.fmt), sources[0])
-    flow, tops, due = _Flow(job, files, o.fmt[4:]), {os.path.basename(p): p for p in map(os.path.abspath, sources)}, set(states)
-
-    def original(name):
-        top, slash, rest = name.partition("/")
-        return tops.get(top, "") + slash + rest
-    with tarfile.open(fileobj=flow, mode="r|", bufsize=1 << 20, encoding="utf-8", errors="surrogateescape") as tar:
-        for m in tar:
-            tar.members = []                     # cent mille fichiers n'ont pas à tenir en mémoire
-            path = original(m.name)
-            if path not in states:
-                continue                         # y était avant
-            mode, good = states[path][2], False
-            if m.isreg():
-                good = stat.S_ISREG(mode) and same(tar.extractfile(m), path)
-            elif m.issym():
-                good = stat.S_ISLNK(mode) and os.readlink(path) == m.linkname
-            elif m.islnk():                      # le même fichier sous un autre nom
-                good = original(m.linkname) in states and os.path.samefile(path, original(m.linkname))
-            else:
-                good = m.isdir() and stat.S_ISDIR(mode) or m.isfifo() and stat.S_ISFIFO(mode) or m.isdev() and not m.isfifo()
-            if not good:
-                return False
-            due.discard(path)
-    while flow.read(1 << 20):                    # jusqu'au bout : la somme de contrôle d'un GZ y est
-        pass
+    engine, tops = formats.FORMATS_BY_KEY[o.fmt].engine, {os.path.basename(p): p for p in map(os.path.abspath, sources)}
+    if engine == "stream":
+        return same(_Flow(job, _piped(job, _decompress_cmd(o.fmt), files)).read, sources[0])
+    tar = engine == "tar" or o.fmt == "tar"
+    known, chosen = {}, set(tops.values())
+    for path in states:
+        top = path
+        while top not in chosen:
+            top = os.path.dirname(top)
+        told = os.path.basename(top) + path[len(top):]
+        told = told if tar else re.sub("[\x01-\x1f\x7f]", "_", told)      # comme 7-Zip les écrit
+        known[told] = None if told in known else path            # deux du même nom : on ne saurait dire lequel
+    due, kinds = set(states), {"fichier": stat.S_ISREG, "lien": stat.S_ISLNK, "dossier": stat.S_ISDIR, "tube": stat.S_ISFIFO,
+                               "autre nom": stat.S_ISREG, "spécial": lambda mode: stat.S_ISCHR(mode) or stat.S_ISBLK(mode)}
+    for name, kind, inside in _tar_items(job, files, o) if tar else _7z_items(job, files, o, list(tops)):
+        path = known.get(name)
+        if path is None or stat.S_ISSOCK(states[path][2]):
+            continue                             # y était avant ; ou une prise, qui ne s'archive pas
+        if not kinds[kind](states[path][2]) or kind == "fichier" and not same(inside, path) or \
+                kind == "lien" and inside(1 << 20) != os.fsencode(os.readlink(path)) or \
+                kind == "autre nom" and not (known.get(inside) and os.path.samefile(path, known[inside])):
+            return False
+        due.discard(path)
     return None if due else True
 
 
@@ -1422,7 +1498,7 @@ def _note_contents(job: Job, o: ExtractOptions, tmp: str, copies: Optional[dict]
     for p, state in was.items():                         # seule la date a pu changer (rapport de Codex)
         now = seen.get(p, ("",))
         ends, sums = [[x for x in s if isinstance(x, bytes)] for s in (state, now)]      # d'un FTP, le début seulement
-        if now[:2] != state[:2] or any(a != b for a, b in zip(ends, sums)):
+        if now[:2] != state[:2] or bool(ends) != bool(sums) or any(a != b for a, b in zip(ends, sums)):
             raise OSError(0, tr("Modifié depuis : laissé tel quel"), tmp + p)
     job.contents, job.settled = {tmp + p: state for p, state in seen.items()}, []
 
@@ -1458,8 +1534,7 @@ def _check_contents(job: Job) -> dict:
                 same = (there[:2], there[3:]) == (state[:2], state[3:])
             if not same:
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"), path)
-            if there[0] != "dossier":
-                seen[path] = there
+            seen[path] = there if there[0] != "dossier" else ("dossier", None)       # comme `_marks`
     return seen
 
 
@@ -1905,7 +1980,8 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
     if not inner_dir:
         # -snl : liens stockés comme liens, comme à la création — suivis, un « up -> .. » rangeait le dossier
         # parent (l'archive comprise) des dizaines de fois (audit 2026)
-        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl"] + SEVENZ_PROGRESS +
+        # -spd : « image?.txt » ajoutait aussi son voisin image1.txt, par-dessus celui de l'archive (rapport de Codex)
+        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl", "-spd"] + SEVENZ_PROGRESS +
                      ["--", real] + [os.path.abspath(f).rstrip("/") for f in files], tr("Ajout"))
         _report_unreadable(text)
         return
@@ -1918,7 +1994,7 @@ def add_to_archive(job: Job, archive: str, files: list[str], inner_dir: str = ""
         for f in files:
             _stage_tree(os.path.abspath(f.rstrip("/")), os.path.join(stage, os.path.basename(f.rstrip("/"))))
         top = inner_dir.split("/", 1)[0]
-        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl"] + SEVENZ_PROGRESS +
+        text = _edit(job, archive, lambda real: ["a"] + extra + ["-sccUTF-8", "-snl", "-spd"] + SEVENZ_PROGRESS +
                      ["--", real, top], tr("Ajout"), cwd=tmp)
         _report_unreadable(text)
 
@@ -1979,7 +2055,7 @@ def new_folder_in_archive(job: Job, archive: str, inner_path: str, password: str
     with tempfile.TemporaryDirectory(prefix="odysseus-") as tmp:
         os.makedirs(os.path.join(tmp, inner_path.strip("/")))
         top = inner_path.strip("/").split("/", 1)[0]
-        _edit(job, archive, lambda real: ["a"] + _pw_update(password) + SEVENZ_PROGRESS + ["--", real, top],
+        _edit(job, archive, lambda real: ["a", "-spd"] + _pw_update(password) + SEVENZ_PROGRESS + ["--", real, top],
               tr("Nouveau dossier"), cwd=tmp)
 
 
