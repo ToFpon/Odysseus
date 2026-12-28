@@ -267,7 +267,9 @@ par GIO, pour « Supprimer définitivement » mille fichiers. RÈGLE : chacun es
   Samba, NFS, FAT, exFAT, NTFS, 6.8 et 7.0, mémoire du noyau vidée (`test_open_here`, `test_writing_program_on_a_nas`,
   `test_writing_program_there` : vrai SFTP). 16 µs par fichier ouvert dans la session : relu une fois par rafale, un dixième du temps au
   plus (un essai qui ouvre un fichier remet `_writers` à zéro) ; un oui est toujours revérifié à l'instant : le numéro d'un fichier fermé
-  depuis est redonné aussitôt, et l'opération était refusée pour rien ; rien n'est demandé au serveur si rien n'y est ouvert ainsi. PIÈGES : il prévient par SIGIO, qui nous
+  depuis est redonné aussitôt, et l'opération était refusée pour rien ; rien n'est demandé au serveur si rien n'y est ouvert ainsi. Un fichier partagé en
+  mémoire (mmap) puis refermé n'est plus dans fdinfo, et le programme y écrit encore : /proc/PID/maps (« w » et « s », disque et numéro),
+  essayé sur les mêmes vrais supports (rapport de Codex, `test_shared_in_memory`) ; le bail, lui, le voit. PIÈGES : il prévient par SIGIO, qui nous
   arrêterait (F_SETSIG) ; écrire dans ce fichier depuis le même fil attend 45 s (vu dans un essai).
 - `take_out(top, vu)`, jamais rmtree sur un original (`discard` ne sert plus qu'à nos morceaux) : dossiers ouverts depuis le haut sans
   suivre un raccourci (un dossier rangé ailleurs, un lien à sa place : il y était vidé), un dossier ne part que vide, le premier fichier
@@ -318,6 +320,10 @@ ne tient que l'ancien fichier, pas son nom (rapport de Codex ; `test_copy_replac
 dernier octet, de la même taille, recevait notre sceau et l'original partait, ou lui à l'annulation (rapport de Codex ;
 `test_someone_at_the_last_byte`) ; et Odysseus tué en route y laissait un fichier tronqué (`killed_cases`, `MoveByGio`). Vers un
 téléphone ou un serveur, GIO écrit toujours sous le vrai nom, limite : un autre document de la même taille ne s'y distingue pas.
+NOM CACHÉ DÉJÀ PRIS (même rapport, `test_hidden_name_taken`) : ce que NOUS n'avons pas créé ne se retire pas, même sous un nom à nous.
+Création refusée (`_Taken`, EXISTS) → `unfinished.forget`, jamais `os.remove` ni `discard` ; `_arrive` tient en plus le fichier que GIO vient
+de créer (`_Held`) : un autre à sa place pendant l'envoi n'est ni retiré, ni pris pour notre copie. Ne pas y remettre un `except
+BaseException: os.remove(tmp)` nu. Les outils qui écrivent par un autre programme (7-Zip, ffmpeg…) s'en remettent au nom, tiré au hasard.
 Serveur muet : chaque suppression a son délai, la première sans réponse arrête tout.
 Ce qui reste est toujours DIT : `job.partial.errors`, alerte « … : annulé » de `_run`, jamais laissé en silence.
 Dossier en lecture seule (copié d'un CD) : la copie a déjà reçu ses droits → rouvert le temps d'en sortir le contenu ; copie

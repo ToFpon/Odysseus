@@ -8,6 +8,7 @@ alors par Gio.File, et c'est le démon GVfs (root pour admin://) qui fait le tra
 from __future__ import annotations
 
 import contextlib
+import errno
 import itertools
 import os
 import time
@@ -20,7 +21,7 @@ from ..i18n import tr
 from . import fsinfo, scanner, unfinished
 from .engine import Cancelled, Job
 from .fileops import (ANSWER_S, CUT_S, FOLDER, GONE, LOOK, OTHER, READ_BACK, VERIFY_S, Leaving, Listing, Patience, Place, Result,
-                      _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
+                      _Held, _date, _io_code, _real_location, _rename_new, _state, _trust, arrived, ask_state, away, busy, check_ours, children,
                       flush_to_disk, gio_state, hidden, interruption, landed, last_look, left_alone, must_hold, outwait, placed as marked,
                       really_there, remake_home, same_state, seal, sealed, snapshot, split_ext, take_back, take_out, untouched,
                       vacant, why)
@@ -520,8 +521,9 @@ def _copy_entries(job: Job, src: Gio.File, dst: Gio.File, entries: list, errors:
 def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _Progress, step) -> tuple:
     """Copie child vers un disque d'ici : sous un nom caché, puis le vrai d'un coup, sans rien écraser. Rend son sceau. GIO
     écrivait sous le vrai nom : un document qu'on y rangeait au dernier octet, de la même taille, passait pour notre copie,
-    recevait son sceau, et l'original partait (rapport de Codex). mark : ce qu'elle doit être."""
-    path = target.get_path()
+    recevait son sceau, et l'original partait (rapport de Codex). mark : ce qu'elle doit être. Le nom caché lui-même, si un
+    autre l'a pris, ou y a mis son fichier pendant l'envoi : rien n'y est retiré, et ce n'est pas notre copie."""
+    path, held = target.get_path(), None         # held : le fichier que GIO vient de créer, tenu jusqu'au bout
 
     def free():
         if os.path.lexists(path):                 # avant de tout télécharger pour rien
@@ -529,17 +531,34 @@ def _arrive(child: Gio.File, target: Gio.File, mark: tuple, trust: str, prog: _P
                                          Gio.IOErrorEnum.EXISTS)
     free()
     tmp = hidden(path, "envoi")
+
+    def look(*args):
+        nonlocal held
+        if held is None:
+            with contextlib.suppress(OSError):
+                held = _Held(tmp)
+        step(*args)
+
+    def ours() -> bool:
+        with contextlib.suppress(FileNotFoundError):
+            return held is None or held.at(tmp)
+        return False
     try:
-        child.copy(Gio.File.new_for_path(tmp), COPY_FLAGS, prog.cancellable, step, None)
+        child.copy(Gio.File.new_for_path(tmp), COPY_FLAGS, prog.cancellable, look, None)
         seen = _state(tmp, trust)
+        if not ours():
+            raise OSError(errno.EBUSY, tr("Modifié depuis : laissé tel quel"))
         try:
             _rename_new(tmp, path)
         except FileExistsError:
             free()
             raise
     except BaseException as e:
+        taken = held is None and isinstance(e, GLib.Error) and e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.EXISTS)
         with contextlib.suppress(OSError):
-            os.remove(tmp)
+            if not taken and ours():
+                held = None                      # NFS ne supprime pas ce que l'on tient, il le cache (« .nfs… »)
+                os.remove(tmp)
         unfinished.forget(tmp)
         if isinstance(e, OSError):
             raise GLib.Error.new_literal(Gio.io_error_quark(), why(e), Gio.io_error_from_errno(e.errno or 0)) from None

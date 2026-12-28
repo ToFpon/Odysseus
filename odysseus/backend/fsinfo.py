@@ -326,7 +326,12 @@ def _written_here(path: str, name: str = "", **at) -> bool:
         _writers = (0.0, 0.0, {}, {})
 
 
+_SHARED = re.compile(rb"^\S+ .w.s \S+ (\w+):(\w+) (\d+)", re.M)
+
+
 def _open_for_writing(ours: dict) -> dict:
+    """{disque : numéros}, descripteurs ouverts en écriture et fichiers partagés en mémoire (mmap) : on peut refermer ceux-là,
+    et y écrire encore (rapport de Codex). Le bail, lui, voit les deux."""
     found = {}
     for pid in filter(str.isdigit, os.listdir("/proc")):
         disks = ours
@@ -341,6 +346,9 @@ def _open_for_writing(ours: dict) -> dict:
                     if mount not in disks and disks is ours:         # un Flatpak a ses propres montages
                         disks = _disks(pid)
                     found.setdefault(disks[mount][0], set()).add(int(info[b"ino"]))
+            with open(f"/proc/{pid}/maps", "rb") as f:
+                for major, minor, number in _SHARED.findall(f.read()):
+                    found.setdefault(f"{int(major, 16)}:{int(minor, 16)}", set()).add(int(number))
     return found
 
 

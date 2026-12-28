@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from gi.repository import Gio, GLib  # noqa: E402
 
 from odysseus.backend import (archive, bookmarks, fileops, folder_prefs, fsinfo, gioops,  # noqa: E402
-                              images, search)
+                              images, search, unfinished)
 from odysseus.backend.engine import Job  # noqa: E402
 from odysseus.i18n import tr  # noqa: E402
 
@@ -596,6 +596,58 @@ class InterruptedMoveTest(Supports):
                 else:
                     self.assertEqual(held, {target if end == "fini" else home: ours})
 
+    def test_hidden_name_taken(self):
+        """Notre nom caché est déjà pris, ou un autre y met son fichier pendant l'envoi : le sien n'est ni retiré, ni pris pour
+        notre copie (rapport de Codex). Par toutes les voies qui créent sous un nom caché."""
+        size, note, theirs, spots = 300_000, unfinished.note, "à un autre", []
+        film, there = f"{self.src}/film", f"{self.disk}/film"
+
+        def move(module, *more, name="film"):
+            return Job("", lambda j: module.transfer(j, [f"{self.src}/{name}"], self.disk, *more, True)).run_sync()
+
+        def late():
+            with mock.patch.object(fsinfo, "answers_late", lambda _p: True):
+                move(fileops, lambda _c: ("skip", True))
+
+        def replace(name="film"):
+            self.write(there, data="ancien"), self.write(f"{self.src}/Lot/a"), self.write(f"{self.disk}/Lot/a")
+            move(fileops, lambda _c: ("replace", True), name=name)
+        ways = {"gio": lambda: move(gioops), "gio, pendant": lambda: move(gioops), "tardif": late, "remplacer": replace,
+                "remplacer un dossier": lambda: replace("Lot"), "Ctrl+Z": lambda: fileops.move_new(film, there),
+                "outil": lambda: fileops.work_copy(film, "essai")}
+        for (way, act), folder in itertools.product(ways.items(), (False, True)):
+            with self.subTest(way, folder=folder):
+                shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.src), os.mkdir(self.disk)
+                spots.clear()
+                with open(film, "wb") as fh:
+                    fh.write(ours := os.urandom(size))
+
+                def put(folder=folder):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(spots[0])
+                    self.write(f"{spots[0]}/doc" if folder else spots[0], data=theirs)
+
+                def noted(tmp, *args, way=way, **more):
+                    if not spots and "odysseus-" in tmp:
+                        spots.append(tmp)
+                        way == "gio, pendant" or put()
+                    return note(tmp, *args, **more)
+                step, done = gioops._Progress.step, []
+
+                def at_the_end(prog, label, current=0, way=way, step=step, done=done):
+                    step(prog, label, current)
+                    if way == "gio, pendant" and current == size and not done:
+                        done.append(put())
+                with mock.patch.object(unfinished, "note", noted), mock.patch.object(gioops._Progress, "step", at_the_end), \
+                        contextlib.suppress(OSError):
+                    act()
+                self.assertEqual(self.read(f"{spots[0]}/doc" if folder else spots[0]), theirs)
+                held = []
+                for p in film, there:
+                    with contextlib.suppress(FileNotFoundError), open(p, "rb") as fh:
+                        held.append(fh.read())
+                self.assertIn(ours, held)
+
     def test_no_time_to_read_again(self):
         """Gros volumes : passé le délai, une clé ou un NAS se contentent de la taille et de la date exacte relevées en
         posant la copie ; un téléphone n'en donne pas de sûres, la copie y reste, et c'est dit."""
@@ -1165,6 +1217,37 @@ class StillOpenTest(Supports):
                                      [tr("Encore ouvert dans un programme : original gardé")] * stays)
                     shutil.rmtree(self.src), os.mkdir(self.src)
                     self.fill()
+
+    def test_shared_in_memory(self):
+        """Fichier refermé, mais encore partagé en mémoire (mmap) : le programme y écrit toujours. /proc/PID/fdinfo n'en dit
+        rien, /proc/PID/maps si (rapport de Codex). En lecture, ou en privé : rien n'arrivera dans le fichier."""
+        code = """if True:
+            import ctypes, os, sys
+            path, prot, flags, keep = sys.argv[1], *map(int, sys.argv[2:])
+            libc = ctypes.CDLL(None)
+            libc.mmap.restype = ctypes.c_void_p
+            libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, *[ctypes.c_int] * 3, ctypes.c_long]
+            fd = os.open(path, os.O_RDWR if prot & 2 and flags == 1 else os.O_RDONLY)
+            where = libc.mmap(None, 4096, prot, flags, fd, 0)
+            keep or os.close(fd)
+            print(1, flush=True), input()
+            if prot & 2:
+                ctypes.memmove(where, b"SUITE", 5)
+        """
+        path, real = f"{self.src}/Photos/a", fsinfo.mounts
+        for kind, (prot, flags, keep, writes) in itertools.product(("disque", "NAS"), (
+                (3, 1, 0, True), (3, 1, 1, True), (1, 1, 0, False), (3, 2, 0, False))):
+            with self.subTest(kind, prot=prot, flags=flags, keep=keep):
+                self.write(path, data="avant la suite")
+                program = subprocess.Popen([sys.executable, "-c", code, path, *map(str, (prot, flags, keep))],
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                program.stdout.read(1)
+                fsinfo._writers = (0.0, 0.0, {}, {})
+                nas = [(os.path.realpath(self.src), "cifs")] * (kind == "NAS")
+                with mock.patch.object(fsinfo, "mounts", lambda nas=nas: nas + real()), fsinfo.alone(path) as free:
+                    self.assertEqual(free, not writes)
+                program.communicate(b"\n")
+                self.assertEqual(self.read(path), "SUITE la suite" if writes else "avant la suite")
 
     def test_number_given_to_another(self):
         """Fermé depuis la dernière lecture de /proc, un fichier a laissé son numéro à celui-ci : personne ne l'a ouvert."""

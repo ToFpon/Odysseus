@@ -1900,6 +1900,9 @@ class _Copier:
             trust, seen = self._look(tmp) or ("", OTHER)
             self.job.check_cancel()
             (put or _rename_new)(tmp, dst)
+        except _Taken:                           # ce nom caché est à un autre : nous n'y avons rien écrit
+            unfinished.forget(tmp)
+            raise
         except BaseException:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
@@ -2068,13 +2071,16 @@ class _Copier:
         done = self.done, self.done_files
         self.sync, self.staged = True, tmp
         try:
-            self.copy_tree(src, tmp)
+            self.copy_tree(src, tmp, fresh=True)
             # Une annulation a pu arriver pendant les dernières métadonnées du dossier.
             # Dernier point d'arrêt avant de retirer ou d'échanger l'ancien élément.
             self.job.check_cancel()
-        except BaseException:
+        except BaseException as e:
             self._forget(src, roots_before)
-            self._drop(tmp)
+            if isinstance(e, _Taken):            # ce nom caché est à un autre
+                unfinished.forget(tmp)
+            else:
+                self._drop(tmp)
             raise
         finally:
             self.sync, self.staged = False, None
@@ -2519,6 +2525,9 @@ def work_copy(src: str, tag: str, job: Optional[Job] = None) -> str:
             os.chmod(tmp, 0o600)
         else:
             copy2(src, tmp, bare=True)
+    except (_Taken, FileExistsError):            # ce nom caché est à un autre
+        unfinished.forget(tmp)
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), tmp) from None
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp)
@@ -2733,6 +2742,9 @@ def move_new(src: str, dst: str, job: Optional[Job] = None, back: Optional[dict]
             unchanged()
             posed = snapshot(tmp)
             _rename_new(tmp, dst)
+        except _Taken:                           # ce nom caché est à un autre
+            unfinished.forget(tmp)
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), tmp) from None
         except BaseException:
             if os.path.lexists(tmp):
                 discard(tmp)
