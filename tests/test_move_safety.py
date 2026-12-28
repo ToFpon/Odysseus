@@ -1088,7 +1088,7 @@ class StillOpenTest(Supports):
                                  ("enregistré", lambda: self.write("src/Photos/a", data="Photos/A"), "/a"),
                                  ("raccourci", elsewhere, "/Été")):
             with self.subTest(what):
-                shutil.rmtree(self.src, True), os.mkdir(self.src)
+                fileops.discard(self.src), os.mkdir(self.src)
                 self.fill()
                 os.link(top + "/a", top + "/Hiver/a")
                 for name in ("/Hiver/loin", "/Hiver"):
