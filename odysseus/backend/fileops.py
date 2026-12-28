@@ -3448,9 +3448,9 @@ def delete(job: Job, paths: list[str]) -> Result:
     total, files = measure(job, paths)
     done = 0
     homes: dict = {}
-    fsinfo.look_again()
     for p in paths:
         job.check_cancel()
+        fsinfo.look_again()                  # NFS : supprimer le précédent a pris du temps
         if not _ours(p, res, exact=True):
             continue
         try:
