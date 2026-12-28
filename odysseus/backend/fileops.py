@@ -1865,9 +1865,12 @@ class _Copier:
         self.made[dst] = src
         self._another(dst)
         trust = "" if self.gio_device else _trust(dst)
-        if any(self.told.values()) or trust == "firm" and not os.path.isdir(dst):      # juste avant la question : voir TICK_NS
+        asked = any(self.told.values())
+        if asked or trust == "firm":                     # juste avant la question aussi : voir TICK_NS
             with contextlib.suppress(OSError):           # téléphone, WebDAV : une requête par fichier, on s'en passe
-                self.ours[dst] = None if self.gio_device else _state(dst, trust)
+                state = None if self.gio_device else _state(dst, trust)
+                if asked or state != FOLDER:             # jamais isdir : il attendrait le NAS éteint où mène un raccourci
+                    self.ours[dst] = state
 
     def _another(self, folder: str):
         """Ce dossier n'est plus celui que nous connaissions sous ce nom, ses sous-dossiers non plus."""
