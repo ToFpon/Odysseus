@@ -1037,13 +1037,20 @@ class InterruptedMoveTest(Supports):
         """Le dossier extrait est bien le nôtre, mais un fichier dedans a été retiré, vidé ou remplacé pendant la mise sur le
         disque : l'archive en gardait le seul exemplaire (rapport de Codex). Un ajout ne la retient pas."""
         flush = fileops.flush_to_disk
+
+        def rewritten(path):                     # SMB, Linux 7.0 : la date ne suit qu'une ou deux secondes plus tard
+            s = os.stat(path)
+            with open(path, "w") as fh:
+                fh.write("X" * 1000)
+            os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
         ways = {"retiré": os.remove, "vidé": lambda p: os.truncate(p, 7), "remplacé": lambda p: self.swapped(p, size=1000),
+                "réécrit, même date": lambda p: rewritten(p),
                 "ajout": lambda p: self.write(p + " (neuf)", data="de plus"), "rien": lambda p: None}
         for (way, act), kind, (where, inside), gvfs in itertools.product(ways.items(), ("firm", "loose", "network"), (
                 ("Lot", dict(subfolder="smart")), ("sac/Lot", dict(subfolder="always")),
                 ("sorti/Lot", dict(subfolder="never", dest=f"{self.disk}/sorti"))), (False, True)):
             with self.subTest(way, kind=kind, where=where, gvfs=gvfs), mock.patch.object(fsinfo, "trust", lambda _p, kind=kind: kind), \
-                    mock.patch.object(fileops, "outwait", lambda *_a: None):
+                    mock.patch.object(fileops, "_trust", lambda _p, kind=kind: kind), mock.patch.object(fileops, "outwait", lambda *_a: None):
                 shutil.rmtree(self.src), shutil.rmtree(self.disk), os.mkdir(self.disk)
                 self.write(self.src, "Lot/sous/a", data="x" * 1000), self.write(self.src, "Lot/b", data="y")
                 os.symlink("b", f"{self.src}/Lot/lien")

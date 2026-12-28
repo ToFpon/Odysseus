@@ -1255,10 +1255,19 @@ def _extract_smart(job: Job, archive: str, det, o: ExtractOptions, folder: bool 
 
 
 def _contents(job: Job, path: str) -> dict:
-    """{chemin sous path : état} de ce qu'on vient d'extraire. Partage de GVfs : taille, date, début et fin du contenu."""
-    from .fileops import FOLDER, _files, _marks, snapshot
+    """{chemin sous path : état} de ce qu'on vient d'extraire. Hors d'un disque ordinaire : taille, date, début et
+    fin du contenu (FAT : dates à 2 secondes près ; SMB, Linux 7.0 : réécrit d'ici, un fichier garde sa date
+    une ou deux secondes, même redemandée au serveur)."""
+    from .fileops import FOLDER, _files, _marks, mark, snapshot
     if not fsinfo.is_gvfs(path):
-        return snapshot(path)
+        seen = snapshot(path)
+        if fsinfo.trust(path) != "firm":
+            for p, state in seen.items():
+                job.check_cancel()
+                if state[0] == "fichier":
+                    with contextlib.suppress(PermissionError):           # extrait sans droit de lecture : taille et date
+                        seen[p] = mark(path + p)
+        return seen
     top = {"": FOLDER} if fsinfo.is_real_folder(path) else {}
     return top | {p[len(path):]: state for p, state in _marks(job, _files([path])).items()}
 
@@ -1289,7 +1298,8 @@ def _check_contents(job: Job) -> dict:
             there = now.get(p[len(src):])
             same = there == state
             if there and p == src:               # renommé, il change de ctime ; sur certains serveurs, de date
-                same = (there[:2], there[3:]) == (state[:2], state[3:]) if fsinfo.is_gvfs(final) else there[:4] == state[:4]
+                same = (there[:2], there[3:]) == (state[:2], state[3:]) if fsinfo.is_gvfs(final) else \
+                    there[:4] == state[:4] and there[5:] == state[5:]
             if not same:
                 raise OSError(0, tr("Modifié depuis : laissé tel quel"), final + p[len(src):])
             left.discard(p)

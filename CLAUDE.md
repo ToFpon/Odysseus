@@ -366,7 +366,9 @@ est complète ou refusée. Et un numéro qui suit n'est pas forcément à nous :
 à côté d'un ZIP ordinaire partaient avec l'archive (3.0.2 aussi) → à la création, le nom est pris (« sac (2) ») ; avant de supprimer,
 `archive._own_volumes` demande à 7-Zip ce qui fait partie de l'archive ; dans le doute (.gz, .tar découpés), rien ne part, et c'est dit.
 Extraire puis supprimer : TOUT ce qui est sorti est relevé avant d'être rangé, et comparé juste avant que l'archive parte
-(`_note_contents`, `_check_contents`), plus seulement les dossiers. `kept_whole` : même taille ne suffit pas, début et fin aussi (LIMITE :
+(`_note_contents`, `_check_contents`), plus seulement les dossiers ; hors d'un disque ordinaire, début et fin du contenu compris : dates de FAT à 2 secondes près ; SMB, Linux
+7.0, un fichier réécrit d'ici garde sa date une ou deux secondes, FORCE_SYNC ou pas. Ce qu'on DÉPLACE vers un tel NAS n'a que taille et
+date pour sceau : réécrit là-bas, même taille, dans ces deux secondes-là, ça ne se voit pas (LIMITE ; pas en 6.8). `kept_whole` : même taille ne suffit pas, début et fin aussi (LIMITE :
 même taille, seul le milieu change). `retract` : une taille de 0 veut dire aussi « inconnue », donc lu, puis redemandé juste avant de
 retirer. Voir `test_a_volume_that_cannot_be_read`, `test_numbered_file_of_someone_else`, `test_extracted_content_changed`,
 `test_piece_of_unknown_size`.
