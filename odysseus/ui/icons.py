@@ -66,15 +66,37 @@ def ctype_icon(ctype: str) -> Gio.Icon:
     return icon
 
 
+def _usable_icon_file(f: Gio.File) -> bool:
+    # GTK 4.14 et 4.18 examinent le suffixe du chemin même s'il est NULL (#117).
+    # Les ressources GTK ont leur propre traitement. Aucun accès au disque ici.
+    return f.has_uri_scheme("resource") or bool(f.get_path())
+
+
+def _custom_icon(rec: Rec, uri: str) -> Optional[Gio.FileIcon]:
+    if not GLib.uri_parse_scheme(uri):
+        # Comme Nautilus, résoudre une URI relative depuis le dossier qu'elle illustre.
+        if not rec.is_dir or not rec.path or uri.startswith("/"):
+            return None
+        base = Gio.File.new_for_path(rec.path).get_uri()
+        try:
+            uri = GLib.uri_resolve_relative(base if base.endswith("/") else base + "/", uri, GLib.UriFlags.NONE)
+        except GLib.Error:
+            return None
+    f = Gio.File.new_for_uri(uri)
+    return Gio.FileIcon.new(f) if _usable_icon_file(f) else None
+
+
 def gicon_for(rec: Rec) -> Gio.Icon:
     meta = rec.get("meta")
     if meta:
         if meta.get("icon_uri"):
-            return Gio.FileIcon.new(Gio.File.new_for_uri(meta["icon_uri"]))
+            icon = _custom_icon(rec, meta["icon_uri"])
+            if icon is not None:
+                return icon
         if meta.get("icon_name"):
             return Gio.ThemedIcon.new(meta["icon_name"])
     g = rec.get("gicon")
-    if g is not None:
+    if g is not None and (not isinstance(g, Gio.FileIcon) or _usable_icon_file(g.get_file())):
         return g
     if rec.is_dir:
         name = special_folders().get(rec.path) if rec.path else None

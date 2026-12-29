@@ -4075,6 +4075,33 @@ def apercu_rapide(win):
 
 
 @step
+def icones_sans_chemin(win):
+    """#117 : vérifier l'icône AVANT son affichage, qui arrêtait GTK si le fichier n'avait pas de chemin."""
+    from odysseus.backend.scanner import Rec
+    from odysseus.ui.icons import gicon_for
+
+    uri = "odysseus-test:///logo.png"          # sans chemin local, même avec GVfs
+    folder = Rec("Photos", tempfile.mkdtemp(dir=TMP), True)
+    folder.set("meta", {"icon_uri": uri})
+    check(gicon_for(folder).equal(Gio.ThemedIcon.new("folder")), "icône sans chemin : dossier ordinaire")
+    folder.set("meta", {"icon_uri": "image%ZZ.png"})
+    check(gicon_for(folder).equal(Gio.ThemedIcon.new("folder")), "icône relative mal encodée : dossier ordinaire")
+    folder.set("meta", {"icon_uri": uri, "icon_name": "folder-pictures"})
+    check(gicon_for(folder).equal(Gio.ThemedIcon.new("folder-pictures")), "icône sans chemin : nom du thème conservé")
+
+    doc = Rec("note.txt", None, False)
+    doc.set("gicon", Gio.FileIcon.new(Gio.File.new_for_uri(uri)))
+    check(gicon_for(doc).equal(Gio.content_type_get_icon(doc.content_type)), "icône GIO sans chemin : type du fichier")
+
+    img = os.path.join(folder.path, "été 1.png")
+    shutil.copyfile(os.path.join(D, "image.png"), img)
+    folder.set("meta", {"icon_uri": "./%C3%A9t%C3%A9%201.png"})
+    icon = gicon_for(folder)
+    check(isinstance(icon, Gio.FileIcon) and icon.get_file().equal(Gio.File.new_for_path(img)),
+          "icône relative de Nautilus : image du dossier, espaces et accents compris")
+
+
+@step
 def icone_personnalisee(win):
     """Propriétés d'un dossier : icône personnalisée (crayon), retirée (croix) puis « Annuler »,
     enregistrée dans les métadonnées de Nautilus (metadata::custom-icon)."""
