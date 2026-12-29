@@ -221,10 +221,10 @@ class ArchiveActions:
                     session_passwords[arch] = o.password
                 batch.finish(arch, dest)
                 links = getattr(job, "skipped_links", [])
-                kept = getattr(job, "archive_kept", False)
-                if links or kept:
-                    title = tr("L'archive n'a pas été supprimée")
-                    details = []
+                kept, both = getattr(job, "archive_kept", False), getattr(job, "kept_both", [])
+                if links or kept or both:
+                    title = tr("L'archive n'a pas été supprimée") if kept else tr("Des éléments sont gardés en double")
+                    details = [f"{os.path.basename(path)} : {message}" for path, message in both[:15]]
                     if links:
                         count = ntr("{0} lien ignoré", "{0} liens ignorés", len(links)).format(len(links))
                         if kept:

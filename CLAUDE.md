@@ -566,7 +566,16 @@ avant est reconnu à son état (`ours`). Un essai qui écrit ses fichiers à l'i
 Un DOSSIER posé par nous est reconnu à sa fiche (`_ident`), pas à son état, le même pour tous (`FOLDER`) : échangé contre un autre pendant
 la question, celui-ci partait tout entier (rapport de Codex sur 75ef4a1 ; `test_swapped_for_a_folder_like_ours`) ; NAS, posé depuis la
 question, et clé, toujours (date à 2 secondes près) : redemandé. Fichier à plusieurs noms (liens physiques) : son ctime compte, `test_dropped_with_another_name`.
-ENTRE LA RÉPONSE ET L'ÉCHANGE (même rapport ; `test_saved_between_the_answer_and_the_swap`) : trouver un nom libre, essayer la corbeille
+CE QUI EST SORTI N'EST PLUS À NOUS (rapport de Codex sur 1873cef). `_swap_into` ne le laisse jamais sous le nom que l'appelant retire en
+cas d'échec (« copie », dossier d'extraction) : le retour en place échouait, et le document d'un autre était supprimé comme notre copie.
+Il prend un nom à part, noté `WHOLE` ; retour impossible (`_put_back`) → « doc (2) », à la vue (`_beside`), et c'est dit
+(`test_way_back_refused`). QUELQU'UN Y ÉCRIT ENCORE (téléchargement, dans le fichier ou le dossier remplacé) : la suite partait avec lui →
+`alone` tenu pendant tout le remplacement, redemandé juste avant de supprimer : refusé, « Encore ouvert dans un programme » ; à
+l'extraction, les deux restent (`_Busy`, `job.kept_both`). Avec une corbeille, rien à craindre : il y est, la suite aussi.
+Mis de côté (NAS, FAT) : regardé une seconde fois avant de partir (`test_saved_while_it_leaves`). Un dossier remplacé part fichier par
+fichier (`snapshot`, `take_out`), plus par rmtree. `_Changed` s'intercepte AVANT `_Taken`, dont elle est un cas. Sur un NAS :
+/proc relu après chaque question (`forget_writers`), sinon ouvert pendant la question, il ne se voyait pas (vrais SMB et NFS).
+ENTRE LA RÉPONSE ET L'ÉCHANGE (rapport sur 75ef4a1 ; `test_saved_between_the_answer_and_the_swap`) : trouver un nom libre, essayer la corbeille
 prennent du temps, et ce qu'on enregistrait alors partait, sans corbeille, pour de bon. `take_place(there=)` revérifie avant chaque
 geste, puis `_swap_into(there=)` échange (RENAME_EXCHANGE) et regarde ce qui est SORTI avant de le supprimer (`_came_out`) : un autre, tout
 est remis, et la question est reposée. Sans échange (SMB, NFS) : mis de côté, regardé (un dossier : à sa date), puis retiré. Tout code qui remplace après une

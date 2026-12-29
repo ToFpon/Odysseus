@@ -328,6 +328,12 @@ def shared(lease: int) -> bool:
 _writers: tuple = (0.0, 0.0, {}, {})
 
 
+def forget_writers():
+    """Une question est restée ouverte : qui écrit où sera redemandé, même dans la rafale (`_written_here`)."""
+    global _writers
+    _writers = (0.0, 0.0, {}, {})
+
+
 def _written_here(path: str, name: str = "", **at) -> bool:
     """Un programme de cette session a-t-il ce fichier ouvert pour y écrire, d'après /proc ? Pour un NAS, où le noyau n'accorde
     aucun bail : un téléchargement qu'on déplaçait de là vers ici continuait dans un fichier supprimé (idée de Codex). Un

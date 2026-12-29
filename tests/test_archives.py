@@ -1952,7 +1952,8 @@ class OverwriteExtractTest(unittest.TestCase):
             raise OSError("échec simulé à la pose")
         for mode in ("smart", "selected"):
             with self.subTest(mode):
-                with mock.patch("os.replace", replace), mock.patch.object(archive, "_place", place):
+                with mock.patch("os.replace", replace), mock.patch.object(archive, "_place", place), \
+                        mock.patch.object(fileops, "_exchange", place):
                     j = self.extract(mode)
                 self.assertEqual(j.state, "failed")
                 self.assertTrue(os.path.exists(self.final), "l'ancien fichier a été retiré avant la pose du nouveau")

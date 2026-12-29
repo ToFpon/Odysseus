@@ -5833,8 +5833,8 @@ msgstr "Não é possível diretamente no {0}"
 msgid "Cet outil ne travaille que sur cet ordinateur : copiez-y d'abord les fichiers, puis copiez le résultat vers {0}."
 msgstr "Esta ferramenta só funciona neste computador: copie primeiro os ficheiros para aqui e depois copie o resultado para o {0}."
 
-msgid "{0}. L'ancien est gardé dans le même dossier, sous le nom caché « {1} »"
-msgstr "{0}. O item antigo foi mantido na mesma pasta, com o nome oculto “{1}”"
+msgid "{0}. L'ancien est gardé dans le même dossier, sous le nom « {1} »"
+msgstr "{0}. O item antigo foi mantido na mesma pasta, com o nome “{1}”"
 
 msgid "{0}. Le fichier modifié est gardé ici : {1}"
 msgstr "{0}. O ficheiro modificado foi guardado aqui: {1}"
@@ -5980,3 +5980,9 @@ msgstr "O novo arquivo está incompleto ou danificado: o antigo foi mantido tal 
 
 msgid "Ce qui est sorti de l'archive n'est peut-être pas tout ce qu'elle contient."
 msgstr "O que saiu do arquivo talvez não seja tudo o que este contém."
+
+msgid "Encore ouvert dans un programme : laissé tel quel"
+msgstr "Ainda aberto num programa: deixado como está"
+
+msgid "Des éléments sont gardés en double"
+msgstr "Alguns itens foram mantidos em duplicado"

@@ -365,8 +365,14 @@ def _foreign() -> OSError:
     return OSError(0, tr("Un autre élément a pris ce nom depuis : laissé tel quel"))
 
 
-def busy() -> OSError:
-    """Un programme peut encore y écrire (`fsinfo.alone`) : ce qu'il y mettrait partirait avec lui."""
+class _Busy(OSError):
+    """Un programme écrit encore dans ce que l'on allait remplacer."""
+
+
+def busy(dst: str = "") -> OSError:
+    """Un programme peut encore y écrire (`fsinfo.alone`) : ce qu'il y mettrait partirait avec lui. dst : ce qu'on remplaçait."""
+    if dst:
+        return _Busy(0, tr("Encore ouvert dans un programme : laissé tel quel"), dst)
     return OSError(0, tr("Encore ouvert dans un programme : original gardé"))
 
 
@@ -407,6 +413,14 @@ class _Held:
 
     def at(self, path: str) -> bool:
         return os.path.samestat(os.fstat(self.fd), os.lstat(path))
+
+    def like(self, path: str) -> bool:
+        """`at` ; ou, sur un partage, où son numéro change tout seul : même genre, même taille, même date."""
+        with contextlib.suppress(OSError):
+            ours, there = os.fstat(self.fd), os.lstat(path)
+            return self.at(path) or _trust(path) == "network" and all(
+                getattr(ours, a) == getattr(there, a) for a in ("st_mode", "st_size", "st_mtime_ns"))
+        return False
 
     def check(self, path: str):
         """Un autre a mis son fichier sous notre nom caché : il n'est ni retiré, ni posé pour notre copie. Ou il a ouvert le nôtre
@@ -1697,6 +1711,7 @@ class _Copier:
             around, start = self._around(c.dst), time.monotonic()
             choice, for_all = self.ask(c)
             fsinfo.look_again()
+            fsinfo.forget_writers()
             self.waited += time.monotonic() - start
             self.exposed = len(self.copied)
             answer = (choice, me, there)
@@ -2362,17 +2377,20 @@ class _Copier:
         """new, complet et à côté, prend la place de dst, qui part à la corbeille (keep : pour que Ctrl+Z l'en sorte), et
         en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé. there : ce que montrait la question ; seul
         lui part (_Changed). Trouver un nom, essayer la corbeille prennent du temps, et quelqu'un enregistrait (Codex)."""
-        def same():
-            if there is not None and (changed := _moved_on(there, True)):
-                raise _Changed(dst, changed)
-        same()
+        if there is not None and (changed := _moved_on(there, True)):
+            raise _Changed(dst, changed)
         old = placed(dst, self.homes)
         unfinished.note(new, os.path.basename(dst), unfinished.WHOLE)       # arrêté là, il prend quand même sa place
         if not _retire(old):
             if fsinfo.is_real_folder(dst) and not os.access(dst, os.W_OK, effective_ids=True):
                 raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), dst)     # protégé : la corbeille le refuse
-            same()
-            _swap_into(new, dst, there)
+            try:
+                if kept := _swap_into(new, dst, there):
+                    self.errors.append((dst, kept))
+            except _Changed as e:
+                if kept := getattr(e, "kept", ""):
+                    self.errors.append((dst, kept))
+                raise
             return False
         if keep:
             old.came = self.made.get(str(dst))
@@ -2412,6 +2430,8 @@ class _Copier:
         except (OSError, _Taken, _Changed) as e:
             try:
                 _rename_new(beside, src)
+            except FileNotFoundError:            # quelqu'un l'a emporté, à peine posé
+                raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), src) from None
             except OSError:                      # plus de retour possible : il reste ici, « nom (2) »
                 if isinstance(e, OSError):
                     self.errors.append((dst, e.strerror or str(e)))
@@ -2839,6 +2859,7 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
 
     def put(new: str, old: str):
         with fsinfo.alone(old) as free:
+            there = None if device else _seen(old, {})           # avant le contrôle : c'est lui qui devra sortir
             original.check(path)
             if not free:
                 raise busy()
@@ -2846,7 +2867,12 @@ def swap_in(tmp: str, original: Original, path: str, job: Optional[Job] = None):
                 job.check_cancel()
             try:
                 # téléphone : GIO retire l'ancien, puis envoie le nouveau. Pas d'« Annuler » entre les deux
-                copier._gio_copy(new, old, overwrite=True) if device else _swap_into(new, old)
+                if device:
+                    copier._gio_copy(new, old, overwrite=True)
+                elif kept := _swap_into(new, old, there):
+                    raise OSError(0, kept, old)
+            except _Changed as e:
+                raise OSError(0, getattr(e, "kept", "") or tr("Modifié depuis : laissé tel quel"), old) from None
             except OSError as e:
                 if copier is None or not device and untouched():
                     raise                    # à côté de l'original : `_swap_into` l'a remis, ou dit où il est
@@ -2878,12 +2904,17 @@ def swap_out(tmp: str, original: Original, path: str, job: Job) -> str:
         fsinfo.fsync(tmp)                    # l'ancien ne sera plus là pour le remplacer après une coupure
         must_hold([tmp], job)
         normal_mode(tmp, like=dst)
+        there = _seen(dst, {})
         original.check(path)
         job.check_cancel()
         copier = _Copier(job, _refuse, 0, 0, False)
         try:
-            if not copier.take_place(tmp, dst):
+            if not copier.take_place(tmp, dst, there=there):
                 done.replaced.append((old, None))
+            for _path, message in copier.errors:             # les deux sont là
+                raise OSError(0, message, dst)
+        except _Changed as e:
+            raise OSError(0, getattr(e, "kept", "") or tr("Modifié depuis : laissé tel quel"), dst) from None
         except _Taken:
             path = dst = place_new(tmp, dst)
         finally:
@@ -3136,64 +3167,132 @@ def trashed_as(uri: str) -> Optional[tuple]:
     return tuple(info.get_attribute_as_string(a) for a in ("trash::deletion-date", *_TRASHED.split(",")))
 
 
-def _swap_into(new: str, dst: str, there: Optional[Place] = None):
-    """Met new à la place de dst. Fichier sur fichier : os.replace, atomique (sauf `fsinfo.removes_first`). Dossier :
-    échange atomique si possible (le nom visé existe à tout instant), puis l'ancien, désormais sous le nom
-    temporaire, est supprimé. Sinon l'ancien est d'abord mis de côté puis supprimé seulement une
-    fois le nouveau en place (remis s'il y a échec). there : ce que montrait la question ; c'est ce qui est SORTI que l'on
-    regarde avant de le supprimer, là où l'échange existe : plus aucun instant où un autre prenne sa place. _Changed : tout est remis."""
-    old_is_dir = fsinfo.is_real_folder(dst)
-    new_is_dir = fsinfo.is_real_folder(new)
-    file = not old_is_dir and not new_is_dir and not fsinfo.removes_first(dst)
-    if file and there is None:
-        os.replace(new, dst)
-        unfinished.forget(new)
-        return
-    folder, name = os.path.split(dst)
-    unfinished.note(new, name, unfinished.WHOLE, sure=True)      # le nouveau, puis l'ancien dès qu'ils sont échangés
-    if _exchange(new, dst):
-        if there is not None and not _came_out(new, there):
-            if not _exchange(new, dst):
-                raise OSError(errno.EIO, tr("Modifié depuis : laissé tel quel"), new)
-            raise _Changed(dst, 1)
-        discard(new)
-        unfinished.forget(new)
-        return
-    if file and fsinfo.is_gvfs(dst):
-        os.replace(new, dst)                 # WebDAV, FTP : trois requêtes de plus par fichier ; il reste l'instant depuis `same`
-        unfinished.forget(new)
-        return
-    aside, placed_it = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True), False
-    try:
+def _swap_into(new: str, dst: str, there: Optional[Place] = None) -> str:
+    """Met new à la place de dst, qui est supprimé. Ils échangent leur place d'un coup si possible (le nom visé existe à tout
+    instant), sinon l'ancien est d'abord mis de côté. there : ce que montrait la question. C'est ce qui est SORTI que l'on
+    regarde avant de le supprimer : un autre, enregistré depuis, ou qu'un programme tient ouvert pour y écrire, tout est remis
+    (_Changed, OSError). Et il ne porte jamais le nom de new, que l'appelant retire en cas d'échec : si le retour échouait
+    aussi, c'est le document de quelqu'un qui partait (rapport de Codex). Il est alors gardé à côté, à la vue : rend un message."""
+    old_is_dir, (folder, name) = fsinfo.is_real_folder(dst), os.path.split(dst)
+    seen, held = there if there is not None else _seen(dst, {}), _Held(new)
+    with contextlib.nullcontext(True) if old_is_dir else fsinfo.alone(dst) as free:
+        if there is not None and (changed := _moved_on(there, True)):
+            raise _Changed(dst, changed)
+        inside = snapshot(dst) if old_is_dir else {}
+        for key, state in inside.items():
+            if free and state[0] == "fichier":
+                with fsinfo.alone(dst + key) as free:
+                    pass
+        if not free:
+            raise busy(dst)
+        if fsinfo.is_gvfs(dst) and not old_is_dir and not fsinfo.is_real_folder(new) and not fsinfo.removes_first(dst):
+            os.replace(new, dst)             # WebDAV, FTP : trois requêtes de plus par fichier ; il reste l'instant depuis le contrôle
+            unfinished.forget(new)
+            return ""
+        ready, swapped = new, False          # le nouveau, puis l'ancien dès qu'ils sont échangés
+        if _trust(dst) != "network":
+            ready = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True)
+            os.rename(new, ready)
         try:
-            _rename_new(dst, aside)
-        except FileNotFoundError:
-            return _rename_new(new, dst)     # parti entre-temps
-    except OSError as e:
-        raise OSError(e.errno, e.strerror, dst) from None        # sinon l'erreur citait le nom caché
-    if there is not None and not _came_out(aside, there):
-        _rename_new(aside, dst)
-        unfinished.forget(aside)
-        raise _Changed(dst, 1)
-    try:
-        _rename_new(new, dst)
-        placed_it = True
-        discard(aside)
-        unfinished.forget(aside)
-    except OSError as e:
-        back = not (placed_it and old_is_dir)    # dossier peut-être à moitié retiré : le nouveau reste
+            with contextlib.suppress(FileNotFoundError):
+                swapped = ready != new and _exchange(ready, dst)
+            out = ready
+            if not swapped:
+                out = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True)
+                try:
+                    _rename_new(dst, out)
+                except FileNotFoundError:    # parti entre-temps
+                    _rename_new(ready, dst)
+                    unfinished.forget(new)
+                    return ""
+        except OSError as e:
+            if ready != new:
+                _rename_new(ready, new)
+            raise OSError(e.errno, e.strerror, dst) from None        # sinon l'erreur citait le nom caché
+        put, trouble, going = swapped, None, {}
         try:
-            if back and placed_it:
-                _rename_new(dst, new)        # l'ancien ne peut pas partir (lecture seule sur un NAS) : rien ne change
-            if back:
-                _rename_new(aside, dst)
-        except OSError:
-            back = False
-        if back:
-            raise OSError(e.errno, e.strerror, dst) from None
+            if not _came_out(out, seen):
+                raise _Changed(dst, 1)
+            if not swapped:
+                _rename_new(ready, dst)
+                put = True
+            if old_is_dir:
+                going = inside
+                take_out(out, inside)
+            else:
+                with fsinfo.alone(out) as free:              # un programme attend peut-être de l'ouvrir, depuis tout à l'heure
+                    if not free:
+                        raise busy(dst)
+                    if not swapped and not _came_out(out, seen):
+                        raise _Changed(dst, 1)               # enregistré pendant que le nouveau prenait sa place
+                    discard(out)
+        except (OSError, _Changed) as e:
+            trouble = e
+        if trouble is None:
+            unfinished.forget(out)
+            unfinished.forget(new)
+            return ""
+        back = _put_back(out, dst, ready, new, held, put, going)
+        kept = name if back else _beside(out, dst)
+        if not put and ready != new and os.path.lexists(ready):
+            _rename_new(ready, new)
+        why_not = getattr(trouble, "strerror", None) or tr("Modifié depuis : laissé tel quel")
         # Traducteurs : l'ancien = le fichier ou le dossier qu'on voulait remplacer ; {0} = l'erreur
-        raise OSError(e.errno, tr("{0}. L'ancien est gardé dans le même dossier, sous le nom caché « {1} »").format(
-            e.strerror, os.path.basename(aside))) from None
+        message = tr("{0}. L'ancien est gardé dans le même dossier, sous le nom « {1} »").format(why_not, kept) if kept != name else ""
+        if message and put and os.path.lexists(dst):
+            return message                   # les deux sont là
+        if isinstance(trouble, _Changed):
+            trouble.kept = message
+            raise trouble
+        raise OSError(trouble.errno, message or trouble.strerror, dst)
+
+
+def _put_back(out: str, dst: str, ready: str, new: str, held: _Held, put: bool, going: dict) -> bool:
+    """L'ancien (out) revient en dst, et le nouveau, s'il y était déjà (put), sous le nom que lui donne l'appelant (new). Faux :
+    il n'a pas pu, ou il n'est plus entier (going : ce qu'on avait commencé à en retirer)."""
+    try:
+        if going and not going.keys() <= snapshot(out).keys():
+            return False                         # dossier à moitié retiré : le nouveau reste
+        if not put:
+            _rename_new(out, dst)
+            return True
+        try:
+            if _trust(dst) != "network" and _exchange(out, dst):
+                ready = out
+            else:
+                ready = unfinished.note(_tmp_name(os.path.dirname(dst), "copie"), os.path.basename(dst), unfinished.WHOLE)
+                _rename_new(dst, ready)
+                try:
+                    _rename_new(out, dst)
+                except OSError:
+                    _rename_new(ready, dst)
+                    raise
+        except FileNotFoundError:                # emporté ailleurs à l'instant : la place est libre
+            _rename_new(out, dst)
+            return True
+    except OSError:
+        return False
+    if held.like(ready):
+        _rename_new(ready, new)
+    else:
+        _beside(ready, dst)                      # un troisième, arrivé entre les deux
+    return True
+
+
+def _beside(path: str, dst: str) -> str:
+    """path, qui n'est pas à nous, sous un nom que l'on voit : celui de dst s'il est libre, sinon « nom (2) ». Rend ce nom."""
+    folder, name = os.path.split(dst)
+    for _attempt in range(5):
+        with contextlib.suppress(FileExistsError):
+            try:
+                there = unique_name(folder, name, fsinfo.is_real_folder(path))
+                _rename_new(path, os.path.join(folder, there))
+                return there
+            except FileExistsError:
+                raise
+            except OSError:
+                break
+    return os.path.basename(path)                # `unfinished` s'en souvient
 
 
 def is_empty(folder: str) -> bool:
@@ -3448,12 +3547,12 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                 dst = copier.move_onto(src, dst, answer[2])
             else:
                 _rename_new(src, dst)
+        except _Changed as e:                 # avant _Taken, dont elle est un cas : la question dit pourquoi elle revient
+            again = e.args[1]                 # enregistré, échangé depuis la réponse : elle ne valait pas pour lui
+            continue
         except (FileExistsError, _Taken):
             again = 0
             continue                          # pris à l'instant : on repose la question
-        except _Changed as e:
-            again = e.args[1]                 # enregistré, échangé depuis la réponse : elle ne valait pas pour lui
-            continue
         except OSError as e:
             if e.errno == errno.EXDEV:
                 # même st_dev mais deux montages (bind, mergerfs) : copie puis suppression, comme GIO

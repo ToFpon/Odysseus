@@ -13,6 +13,7 @@ import ctypes
 import errno
 import io
 import itertools
+import mmap
 import os
 import random
 import shutil
@@ -821,6 +822,8 @@ class AllTest(_Quiet):
             write(f"{self.d}/neuf", "enregistré depuis")
             os.replace(f"{self.d}/neuf", f"{self.d}/B/doc")
         when = {"nom": (fileops._Copier, "_free_name"), "corbeille": (fileops, "_retire"), "échange": (fileops, "_exchange")}
+        if fsinfo.trust(self.d) == "network":                    # pas d'échange : au moment de le mettre de côté
+            when["échange"] = fileops, "_tmp_name"
         for how, step, act, folder in itertools.product(self.WAYS, when, (saved, other), (False, True)):
             if step == "nom" and not how["move"] or step == "échange" and (how["trash"] or act is saved and not folder):
                 continue                                 # pas de nom à chercher ; pas d'échange ; `saved`, voir plus bas
@@ -828,6 +831,8 @@ class AllTest(_Quiet):
             real, done = getattr(place, name), []
 
             def slow(*args):
+                if step == "échange" and args[-1] == "copie":
+                    return real(*args)
                 if not done and not folder:
                     done.append(act())
                 elif not done:
@@ -847,6 +852,131 @@ class AllTest(_Quiet):
                 self.assertEqual(self.held("A/doc", "B/doc/unique" if folder else "B/doc"),
                                  ["A/doc", "X/unique" if folder else "enregistré depuis"])
                 self.assertEqual(sorted(os.listdir(f"{self.d}/B")), ["doc"])
+
+    def everyone(self, act, answers=(("replace", False),), way="copier", folder=False) -> tuple:
+        """A/doc remplace B/doc, là où il n'y a pas de corbeille, pendant que act agit. Rend (ce qui est demandé, l'arbre de B)."""
+        self.d, asked = tempfile.mkdtemp(dir=self.d), []
+        old = "doc/d" if folder else "doc"
+        for f in "A/doc", f"B/{old}", "X":
+            write(f"{self.d}/{f}", f)
+        time.sleep(0.02)
+
+        def ask(c):
+            asked.append(c.again)
+            return answers[min(len(asked), len(answers)) - 1]
+        with mock.patch.object(fileops, "_retire", lambda _place: False), act(f"{self.d}/B/{old}"):
+            if way == "extraire":
+                arc = f"{self.d}/a.zip"
+                Job("t", lambda j: archive.create(j, [f"{self.d}/A/doc"], arc, archive.CreateOptions(fmt="zip"))).run_sync()
+                j = Job("t", lambda j: archive.extract(j, arc, archive.ExtractOptions(
+                    dest=f"{self.d}/B", subfolder="never", overwrite="ask", ask=ask))).run_sync()
+                self.said = [m for _p, m in getattr(j, "kept_both", [])]
+            else:
+                j = Job("t", lambda j: fileops.transfer(j, [f"{self.d}/A/doc"], f"{self.d}/B", ask, move=way == "déplacer")).run_sync()
+                self.said = [m for _p, m in j.result.errors] if j.state == "done" else [str(j.error)]
+        here = tree(self.d)
+        self.assertFalse([n for n in here if ".odysseus" in n], here)
+        self.assertIn("A/doc", here.values())                    # le nouveau n'est jamais perdu non plus
+        return asked, {n: text for n, text in here.items() if n.startswith("B/")}
+
+    def test_way_back_refused(self):
+        """L'échange a sorti le document d'un autre, il faut le remettre, et ce second échange échoue (disque), ou la place vient
+        d'être vidée : il était supprimé comme une copie à nous (rapport de Codex). Il reste, à côté s'il le faut."""
+        if fsinfo.trust(self.d) != "firm":
+            self.skipTest("pas d'échange")
+        real = fileops._exchange
+        for way, folder, trouble in itertools.product(("copier", "déplacer", "extraire"), (False, True), ("disque", "emporté")):
+            @contextlib.contextmanager
+            def act(path):
+                calls, top = [], path[:-2] if folder else path
+
+                def exchange(a, b):
+                    calls.append(b)
+                    if len(calls) == 1:                          # à l'instant même : un autre y pose le sien
+                        os.rename(top, f"{self.d}/parti")
+                        write(path, "unique")
+                    elif len(calls) == 2 and trouble == "disque":
+                        raise OSError(errno.EIO, os.strerror(errno.EIO), a)
+                    elif len(calls) == 2:
+                        os.rename(b, f"{self.d}/emporté")
+                    return real(a, b)
+                with mock.patch.object(fileops, "_exchange", exchange):
+                    yield
+            with self.subTest(way=way, folder=folder, trouble=trouble):
+                _asked, here = self.everyone(act, (("replace", False), ("skip", False)), way, folder)
+                self.assertIn("unique", here.values())
+                if trouble == "disque":
+                    self.assertEqual((sorted(here), len(self.said)), (["B/doc", "B/doc (2)" + "/d" * folder], 1))
+
+    def test_still_written_there(self):
+        """Un programme écrit encore dans ce qu'on accepte de remplacer (téléchargement) : la suite partait avec l'ancien, sans
+        une erreur (rapport de Codex). Ouvert avant ou pendant la question, partagé en mémoire, ou dans le dossier remplacé."""
+        for way, folder, when in itertools.product(("copier", "déplacer", "extraire"), (False, True), ("avant", "pendant", "mémoire")):
+            @contextlib.contextmanager
+            def act(path):
+                with open(path, "r+") as program:
+                    shared = mmap.mmap(program.fileno(), 0) if when == "mémoire" else None
+                    if shared:
+                        program.close()
+                    fsinfo._writers = (0.0, 0.0, {}, {})         # NAS : relu une fois par rafale
+                    yield
+                    if shared:
+                        shared[:3] = b"FIN"
+                        shared.close()
+                    else:
+                        program.seek(0, 2)
+                        program.write(", et la suite")
+            with self.subTest(way=way, folder=folder, when=when):
+                _asked, here = self.everyone(act, way=way, folder=folder)
+                old = "B/doc/d" if folder else "B/doc"
+                self.assertEqual(here[old], "FIN" + old[3:] if when == "mémoire" else old + ", et la suite")
+                self.assertEqual(len(self.said), 1)
+                self.assertIn(tr("Encore ouvert dans un programme : laissé tel quel"), self.said[0])
+                self.assertEqual("B/doc (2)" in here, way == "extraire")
+
+    def test_saved_while_it_leaves(self):
+        """Sans échange (NAS, FAT) : l'ancien mis de côté et contrôlé, un programme y finit son enregistrement pendant que le
+        nouveau prend sa place (rapport de Codex). Il était supprimé avec."""
+        for way, folder in itertools.product(("copier", "déplacer", "extraire"), (False, True)):
+            @contextlib.contextmanager
+            def act(path):
+                real, done = fileops._rename_new, []
+
+                def rename(a, b):
+                    if ".odysseus-ancien" in b and not done:
+                        real(a, b)
+                        done.append(b)
+                        return
+                    if len(done) == 1 and os.path.basename(b) == "doc":
+                        done.append(b)
+                        with open(done[0] + "/d" * folder, "r+") as f:       # Samba ne laisse pas vider un nom caché
+                            f.write("enregistré pendant ce temps")
+                    real(a, b)
+                # pas de bail : c'est le même fil qui écrit, il s'attendrait lui-même
+                with mock.patch.object(fileops, "_exchange", lambda _a, _b: False), \
+                        mock.patch.object(fileops, "_rename_new", rename), \
+                        mock.patch.object(fsinfo, "alone", lambda *_a, **_k: contextlib.nullcontext(True)):
+                    yield
+            with self.subTest(way=way, folder=folder):
+                _asked, here = self.everyone(act, (("replace", False), ("skip", False)), way, folder)
+                self.assertIn("enregistré pendant ce temps", here.values(), self.said)
+
+    def test_why_it_is_asked_again(self):
+        """Enregistré entre la réponse et le remplacement : la question revient, et dit pourquoi (rapport de Codex)."""
+        for way in "copier", "déplacer", "extraire":
+            @contextlib.contextmanager
+            def act(path):
+                real, done = fileops._Copier.take_place, []
+
+                def take_place(*args, **more):
+                    if not done:
+                        done.append(write(path, "enregistré depuis"))
+                    return real(*args, **more)
+                with mock.patch.object(fileops._Copier, "take_place", take_place):
+                    yield
+            with self.subTest(way):
+                asked, here = self.everyone(act, (("replace", False), ("skip", False)), way)
+                self.assertEqual((len(asked), asked[0], bool(asked[1]), here["B/doc"]), (2, 0, True, "enregistré depuis"))
 
     def test_dropped_with_another_name(self):
         """Pendant la question, un document qui a aussi un autre nom ailleurs (lien physique) est posé, avec sa vieille date :

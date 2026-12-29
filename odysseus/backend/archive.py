@@ -1721,6 +1721,7 @@ def extract(job: Job, archive: str, o: ExtractOptions) -> str:
         return _extract(job, archive, o, originals)
     finally:
         _protect.ids = None
+        job.kept_both = copier.errors
         done = trail(job)
         done.new_items += [place for _src, place in copier.roots]
         done.replaced += zip(copier.replaced, trashed_uris(job, copier.replaced + copier.twins, copier.since))
@@ -1821,7 +1822,7 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
     part à la corbeille, comme pour une copie ; sans question, jamais tout un dossier à cause d'un fichier, et jamais
     l'archive elle-même. merge : sans question non plus, un dossier est versé dans celui du même nom. Un lien symbolique
     déjà là n'est jamais suivi, il est traité comme un fichier. Rend la place de src, None s'il est ignoré."""
-    from .fileops import Conflict, _Changed, _Taken, folder_prefs, placed, trail, vacant
+    from .fileops import Conflict, _Busy, _Changed, _Taken, folder_prefs, placed, trail, vacant
     copier, again, (folder, name) = job.extract_copier, 0, os.path.split(final)
     for _attempt in range(4):
         if copier.windows:
@@ -1865,10 +1866,13 @@ def _put(job: Job, o: ExtractOptions, src: str, final: str, merge: bool = False)
         try:
             copier.take_place(src, final, there=there)
             return _posed(job, src, final)
+        except _Changed as e:            # avant _Taken, dont elle est un cas : la question dit pourquoi elle revient
+            again = e.args[1]
         except _Taken:                   # un autre vient d'y arriver : à son tour
             again = 0
-        except _Changed as e:
-            again = e.args[1]
+        except _Busy as e:               # un programme y écrit encore : les deux restent, et c'est dit
+            copier.errors.append((final, e.strerror))
+            break
     # gardés tous les deux ; changé quatre fois pendant la question aussi
     _still_here(job, src)
     return _posed(job, src, _place(src, os.path.join(folder, copier._free_name(folder, name, src_dir))))
