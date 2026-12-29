@@ -1856,6 +1856,10 @@ caractères (lintian).
   Dans `ui_smoke.icone_personnalisee`, reprendre le PNG créé par Cairo et vérifier que le
   `Gio.FileIcon` de la fenêtre vise le bon fichier et que GDK le décode. L’ancien PNG en hexadécimal
   était illisible (IDAT) mais les contrôles de la métadonnée et de la croix passaient quand même.
+  Issue #117 (Debian 13, signalée par nd13-beep). GTK 4.14 et 4.18 peuvent planter en affichant un
+  `Gio.FileIcon` sans chemin local, sauf pour les ressources GTK. Dans `gicon_for`, vérifier les métadonnées
+  et l'icône reçue de GIO avant affichage. Résoudre une URI relative depuis le dossier comme Nautilus.
+  En cas d'échec, garder le repli habituel sans modifier les métadonnées (`ui_smoke.icones_sans_chemin`).
 - Propriétés = disposition de Nautilus 46 (`ui/properties.py`, Adw.NavigationView), fenêtre NON modale comme
   Nautilus (plusieurs à la fois, comparer une archive et l'original ; testé par de vrais clics), à la hauteur
   du contenu (`FittedPage` : Adw.PreferencesPage ne transmet pas sa hauteur ; défilement au-delà de 85 %
