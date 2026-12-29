@@ -483,8 +483,13 @@ def _came_out(path: str, seen: Place) -> bool:
         who = seen.ident.root() if seen.ident is not None else None
         if who is not None and who.now is not None and _ident(path) != who.now:
             return False
-        now = _state(path, _trust(path))
-        return seen.state is None or now[:1] == seen.state[:1] and (now == FOLDER or now[:3] == seen.state[:3])
+        trust = _trust(path)
+        if trust == "loose" and seen.held is not None and not seen.held.at(path):
+            return False
+        now = _state(path, trust)
+        if seen.state is not None and now == FOLDER:         # clé, NAS : sa date, que le renommer ne change pas
+            return seen.state in (FOLDER, _shown_state(Place(path)))
+        return seen.state is None or now[:3] == seen.state[:3]
     except OSError:
         return False
 
@@ -1642,6 +1647,8 @@ class _Copier:
         seconde, et l'horloge d'un NAS n'est pas la nôtre : à venir, elle ne dit rien. gone : un dossier va partir, avec tout
         ce qu'il contient."""
         trust, margin = _trust(dst), 2 * 10**9
+        if gone and trust == "loose":            # clé : une date à 2 secondes près, pour tout un dossier ; on redemande
+            return True
         if dst in self.ours:
             state, who, when = self.ours[dst]
             if state != FOLDER or _state(dst, trust) != FOLDER:

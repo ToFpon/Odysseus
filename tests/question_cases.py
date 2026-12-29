@@ -796,6 +796,8 @@ class AllTest(_Quiet):
         """Deux dossiers posés par nous, puis deux fichiers du même nom ; pendant la question sur le premier, le second est échangé
         contre un autre dossier, ou reçoit un document. Ils avaient le même « état » : il partait tout entier (rapport de Codex)."""
         for how, swapped in itertools.product(self.WAYS, (True, False)):
+            if fsinfo.trust(self.d) == "loose" and not how["move"]:
+                continue                                 # clé, en copie : homonymes, « (2) » sans question, rien ne part
             def meanwhile():
                 time.sleep(0.02)
                 if swapped:
@@ -849,6 +851,8 @@ class AllTest(_Quiet):
     def test_dropped_with_another_name(self):
         """Pendant la question, un document qui a aussi un autre nom ailleurs (lien physique) est posé, avec sa vieille date :
         son ctime ne comptait pas, et il était remplacé sans être montré (rapport de Codex)."""
+        if fsinfo.fs_type(self.d) in ("vfat", "exfat"):
+            self.skipTest("pas de liens physiques")
         for how in self.WAYS:
             def drop():
                 time.sleep(0.02)

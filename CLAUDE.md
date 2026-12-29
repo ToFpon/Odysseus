@@ -564,12 +564,12 @@ Sur un disque d'ici, le noyau ne change d'heure que toutes les 4 à 10 ms : enre
 d'avant elle, et partait (un essai sur cent ; `TICK_NS`, `test_saved_during_the_question`). Ce que nous avons posé nous-mêmes juste
 avant est reconnu à son état (`ours`). Un essai qui écrit ses fichiers à l'instant doit attendre 20 ms avant de lancer l'opération.
 Un DOSSIER posé par nous est reconnu à sa fiche (`_ident`), pas à son état, le même pour tous (`FOLDER`) : échangé contre un autre pendant
-la question, celui-ci partait tout entier (rapport de Codex sur 75ef4a1 ; `test_swapped_for_a_folder_like_ours`) ; NAS, clé, posé
-depuis la question : redemandé. Fichier à plusieurs noms (liens physiques) : son ctime compte, `test_dropped_with_another_name`.
+la question, celui-ci partait tout entier (rapport de Codex sur 75ef4a1 ; `test_swapped_for_a_folder_like_ours`) ; NAS, posé depuis la
+question, et clé, toujours (date à 2 secondes près) : redemandé. Fichier à plusieurs noms (liens physiques) : son ctime compte, `test_dropped_with_another_name`.
 ENTRE LA RÉPONSE ET L'ÉCHANGE (même rapport ; `test_saved_between_the_answer_and_the_swap`) : trouver un nom libre, essayer la corbeille
 prennent du temps, et ce qu'on enregistrait alors partait, sans corbeille, pour de bon. `take_place(there=)` revérifie avant chaque
 geste, puis `_swap_into(there=)` échange (RENAME_EXCHANGE) et regarde ce qui est SORTI avant de le supprimer (`_came_out`) : un autre, tout
-est remis, et la question est reposée. Sans échange (SMB, NFS) : mis de côté, regardé, puis retiré. Tout code qui remplace après une
+est remis, et la question est reposée. Sans échange (SMB, NFS) : mis de côté, regardé (un dossier : à sa date), puis retiré. Tout code qui remplace après une
 question passe `there`. LIMITES : WebDAV et FTP, l'instant de la dernière requête ; à la corbeille, il s'y retrouve, et Ctrl+Z le sort.
 Ni pour ce que contient un dossier arrivé, ou touché, depuis (`entered` : dossier où l'on verse, y compris pendant sa propre
 question), ni pour ce qu'un autre met à la place d'un homonyme que nous venions de poser (`ours` : son état en le posant).
