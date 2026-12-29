@@ -2430,9 +2430,9 @@ class _Copier:
         except (OSError, _Taken, _Changed) as e:
             try:
                 _rename_new(beside, src)
-            except FileNotFoundError:            # quelqu'un l'a emporté, à peine posé
-                raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), src) from None
-            except OSError:                      # plus de retour possible : il reste ici, « nom (2) »
+            except OSError as lost:              # plus de retour possible : il reste ici, « nom (2) »
+                if isinstance(lost, FileNotFoundError) and not os.path.lexists(beside):
+                    raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), src) from None        # quelqu'un l'a emporté, à peine posé
                 if isinstance(e, OSError):
                     self.errors.append((dst, e.strerror or str(e)))
                 return beside
@@ -3190,7 +3190,7 @@ def _swap_into(new: str, dst: str, there: Optional[Place] = None) -> str:
             unfinished.forget(new)
             return ""
         ready, swapped = new, False          # le nouveau, puis l'ancien dès qu'ils sont échangés
-        if _trust(dst) != "network":
+        if _trust(dst) != "network" and not fsinfo.is_gvfs_device(dst):
             ready = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True)
             os.rename(new, ready)
         try:
@@ -3257,7 +3257,7 @@ def _put_back(out: str, dst: str, ready: str, new: str, held: _Held, put: bool, 
             _rename_new(out, dst)
             return True
         try:
-            if _trust(dst) != "network" and _exchange(out, dst):
+            if _trust(dst) != "network" and not fsinfo.is_gvfs_device(dst) and _exchange(out, dst):
                 ready = out
             else:
                 ready = unfinished.note(_tmp_name(os.path.dirname(dst), "copie"), os.path.basename(dst), unfinished.WHOLE)
