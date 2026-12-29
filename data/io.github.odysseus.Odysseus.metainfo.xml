@@ -88,6 +88,21 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.3" date="2026-12-29">
+      <description>
+        <ul>
+          <li>Odysseus no longer fails to start when a folder has a custom icon recorded by its name alone, or by an address with no local file; fixed by Codex</li>
+          <li>“Replace”: when the old file changes, or a program is still writing to it, as it gives way, it is no longer deleted; the question is asked again, or both are kept, and you are told</li>
+          <li>Moving, and “delete afterwards”: every original is checked right before it leaves. A document saved during the operation, a running download, an open virtual machine no longer go with the rest: Odysseus keeps them, and tells you</li>
+          <li>Copy cut short (a server, a stick or a service that kept only part of it): it no longer passes for a complete one, and the original stays</li>
+          <li>“Delete afterwards” when compressing: the archive is read back and compared with the originals, volumes included, before they are removed. When extracting: what came out is compared with the archive before it goes</li>
+          <li>Archive in volumes: when a part is missing, or could not be read, nothing is deleted; nor is a numbered file that does not belong to it</li>
+          <li>Editing an archive: the new one is read back before it takes the place of the old one</li>
+          <li>Archives: adding or extracting “image?.txt” no longer takes its neighbours along; in TAR and WIM, a link stays a link</li>
+          <li>Copying a protected document from Google Drive or a NAS keeps its tags</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.2" date="2026-12-27">
       <description>
         <ul>

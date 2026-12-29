@@ -1,3 +1,30 @@
+odysseus (3.0.3~noble1) noble; urgency=medium
+
+  * Odysseus ne démarrait plus quand un dossier portait une icône
+    personnalisée notée par son seul nom, ou par une adresse sans
+    fichier ici. Corrigé par Codex.
+  * « Remplacer » : si l'ancien fichier change, ou si un programme y
+    écrit encore, au moment où il cède sa place, il n'est plus supprimé.
+    La question est reposée, ou les deux restent, et c'est dit.
+  * Déplacer, « supprimer après » : chaque original est regardé juste
+    avant de partir. Un document enregistré pendant l'opération, un
+    téléchargement en cours, une machine virtuelle ouverte sont gardés.
+  * Copie écourtée (serveur, clé ou service qui n'en garde qu'une
+    partie) : elle ne passe plus pour complète, et l'original reste.
+  * « Supprimer après » : l'archive est relue et comparée aux originaux
+    avant de les retirer ; ce qui sort d'une archive est comparé avec
+    elle avant qu'elle parte.
+  * Archive en volumes : s'il manque un morceau, ou s'il n'a pas pu être
+    lu, rien n'est supprimé ; un fichier numéroté étranger non plus.
+  * Modifier une archive : la nouvelle est relue avant de prendre la
+    place de l'ancienne.
+  * Archives : ajouter ou extraire « image?.txt » n'emporte plus ses
+    voisins ; en TAR et WIM, un raccourci reste un raccourci.
+  * Copier un document protégé depuis Google Drive ou un NAS garde ses
+    étiquettes.
+
+ -- Tof <nourpon@gmail.com>  Tue, 29 Dec 2026 09:49:48 +0000
+
 odysseus (3.0.2~noble1) noble; urgency=medium
 
   * Ubuntu 26.04 et Debian 13 : avec le 7-Zip de ces systèmes, une
