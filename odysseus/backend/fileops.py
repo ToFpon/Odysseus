@@ -477,6 +477,18 @@ def _moved_on(seen: Place, gone: bool = False) -> int:
         return 1
 
 
+def _came_out(path: str, seen: Place) -> bool:
+    """path, qui vient de quitter sa place pour partir, est-il ce que montrait la question ? Le renommer a changé son ctime."""
+    try:
+        who = seen.ident.root() if seen.ident is not None else None
+        if who is not None and who.now is not None and _ident(path) != who.now:
+            return False
+        now = _state(path, _trust(path))
+        return seen.state is None or now[:1] == seen.state[:1] and (now == FOLDER or now[:3] == seen.state[:3])
+    except OSError:
+        return False
+
+
 def only_ours(paths: list, res: "Result", exact: bool = False) -> list:
     """Les chemins qui désignent encore nos éléments ; les autres sont notés dans res.errors. exact : pour supprimer pour
     de bon — un document tout neuf ressemble à celui qu'un éditeur vient d'enregistrer (`check_ours`), donc ni l'un ni
@@ -1546,7 +1558,7 @@ class _Copier:
         self.told: dict = {}         # « Remplacer » pour tous : date de la question ; 0, redit malgré un changement
         self.listed: dict = {}       # … dossier -> ce qu'il contenait alors (`_around`), sur une clé ou un NAS
         self.entered: dict = {}      # … dossier où l'on verse -> quand ; 0, rien n'y avait changé depuis cette date
-        self.ours: dict = {}         # … fichier posé par nous -> son `_state` : homonymes choisis ensemble
+        self.ours: dict = {}         # … posé par nous -> (son `_state`, sa fiche si c'est un dossier, quand) : homonymes choisis ensemble
         self.waiting: list = []      # éléments choisis ; à la première question, notés dans…
         self.chosen: dict = {}       # … élément choisi -> ce qu'il était alors (`placed`)
         self.stopped: list = []      # (dossier, message) : pourquoi tout s'est arrêté (`decide`)
@@ -1624,18 +1636,25 @@ class _Copier:
             return lambda: thread.join(2) or (None if thread.is_alive() else found)
         return lambda: None
 
-    def _later(self, dst: str, told: int) -> bool:
+    def _later(self, dst: str, told: int, gone: bool = False) -> bool:
         """dst, enregistré ou posé là par un autre programme depuis la question où l'on a dit « Remplacer » pour tous :
         d'après ce que contenait alors le dossier, sinon d'après sa date. FAT la tient à 2 secondes près, un partage à la
-        seconde, et l'horloge d'un NAS n'est pas la nôtre : à venir, elle ne dit rien."""
+        seconde, et l'horloge d'un NAS n'est pas la nôtre : à venir, elle ne dit rien. gone : un dossier va partir, avec tout
+        ce qu'il contient."""
         trust, margin = _trust(dst), 2 * 10**9
         if dst in self.ours:
-            return self.ours[dst] not in (None, _state(dst, trust))
+            state, who, when = self.ours[dst]
+            if state != FOLDER or _state(dst, trust) != FOLDER:
+                return state not in (None, _state(dst, trust))
+            if who is not None and _ident(dst) != who:   # deux dossiers ont le même état : un autre y passait pour le nôtre (Codex)
+                return True
+            if when > told:                      # nous l'avons rempli depuis : sa date ne dit rien, et un NAS n'a pas de fiche
+                return who is None and gone
         fsinfo.ask_server(dst)
         s = os.lstat(dst)
         if (then := self.listed.get(os.path.dirname(dst))) is not None:
             return then.get(os.path.basename(dst)) != (s.st_size, s.st_mtime_ns)
-        changed = s.st_ctime_ns if trust != "loose" and (s.st_nlink == 1 or st.S_ISDIR(s.st_mode)) else 0
+        changed = s.st_ctime_ns if trust != "loose" else 0       # retirer un autre de ses noms le change aussi : une question de trop
         # sur un disque d'ici, le noyau ne change d'heure que toutes les 4 à 10 ms : enregistré aussitôt, il paraissait d'avant
         since, until = told - (TICK_NS if trust == "firm" else margin), time.time_ns() + margin
         return any(since < date < until for date in (s.st_mtime_ns, changed))
@@ -1657,7 +1676,8 @@ class _Copier:
         if not answer or answer[1] is None:
             choice, there = self.sticky.get(alike) or self.sticky.get(kind), None
             if choice == "replace" and told:
-                if c.again or self._later(c.dst, told) or any(self.entered.get(up, 0) > told for up in _ancestors(c.dst)):
+                gone = c.dst_is_dir and not c.src_is_dir
+                if c.again or self._later(c.dst, told, gone) or any(self.entered.get(up, 0) > told for up in _ancestors(c.dst)):
                     choice, c.again = None, c.again or 2       # elle ne valait pas pour ce qui n'existait pas encore
                 else:
                     there = _seen(c.dst, self.homes)
@@ -1870,7 +1890,7 @@ class _Copier:
             with contextlib.suppress(OSError):           # téléphone, WebDAV : une requête par fichier, on s'en passe
                 state = None if self.gio_device else _state(dst, trust)
                 if asked or state != FOLDER:             # jamais isdir : il attendrait le NAS éteint où mène un raccourci
-                    self.ours[dst] = state
+                    self.ours[dst] = state, _ident(dst) if state == FOLDER and trust == "firm" else None, time.time_ns()
 
     def _another(self, folder: str):
         """Ce dossier n'est plus celui que nous connaissions sous ce nom, ses sous-dossiers non plus."""
@@ -2305,10 +2325,8 @@ class _Copier:
             self._forget(src, roots_before)
             return None
         try:
-            if there is not None and (changed := _moved_on(there, True)):
-                raise _Changed(dst, changed)
             twin = self._twin(dst)
-            thrown = self.take_place(tmp, dst, keep=twin is None)
+            thrown = self.take_place(tmp, dst, twin is None, there)
             _fsync_dir(os.path.dirname(dst))
             del self.roots[roots_before:]          # ce qui était sous le nom temporaire
             if twin is not None:
@@ -2333,15 +2351,21 @@ class _Copier:
             return None
         return dst
 
-    def take_place(self, new: str, dst: str, keep: bool = True) -> bool:
+    def take_place(self, new: str, dst: str, keep: bool = True, there: Optional[Place] = None) -> bool:
         """new, complet et à côté, prend la place de dst, qui part à la corbeille (keep : pour que Ctrl+Z l'en sorte), et
-        en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé."""
+        en revient si new est refusé. Faux : ce support n'en a pas, dst est supprimé. there : ce que montrait la question ; seul
+        lui part (_Changed). Trouver un nom, essayer la corbeille prennent du temps, et quelqu'un enregistrait (Codex)."""
+        def same():
+            if there is not None and (changed := _moved_on(there, True)):
+                raise _Changed(dst, changed)
+        same()
         old = placed(dst, self.homes)
         unfinished.note(new, os.path.basename(dst), unfinished.WHOLE)       # arrêté là, il prend quand même sa place
         if not _retire(old):
             if fsinfo.is_real_folder(dst) and not os.access(dst, os.W_OK, effective_ids=True):
                 raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), dst)     # protégé : la corbeille le refuse
-            _swap_into(new, dst)
+            same()
+            _swap_into(new, dst, there)
             return False
         if keep:
             old.came = self.made.get(str(dst))
@@ -2363,27 +2387,29 @@ class _Copier:
         self.replaced = [o for o in self.replaced if str(o) in left or not any(o is x for x in old)]
         return errors
 
-    def move_onto(self, src: str, dst: str) -> str:
+    def move_onto(self, src: str, dst: str, there: Optional[Place] = None) -> str:
         """Déplace src à la place de dst, par renommage. Il sort d'abord de chez lui, sous « nom (2) » : refusé (droits,
         autre montage du même disque), rien n'a encore bougé à destination. L'ancien était jeté d'abord, et sa place
         restait vide ; jeté AVEC l'élément, quand celui-ci était rangé dedans (dossier « Film.mkv » contenant
-        « Film.mkv », qu'on sort d'un cran). Arrêt brutal au milieu : tout est encore là, à la vue. Renvoie sa place."""
+        « Film.mkv », qu'on sort d'un cran). Arrêt brutal au milieu : tout est encore là, à la vue. Renvoie sa place.
+        there : voir `take_place`."""
         if fsinfo.is_gvfs_device(dst):
-            self.take_place(src, dst)            # téléphone : rien ne s'y renomme dans un même dossier
+            self.take_place(src, dst, there=there)       # téléphone : rien ne s'y renomme dans un même dossier
             return dst
         folder, name = os.path.split(dst)
         beside = os.path.join(folder, self._free_name(folder, name, fsinfo.is_real_folder(src)))
         _rename_new(src, beside)
         try:
-            self.take_place(beside, dst)
+            self.take_place(beside, dst, there=there)
             return dst
-        except (OSError, _Taken) as e:
+        except (OSError, _Taken, _Changed) as e:
             try:
                 _rename_new(beside, src)
             except OSError:                      # plus de retour possible : il reste ici, « nom (2) »
                 if isinstance(e, OSError):
                     self.errors.append((dst, e.strerror or str(e)))
                 return beside
+            unfinished.forget(beside)
             raise
 
     def _drop(self, tmp: str):
@@ -3103,24 +3129,34 @@ def trashed_as(uri: str) -> Optional[tuple]:
     return tuple(info.get_attribute_as_string(a) for a in ("trash::deletion-date", *_TRASHED.split(",")))
 
 
-def _swap_into(new: str, dst: str):
+def _swap_into(new: str, dst: str, there: Optional[Place] = None):
     """Met new à la place de dst. Fichier sur fichier : os.replace, atomique (sauf `fsinfo.removes_first`). Dossier :
     échange atomique si possible (le nom visé existe à tout instant), puis l'ancien, désormais sous le nom
     temporaire, est supprimé. Sinon l'ancien est d'abord mis de côté puis supprimé seulement une
-    fois le nouveau en place (remis s'il y a échec)."""
+    fois le nouveau en place (remis s'il y a échec). there : ce que montrait la question ; c'est ce qui est SORTI que l'on
+    regarde avant de le supprimer, là où l'échange existe : plus aucun instant où un autre prenne sa place. _Changed : tout est remis."""
     old_is_dir = fsinfo.is_real_folder(dst)
     new_is_dir = fsinfo.is_real_folder(new)
-    if not old_is_dir and not new_is_dir and not fsinfo.removes_first(dst):
+    file = not old_is_dir and not new_is_dir and not fsinfo.removes_first(dst)
+    if file and there is None:
         os.replace(new, dst)
         unfinished.forget(new)
         return
     folder, name = os.path.split(dst)
     unfinished.note(new, name, unfinished.WHOLE, sure=True)      # le nouveau, puis l'ancien dès qu'ils sont échangés
     if _exchange(new, dst):
+        if there is not None and not _came_out(new, there):
+            if not _exchange(new, dst):
+                raise OSError(errno.EIO, tr("Modifié depuis : laissé tel quel"), new)
+            raise _Changed(dst, 1)
         discard(new)
         unfinished.forget(new)
         return
-    aside, there = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True), False
+    if file and fsinfo.is_gvfs(dst):
+        os.replace(new, dst)                 # WebDAV, FTP : trois requêtes de plus par fichier ; il reste l'instant depuis `same`
+        unfinished.forget(new)
+        return
+    aside, placed_it = unfinished.note(_tmp_name(folder, "ancien"), name, unfinished.WHOLE, sure=True), False
     try:
         try:
             _rename_new(dst, aside)
@@ -3128,15 +3164,19 @@ def _swap_into(new: str, dst: str):
             return _rename_new(new, dst)     # parti entre-temps
     except OSError as e:
         raise OSError(e.errno, e.strerror, dst) from None        # sinon l'erreur citait le nom caché
+    if there is not None and not _came_out(aside, there):
+        _rename_new(aside, dst)
+        unfinished.forget(aside)
+        raise _Changed(dst, 1)
     try:
         _rename_new(new, dst)
-        there = True
+        placed_it = True
         discard(aside)
         unfinished.forget(aside)
     except OSError as e:
-        back = not (there and old_is_dir)    # dossier peut-être à moitié retiré : le nouveau reste
+        back = not (placed_it and old_is_dir)    # dossier peut-être à moitié retiré : le nouveau reste
         try:
-            if back and there:
+            if back and placed_it:
                 _rename_new(dst, new)        # l'ancien ne peut pas partir (lecture seule sur un NAS) : rien ne change
             if back:
                 _rename_new(aside, dst)
@@ -3398,12 +3438,15 @@ def _move_same_disk(src: str, dst: str, dest_dir: str, name: str, copier: "_Copi
                 return
         try:
             if answer:
-                dst = copier.move_onto(src, dst)
+                dst = copier.move_onto(src, dst, answer[2])
             else:
                 _rename_new(src, dst)
         except (FileExistsError, _Taken):
             again = 0
             continue                          # pris à l'instant : on repose la question
+        except _Changed as e:
+            again = e.args[1]                 # enregistré, échangé depuis la réponse : elle ne valait pas pour lui
+            continue
         except OSError as e:
             if e.errno == errno.EXDEV:
                 # même st_dev mais deux montages (bind, mergerfs) : copie puis suppression, comme GIO

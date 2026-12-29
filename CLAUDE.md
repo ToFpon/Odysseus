@@ -412,6 +412,12 @@ changer). TAR : retirer ou renommer un fichier dont un autre nom n'est qu'un lie
 Fichier ILLISIBLE à l'ajout ou à la mise à jour : refusé AVANT l'échange (`_adding`, `_Plan.still`). L'erreur était bien dite, mais
 l'ancienne version, seul exemplaire, avait déjà quitté l'archive (rapport de Codex ; `test_unreadable_replacement_keeps_the_old_one`,
 par `setpriv` : root passe outre les droits).
+CE QUI REMPLACE est comparé aux fichiers donnés (`_added`, `_Plan.fresh`, `_is_that`), avant l'échange : une archive valide, mais avec
+autre chose à la place de paie.txt, passait (rapport sur 75ef4a1 ; `test_valid_archive_with_the_wrong_file`). Fichier modifié pendant
+l'ajout, et l'ancienne version partirait : refusé, « Modifié depuis ». « Mettre à jour », « Rafraîchir » : lui, ou l'ancien resté.
+LIMITE : ZIP en AES à plusieurs mots de passe, la taille. PIÈGE : `read_blocks` ne lit que de vrais fichiers (fileno).
+NOMS D'UN TAR : les vrais (`_raw`) ; « image, retour à la ligne, 1 » et « image_1 », que 7-Zip écrit pareil, passaient pour deux versions
+du même (même rapport ; `test_two_names_that_7zip_writes_the_same`). Deux noms qui se confondent une fois écrits par lui : doute.
 Coût, 300 Mo : une demi-seconde en 7z et ZIP, quatre en TAR.
 CONTRÔLER, PUIS RETIRER, encore : `_standing` redemande ce qu'on a tiré d'un original avant CHAQUE retrait, plus une fois pour toutes les
 archives d'un lot (`leave`, `_remove_sources`). Comparer deux lectures : compter aussi les octets, la taille d'origine à l'appui
@@ -557,6 +563,14 @@ autre copie arrive au même endroit. `test_saved_after_the_answer`, `test_saved_
 Sur un disque d'ici, le noyau ne change d'heure que toutes les 4 à 10 ms : enregistré aussitôt après la question, un fichier paraissait
 d'avant elle, et partait (un essai sur cent ; `TICK_NS`, `test_saved_during_the_question`). Ce que nous avons posé nous-mêmes juste
 avant est reconnu à son état (`ours`). Un essai qui écrit ses fichiers à l'instant doit attendre 20 ms avant de lancer l'opération.
+Un DOSSIER posé par nous est reconnu à sa fiche (`_ident`), pas à son état, le même pour tous (`FOLDER`) : échangé contre un autre pendant
+la question, celui-ci partait tout entier (rapport de Codex sur 75ef4a1 ; `test_swapped_for_a_folder_like_ours`) ; NAS, clé, posé
+depuis la question : redemandé. Fichier à plusieurs noms (liens physiques) : son ctime compte, `test_dropped_with_another_name`.
+ENTRE LA RÉPONSE ET L'ÉCHANGE (même rapport ; `test_saved_between_the_answer_and_the_swap`) : trouver un nom libre, essayer la corbeille
+prennent du temps, et ce qu'on enregistrait alors partait, sans corbeille, pour de bon. `take_place(there=)` revérifie avant chaque
+geste, puis `_swap_into(there=)` échange (RENAME_EXCHANGE) et regarde ce qui est SORTI avant de le supprimer (`_came_out`) : un autre, tout
+est remis, et la question est reposée. Sans échange (SMB, NFS) : mis de côté, regardé, puis retiré. Tout code qui remplace après une
+question passe `there`. LIMITES : WebDAV et FTP, l'instant de la dernière requête ; à la corbeille, il s'y retrouve, et Ctrl+Z le sort.
 Ni pour ce que contient un dossier arrivé, ou touché, depuis (`entered` : dossier où l'on verse, y compris pendant sa propre
 question), ni pour ce qu'un autre met à la place d'un homonyme que nous venions de poser (`ours` : son état en le posant).
 Dossier d'arrivée ou de fusion échangé contre un autre entre deux de ses fichiers (`homes`) : tout s'arrête, et c'est dit (NAS :

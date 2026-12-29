@@ -657,6 +657,7 @@ class AllTest(_Quiet):
     que la question montrait. Avant la 2.9.18, un fichier emportait tout le DOSSIER du même nom, et un élément choisi
     l'autre, sans un mot ; sans corbeille (partage réseau), pour de bon."""
     WAYS = [{"move": move, "trash": trash} for move in (True, False) for trash in (True, False)]
+    slow = None
 
     def go(self, files: list, chosen: list, answers: list, move=True, trash=True, meanwhile=lambda: None, during=1,
            said=0) -> list:
@@ -673,7 +674,7 @@ class AllTest(_Quiet):
                 meanwhile()
             return answers[len(asked) - 1]
         self.w._ask_conflict = ask
-        with mock.patch.object(fileops, "_retire", fileops._retire if trash else lambda _place: False):
+        with mock.patch.object(fileops, "_retire", self.slow or (fileops._retire if trash else lambda _place: False)):
             self.w.run_transfer([f"{self.d}/{c}" for c in chosen], f"{self.d}/B", move=move)
         self.assertEqual(len(SAID), said, SAID)
         return asked
@@ -790,6 +791,74 @@ class AllTest(_Quiet):
                                 meanwhile=lambda: write(f"{self.d}/B/deux", "enregistré"))
                 self.assertEqual(asked, ["B/un", "B/deux"])
                 self.assertEqual(self.held("B/un", "B/deux", "B/trois"), ["A/un", "enregistré", "A/trois"])
+
+    def test_swapped_for_a_folder_like_ours(self):
+        """Deux dossiers posés par nous, puis deux fichiers du même nom ; pendant la question sur le premier, le second est échangé
+        contre un autre dossier, ou reçoit un document. Ils avaient le même « état » : il partait tout entier (rapport de Codex)."""
+        for how, swapped in itertools.product(self.WAYS, (True, False)):
+            def meanwhile():
+                time.sleep(0.02)
+                if swapped:
+                    os.rename(f"{self.d}/B/deux", f"{self.d}/parti")
+                    os.rename(f"{self.d}/X", f"{self.d}/B/deux")
+                else:
+                    write(f"{self.d}/B/deux/unique", "X/unique")
+            with self.subTest(swapped=swapped, **how):
+                asked = self.go(["A/note", "A/un/a", "A/deux/b", "C/un", "C/deux", "B/note", "X/unique"],
+                                ["A/note", "A/un", "A/deux", "C/un", "C/deux"],
+                                [("replace", True), ("replace", True), ("skip", False)], **how, meanwhile=meanwhile, during=2)
+                self.assertEqual((asked, self.held("B/un", "B/deux/unique")), (["B/note", "B/un", "B/deux"], ["C/un", "X/unique"]))
+
+    def test_saved_between_the_answer_and_the_swap(self):
+        """La réponse donnée, il faut encore trouver un nom libre, essayer la corbeille, échanger. Un document enregistré ou posé
+        pendant l'un de ces gestes partait, sans corbeille, pour de bon (rapport de Codex, 7 000 homonymes) ; il est montré."""
+        def saved():
+            write(f"{self.d}/B/doc", "enregistré depuis")
+
+        def other():
+            write(f"{self.d}/neuf", "enregistré depuis")
+            os.replace(f"{self.d}/neuf", f"{self.d}/B/doc")
+        when = {"nom": (fileops._Copier, "_free_name"), "corbeille": (fileops, "_retire"), "échange": (fileops, "_exchange")}
+        for how, step, act, folder in itertools.product(self.WAYS, when, (saved, other), (False, True)):
+            if step == "nom" and not how["move"] or step == "échange" and (how["trash"] or act is saved and not folder):
+                continue                                 # pas de nom à chercher ; pas d'échange ; `saved`, voir plus bas
+            place, name = when[step]
+            real, done = getattr(place, name), []
+
+            def slow(*args):
+                if not done and not folder:
+                    done.append(act())
+                elif not done:
+                    done.append(os.rename(f"{self.d}/B/doc", f"{self.d}/parti"))
+                    os.rename(f"{self.d}/X", f"{self.d}/B/doc")
+                return real(*args)
+            with self.subTest(step=step, act=act.__name__, folder=folder, **how):
+                old = ["B/doc/d"] if folder else ["B/doc"]
+                if step == "corbeille" and not how["trash"]:
+                    real, self.slow = (lambda _place: False), slow
+                with contextlib.nullcontext() if self.slow else mock.patch.object(place, name, slow):
+                    asked = self.go(["A/doc", *old, "X/unique"], ["A/doc"], [("replace", False), ("skip", False)], **how)
+                self.slow = None
+                if step == "corbeille" and how["trash"]:
+                    continue                             # il est à la corbeille, d'où Ctrl+Z le sort : rien de perdu
+                self.assertEqual((asked, bool(done)), (["B/doc"] * 2, True))
+                self.assertEqual(self.held("A/doc", "B/doc/unique" if folder else "B/doc"),
+                                 ["A/doc", "X/unique" if folder else "enregistré depuis"])
+                self.assertEqual(sorted(os.listdir(f"{self.d}/B")), ["doc"])
+
+    def test_dropped_with_another_name(self):
+        """Pendant la question, un document qui a aussi un autre nom ailleurs (lien physique) est posé, avec sa vieille date :
+        son ctime ne comptait pas, et il était remplacé sans être montré (rapport de Codex)."""
+        for how in self.WAYS:
+            def drop():
+                time.sleep(0.02)
+                os.utime(f"{self.d}/X", (1e9, 1e9))
+                os.link(f"{self.d}/X", f"{self.d}/Y")
+                os.replace(f"{self.d}/X", f"{self.d}/B/deux")
+            with self.subTest(**how):
+                asked = self.go(["A/un", "A/deux", "B/un", "B/deux", "X"], ["A/un", "A/deux"],
+                                [("replace", True), ("skip", False)], **how, meanwhile=drop)
+                self.assertEqual((asked, self.held("B/un", "B/deux")), (["B/un", "B/deux"], ["A/un", "X"]))
 
     def test_folder_arrived_after_the_answer(self):
         """« Remplacer » pour tous ; puis un autre dossier, rempli de longue date, prend la place de celui où l'on va verser :

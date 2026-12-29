@@ -1,5 +1,6 @@
 import contextlib
 import filecmp
+import itertools
 import os
 import shutil
 import stat
@@ -1102,6 +1103,67 @@ class AuditArchiveTest(unittest.TestCase):
                 found = [os.path.join(top, n) for top, _dirs, names in os.walk(dest) for n in names if n != "suite"]
                 self.assertEqual((job.state, len(found)), ("done", 1), job.error)
                 self.assertTrue(all(map(os.path.exists, parts)) or filecmp.cmp(doc, found[0], shallow=False))
+
+    def test_two_names_that_7zip_writes_the_same(self):
+        """« image, retour à la ligne, 1 », à trous, et « image_1 » : pris pour deux versions du même fichier, le premier ne comptait
+        plus ; 7-Zip le rendait faux, et l'archive partait (rapport de Codex)."""
+        with open(os.path.join(self.src, "image\n1"), "wb") as f:
+            f.truncate(3000000)
+            f.seek(2000000)
+            f.write(b"PRECIEUX")
+        for name, text in ("image_1", "ok"), ("suite", "suite " * 2000):
+            with open(os.path.join(self.src, name), "w") as f:
+                f.write(text)
+        for fmt, chunk in ("tar", 0), ("tar.gz", 0), ("tar", 9000):
+            with self.subTest(fmt=fmt, chunk=chunk):
+                out, dest = os.path.join(self.root, f"s{chunk}.{fmt}"), tempfile.mkdtemp(dir=self.root)
+                subprocess.run(["tar", "--format=pax", "-S", "-b1", "-caf", out, "image\n1", "image_1", "suite"], cwd=self.src, check=True)
+                parts = run(lambda j: tools.split_file(j, out, chunk, remove_original=True)) if chunk else [out]
+                with mock.patch.object(fileops, "throw", lambda _j, items: list(items)):
+                    job = Job("", lambda j: archive.extract(j, parts[0], archive.ExtractOptions(dest=dest, delete_after=True))).run_sync()
+                self.assertEqual((job.state, [p for p in parts if not os.path.exists(p)]), ("done", []), job.error)
+
+    def test_valid_archive_with_the_wrong_file(self):
+        """7-Zip rend une archive parfaitement valide, mais ce qui remplace paie.txt n'est pas ce qu'on lui a donné : elle prenait la
+        place de l'ancienne (rapport de Codex). Un fichier modifié pendant l'ajout : l'ancienne version reste aussi."""
+        folder, wrong, out = os.path.join(self.src, "Lot"), os.path.join(self.root, "faux", "Lot"), ""
+        os.makedirs(folder), os.makedirs(wrong)
+
+        def write(top, text, date=0):
+            with open(os.path.join(top, "paie.txt"), "w") as f:
+                f.write(text)
+            os.utime(os.path.join(top, "paie.txt"), (1e9 + date, 1e9 + date))
+
+        def update(mode):
+            return lambda j: archive.create(j, [folder], out, archive.CreateOptions(fmt=fmt, update_mode=mode))
+        ways = {"ajouter": lambda j: archive.add_to_archive(j, out, [folder]),
+                "ajouter dedans": lambda j: archive.add_to_archive(j, out, [os.path.join(folder, "paie.txt")], "Lot")} | {
+                    mode: update(mode) for mode in ("add", "update", "fresh", "sync")}
+        real = Job.run_tool
+        for fmt, (way, act), bad in itertools.product(("zip", "7z", "tar", "wim"), ways.items(), ("X", "X" * 1000, "", None)):
+            with self.subTest(fmt=fmt, way=way, bad=bad and len(bad)):
+                out = os.path.join(self.root, "sac." + fmt)
+                write(folder, "PRÉCIEUX")
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(out)
+                run(lambda j: archive.create(j, [folder], out, archive.CreateOptions(fmt=fmt)))
+                write(folder, "N" * 1000, 100)
+                write(wrong, bad or "", 100)
+                before = open(out, "rb").read()
+
+                def tool(job, argv, **kw):
+                    text = real(job, argv, **kw)
+                    new = next((a.split("!", 1)[1] for a in argv if a.startswith("-u") and "!" in a), "")
+                    if new and bad:
+                        os.remove(new)
+                        subprocess.run(["7z", "a", "-t" + fmt, new, "Lot"], cwd=os.path.dirname(wrong), check=True, stdout=subprocess.DEVNULL)
+                    elif new and bad is None:            # il écrivait dedans pendant que 7-Zip le lisait
+                        write(folder, "Z" * 1000, 200)
+                    return text
+                with mock.patch.object(Job, "run_tool", tool):
+                    job = Job("", act).run_sync()
+                now = open(out, "rb").read()
+                self.assertEqual((job.state, now == before), ("done", False) if bad == "" else ("failed", True), job.error)
 
     def test_unreadable_replacement_keeps_the_old_one(self):
         """Une nouvelle version illisible de paie.txt : l'ajout échouait, mais l'ancienne, seul exemplaire, avait déjà quitté l'archive
