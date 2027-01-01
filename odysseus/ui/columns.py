@@ -14,7 +14,10 @@ from typing import TYPE_CHECKING, Optional
 
 from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, Pango
 
+from .. import features
+from ..backend import folder_sort
 from ..backend.scanner import Rec
+from ..settings import settings
 from . import clipboard, icons
 from .common import SpringLoad, drop_locations, same_or_descendant, shown
 from .model import DirModel, Selection
@@ -29,6 +32,13 @@ COLUMN_MAX = 640
 ANCESTORS = 3      # colonnes d'ancêtres affichées en ouvrant un emplacement
 
 
+def _column_sort(path: str) -> tuple[str, bool]:
+    """Tri du dossier de la colonne (folder_sort, sinon tri par défaut) ; sans colonne Durée,
+    « duration » retombe sur le nom."""
+    key, rev = folder_sort.get(path) or (settings["sort_key"], settings["sort_reverse"])
+    return ("name" if key == "duration" else key), bool(rev)
+
+
 class MillerColumn(Gtk.Box):
     __gtype_name__ = "OdysseusMillerColumn"
 
@@ -39,8 +49,8 @@ class MillerColumn(Gtk.Box):
         self.width = width
         self.set_size_request(width, -1)
         self.model = DirModel()
-        self.model.sort_key = "name"
-        self.model.sort_reverse = False
+        self.model.sort_key, self.model.sort_reverse = _column_sort(path)
+        self.model.folders_first = settings["folders_first"]
         self.selection = Selection(self.model)
         self.model.selection = self.selection
         self.model.selection_update = self.preserve_selection
@@ -111,6 +121,15 @@ class MillerColumn(Gtk.Box):
         if state == "ready" and self._pending_select:
             name, self._pending_select = self._pending_select, None
             self.select_name(name, quiet=True)
+
+    def sync_sort(self) -> bool:
+        key, rev = _column_sort(self.path)
+        ff = settings["folders_first"]
+        if (key, rev, ff) == (self.model.sort_key, self.model.sort_reverse, self.model.folders_first):
+            return False
+        with self.preserve_selection(notify=False):
+            self.model.set_sort(key, rev, ff)
+        return True
 
     def select_name(self, name: str, quiet: bool = False):
         i = self.model.find_name(name)
@@ -199,8 +218,6 @@ class MillerColumn(Gtk.Box):
         icons.request_meta(rec, self.model)
         lbl.set_text(shown(rec.name))
         chev.set_visible(rec.is_dir)
-        from .. import features
-        from ..settings import settings
         dim_icon = dim_all = 1.0
         if rec.hidden and features.enabled("hidden_dim"):
             if settings["hidden_dim_mode"] == "all":
@@ -517,6 +534,7 @@ class MillerView(Gtk.ScrolledWindow):
     def open(self, path: str):
         """Affiche path et quelques ancêtres pour garder le contexte."""
         if self.columns and self.columns[-1].path == path:
+            self.set_focused(self.columns[-1])
             return
         for i, c in enumerate(self.columns):
             if c.path == path:
@@ -594,6 +612,7 @@ class MillerView(Gtk.ScrolledWindow):
         """Colonnes retirées : leurs dossiers cessent d'être surveillés (sinon chaque saut par la barre
         latérale laissait des moniteurs inotify vivants, retenus par leur propre rappel)."""
         self._pending_scroll = False
+        self.focused = None
         for c in self.columns:
             c.cancel_drops()
             c.model.cancel()
@@ -627,6 +646,14 @@ class MillerView(Gtk.ScrolledWindow):
         for c in self.columns:
             c.model.refresh_rows()
 
+    def sync_sort(self, place: Optional[str] = None) -> bool:
+        matched = False
+        for c in self.columns:
+            if place is None or c.path == place:
+                matched = True
+                c.sync_sort()
+        return matched
+
     # -- sélection ------------------------------------------------------------
     def column_selected(self, column: MillerColumn, recs):
         if recs is None:
@@ -641,6 +668,7 @@ class MillerView(Gtk.ScrolledWindow):
             if nxt < len(self.columns) and self.columns[nxt].path == rec.path:
                 return
         self._truncate_after(column)
+        focus_changed = self.focused is not column
         self.set_focused(column, notify=False)
         if rec is not None and rec.is_dir and rec.path:
             self._append(rec.path)
@@ -650,6 +678,8 @@ class MillerView(Gtk.ScrolledWindow):
             self.pane.columns_location(column.path)
         self.pane._update_floating()
         self.pane.emit("selection-changed")
+        if focus_changed:
+            self.pane.emit("sort-changed")
 
     def set_focused(self, column: MillerColumn, notify: bool = True):
         if self.focused is column:
@@ -661,6 +691,7 @@ class MillerView(Gtk.ScrolledWindow):
         if notify:
             self.pane._update_floating()
             self.pane.emit("selection-changed")
+            self.pane.emit("sort-changed")
 
     def focus_next(self, column: MillerColumn) -> bool:
         idx = self.columns.index(column)
