@@ -1915,7 +1915,7 @@ caractères (lintian).
   « Renommer » (`ask_name(title_of=)`) lit le titre de la vidéo / du morceau dans un fil (`batchrename.read_metadata`,
   mêmes filtres) et propose « Utiliser le titre : « X » » sous le champ (vrai bouton avec icône — plat, Tof ne le voyait qu'au survol —, extension gardée, « / »
   → « - ») ; rien si pas de titre digne ou si c'est déjà le nom. Testé : fin de `etiquettes_video`.
-- Métadonnées des photos (fonctionnalité `photo_metadata`, gir GExiv2 0.10 → gir1.2-gexiv2-0.10 en Recommends,
+- Métadonnées des photos (fonctionnalité `photo_metadata`, gir GExiv2 0.10, ou 0.16 depuis Ubuntu 26.10 — mêmes fonctions —, en Recommends,
   la bibliothèque de Nautilus et Shotwell) : clic droit → « Métadonnées des photos… » (`ui/photo_meta_dialog.py`,
   `backend/photometa.py`) — ce que la photo révèle (position, lieu, appareil, n° de série, date, auteur), retirer
   la position (`try_delete_gps_info` + lieux en clair XMP / IPTC : ville, pays, LocationCreated…), tout retirer

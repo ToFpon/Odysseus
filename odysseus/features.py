@@ -239,9 +239,12 @@ def present(name: str) -> bool:
     if name.startswith("lib:"):
         return bool(_lib_path(name))
     if name.startswith("gir:"):
+        if name == "gir:GExiv2":                # 0.10, ou 0.16 depuis Ubuntu 26.10
+            from .backend import photometa
+            return photometa.available()
         import gi
         try:
-            gi.require_version(name[4:], {"Poppler": "0.18", "Tracker": "3.0", "Tsparql": "3.0", "GExiv2": "0.10"}.get(name[4:], "1.0"))
+            gi.require_version(name[4:], {"Poppler": "0.18", "Tracker": "3.0", "Tsparql": "3.0"}.get(name[4:], "1.0"))
             return True
         except ValueError:
             return False
@@ -281,6 +284,8 @@ def packages_here(*packages) -> str:
     """Ces paquets (noms d'Ubuntu) tels qu'ils s'appellent ici, sans doublon."""
     arch = on_arch()
     names = [ARCH_NAMES.get(p, p) if arch else p for group in packages for p in group.split()]
+    if glob.glob("/usr/lib/*/libgexiv2-0.16.so*"):      # Ubuntu 26.10 et suivantes (Nautilus l'apporte)
+        names = [n.replace("gir1.2-gexiv2-0.10", "gir1.2-gexiv2-0.16") for n in names]
     return " ".join(dict.fromkeys(name for name in names if name))
 
 

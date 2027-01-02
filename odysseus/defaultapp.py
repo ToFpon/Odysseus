@@ -27,10 +27,15 @@ COMMAND = f"xdg-mime default {DESKTOP} {MIME}"
 
 def installed() -> bool:
     """Le fichier .desktop d'Odysseus est-il installé ? (pas lancé depuis les sources seulement)"""
+    return _find(DESKTOP) is not None
+
+
+def _find(desktop: str):
+    """Application installée, sinon None : PyGObject lève TypeError quand le constructeur de GIO rend NULL."""
     try:
-        return Gio.DesktopAppInfo.new(DESKTOP) is not None
+        return Gio.DesktopAppInfo.new(desktop)
     except (TypeError, GLib.Error):
-        return False
+        return None
 
 
 def is_default() -> bool:
@@ -42,12 +47,12 @@ def set_default(on: bool) -> bool:
     """Fait (ou défait) d'Odysseus le gestionnaire de fichiers par défaut. True si c'est fait."""
     try:
         if on:
-            app = Gio.DesktopAppInfo.new(DESKTOP)
+            app = _find(DESKTOP)
             if app is None:
                 return False
             app.set_as_default_for_type(MIME)
         else:
-            nautilus = Gio.DesktopAppInfo.new(NAUTILUS)
+            nautilus = _find(NAUTILUS)
             if nautilus is not None:
                 nautilus.set_as_default_for_type(MIME)
             else:

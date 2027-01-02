@@ -48,7 +48,13 @@ def supported(name: str) -> bool:
 
 def _gexiv2():
     import gi
-    gi.require_version("GExiv2", "0.10")
+    for version in ("0.10", "0.16"):        # 0.16 : Ubuntu 26.10 et suivantes, mêmes fonctions
+        try:
+            gi.require_version("GExiv2", version)
+            break
+        except ValueError:
+            if version == "0.16":
+                raise
     from gi.repository import GExiv2
     return GExiv2
 

@@ -87,7 +87,7 @@ done
 python3 -c "import cairo" 2>/dev/null || optional="$optional python3-cairo python3-gi-cairo"
 python3 -c "import mutagen" 2>/dev/null || optional="$optional python3-mutagen"     # étiquettes audio
 command -v mkvpropedit >/dev/null || optional="$optional mkvtoolnix"                  # étiquettes des MKV, sur place
-python3 -c "import gi; gi.require_version('GExiv2','0.10')" 2>/dev/null || optional="$optional gir1.2-gexiv2-0.10"   # métadonnées des photos
+python3 -c "import gi; gi.require_version('GExiv2','0.10')" 2>/dev/null || python3 -c "import gi; gi.require_version('GExiv2','0.16')" 2>/dev/null || optional="$optional gir1.2-gexiv2-0.10"   # métadonnées des photos
 python3 -c "import gi; gi.require_version('Poppler','0.18')" 2>/dev/null || optional="$optional gir1.2-poppler-0.18"
 # Favoris partagés avec Nautilus (base TinySPARQL)
 python3 -c "import gi; gi.require_version('Tracker','3.0')" 2>/dev/null || \

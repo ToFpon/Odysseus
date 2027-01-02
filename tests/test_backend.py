@@ -2207,6 +2207,32 @@ class DefaultAppAliasTest(unittest.TestCase):
             self.assertIn("text/plain=gedit.desktop", text)        # les autres types ne bougent pas
 
 
+class DefaultWithoutNautilusTest(unittest.TestCase):
+    """Nautilus pas installé (KDE…) : couper « Gestionnaire de fichiers par défaut » levait TypeError, rien n'était coupé."""
+
+    def test_off(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            apps = os.path.join(d, "share", "applications")
+            os.makedirs(apps)
+            code = ("from odysseus import defaultapp as a\n"
+                    "open(a.os_apps + '/' + a.DESKTOP, 'w').write('[Desktop Entry]\\nType=Application\\nName=O\\n"
+                    "Exec=true %U\\nMimeType=inode/directory;\\n')\n"
+                    "a.NAUTILUS = 'absent.desktop'\n"
+                    "print(a.set_default(True), a.is_default(), a.settings['dbus_file_manager'])\n"
+                    "print(a.set_default(False), a.settings['dbus_file_manager'])\n"
+                    "print(open(a.os_conf + '/mimeapps.list').read())\n").replace("a.os_apps", repr(apps)).replace(
+                        "a.os_conf", repr(os.path.join(d, "config")))
+            env = dict(os.environ, HOME=d, XDG_CONFIG_HOME=os.path.join(d, "config"), XDG_DATA_HOME=os.path.join(d, "share"),
+                       XDG_CURRENT_DESKTOP="KDE")
+            os.makedirs(os.path.join(d, "config"))
+            out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                                 cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            lines = out.stdout.splitlines()
+            self.assertEqual(lines[:2], ["True True True", "True False"], out.stderr[-500:])
+            self.assertNotIn("inode/directory", out.stdout)
+
+
 class KeepRestoreTest(unittest.TestCase):
     def test_restore_expected_version(self):
         from pathlib import Path
