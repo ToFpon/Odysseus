@@ -141,6 +141,10 @@ class MillerColumn(Gtk.Box):
         self._quiet = False
         self.list.scroll_to(i, Gtk.ListScrollFlags.NONE, None)
 
+    def scroll_to(self, pos: int):
+        if 0 <= pos < self.model.get_n_items():
+            self.list.scroll_to(pos, Gtk.ListScrollFlags.FOCUS, None)
+
     def selected_recs(self) -> list[Rec]:
         return self.model.selected_recs()
 
@@ -688,6 +692,8 @@ class MillerView(Gtk.ScrolledWindow):
             self.focused.remove_css_class("focused")
         self.focused = column
         column.add_css_class("focused")
+        if self.pane.type_ahead_active:
+            self.pane.type_ahead_cancel()
         if notify:
             self.pane._update_floating()
             self.pane.emit("selection-changed")

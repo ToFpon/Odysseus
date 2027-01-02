@@ -2355,6 +2355,10 @@ caractères (lintian).
   état (`Pane.current_sort`), et changer le tri passe par `preserve_selection` (`DirModel.resort` / `_update_rec`
   sous `selection_update`) pour conserver la sélection de chaque colonne sans fermer les colonnes à droite
   (`colonnes_tri` d'ui_smoke, `columns_sort_steps` d'ui_mouse).
+  Frappe (`type_ahead`) et aperçu rapide Sushi en colonnes : `Pane._ta_select`, `Pane.move_selection` et
+  `Pane.scroll_to` agissent sur `active_column` (`MillerColumn.scroll_to` avec `FOCUS`), changer de colonne active
+  annule la frappe en cours, et tomber sur un dossier avec `↑` / `↓` dans Sushi ouvre sa sous-colonne à droite sans
+  déplacer `active_column` (`colonnes_frappe_apercu` d'ui_smoke, `columns_type_ahead_steps` d'ui_mouse).
   F5 en liste et grille : utiliser aussi `keep_selection=True`. Mémoriser les noms affichés avant
   la lecture rétablissait une sélection abandonnée et sélectionnait tous les homonymes GIO. Garder
   la génération de cette lecture uniquement pour défiler vers la première ligne encore sélectionnée.

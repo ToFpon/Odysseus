@@ -691,6 +691,7 @@ def steps(win):
     yield from columns_multi_select_steps(win)
     yield from columns_dnd_steps(win)
     yield from columns_sort_steps(win)
+    yield from columns_type_ahead_steps(win)
 
 
 def properties_steps(win):
@@ -1174,6 +1175,84 @@ def columns_sort_steps(win):
           f"colonnes : cliquer dans la colonne enfant met le menu « Trier » sur son tri ({act_by.get_state().get_string()})")
     win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
     yield
+
+
+def columns_type_ahead_steps(win):
+    """Vue en colonnes : vraie frappe clavier (xdotool) avec le réglage type_ahead dans la colonne active,
+    flèche bas à partir de l'élément trouvé, et Entrée qui ouvre le fichier trouvé."""
+    from odysseus.settings import settings as _st
+    p = win.pane
+    _st["type_ahead"] = True
+    try:
+        p.open(os.path.join(D, "taper"))
+        yield
+        yield
+        win.activate_action("win.view-mode", GLib.Variant.new_string("columns"))
+        yield
+        yield
+        col = p.miller.active_column
+        cols_n = len(p.miller.columns)
+        px, py = label_point(win, col, "photo.jpg")
+        xdo("mousemove", px, py, "click", 1)
+        yield
+
+        sel = lambda: [r.name for r in p.selected_recs()]
+        xdo("type", "--delay", "80", "ze")
+        yield
+        check(sel() == ["zèbre.txt"] and not win.search_bar.get_search_mode()
+              and p.type_ahead_label.get_visible() and p.type_ahead_label.get_label() == "ze",
+              f"colonnes : taper « ze » sélectionne zèbre.txt sans filtrer ({sel()})")
+        yield
+        yield
+
+        # Dossier trouvé (« Projets ») : sa sous-colonne s'ouvre à droite, mais la colonne active reste ici ;
+        # Retour arrière + suite de la frappe permet d'aller sur « Prix.txt » au même niveau.
+        xdo("type", "--delay", "80", "pro")
+        yield
+        check(sel() == ["Projets"] and len(p.miller.columns) == cols_n + 1 and p.miller.active_column is col,
+              f"colonnes : taper « pro » ouvre la sous-colonne sans déplacer la colonne active ({sel()})")
+        xdo("key", "BackSpace", "BackSpace")
+        yield
+        xdo("type", "--delay", "80", "ri")
+        yield
+        check(sel() == ["Prix.txt"] and len(p.miller.columns) == cols_n,
+              f"colonnes : corriger vers « pri » sélectionne Prix.txt et referme la sous-colonne ({sel()})")
+        yield
+        yield
+
+        # Les flèches partent bien de la ligne trouvée (Gtk.ListScrollFlags.FOCUS).
+        xdo("type", "--delay", "80", "fa")
+        yield
+        names = [r.name for r in col.model.items]
+        found = sel()
+        xdo("key", "Down")
+        yield
+        want = names[names.index(found[0]) + 1] if found else None
+        check(found and sel() == [want],
+              f"colonnes : « fa » puis flèche bas part de l'élément trouvé ({found} → {sel()})")
+        yield
+        yield
+
+        # Entrée ouvre le fichier sélectionné par la frappe.
+        p.open(os.path.join(D, "videos"))
+        yield
+        yield
+        col_v = p.miller.active_column
+        vx, vy = label_point(win, col_v, "Clip (1).mp4")
+        xdo("mousemove", vx, vy, "click", 1)
+        yield
+        open(PLAYER_LOG, "w").close()
+        xdo("type", "--delay", "80", "clip (3)")
+        yield
+        xdo("key", "Return")
+        yield
+        yield
+        runs = open(PLAYER_LOG).read().splitlines()
+        check(runs == ["Clip (3).mp4|"], f"colonnes : taper puis Entrée ouvre le fichier trouvé ({runs})")
+    finally:
+        _st["type_ahead"] = False
+        win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
+        yield
 
 
 def on_window(_a, win):
