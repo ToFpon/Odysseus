@@ -1,7 +1,7 @@
 #!/bin/sh
 # Publie sur le PPA la version indiquée en tête de debian/changelog, pour chaque version d'Ubuntu :
-# noble (24.04, Zorin OS 18) telle qu'écrite dans le changelog, puis resolute (26.04) avec la même
-# entrée renommée « X~resolute1 » (le paquet est le même : Python, architecture « all »).
+# noble (24.04, Zorin OS 18) telle qu'écrite dans le changelog, puis resolute (26.04) et stonking
+# (26.10), même entrée renommée « X~resolute1 », « X~stonking1 » (le paquet est le même : Python, architecture « all »).
 #   tools/ppa.sh           construit les paquets source, les signe et les envoie sur ppa:nourpon/odysseus
 #   tools/ppa.sh --build   construit et signe seulement (rien n'est envoyé)
 #
@@ -14,7 +14,7 @@
 # Puis le site (tools/site.sh, pages perso Free par FTP, identifiants dans ~/.netrc).
 set -e
 PPA="ppa:nourpon/odysseus"
-SERIES="noble resolute"            # la première est celle du changelog
+SERIES="noble resolute stonking"            # la première est celle du changelog
 cd "$(dirname "$0")/.."
 if [ -n "$(git status --porcelain)" ]; then
     echo "Des modifications ne sont pas commitées : le paquet doit correspondre au dépôt."

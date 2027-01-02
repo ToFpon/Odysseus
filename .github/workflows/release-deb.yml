@@ -68,7 +68,7 @@ jobs:
           items = [li.text.strip() for li in rel.iter("li")] if rel is not None else []
           print("\n".join(f"- {t}" for t in items) or f"Odysseus {base}")
           print()
-          print("**Ubuntu 24.04 / 26.04, Zorin OS 18, Linux Mint 22:** prefer the PPA, updates then come "
+          print("**Ubuntu 24.04 / 26.04 / 26.10, Zorin OS 18, Linux Mint 22:** prefer the PPA, updates then come "
                 "with the system's:")
           print("```\nsudo add-apt-repository ppa:nourpon/odysseus\nsudo apt update && sudo apt install odysseus\n```")
           print("**Other Debian-based distributions (Debian 13…):** download the .deb below, then:")
