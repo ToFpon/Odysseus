@@ -1047,6 +1047,7 @@ class Pane(Gtk.Box):
                                     or (not self.model.all and not self.model.loading)):
             # en quittant les colonnes : le modèle n'a pas suivi leurs dossiers (seul son nom changeait),
             # la liste montrait l'ancien dossier sous le nom du nouveau
+            self._take_place_sort()
             self.model.load(self.location)
         self._show_content()
         GLib.idle_add(self.focus_view)
@@ -1338,30 +1339,43 @@ class Pane(Gtk.Box):
     # -- tri propre à chaque dossier, comme Nautilus (backend/folder_sort.py) --------------------
     def sort_place(self) -> Optional[str]:
         """Clé sous laquelle le tri de l'emplacement affiché est enregistré (None : pas enregistré)."""
-        if self.mode in ("fs", "trash", "remote", "starred"):
+        if self.mode == "fs":
+            if self.view_mode == "columns" and self.miller is not None:
+                return self.miller.current_dir() or self.location
+            return self.location
+        if self.mode in ("trash", "remote", "starred"):
             return self.location
         if self.mode == "archive":
             return f"archive:{self.archive_path}/{self.inner}"
         return None                      # recherche : tri du dossier de départ, non enregistré
 
-    def place_sort(self) -> tuple[str, bool]:
-        place = self.sort_place()
+    def place_sort(self, place: Optional[str] = None) -> tuple[str, bool]:
+        if place is None:
+            place = self.sort_place()
         saved = folder_sort.get(place) if place else None
         if saved is None and self.mode == "trash":
             return ("date", True)          # comme Nautilus : les derniers mis à la corbeille d'abord
         return saved or (settings["sort_key"], settings["sort_reverse"])
 
+    def current_sort(self) -> tuple[str, bool]:
+        if self.view_mode == "columns" and self.miller is not None and self.mode == "fs":
+            col = self.miller.active_column
+            if col is not None:
+                return col.model.sort_key, col.model.sort_reverse
+        return self.model.sort_key, self.model.sort_reverse
+
     def _take_place_sort(self):
         """Avant de charger un emplacement : son tri, sans retrier l'ancien contenu."""
-        self.model.sort_key, self.model.sort_reverse = self.place_sort()
+        place = self.location if self.mode == "fs" else self.sort_place()
+        self.model.sort_key, self.model.sort_reverse = self.place_sort(place)
         self.list_view.sync_sort()
         self.emit("sort-changed")
 
     def set_sort(self, key: str, reverse: bool):
         """Tri choisi (menu, en-tête de colonne) : pour ce dossier seulement, comme dans Nautilus."""
-        if key == self.model.sort_key and reverse == self.model.sort_reverse:
-            return
         place = self.sort_place()
+        if (key, reverse) == self.current_sort() and (not place or (key, reverse) == self.place_sort(place)):
+            return
         if place:
             folder_sort.save(place, key, reverse)       # chaque panneau qui l'affiche suit (_on_folder_sort)
         else:
@@ -1374,8 +1388,18 @@ class Pane(Gtk.Box):
         self.emit("sort-changed")
 
     def _on_folder_sort(self, place: str, key: str, reverse: bool):
-        if place == self.sort_place():
-            self._resort(key, reverse)
+        in_columns = self.miller is not None and self.view_mode == "columns" and self.mode == "fs"
+        matched_col = self.miller.sync_sort(place) if in_columns else False
+        target = self.location if self.mode == "fs" else self.sort_place()
+        if place == target:
+            if in_columns:
+                self.model.sort_key, self.model.sort_reverse = key, reverse
+                self.list_view.sync_sort()
+            else:
+                self._resort(key, reverse)
+                return
+        if matched_col:
+            self.emit("sort-changed")
 
     # -- colonnes de la vue en liste (sélecteur « Colonnes visibles », comme Nautilus 46) ----------
     def column_place(self) -> Optional[str]:
@@ -1412,9 +1436,19 @@ class Pane(Gtk.Box):
                 self.miller.set_show_hidden(value)
             self._update_state()
         elif key == "folders_first":
-            self.model.set_sort(self.model.sort_key, self.model.sort_reverse, value)
+            self.model.folders_first = value
+            if self.miller is not None and self.view_mode == "columns" and self.mode == "fs":
+                self.miller.sync_sort()
+            else:
+                self.model.set_sort(self.model.sort_key, self.model.sort_reverse, value)
         elif key in ("sort_key", "sort_reverse") and self.mode != "search":
-            self._resort(*self.place_sort())         # tri par défaut changé : dossiers sans tri à eux
+            if self.miller is not None and self.view_mode == "columns" and self.mode == "fs":
+                self.miller.sync_sort()
+                self.model.sort_key, self.model.sort_reverse = self.place_sort(self.location)
+                self.list_view.sync_sort()
+                self.emit("sort-changed")
+            else:
+                self._resort(*self.place_sort())         # tri par défaut changé : dossiers sans tri à eux
         elif key in ("list_zoom", "grid_zoom"):
             self.list_view.apply_zoom()
             self.refresh_rows()

@@ -2350,6 +2350,11 @@ caractères (lintian).
   `MillerColumn` (`.miller-column.drop-hover`) ; glisser un élément non sélectionné depuis une colonne parente
   garde sa sélection pour ne pas refermer les colonnes à droite, et un dossier ne peut être déposé ni sur
   lui-même ni dans une de ses sous-colonnes (`colonnes_glisser_deposer` d'ui_smoke, `columns_dnd_steps` d'ui_mouse).
+  Tri en colonnes : chaque `MillerColumn` suit le tri de son propre dossier (`folder_sort`, sinon le défaut des
+  Préférences, « duration » retombant sur « name ») ; le menu « Trier » agit sur `active_column` et affiche son
+  état (`Pane.current_sort`), et changer le tri passe par `preserve_selection` (`DirModel.resort` / `_update_rec`
+  sous `selection_update`) pour conserver la sélection de chaque colonne sans fermer les colonnes à droite
+  (`colonnes_tri` d'ui_smoke, `columns_sort_steps` d'ui_mouse).
   F5 en liste et grille : utiliser aussi `keep_selection=True`. Mémoriser les noms affichés avant
   la lecture rétablissait une sélection abandonnée et sélectionnait tous les homonymes GIO. Garder
   la génération de cette lecture uniquement pour défiler vers la première ligne encore sélectionnée.

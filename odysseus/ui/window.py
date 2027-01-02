@@ -404,15 +404,15 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
 
     def _sync_sort_actions(self):
         """Menus « Trier » : le tri du dossier du panneau actif (chaque dossier a le sien)."""
-        model = self.pane.model if self.pane is not None else None
-        if model is None:
+        if self.pane is None:
             return
+        key, rev = self.pane.current_sort()
         a = self.lookup_action("sort-by")
         if a:
-            a.set_state(GLib.Variant.new_string(model.sort_key))
+            a.set_state(GLib.Variant.new_string(key))
         a = self.lookup_action("sort-reverse")
         if a:
-            a.set_state(GLib.Variant.new_boolean(model.sort_reverse))
+            a.set_state(GLib.Variant.new_boolean(rev))
 
     def update_pane_pathbar(self, pane: Pane):
         bar = getattr(pane, "pathbar", None)
@@ -817,9 +817,9 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             self._add(name, cb)
         self._add_stateful("view-mode", GLib.Variant.new_string(settings["view_mode"]), self._set_view_mode)
         self._add_stateful("sort-by", GLib.Variant.new_string(settings["sort_key"]),
-                           lambda v: self.pane.set_sort(v.get_string(), self.pane.model.sort_reverse))
+                           lambda v: self.pane.set_sort(v.get_string(), self.pane.current_sort()[1]))
         self._add_toggle("sort-reverse", settings["sort_reverse"],
-                         lambda v: self.pane.set_sort(self.pane.model.sort_key, v))
+                         lambda v: self.pane.set_sort(self.pane.current_sort()[0], v))
         self._add_toggle("show-hidden", settings["show_hidden"], lambda v: settings.__setitem__("show_hidden", v))
         self._add_toggle("dual", False, self._set_dual)
         self._add_toggle("preview", settings["preview_visible"] and features.enabled("preview"), self.set_preview)

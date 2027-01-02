@@ -7331,6 +7331,134 @@ def operation_interrompue(win):
         shutil.rmtree(d, ignore_errors=True)
 
 
+@step
+def colonnes_tri(win):
+    """Vue en colonnes : chaque colonne suit le tri de son propre dossier (folder_sort) puis le défaut
+    des Préférences (« duration » retombant sur « name »), le menu « Trier » agit sur la colonne active
+    et reflète son état, et changer le tri conserve la sélection de chaque colonne sans fermer les
+    colonnes à droite."""
+    from odysseus.backend import folder_sort
+    from odysseus.ui.window import MainWindow
+    base = os.path.join(TMP, "col-tri")
+    sub_a = os.path.join(base, "alpha")
+    sub_z = os.path.join(base, "zoulou")
+    sub_in = os.path.join(sub_a, "dedans")
+    os.makedirs(sub_in, exist_ok=True)
+    os.makedirs(sub_z, exist_ok=True)
+    petit = os.path.join(base, "petit.txt")
+    grand = os.path.join(base, "grand.txt")
+    with open(petit, "wb") as f:
+        f.write(b"x" * 10)
+    with open(grand, "wb") as f:
+        f.write(b"x" * 5000)
+    os.utime(petit, (1_700_000_100, 1_700_000_100))
+    os.utime(grand, (1_700_000_900, 1_700_000_900))
+    lourd = os.path.join(sub_a, "a_lourd.bin")
+    leger = os.path.join(sub_a, "b_leger.txt")
+    with open(lourd, "wb") as f:
+        f.write(b"x" * 8000)
+    with open(leger, "wb") as f:
+        f.write(b"x" * 20)
+    for idx, n in enumerate(("un.ogg", "deux.ogg")):
+        p_z = os.path.join(sub_z, n)
+        open(p_z, "w").close()
+        os.utime(p_z, (1_700_000_300 + idx, 1_700_000_300 + idx))
+    os.utime(sub_z, (1_700_000_200, 1_700_000_200))
+    os.utime(sub_a, (1_700_000_800, 1_700_000_800))
+
+    folder_sort.save(base, "size", True)
+    folder_sort.save(sub_z, "duration", True)
+    w2 = MainWindow(win.get_application(), sub_a)
+    w2.present()
+    yield pump(0.4)
+    try:
+        p = w2.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: (p.miller is not None and len(p.miller.columns) >= 2
+                                     and all(not c.model.loading for c in p.miller.columns)
+                                     and len(p.miller.columns[-1].model.items) == 3))
+        yield pump(0.2)
+        col_base = p.miller.columns[-2]
+        col_alpha = p.miller.columns[-1]
+        cols_n = len(p.miller.columns)
+        act_by = w2.lookup_action("sort-by")
+        act_rev = w2.lookup_action("sort-reverse")
+        menu_state = lambda: (act_by.get_state().get_string(), act_rev.get_state().get_boolean())
+
+        # 1. Chaque colonne suit le tri de son dossier, sinon le défaut ; le menu montre la colonne active.
+        check([r.name for r in col_base.model.items] == ["zoulou", "alpha", "grand.txt", "petit.txt"]
+              and [r.name for r in col_alpha.model.items] == ["dedans", "a_lourd.bin", "b_leger.txt"]
+              and menu_state() == ("name", False),
+              f"colonnes : tri propre à chaque colonne dès l'ouverture ({[r.name for r in col_base.model.items]})")
+
+        # 2. Changer de colonne active met à jour l'état du menu « Trier ».
+        col_alpha.model.select_names(["a_lourd.bin", "b_leger.txt"])
+        p.miller.focus_previous(col_alpha)
+        yield pump(0.2)
+        check(p.miller.active_column is col_base and menu_state() == ("size", True),
+              f"colonnes : ← met le menu « Trier » à l'état de la colonne active ({menu_state()})")
+
+        # 3. Trier la colonne parente active ne ferme pas les colonnes à droite et garde toutes les sélections.
+        w2.activate_action("win.sort-by", GLib.Variant.new_string("date"))
+        w2.activate_action("win.sort-reverse", None)
+        yield pump(0.2)
+        check(folder_sort.get(base) == ("date", False) and folder_sort.get(sub_a) is None
+              and menu_state() == ("date", False)
+              and [r.name for r in col_base.model.items] == ["zoulou", "alpha", "petit.txt", "grand.txt"]
+              and [r.name for r in col_base.selected_recs()] == ["alpha"]
+              and len(p.miller.columns) == cols_n and p.miller.columns[-1] is col_alpha
+              and [r.name for r in col_alpha.selected_recs()] == ["a_lourd.bin", "b_leger.txt"],
+              f"colonnes : trier un parent garde sa sélection et les colonnes à droite ({[r.name for r in col_base.model.items]})")
+
+        # 4. Réglages par défaut (sort_key, folders_first) suivis en direct par les colonnes sans tri propre.
+        p.miller.set_focused(col_alpha)
+        settings["sort_key"] = "size"
+        yield pump(0.2)
+        by_size_ok = ([r.name for r in col_alpha.model.items] == ["dedans", "b_leger.txt", "a_lourd.bin"]
+                      and [r.name for r in col_alpha.selected_recs()] == ["b_leger.txt", "a_lourd.bin"]
+                      and col_base.model.sort_key == "date" and menu_state() == ("size", False))
+        settings["sort_key"] = "name"
+        settings["folders_first"] = False
+        yield pump(0.2)
+        check(by_size_ok
+              and [r.name for r in col_alpha.model.items] == ["a_lourd.bin", "b_leger.txt", "dedans"]
+              and [r.name for r in col_base.model.items] == ["petit.txt", "zoulou", "alpha", "grand.txt"]
+              and len(p.miller.columns) == cols_n and p.miller.columns[-1] is col_alpha
+              and [r.name for r in col_base.selected_recs()] == ["alpha"],
+              f"colonnes : tri par défaut et dossiers en premier suivis en direct ({[r.name for r in col_alpha.model.items]})")
+        settings["folders_first"] = True
+        yield pump(0.2)
+
+        # 5. Surveillance (date modifiée dans le parent trié par date) : pas de fermeture des colonnes enfants.
+        os.utime(sub_z, (1_700_001_500, 1_700_001_500))
+        yield Wait(5, until=lambda: [r.name for r in col_base.model.items[:2]] == ["alpha", "zoulou"])
+        check(len(p.miller.columns) == cols_n and p.miller.active_column is col_alpha
+              and [r.name for r in col_alpha.selected_recs()] == ["a_lourd.bin", "b_leger.txt"],
+              "colonnes : mise à jour de date dans un parent trié par date sans fermer l'enfant")
+
+        # 6. « duration » retombe sur « name » en colonnes sans écraser le choix enregistré pour la vue liste.
+        col_base.select_name("zoulou")
+        yield Wait(5, until=lambda: p.miller.columns[-1].path == sub_z and not p.miller.columns[-1].model.loading)
+        col_z = p.miller.columns[-1]
+        p.miller.set_focused(col_z)
+        yield pump(0.2)
+        check(col_z.model.sort_key == "name" and col_z.model.sort_reverse and menu_state() == ("name", True)
+              and [r.name for r in col_z.model.items] == ["un.ogg", "deux.ogg"]
+              and folder_sort.get(sub_z) == ("duration", True),
+              f"colonnes : « duration » retombe sur le nom en gardant l'ordre inverse ({menu_state()})")
+        p.set_view_mode("list", save=False)
+        yield Wait(5, until=lambda: not p.model.loading)
+        check(p.model.sort_key == "duration" and p.model.sort_reverse,
+              f"colonnes → liste : le tri « duration » du dossier est retrouvé ({p.current_sort()})")
+    finally:
+        settings["folders_first"] = True
+        settings["sort_key"] = "name"
+        settings["sort_reverse"] = False
+        w2.close()
+        yield pump(0.3)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")
