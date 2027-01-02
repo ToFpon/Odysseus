@@ -7529,6 +7529,21 @@ def colonnes_frappe_apercu(win):
         yield pump(0.1)
         settings["type_ahead"] = False
 
+        # Coller dans une sous-colonne un fichier du dossier de départ : le modèle caché du panneau le connaît, à un
+        # rang qui n'est pas le sien ici. La colonne active ne doit ni défiler ni changer de ligne au clavier.
+        sub = p.miller.columns[-1]
+        p.miller.focus_next(col)
+        yield pump(0.2)
+        moved = []
+        sub.scroll_to = lambda i: moved.append(i)
+        check(p.model.find_name("b_un.txt") >= 0 and p.miller.active_column is sub, "colonnes : modèle caché ailleurs")
+        p.select_names(["b_un.txt"])
+        yield pump(0.2)
+        check(not moved, f"colonnes : un rang du modèle caché ne déplace pas la colonne active ({moved})")
+        del sub.scroll_to
+        p.miller.focus_previous(sub)
+        yield pump(0.1)
+
         # 2. Aperçu rapide (Espace → Sushi) : ↑ / ↓ parcourent la colonne active ; tomber sur un dossier ouvre
         # sa colonne à droite mais garde la colonne active pour que le pas suivant continue au même niveau.
         if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):

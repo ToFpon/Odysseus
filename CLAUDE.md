@@ -2359,6 +2359,8 @@ caractères (lintian).
   `Pane.scroll_to` agissent sur `active_column` (`MillerColumn.scroll_to` avec `FOCUS`), changer de colonne active
   annule la frappe en cours, et tomber sur un dossier avec `↑` / `↓` dans Sushi ouvre sa sous-colonne à droite sans
   déplacer `active_column` (`colonnes_frappe_apercu` d'ui_smoke, `columns_type_ahead_steps` d'ui_mouse).
+  `Pane.scroll_to(rang, modèle)` : toujours dire de QUEL modèle est le rang. En colonnes, `self.model` est caché et garde
+  souvent un autre dossier : coller « f40.txt » faisait sauter la colonne active sur « s40.txt » (même étape).
   F5 en liste et grille : utiliser aussi `keep_selection=True`. Mémoriser les noms affichés avant
   la lecture rétablissait une sélection abandonnée et sélectionnait tous les homonymes GIO. Garder
   la génération de cette lecture uniquement pour défiler vers la première ligne encore sélectionnée.

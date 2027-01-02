@@ -1568,7 +1568,7 @@ class Pane(Gtk.Box):
         (self.type_ahead_label.remove_css_class if found >= 0 else self.type_ahead_label.add_css_class)("error")
         if found >= 0 and model.selection:
             model.selection.set_selection(Gtk.Bitset.new_range(found, 1), Gtk.Bitset.new_range(0, len(items)))
-            self.scroll_to(found)
+            self.scroll_to(found, model)
 
     def move_selection(self, direction: str):
         """Sélection d'un cran (aperçu rapide : flèches tapées dans Sushi). En grille, haut / bas
@@ -1588,7 +1588,7 @@ class Pane(Gtk.Box):
         else:
             pos = 0 if direction in ("down", "right") else len(items) - 1
         model.selection.set_selection(Gtk.Bitset.new_range(pos, 1), Gtk.Bitset.new_range(0, len(items)))
-        self.scroll_to(pos)
+        self.scroll_to(pos, model)
 
     def select_best(self, query: str):
         """Recherche : comme Nautilus, le meilleur résultat est sélectionné, Entrée l'ouvre. Nom
@@ -1688,15 +1688,14 @@ class Pane(Gtk.Box):
         GLib.idle_add(put)
         GLib.timeout_add(120, put)
 
-    def scroll_to(self, pos: int):
-        if self.view_mode == "columns" and self.miller is not None and self.mode == "fs":
-            target = self.miller.active_column
-            model = target.model if target is not None else None
-        else:
-            target = self.active_view
-            model = self.model
-        if target is None or model is None or not hasattr(target, "scroll_to"):
+    def scroll_to(self, pos: int, model: Optional[DirModel] = None):
+        """`pos` est un rang dans `model` (self.model par défaut). En colonnes, self.model est caché et garde
+        souvent un autre dossier : son rang mènerait à un autre fichier dans la colonne active."""
+        model = self.model if model is None else model      # un modèle vide est « faux »
+        if model is not self._active_model():
             return
+        columns = self.view_mode == "columns" and self.miller is not None and self.mode == "fs"
+        target = self.miller.active_column if columns else self.active_view
         # position résolue AU MOMENT de l'idle : un lot de recherche ou une ligne insérée entre-temps
         # faisait défiler vers un autre élément
         items = model.items
