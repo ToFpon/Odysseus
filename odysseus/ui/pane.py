@@ -578,6 +578,8 @@ class Pane(Gtk.Box):
 
     def open(self, location: str, push: bool = True, select: Optional[list] = None) -> bool:
         """Ouvre un emplacement : dossier, URI GIO, archive, ou fichier (son dossier, fichier sélectionné)."""
+        if self.type_ahead_active:
+            self.type_ahead_cancel()
         loc = os.path.expanduser(location.strip())
         self._scroll_after = None           # posé par _go APRÈS l'ouverture (Précédent / Suivant seulement)
         self._gone = []                     # pareil, par _on_gone
@@ -1031,6 +1033,8 @@ class Pane(Gtk.Box):
             if not features.enabled("column_view"):
                 mode = "list"
         leaving_columns = self.view_mode == "columns" and mode != "columns"
+        if mode != self.view_mode and self.type_ahead_active:
+            self.type_ahead_cancel()
         self.view_mode = mode
         if save and settings["folder_view"] and self.mode == "fs":
             if mode in folder_view.MODES:
@@ -1544,33 +1548,46 @@ class Pane(Gtk.Box):
         self.type_ahead_cancel()
         return False
 
+    def _active_model(self) -> Optional[DirModel]:
+        if self.view_mode == "columns" and self.miller is not None and self.mode == "fs":
+            col = self.miller.active_column
+            return col.model if col is not None else None
+        return self.model
+
     def _ta_select(self):
+        model = self._active_model()
+        if model is None:
+            return
         needle = fold(self._ta_text)
-        items = self.model.items
-        folded = self.model.folded
+        items = model.items
+        folded = model.folded
         found = next((i for i, r in enumerate(items) if folded(r).startswith(needle)), -1)
         self.type_ahead_label.set_label(self._ta_text)
         self.type_ahead_label.set_visible(True)
         # rien ne commence ainsi : l'encart le signale, la sélection ne bouge pas
         (self.type_ahead_label.remove_css_class if found >= 0 else self.type_ahead_label.add_css_class)("error")
-        if found >= 0 and self.model.selection:
-            self.model.selection.set_selection(Gtk.Bitset.new_range(found, 1), Gtk.Bitset.new_range(0, len(items)))
+        if found >= 0 and model.selection:
+            model.selection.set_selection(Gtk.Bitset.new_range(found, 1), Gtk.Bitset.new_range(0, len(items)))
             self.scroll_to(found)
 
     def move_selection(self, direction: str):
         """Sélection d'un cran (aperçu rapide : flèches tapées dans Sushi). En grille, haut / bas
-        sautent d'une rangée."""
-        items = self.model.items
-        if not items or not self.model.selection or self.view_mode == "columns":
+        sautent d'une rangée ; en colonnes, on reste dans la colonne active."""
+        model = self._active_model()
+        items = model.items if model is not None else []
+        if not items or not model.selection:
             return
-        sel = self.model.selection.get_selection()
-        pos = sel.get_nth(0) if sel.get_size() else 0
-        step = 1
-        if direction in ("up", "down") and self.view_mode == "grid":
-            step = max(1, self.grid_view.view.get_max_columns())
-        pos += step if direction in ("down", "right") else -step
-        pos = max(0, min(len(items) - 1, pos))
-        self.model.selection.set_selection(Gtk.Bitset.new_range(pos, 1), Gtk.Bitset.new_range(0, len(items)))
+        sel = model.selection.get_selection()
+        if sel.get_size():
+            pos = sel.get_nth(0)
+            step = 1
+            if direction in ("up", "down") and self.view_mode == "grid":
+                step = max(1, self.grid_view.view.get_max_columns())
+            pos += step if direction in ("down", "right") else -step
+            pos = max(0, min(len(items) - 1, pos))
+        else:
+            pos = 0 if direction in ("down", "right") else len(items) - 1
+        model.selection.set_selection(Gtk.Bitset.new_range(pos, 1), Gtk.Bitset.new_range(0, len(items)))
         self.scroll_to(pos)
 
     def select_best(self, query: str):
@@ -1672,18 +1689,23 @@ class Pane(Gtk.Box):
         GLib.timeout_add(120, put)
 
     def scroll_to(self, pos: int):
-        v = self.active_view
-        if not hasattr(v, "scroll_to"):
+        if self.view_mode == "columns" and self.miller is not None and self.mode == "fs":
+            target = self.miller.active_column
+            model = target.model if target is not None else None
+        else:
+            target = self.active_view
+            model = self.model
+        if target is None or model is None or not hasattr(target, "scroll_to"):
             return
         # position résolue AU MOMENT de l'idle : un lot de recherche ou une ligne insérée entre-temps
         # faisait défiler vers un autre élément
-        items = self.model.items
+        items = model.items
         rec = items[pos] if 0 <= pos < len(items) else None
 
         def go():
-            if v.get_root() is not None:
-                i = self.model.index_of(rec) if rec is not None else -1
-                v.scroll_to(i if i >= 0 else pos)
+            if target.get_root() is not None:
+                i = model.index_of(rec) if rec is not None else -1
+                target.scroll_to(i if i >= 0 else pos)
             return False
         GLib.idle_add(go)
 

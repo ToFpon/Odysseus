@@ -918,7 +918,7 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         focus = self.get_focus()
         # seulement dans la vue des fichiers : pas dans un champ, un menu, la barre latérale…
         if p is None or not (p.lost_focus(focus) or focus.is_ancestor(p) and not isinstance(focus, Gtk.Editable)) \
-                or p.mode not in ("fs", "search", "starred", "trash", "remote", "archive") or p.view_mode == "columns":
+                or p.mode not in ("fs", "search", "starred", "trash", "remote", "archive"):
             return False
         if p.type_ahead_active and keyval == Gdk.KEY_Escape:
             p.type_ahead_cancel()
@@ -935,7 +935,10 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
             return False
         if ch == "/" or (ch == "~" and not p.type_ahead_active):
             return False                    # raccourcis « saisir un emplacement » (/, ~) gardés
-        if focus is None or not focus.is_ancestor(p.active_view):
+        target = (p.miller.active_column.list
+                  if p.view_mode == "columns" and p.miller is not None and p.mode == "fs" and p.miller.active_column
+                  else p.active_view)
+        if focus is None or (focus is not target and not focus.is_ancestor(target)):
             # focus resté ailleurs dans le panneau (ligne d'une page Autres emplacements devenue
             # invisible…) : Entrée l'aurait réactivée au lieu d'ouvrir l'élément trouvé
             p.focus_view()
@@ -955,8 +958,10 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         sel = p.selected_recs()
         if not sel:
             return False
+        uri = sel[0].gfile.get_uri()
+        self._quick_look_uri = uri
         sushi.previewer.on_selection_event = self._on_quick_look_move
-        sushi.previewer.show(self, sel[0].gfile.get_uri(), True)
+        sushi.previewer.show(self, uri, True)
         return True
 
     def _quick_look_follow(self, pane):
@@ -964,9 +969,15 @@ class MainWindow(FileActions, ArchiveActions, ToolActions, Adw.ApplicationWindow
         SelectionEvent) ou resté dans Odysseus (Sushi ne prend pas toujours le focus sous X11)."""
         if not features.enabled("quick_look") or sushi.previewer.owner is not self:
             return
+        if not sushi.previewer.visible():
+            self._quick_look_uri = None
+            return
         sel = pane.selected_recs()
-        if sel and sushi.previewer.visible():
-            sushi.previewer.show(self, sel[0].gfile.get_uri(), False)
+        if sel:
+            uri = sel[0].gfile.get_uri()
+            if uri != getattr(self, "_quick_look_uri", None):
+                self._quick_look_uri = uri
+                sushi.previewer.show(self, uri, False)
 
     def _on_quick_look_move(self, direction: int):
         """Flèches tapées dans Sushi (GtkDirectionType) : la sélection d'Odysseus avance ou recule."""

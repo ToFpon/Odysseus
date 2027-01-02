@@ -7459,6 +7459,148 @@ def colonnes_tri(win):
         shutil.rmtree(base, ignore_errors=True)
 
 
+@step
+def colonnes_frappe_apercu(win):
+    """Vue en colonnes : réglage « taper pour aller au fichier » (type_ahead) et défilement dans
+    l'aperçu rapide Sushi (↑ / ↓ dans la colonne active, sans descendre d'un niveau sur un dossier)."""
+    from odysseus import features as feat
+    from odysseus.ui import sushi
+    from odysseus.ui.window import MainWindow
+    base = os.path.join(TMP, "col-frappe-apercu")
+    sub_a = os.path.join(base, "alpha")
+    sub_z = os.path.join(base, "zoulou")
+    os.makedirs(sub_a, exist_ok=True)
+    os.makedirs(sub_z, exist_ok=True)
+    open(os.path.join(sub_a, "dedans.txt"), "w").close()
+    open(os.path.join(sub_z, "autre.txt"), "w").close()
+    for n in ("b_un.txt", "c_deux.txt"):
+        open(os.path.join(base, n), "w").close()
+
+    w2 = MainWindow(win.get_application(), base)
+    w2.present()
+    yield pump(0.4)
+    try:
+        p = w2.pane
+        p.set_view_mode("columns", save=False)
+        yield Wait(5, until=lambda: (p.miller is not None and p.miller.columns
+                                     and all(not c.model.loading for c in p.miller.columns)
+                                     and len(p.miller.columns[-1].model.items) == 4))
+        yield pump(0.2)
+        col = p.miller.columns[-1]
+        cols_n = len(p.miller.columns)
+
+        # 1. type_ahead dans la colonne active : sélection, erreur sans correspondance, Retour arrière, Échap,
+        # puis changement de colonne active qui remet la frappe à zéro.
+        settings["type_ahead"] = True
+        p.focus_view()
+        yield pump(0.1)
+        check(w2._on_type_ahead(None, ord("c"), 0, 0) and w2._on_type_ahead(None, ord("_"), 0, 0),
+              "colonnes : frappe prise par type_ahead")
+        yield pump(0.1)
+        check([r.name for r in p.selected_recs()] == ["c_deux.txt"]
+              and p.type_ahead_label.get_visible() and p.type_ahead_label.get_label() == "c_"
+              and not p.type_ahead_label.has_css_class("error") and len(col.model.items) == 4,
+              f"colonnes : taper « c_ » sélectionne c_deux.txt dans la colonne active ({[r.name for r in p.selected_recs()]})")
+        w2._on_type_ahead(None, ord("x"), 0, 0)
+        check(p.type_ahead_label.has_css_class("error") and [r.name for r in p.selected_recs()] == ["c_deux.txt"],
+              "colonnes : aucune correspondance signalée sans perdre la sélection")
+        w2._on_type_ahead(None, Gdk.KEY_BackSpace, 0, 0)
+        check(not p.type_ahead_label.has_css_class("error") and p.type_ahead_label.get_label() == "c_",
+              "colonnes : Retour arrière corrige la frappe")
+        w2._on_type_ahead(None, Gdk.KEY_Escape, 0, 0)
+        check(not p.type_ahead_active and not p.type_ahead_label.get_visible(),
+              "colonnes : Échap annule la frappe")
+
+        w2._on_type_ahead(None, ord("a"), 0, 0)
+        w2._on_type_ahead(None, ord("l"), 0, 0)
+        yield Wait(5, until=lambda: len(p.miller.columns) == cols_n + 1 and not p.miller.columns[-1].model.loading)
+        check([r.name for r in p.selected_recs()] == ["alpha"] and p.miller.active_column is col,
+              "colonnes : taper le nom d'un dossier ouvre sa sous-colonne sans changer de colonne active")
+        p.miller.focus_next(col)
+        yield pump(0.1)
+        check(not p.type_ahead_active and p.miller.active_column is p.miller.columns[-1],
+              "colonnes : passer à la colonne suivante remet la frappe à zéro")
+        w2._on_type_ahead(None, ord("d"), 0, 0)
+        yield pump(0.1)
+        check([r.name for r in p.selected_recs()] == ["dedans.txt"],
+              f"colonnes : frappe fraîche dans la nouvelle colonne active ({[r.name for r in p.selected_recs()]})")
+        w2._on_type_ahead(None, Gdk.KEY_Escape, 0, 0)
+        p.miller.focus_previous(p.miller.columns[-1])
+        yield pump(0.1)
+        settings["type_ahead"] = False
+
+        # 2. Aperçu rapide (Espace → Sushi) : ↑ / ↓ parcourent la colonne active ; tomber sur un dossier ouvre
+        # sa colonne à droite mais garde la colonne active pour que le pas suivant continue au même niveau.
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            print("- pas de bus de session : étape Sushi en colonnes sautée")
+            return
+        marker = os.path.join(TMP, "org.gnome.NautilusPreviewer.columns.service")
+        open(marker, "w").close()
+        saved_lib = feat.LIBS["lib:sushi"]
+        feat.LIBS["lib:sushi"] = marker
+        journal = os.path.join(TMP, "sushi-columns.log")
+        fake = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests", "fake_sushi.py"), journal])
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        has_owner = lambda: bus.call_sync(  # noqa: E731
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+            GLib.Variant("(s)", ("org.gnome.NautilusPreviewer",)), GLib.VariantType("(b)"),
+            Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+        uri = lambda n: Gio.File.new_for_path(os.path.join(base, n)).get_uri()  # noqa: E731
+        lines = lambda: [line for line in (open(journal).read().splitlines() if os.path.exists(journal) else [])  # noqa: E731
+                         if not line.startswith("get ")]
+        try:
+            yield Wait(5, until=has_owner)
+            sushi.previewer._visible = False
+            col.select_name("b_un.txt")
+            p.focus_view()
+            yield pump(0.2)
+            w2.present()
+            check(w2._on_type_ahead(None, Gdk.KEY_space, 0, 0), "colonnes : Espace ouvre l'aperçu rapide")
+            yield Wait(5, until=lambda: len(lines()) >= 1)
+            check(lines()[:1] == [f"show {uri('b_un.txt')} x11 1"],
+                  f"colonnes : Sushi ouvert sur b_un.txt ({lines()})")
+
+            # ↑ depuis b_un.txt → tombe sur le dossier « zoulou » (ordre : alpha, zoulou, b_un.txt, c_deux.txt).
+            sushi.previewer.proxy.call_sync("Arrow", GLib.Variant("(u)", (int(Gtk.DirectionType.UP),)),
+                                            Gio.DBusCallFlags.NONE, -1, None)
+            yield Wait(5, until=lambda: len(lines()) >= 2 and len(p.miller.columns) == cols_n + 1
+                       and not p.miller.columns[-1].model.loading)
+            check([r.name for r in p.selected_recs()] == ["zoulou"]
+                  and p.miller.active_column is col
+                  and p.miller.columns[-1].path == sub_z
+                  and lines()[1:2] == [f"show {uri('zoulou')} x11 0"],
+                  f"colonnes : ↑ dans Sushi sur un dossier ouvre sa sous-colonne sans changer de colonne active ({lines()})")
+
+            # ↑ encore → remonte à « alpha » dans la même colonne (au lieu de sauter dans « zoulou »), puis ↓ deux fois → b_un.txt.
+            sushi.previewer.proxy.call_sync("Arrow", GLib.Variant("(u)", (int(Gtk.DirectionType.UP),)),
+                                            Gio.DBusCallFlags.NONE, -1, None)
+            yield Wait(5, until=lambda: len(lines()) >= 3 and p.miller.columns[-1].path == sub_a)
+            check([r.name for r in p.selected_recs()] == ["alpha"] and p.miller.active_column is col
+                  and lines()[2:3] == [f"show {uri('alpha')} x11 0"],
+                  f"colonnes : pas suivant dans Sushi reste dans la même colonne ({[r.name for r in p.selected_recs()]})")
+
+            for _ in range(2):
+                sushi.previewer.proxy.call_sync("Arrow", GLib.Variant("(u)", (int(Gtk.DirectionType.DOWN),)),
+                                                Gio.DBusCallFlags.NONE, -1, None)
+                yield pump(0.2)
+            yield Wait(5, until=lambda: len(lines()) >= 5)
+            check([r.name for r in p.selected_recs()] == ["b_un.txt"]
+                  and len(p.miller.columns) == cols_n and p.miller.active_column is col
+                  and lines()[4:5] == [f"show {uri('b_un.txt')} x11 0"],
+                  f"colonnes : ↓ dans Sushi referme la sous-colonne et continue sur les fichiers ({lines()[3:]})")
+
+            w2._on_type_ahead(None, Gdk.KEY_space, 0, 0)
+            yield Wait(3, until=lambda: len(lines()) >= 6)
+        finally:
+            fake.terminate()
+            feat.LIBS["lib:sushi"] = saved_lib
+    finally:
+        settings["type_ahead"] = False
+        w2.close()
+        yield pump(0.3)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def on_window(_a, w):
     if not log:
         log.append("start")
