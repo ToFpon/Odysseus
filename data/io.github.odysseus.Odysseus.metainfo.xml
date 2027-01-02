@@ -88,6 +88,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.4" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Column view: each column follows the sort order of its own folder, and the “Sort” menu acts on the active column; by Boccolarg</li>
+          <li>Ubuntu 26.10: Odysseus is in the PPA, and “Photo metadata” is available there again</li>
+          <li>“Default file manager” can be turned off even when Nautilus is not installed</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.3" date="2026-12-29">
       <description>
         <ul>

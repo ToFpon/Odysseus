@@ -1,3 +1,14 @@
+odysseus (3.0.4~noble1) noble; urgency=medium
+
+  * Vue en colonnes : chaque colonne suit le tri de son dossier, et le
+    menu « Trier » agit sur la colonne active. Par Boccolarg.
+  * Ubuntu 26.10 : Odysseus est dans le PPA, et « Métadonnées des
+    photos » y est de nouveau disponible.
+  * « Gestionnaire de fichiers par défaut » peut être coupé même si
+    Nautilus n'est pas installé.
+
+ -- Tof <nourpon@gmail.com>  Sat, 02 Jan 2027 12:21:12 +0000
+
 odysseus (3.0.3~noble1) noble; urgency=medium
 
   * Odysseus ne démarrait plus quand un dossier portait une icône
