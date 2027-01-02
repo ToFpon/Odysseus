@@ -491,7 +491,8 @@ class DirModel(GObject.Object, Gio.ListModel):
 
     def resort(self):
         self.all = scanner.sort_recs(self.all, self.sort_key, self.sort_reverse, self.folders_first)
-        self._publish(keep_selection=True)
+        with self.selection_update():
+            self._publish(keep_selection=True)
 
     def set_filter(self, text: str, *, publish: bool = True):
         text = fold(text.strip())
@@ -817,11 +818,12 @@ class DirModel(GObject.Object, Gio.ListModel):
         # triée et les insertions suivantes (dichotomie) tombaient au mauvais endroit
         kf = scanner._key_func(self.sort_key)
         if old.is_dir != new.is_dir or kf(old) != kf(new):
-            sel = old in self.selected_recs()
-            self._remove_rec(old)
-            self._insert_rec(new)
-            if sel:
-                self.select_recs(self.selected_recs() + [new])
+            with self.selection_update():
+                sel = old in self.selected_recs()
+                self._remove_rec(old)
+                self._insert_rec(new)
+                if sel:
+                    self.select_recs(self.selected_recs() + [new])
             return
         self._copy_stat(old, new)
         self.notify_rec(old)

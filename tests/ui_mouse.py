@@ -690,6 +690,7 @@ def steps(win):
     yield from columns_middle_click_steps(win)
     yield from columns_multi_select_steps(win)
     yield from columns_dnd_steps(win)
+    yield from columns_sort_steps(win)
 
 
 def properties_steps(win):
@@ -1079,6 +1080,98 @@ def columns_dnd_steps(win):
                 and not any(c.has_css_class("drop-hover") for c in p.miller.columns))
     check(p.location == alpha and os.path.exists(os.path.join(cible, "a5.txt")) and no_hover,
           f"colonnes : réglage coupé, pas d'ouverture au survol ni de cadre résiduel ({p.location})")
+    win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
+    yield
+
+
+def columns_sort_steps(win):
+    """Vue en colonnes : vrais clics (xdotool) dans le menu « Trier » sur une colonne parente puis enfant,
+    sans refermer la chaîne à droite."""
+    gi.require_version("GdkX11", "4.0")
+    from gi.repository import GdkX11
+    from odysseus.i18n import tr as _tr
+    p = win.pane
+    root = os.path.join(D, "col-tri-souris")
+    enfant = os.path.join(root, "enfant")
+    os.makedirs(enfant, exist_ok=True)
+    with open(os.path.join(root, "a_petit.txt"), "wb") as f:
+        f.write(b"x" * 10)
+    with open(os.path.join(root, "z_grand.txt"), "wb") as f:
+        f.write(b"x" * 4000)
+    open(os.path.join(enfant, "dedans.txt"), "w").close()
+    p.open(enfant)
+    yield
+    yield
+    win.activate_action("win.view-mode", GLib.Variant.new_string("columns"))
+    yield
+    yield
+    col_root = p.miller.columns[-2]
+    col_child = p.miller.columns[-1]
+    cols_n = len(p.miller.columns)
+
+    def find_menu_btn(w):
+        if isinstance(w, Gtk.MenuButton):
+            return w
+        c = w.get_first_child()
+        while c is not None:
+            r = find_menu_btn(c)
+            if r is not None:
+                return r
+            c = c.get_next_sibling()
+
+    def popover_label_point(pop, name):
+        def walk(w):
+            if isinstance(w, Gtk.Label) and w.get_label() == name and w.get_mapped():
+                return w
+            c = w.get_first_child()
+            while c is not None:
+                r = walk(c)
+                if r is not None:
+                    return r
+                c = c.get_next_sibling()
+        lbl = walk(pop)
+        assert lbl is not None, f"entrée {name!r} introuvable dans le menu"
+        ok, pt = lbl.compute_point(pop, Graphene.Point().init(10, 8))
+        sx, sy = pop.get_surface_transform()
+        surf = pop.get_surface()
+        ox = oy = 0
+        if isinstance(surf, GdkX11.X11Surface):
+            out = subprocess.run(["xdotool", "getwindowgeometry", "--shell", str(surf.get_xid())],
+                                 capture_output=True, text=True, check=True).stdout
+            geo = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+            ox, oy = int(geo.get("X", 0)), int(geo.get("Y", 0))
+        return int(ox + pt.x + sx), int(oy + pt.y + sy)
+
+    # Clic droit sur le dossier « enfant » déjà ouvert dans col_root : la chaîne reste ouverte et col_root
+    # devient la colonne active, puis on clique sur « Taille » et « Ordre inverse » dans le menu de vue.
+    ex, ey = label_point(win, col_root, "enfant")
+    xdo("mousemove", ex, ey, "click", 3)
+    yield
+    xdo("key", "Escape")
+    yield
+    mbtn = find_menu_btn(win.view_btn)
+    vx, vy = screen_point(win, mbtn, mbtn.get_width() // 2, mbtn.get_height() // 2)
+    pop = win.view_btn.get_popover()
+    for item in (_tr("Taille"), _tr("Ordre inverse")):
+        if not pop.get_visible():
+            xdo("mousemove", vx, vy, "click", 1)
+            yield
+        ix, iy = popover_label_point(pop, item)
+        xdo("mousemove", ix, iy, "click", 1)
+        yield
+    if pop.get_visible():
+        xdo("key", "Escape")
+        yield
+    y_grand = label_point(win, col_root, "z_grand.txt")[1]
+    y_petit = label_point(win, col_root, "a_petit.txt")[1]
+    check(y_grand < y_petit and len(p.miller.columns) == cols_n and p.miller.columns[-1] is col_child,
+          f"colonnes : tri par taille décroissante dans le parent sans fermer l'enfant ({y_grand} < {y_petit})")
+    dx, dy = label_point(win, col_child, "dedans.txt")
+    xdo("mousemove", dx, dy, "click", 1)
+    yield
+    act_by = win.lookup_action("sort-by")
+    check(act_by.get_state().get_string() == "name",
+          f"colonnes : cliquer dans la colonne enfant met le menu « Trier » sur son tri ({act_by.get_state().get_string()})")
     win.activate_action("win.view-mode", GLib.Variant.new_string("list"))
     yield
 
